@@ -8,6 +8,8 @@ const http = axios.create({
 
 // LLM calls can take 30-40s+, well past the default request timeout.
 const AI_TIMEOUT = 120000
+// Deleting a conversation waits for its mailbox purge, which the server caps at two minutes.
+const DELETE_CONVERSATION_TIMEOUT = 130000
 
 function getCSRFToken () {
   const name = 'csrf_token='
@@ -353,7 +355,8 @@ const sendMessage = (uuid, data) =>
     }
   })
 const getConversation = (uuid) => http.get(`/api/v1/conversations/${uuid}`, { abortOnRoute: true })
-const deleteConversation = (uuid, params) => http.delete(`/api/v1/conversations/${uuid}`, { params })
+const deleteConversation = (uuid, params) =>
+  http.delete(`/api/v1/conversations/${uuid}`, { params, timeout: DELETE_CONVERSATION_TIMEOUT })
 const getConversationTranscript = (uuid) =>
   http.get(`/api/v1/conversations/${uuid}/transcript`, { responseType: 'blob' })
 const getContactPageVisits = (uuid) => http.get(`/api/v1/conversations/${uuid}/page-visits`, { abortOnRoute: true })
