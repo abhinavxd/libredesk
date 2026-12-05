@@ -811,7 +811,7 @@ func enforceConversationAccess(app *App, uuid string, user umodels.User) (*cmode
 		return nil, err
 	}
 	if !allowed {
-		return nil, envelope.NewError(envelope.PermissionError, "Permission denied", nil)
+		return nil, envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil)
 	}
 	return &conversation, nil
 }

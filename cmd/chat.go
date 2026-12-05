@@ -943,18 +943,18 @@ func checkConversationPermissions(app *App, config livechat.Config, isVisitor bo
 	}
 
 	if !allowStartConversation {
-		return envelope.NewError(envelope.InputError, "Not allowed.", nil)
+		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.notAllowed"), nil)
 	}
 
 	if preventMultipleConversations {
 		conversations, err := app.conversation.GetContactChatConversations(contactID, inboxID)
 		if err != nil {
 			app.lo.Error("error fetching "+userTypeLabel(isVisitor)+" conversations", "contact_id", contactID, "error", err)
-			return envelope.NewError(envelope.GeneralError, "Error checking existing conversations", nil)
+			return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 		if len(conversations) > 0 {
 			app.lo.Info(userTypeLabel(isVisitor)+" attempted to start new conversation but already has one", "contact_id", contactID, "conversations_count", len(conversations))
-			return envelope.NewError(envelope.PermissionError, "Multiple conversations are not allowed", nil)
+			return envelope.NewError(envelope.PermissionError, app.i18n.T("chat.multipleConversationsNotAllowed"), nil)
 		}
 	}
 
@@ -1002,7 +1002,7 @@ func resolveUserFromClaims(app *App, claims Claims) (umodels.User, error) {
 		return umodels.User{}, err
 	}
 	if !user.Enabled {
-		return umodels.User{}, envelope.NewError(envelope.PermissionError, "User is disabled", nil)
+		return umodels.User{}, envelope.NewError(envelope.PermissionError, app.i18n.T("globals.messages.userDisabled"), nil)
 	}
 	return user, nil
 }

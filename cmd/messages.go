@@ -125,7 +125,7 @@ func handleGetMessage(r *fastglue.Request) error {
 	}
 
 	if message.ConversationUUID != cuuid {
-		return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, "Permission denied", nil))
+		return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil))
 	}
 
 	// Process CSAT status for the message (will only affect CSAT messages)

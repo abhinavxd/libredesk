@@ -2279,7 +2279,7 @@ func (m *Manager) BuildWidgetConversationResponse(conversation models.Conversati
 		messages, _, err := m.GetConversationMessages(conversation.UUID, 1, 400, &private, []string{models.MessageIncoming, models.MessageOutgoing})
 		if err != nil {
 			m.lo.Error("error fetching conversation messages", "conversation_uuid", conversation.UUID, "error", err)
-			return resp, envelope.NewError(envelope.GeneralError, "Error fetching messages", nil)
+			return resp, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 
 		m.ProcessCSATStatus(messages)

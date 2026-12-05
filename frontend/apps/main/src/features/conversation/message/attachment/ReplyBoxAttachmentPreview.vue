@@ -32,7 +32,7 @@
           type="button"
           @click.prevent="onDelete(attachment.uuid)"
           class="text-muted-foreground hover:text-destructive focus:outline-none rounded-md transition-colors duration-150"
-          title="Remove attachment"
+          :title="$t('conversation.removeAttachment')"
         >
           <X size="14" />
         </button>

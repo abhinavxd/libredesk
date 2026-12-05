@@ -351,7 +351,7 @@ func prepareTelegramInbox(r *fastglue.Request, app *App, inb *imodels.Inbox) err
 	if cfg.Mode == telegramChannel.ModeWebhook {
 		root, _ := app.setting.GetAppRootURL()
 		if !isPublicWebhookURL(root) {
-			return envelope.NewError(envelope.InputError, "Webhook mode needs the app root URL (Settings → General) to be a public HTTPS address Telegram can reach. Use polling mode otherwise.", nil)
+			return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.telegram.error.webhookNeedsPublicURL"), nil)
 		}
 		if cfg.WebhookSecret == "" || strings.Contains(cfg.WebhookSecret, stringutil.PasswordDummy) {
 			secret, err := stringutil.RandomAlphanumeric(48)
@@ -365,7 +365,7 @@ func prepareTelegramInbox(r *fastglue.Request, app *App, inb *imodels.Inbox) err
 	defer cancel()
 	me, err := telegramChannel.NewClient(cfg.BotToken, cfg.APIURL).GetMe(ctx)
 	if err != nil {
-		return envelope.NewError(envelope.InputError, "Telegram rejected the bot token: "+err.Error(), nil)
+		return envelope.NewError(envelope.InputError, app.i18n.Ts("admin.inbox.telegram.error.tokenRejected", "error", err.Error()), nil)
 	}
 	cfg.BotUsername = me.Username
 	if inb.From == "" && me.Username != "" {
