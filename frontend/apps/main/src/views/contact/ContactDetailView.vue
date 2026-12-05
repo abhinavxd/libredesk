@@ -61,6 +61,14 @@
                     {{ t('globals.messages.exportData') }}
                   </DropdownMenuItem>
                   <template v-if="userStore.can('contacts:delete')">
+                    <DropdownMenuItem
+                      v-if="userStore.can('contacts:write')"
+                      class="cursor-pointer"
+                      @click="showMergeDialog = true"
+                    >
+                      <MergeIcon class="mr-2" size="15" />
+                      {{ t('contact.merge.action') }}
+                    </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       class="text-destructive cursor-pointer"
@@ -133,6 +141,13 @@
         </AlertDialogContent>
       </AlertDialog>
 
+      <MergeContactDialog
+        v-if="contact"
+        v-model:open="showMergeDialog"
+        :contact="contact"
+        @merged="onMerged"
+      />
+
       <AlertDialog
         :open="showDeleteConfirmation"
         @update:open="(v) => (showDeleteConfirmation = v)"
@@ -190,12 +205,14 @@ import {
   CalendarIcon,
   DownloadIcon,
   Trash2Icon,
-  MoreVerticalIcon
+  MoreVerticalIcon,
+  MergeIcon
 } from 'lucide-vue-next'
 import ContactDetail from '@/layouts/contact/ContactDetail.vue'
 import api from '@/api'
 import ContactForm from '@/features/contact/ContactForm.vue'
 import ContactNotes from '@/features/contact/ContactNotes.vue'
+import MergeContactDialog from '@/features/contact/MergeContactDialog.vue'
 import WhatsAppIcon from '@/components/icons/WhatsAppIcon.vue'
 import { createFormSchema } from '@/features/contact/formSchema.js'
 import { useEmitter } from '@/composables/useEmitter'
@@ -213,6 +230,7 @@ const formLoading = ref(false)
 const contact = ref(null)
 const showBlockConfirmation = ref(false)
 const showDeleteConfirmation = ref(false)
+const showMergeDialog = ref(false)
 const userStore = useUserStore()
 const contactStore = useContactStore()
 
@@ -235,7 +253,10 @@ const breadcrumbLinks = [
 const paletteActions = {
   [CONTACT_ACTIONS.TOGGLE_BLOCK]: () => (showBlockConfirmation.value = true),
   [CONTACT_ACTIONS.EXPORT]: () => exportContact(),
-  [CONTACT_ACTIONS.DELETE]: () => (showDeleteConfirmation.value = true)
+  [CONTACT_ACTIONS.DELETE]: () => (showDeleteConfirmation.value = true),
+  [CONTACT_ACTIONS.MERGE]: () => {
+    if (userStore.can('contacts:write')) showMergeDialog.value = true
+  }
 }
 const onPaletteAction = (action) => paletteActions[action]?.()
 
@@ -300,6 +321,12 @@ async function confirmDelete() {
   } finally {
     formLoading.value = false
   }
+}
+
+async function onMerged() {
+  await fetchContact()
+  // The merge adds a note and may move notes over.
+  emitter.emit(EMITTER_EVENTS.CONTACT_ACTION, CONTACT_ACTIONS.REFRESH_NOTES)
 }
 
 async function exportContact() {

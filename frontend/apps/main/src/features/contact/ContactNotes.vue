@@ -271,6 +271,7 @@ const startAddingNote = () => {
 
 const onPaletteAction = (action) => {
   if (action === CONTACT_ACTIONS.ADD_NOTE && userStore.can('contact_notes:write')) startAddingNote()
+  if (action === CONTACT_ACTIONS.REFRESH_NOTES) fetchNotes(props.contactId, { useCache: false })
 }
 
 onMounted(() => emitter.on(EMITTER_EVENTS.CONTACT_ACTION, onPaletteAction))

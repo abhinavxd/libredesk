@@ -3,6 +3,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   Download,
+  Merge,
   MessageSquarePlus,
   ShieldCheck,
   ShieldOff,
@@ -63,6 +64,15 @@ export function useContactCommands() {
         icon: Download,
         permission: perms.CONTACTS_EXPORT,
         run: contactAction(CONTACT_ACTIONS.EXPORT)
+      },
+      {
+        id: 'contact.merge',
+        label: t('contact.merge.action'),
+        keywords: ['duplicate', 'combine'],
+        section,
+        icon: Merge,
+        permission: perms.CONTACTS_DELETE,
+        run: contactAction(CONTACT_ACTIONS.MERGE)
       },
       {
         id: 'contact.delete',

@@ -154,6 +154,9 @@ type queries struct {
 	DeleteRecoveryCodes *sqlx.Stmt `query:"delete-recovery-codes"`
 	InsertRecoveryCode  *sqlx.Stmt `query:"insert-recovery-code"`
 	DeleteTwoFactor     *sqlx.Stmt `query:"delete-two-factor"`
+
+	LockContactsForMerge *sqlx.Stmt `query:"lock-contacts-for-merge"`
+	MergeContactInto     *sqlx.Stmt `query:"merge-contact-into"`
 }
 
 // New creates and returns a new instance of the Manager.

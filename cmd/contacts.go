@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"html"
 	"mime/multipart"
 	"path/filepath"
 	"strconv"
@@ -365,4 +366,61 @@ func contactFromForm(r *fastglue.Request) (models.User, *multipart.Form, error) 
 		PhoneNumberCountryCode: optional("phone_number_country_code"),
 		Country:                optional("country"),
 	}, form, nil
+}
+
+type mergeContactRequest struct {
+	MergeContactID int `json:"merge_contact_id"`
+}
+
+// handleMergeContact merges another contact (a duplicate) into this one: its conversations,
+// notes and channel identities move here, and it is deleted.
+func handleMergeContact(r *fastglue.Request) error {
+	var (
+		app    = r.Context.(*App)
+		id, _  = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+		auser  = r.RequestCtx.UserValue("user").(amodels.User)
+		req    mergeContactRequest
+		lookup = func(cid int) (string, error) {
+			c, err := app.user.GetContactOrVisitor(cid, "")
+			if err != nil {
+				return "", err
+			}
+			return strings.TrimSpace(strings.Join([]string{c.FullName(), c.Email.String}, " ")), nil
+		}
+	)
+	if err := r.Decode(&req, "json"); err != nil || id <= 0 || req.MergeContactID <= 0 || req.MergeContactID == id {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("contact.merge.invalid"), nil, envelope.InputError)
+	}
+	// Merging edits one contact and deletes the other.
+	agent, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if ok, err := app.authz.Enforce(agent, "contacts", "write"); err != nil || !ok {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("status.deniedPermission"), nil, envelope.PermissionError)
+	}
+	if _, err := lookup(id); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	mergedName, err := lookup(req.MergeContactID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	res, err := app.user.MergeContacts(id, req.MergeContactID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	app.lo.Info("contact merged", "contact_id", id, "merged_contact_id", req.MergeContactID, "actor_id", auser.ID)
+
+	note := "<p>" + app.i18n.Ts("contact.merge.note", "name", html.EscapeString(mergedName), "id", strconv.Itoa(req.MergeContactID)) + "</p>"
+	if _, err := app.user.CreateNote(id, auser.ID, note); err != nil {
+		app.lo.Error("error recording contact merge note", "contact_id", id, "error", err)
+	}
+
+	contact, err := app.user.GetContactOrVisitor(id, "")
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(map[string]any{"contact": contact, "merged": res})
 }

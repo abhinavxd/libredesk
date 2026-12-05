@@ -28,5 +28,7 @@ export const CONTACT_ACTIONS = {
     TOGGLE_BLOCK: 'toggle-block',
     EXPORT: 'export',
     DELETE: 'delete',
+    MERGE: 'merge',
+    REFRESH_NOTES: 'refresh-notes',
     ADD_NOTE: 'add-note'
 }

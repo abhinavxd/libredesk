@@ -146,3 +146,13 @@ Cada agente puede activarla en **Cuenta > Perfil**: escanea un QR con una app de
 - Desactivarla pide contraseña y código. Un administrador (permiso `users:manage`) puede restablecerla desde la ficha del agente si este pierde el móvil y los códigos.
 - El inicio de sesión con OIDC no pide 2FA: eso lo gestiona el proveedor de identidad. Las API keys tampoco, porque son una credencial aparte.
 - Migración `v2.10.0-rc.3.4` (tablas `user_two_factor` y `user_recovery_codes`).
+
+### Fusión de contactos
+
+En la ficha de un contacto, **menú (⋮) > Fusionar con otro contacto** (o desde la paleta de comandos): se busca el duplicado por nombre, correo o teléfono y se fusiona en el contacto abierto, que es el que se conserva.
+
+- Pasan al contacto conservado las conversaciones, los mensajes que envió, sus notas, sus identidades de canal (Telegram, WhatsApp...) y los envíos de campañas del widget.
+- Los datos que falten en el conservado (apellido, teléfono, país, avatar, ID externo, atributos personalizados) se copian del duplicado; si ambos tienen un valor, se queda el del conservado. El correo solo se copia si ninguno de los dos está ligado a un ID externo.
+- Todo ocurre en una transacción, con los dos contactos bloqueados, y el duplicado se elimina. Queda una nota en el contacto con el nombre y el número del duplicado.
+- Requiere los permisos `contacts:write` y `contacts:delete`. Funciona también con visitantes del chat en vivo: si uno de los dos era contacto, el resultado es contacto.
+- `POST /api/v1/contacts/{id}/merge` con `{"merge_contact_id": N}`.

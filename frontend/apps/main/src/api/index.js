@@ -233,6 +233,7 @@ const blockContact = (id, data) => http.put(`/api/v1/contacts/${id}/block`, data
     'Content-Type': 'application/json'
   }
 })
+const mergeContact = (id, data) => http.post(`/api/v1/contacts/${id}/merge`, data)
 const deleteContact = (id) => http.delete(`/api/v1/contacts/${id}`)
 const exportContact = (id) => http.get(`/api/v1/contacts/${id}/export`, { responseType: 'blob' })
 const getTeam = (id) => http.get(`/api/v1/teams/${id}`)
@@ -899,6 +900,7 @@ export default {
   searchConversations,
   searchMessages,
   searchContacts,
+  mergeContact,
   removeAssignee,
   getContacts,
   getContact,
