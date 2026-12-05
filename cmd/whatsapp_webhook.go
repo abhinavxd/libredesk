@@ -302,34 +302,80 @@ func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsap
 }
 
 // applyWhatsAppSystemEvent repoints a contact's wa_id or BSUID when the customer moves to a new number or user ID, so their replies keep threading to the same contact.
-// Meta regenerates the BSUID on a number change too, so user_changed_number can carry both transitions. Each is applied on its own and is a no-op once done, so a retry finishes whichever one is left.
+// Meta regenerates the BSUID on a number change too, so user_changed_number can carry both transitions. The contact may be stored under only one of the old identifiers, so every new identifier is linked to whichever contact the event resolves to. All steps are no-ops once done, so a redelivery finishes what is left.
 func applyWhatsAppSystemEvent(app *App, m whatsapp.ParsedMessage) error {
+	var changes [][2]string
 	switch m.SystemType {
 	case "user_changed_number":
-		if err := repointWhatsAppIdentity(app, "wa_id", m.From, m.SystemNewWAID); err != nil {
+		changes = [][2]string{{m.From, m.SystemNewWAID}, {m.SystemPreviousUserID, m.SystemNewUserID}}
+	case "user_changed_user_id":
+		changes = [][2]string{{m.SystemPreviousUserID, m.SystemNewUserID}}
+	default:
+		return nil
+	}
+
+	contactID := 0
+	for _, c := range changes {
+		oldID, newID := c[0], c[1]
+		if oldID == "" || newID == "" || oldID == newID {
+			continue
+		}
+		id, err := app.user.UpdateChannelIdentity(whatsappChannel.ChannelWhatsApp, oldID, newID)
+		if err != nil {
+			return fmt.Errorf("repointing whatsapp identity: %w", err)
+		}
+		if id != 0 {
+			app.lo.Info("whatsapp contact identity changed", "contact_id", id, "old", oldID, "new", newID)
+			if contactID == 0 {
+				contactID = id
+			}
+		}
+	}
+	// On a redelivery the old identifiers are gone and the new ones already resolve to the contact.
+	for _, c := range changes {
+		if contactID != 0 {
+			break
+		}
+		id, err := whatsAppContactByIdentity(app, c[1])
+		if err != nil {
 			return err
 		}
-		return repointWhatsAppIdentity(app, "user_id", m.SystemPreviousUserID, m.SystemNewUserID)
-	case "user_changed_user_id":
-		return repointWhatsAppIdentity(app, "user_id", m.SystemPreviousUserID, m.SystemNewUserID)
+		contactID = id
+	}
+	if contactID == 0 {
+		app.lo.Warn("whatsapp identity change for an unknown contact", "type", m.SystemType)
+		return nil
+	}
+
+	for _, c := range changes {
+		newID := c[1]
+		if newID == "" {
+			continue
+		}
+		linkedID, err := app.user.LinkChannelIdentity(contactID, whatsappChannel.ChannelWhatsApp, newID)
+		if err != nil {
+			return err
+		}
+		if linkedID != contactID {
+			app.lo.Warn("whatsapp identity change not applied, new identity already belongs to another contact", "user_id", contactID, "other_user_id", linkedID)
+		}
 	}
 	return nil
 }
 
-func repointWhatsAppIdentity(app *App, kind, oldID, newID string) error {
-	if oldID == "" || newID == "" || oldID == newID {
-		return nil
+// whatsAppContactByIdentity returns 0 when no contact has the identifier.
+func whatsAppContactByIdentity(app *App, identifier string) (int, error) {
+	if identifier == "" {
+		return 0, nil
 	}
-	contactID, err := app.user.UpdateChannelIdentity(whatsappChannel.ChannelWhatsApp, oldID, newID)
+	id, err := app.user.GetContactIDByChannelIdentity(whatsappChannel.ChannelWhatsApp, identifier)
 	if err != nil {
-		return fmt.Errorf("repointing whatsapp %s: %w", kind, err)
+		if envErr, ok := err.(envelope.Error); ok && envErr.ErrorType == envelope.NotFoundError {
+			return 0, nil
+		}
+		return 0, err
 	}
-	if contactID == 0 {
-		app.lo.Warn("whatsapp identity change not applied, old identity unknown or new one already belongs to a contact", "kind", kind, "old", oldID, "new", newID)
-		return nil
-	}
-	app.lo.Info("whatsapp contact identity changed", "kind", kind, "contact_id", contactID, "old", oldID, "new", newID)
-	return nil
+	return id, nil
 }
 
 // buildInboundMeta returns nil when there's nothing to record.

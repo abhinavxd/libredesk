@@ -217,6 +217,25 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 			t.Fatalf("%s still resolves after the number change", retired)
 		}
 	}
+
+	// A contact stored under only one of the old identifiers still picks up both new ones.
+	for _, tc := range []struct{ name, from, fromUserID, newWAID, oldUserID, newUserID string }{
+		{"phone only", "573004440000", "", "573004440001", "CO.400", "CO.500"},
+		{"bsuid only", "", "CO.600", "573006660001", "CO.600", "CO.700"},
+	} {
+		ingest("wamid.legacy."+tc.name, tc.from, tc.fromUserID)
+		legacyID := contactFor(firstNonEmpty(tc.from, tc.fromUserID))
+		ev := whatsapp.ParsedMessage{ID: "wamid.legacy.sys." + tc.name, Type: "system", SystemType: "user_changed_number",
+			From: firstNonEmpty(tc.from, "573006660000"), SystemNewWAID: tc.newWAID, SystemPreviousUserID: tc.oldUserID, SystemNewUserID: tc.newUserID}
+		if err := ingestWhatsAppMessage(t.Context(), app, inboxID, ev); err != nil {
+			t.Fatalf("%s: applying number change: %v", tc.name, err)
+		}
+		for _, identifier := range []string{tc.newWAID, tc.newUserID} {
+			if got := contactFor(identifier); got != legacyID {
+				t.Fatalf("%s: %s linked to contact %d, want %d", tc.name, identifier, got, legacyID)
+			}
+		}
+	}
 }
 
 // Redelivering a message without an id or sender cannot fix it, so it must not keep the stream entry pending.
