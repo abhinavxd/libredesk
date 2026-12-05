@@ -342,7 +342,9 @@ CREATE TABLE conversation_messages (
     meta JSONB DEFAULT '{}'::JSONB NULL,
     -- Automatic retries of outgoing messages after transient channel errors.
     send_attempts INT NOT NULL DEFAULT 0,
-    next_send_at TIMESTAMPTZ NULL
+    next_send_at TIMESTAMPTZ NULL,
+    -- Until when an instance holds this pending message for sending.
+    send_locked_until TIMESTAMPTZ NULL
 );
 CREATE INDEX index_trgm_conversation_messages_on_text_content ON conversation_messages USING GIN (text_content gin_trgm_ops);
 CREATE INDEX index_conversation_messages_on_conversation_id ON conversation_messages (conversation_id);

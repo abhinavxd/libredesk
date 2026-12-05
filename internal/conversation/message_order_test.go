@@ -102,7 +102,8 @@ func assertPendingMessageIDs(t *testing.T, stmt *sqlx.Stmt, processing, want []i
 		processing = []int{}
 	}
 	var messages []models.Message
-	if err := stmt.Select(&messages, pq.Array(processing)); err != nil {
+	// A zero-second claim lapses at once, so each call sees every due message again.
+	if err := stmt.Select(&messages, pq.Array(processing), 100, 0); err != nil {
 		t.Fatalf("selecting pending messages: %v", err)
 	}
 	if len(messages) != len(want) {

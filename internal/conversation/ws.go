@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"encoding/json"
-	"slices"
 	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
@@ -20,15 +19,16 @@ type broadcastConv struct {
 }
 
 func (m *Manager) BroadcastNewConversation(conv *cmodels.ConversationListItem) {
-	m.broadcastConvToAuthorized(conv, nil)
+	m.broadcastConvToAuthorized(conv, nil, false)
 }
 
 // BroadcastConvReassignment notifies the union of agents authorized under old and new assignee state, so agents losing access receive the updated payload and their frontend can filter the conv out.
 func (m *Manager) BroadcastConvReassignment(oldConv, newConv *cmodels.ConversationListItem) {
-	allowed := m.broadcastConvToAuthorized(newConv, oldConv)
-	if newConv != nil {
-		m.wsHub.RetainSubscribers(newConv.UUID, allowed)
-	}
+	m.broadcastConvToAuthorized(newConv, oldConv, true)
+}
+
+func assignmentOf(conv *cmodels.ConversationListItem) ws.Assignment {
+	return ws.Assignment{UserID: conv.AssignedUserID, TeamID: conv.AssignedTeamID}
 }
 
 func (m *Manager) BroadcastNewMessage(message *cmodels.Message, conv *cmodels.ConversationListItem, preview string) {
@@ -56,14 +56,15 @@ func (m *Manager) BroadcastNewMessage(message *cmodels.Message, conv *cmodels.Co
 		}
 	}
 
-	userIDs := m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID)
-	if len(userIDs) == 0 {
-		return
-	}
-	m.broadcastToUsers(userIDs, wsmodels.Message{
+	messageBytes, err := json.Marshal(wsmodels.Message{
 		Type: wsmodels.MessageTypeNewMessage,
 		Data: data,
 	})
+	if err != nil {
+		m.lo.Error("error marshalling WS message", "error", err)
+		return
+	}
+	m.wsHub.BroadcastToAuthorized([]ws.Assignment{assignmentOf(conv)}, messageBytes, "")
 }
 
 // BroadcastMessageUpdate broadcasts a partial message update to list subscribers.
@@ -103,19 +104,6 @@ func (m *Manager) BroadcastContactUpdate(contactID int, data map[string]any) {
 	if len(uuids) == 0 {
 		return
 	}
-	seen := map[*ws.Client]struct{}{}
-	for _, uuid := range uuids {
-		for _, c := range m.wsHub.ListSubscribers(uuid) {
-			seen[c] = struct{}{}
-		}
-	}
-	if len(seen) == 0 {
-		return
-	}
-	clients := make([]*ws.Client, 0, len(seen))
-	for c := range seen {
-		clients = append(clients, c)
-	}
 	messageBytes, err := json.Marshal(wsmodels.Message{
 		Type: "contact_update",
 		Data: data,
@@ -124,7 +112,7 @@ func (m *Manager) BroadcastContactUpdate(contactID int, data map[string]any) {
 		m.lo.Error("error marshalling contact_update WS message", "error", err)
 		return
 	}
-	m.wsHub.PushToClients(clients, messageBytes)
+	m.wsHub.BroadcastToSubscribers(uuids, messageBytes)
 }
 
 // BroadcastTypingToConversation broadcasts typing status to all subscribers of a conversation.
@@ -158,34 +146,30 @@ func (m *Manager) BroadcastTypingToWidgetClientsOnly(conversationUUID string, is
 	m.broadcastTypingToWidgetClients(conversationUUID, isTyping)
 }
 
-// broadcastConvToAuthorized returns the connected agents authorized under conv's current assignment.
-func (m *Manager) broadcastConvToAuthorized(conv, oldConv *cmodels.ConversationListItem) []int {
+// broadcastConvToAuthorized sends conv to the agents, on every instance, authorized under its
+// current assignment or under oldConv's. With retain, subscriptions of agents no longer
+// authorized under the current assignment are dropped.
+func (m *Manager) broadcastConvToAuthorized(conv, oldConv *cmodels.ConversationListItem, retain bool) {
 	if conv == nil {
-		return nil
+		return
 	}
-	authorized := m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID)
-	userIDs := authorized
+	assignments := []ws.Assignment{assignmentOf(conv)}
 	if oldConv != nil {
-		userIDs = slices.Clone(authorized)
-		seen := make(map[int]struct{}, len(userIDs))
-		for _, id := range userIDs {
-			seen[id] = struct{}{}
-		}
-		for _, id := range m.AuthorizedConnectedAgentIDs(oldConv.AssignedUserID, oldConv.AssignedTeamID) {
-			if _, ok := seen[id]; !ok {
-				seen[id] = struct{}{}
-				userIDs = append(userIDs, id)
-			}
-		}
+		assignments = append(assignments, assignmentOf(oldConv))
 	}
-	if len(userIDs) == 0 {
-		return authorized
-	}
-	m.broadcastToUsers(userIDs, wsmodels.Message{
+	messageBytes, err := json.Marshal(wsmodels.Message{
 		Type: wsmodels.MessageTypeNewConversation,
 		Data: convToBroadcast(conv),
 	})
-	return authorized
+	if err != nil {
+		m.lo.Error("error marshalling WS message", "error", err)
+		return
+	}
+	retainUUID := ""
+	if retain {
+		retainUUID = conv.UUID
+	}
+	m.wsHub.BroadcastToAuthorized(assignments, messageBytes, retainUUID)
 }
 
 // retainAuthorizedSubscribers drops live-update subscriptions of agents who can no longer read the conversation.
@@ -193,7 +177,7 @@ func (m *Manager) retainAuthorizedSubscribers(conv *cmodels.ConversationListItem
 	if conv == nil {
 		return
 	}
-	m.wsHub.RetainSubscribers(conv.UUID, m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID))
+	m.wsHub.RetainAuthorizedSubscribers(conv.UUID, assignmentOf(conv))
 }
 
 // broadcastToUsers broadcasts a message to a list of users, if the list is empty it broadcasts to all users.
@@ -209,18 +193,14 @@ func (m *Manager) broadcastToUsers(userIDs []int, message wsmodels.Message) {
 	})
 }
 
-// broadcastToConversationListSubs pushes a message to the conversation's list and open subscribers.
+// broadcastToConversationListSubs pushes a message to the conversation's list and open subscribers on every instance.
 func (m *Manager) broadcastToConversationListSubs(conversationUUID string, message wsmodels.Message) {
-	clients := m.wsHub.ListSubscribers(conversationUUID)
-	if len(clients) == 0 {
-		return
-	}
 	messageBytes, err := json.Marshal(message)
 	if err != nil {
 		m.lo.Error("error marshalling WS message", "error", err)
 		return
 	}
-	m.wsHub.PushToClients(clients, messageBytes)
+	m.wsHub.BroadcastToSubscribers([]string{conversationUUID}, messageBytes)
 }
 
 // broadcastTypingToWidgetClients broadcasts typing status to widget clients (customers) for a conversation.

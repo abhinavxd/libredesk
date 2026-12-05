@@ -61,6 +61,8 @@ type Manager struct {
 	db           *sqlx.DB
 	agentCache   map[int]cachedAgent
 	agentCacheMu sync.RWMutex
+	// onInvalidate, when set, tells the other instances to drop their cached agents (id 0 means all).
+	onInvalidate func(id int)
 
 	lastActiveFlushAt   map[int]time.Time
 	lastActiveFlushAtMu sync.Mutex

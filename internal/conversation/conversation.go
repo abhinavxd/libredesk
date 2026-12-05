@@ -340,6 +340,10 @@ func New(
 		sendMaxRetries:             max(opts.SendMaxRetries, 0),
 		sendRetryBackoff:           cmp.Or(opts.SendRetryBackoff, defaultSendRetryBackoff),
 	}
+	// Each instance's hub resolves which of its own agents may read a conversation.
+	if wsHub != nil {
+		wsHub.SetAuthorizedResolver(c.AuthorizedConnectedAgentIDs)
+	}
 
 	return c, nil
 }

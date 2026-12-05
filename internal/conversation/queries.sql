@@ -942,14 +942,35 @@ ORDER BY (m.type = 'outgoing') DESC, m.id DESC
 LIMIT 1;
 
 -- name: get-outgoing-pending-messages
--- The oldest pending message of each conversation, once its retry time (if any) has come.
--- Later messages wait behind it so a conversation's replies go out in order.
+-- Claims, for this instance, the oldest pending message of each conversation once its retry
+-- time (if any) has come, at most $2 of them, for $3 seconds. Later messages wait behind it
+-- so a conversation's replies go out in order, and a message claimed by another instance is
+-- skipped until it is sent, rescheduled or its claim lapses. The status and claim are checked
+-- again on the locked row, so two instances scanning at once never claim the same message.
 WITH pending AS MATERIALIZED (
-    SELECT DISTINCT ON (conversation_id) id, next_send_at
+    SELECT DISTINCT ON (conversation_id) id
     FROM conversation_messages
     WHERE status = 'pending' AND type = 'outgoing' AND private = false
       AND NOT (conversation_id = ANY($1::INT[]))
     ORDER BY conversation_id, id
+),
+due AS (
+    SELECT m.id
+    FROM pending
+    JOIN conversation_messages m ON m.id = pending.id
+    WHERE m.status = 'pending'
+      AND (m.next_send_at IS NULL OR m.next_send_at <= NOW())
+      AND (m.send_locked_until IS NULL OR m.send_locked_until <= NOW())
+    ORDER BY m.id
+    LIMIT $2
+    FOR UPDATE OF m SKIP LOCKED
+),
+claimed AS (
+    UPDATE conversation_messages m
+    SET send_locked_until = NOW() + make_interval(secs => $3)
+    FROM due
+    WHERE m.id = due.id
+    RETURNING m.*
 )
 SELECT
     m.id,
@@ -981,10 +1002,8 @@ SELECT
     c.contact_id as message_receiver_id,
     c.subject,
     c.reference_number
-FROM pending
-JOIN conversation_messages m ON m.id = pending.id
+FROM claimed m
 INNER JOIN conversations c ON c.id = m.conversation_id
-WHERE pending.next_send_at IS NULL OR pending.next_send_at <= NOW()
 ORDER BY m.id
 
 -- name: get-csat-messages
@@ -1130,6 +1149,7 @@ UPDATE conversation_messages m
 SET status = 'pending',
     send_attempts = 0,
     next_send_at = NULL,
+    send_locked_until = NULL,
     source_id = CASE WHEN inb.channel = 'whatsapp' THEN NULL ELSE m.source_id END,
     meta = COALESCE(m.meta, '{}'::jsonb)
              - 'provider_status' - 'provider_status_updated_at' - 'provider_sent_at'
@@ -1430,5 +1450,6 @@ UPDATE conversations SET assigned_team_id = NULLIF($2, 0) WHERE id = $1;
 UPDATE conversation_messages
 SET send_attempts = send_attempts + 1,
     next_send_at = NOW() + make_interval(secs => $2),
+    send_locked_until = NULL,
     updated_at = NOW()
 WHERE uuid = $1 AND status = 'pending';

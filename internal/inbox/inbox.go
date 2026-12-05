@@ -121,6 +121,7 @@ type Manager struct {
 	lo            *logf.Logger
 	i18n          *i18n.I18n
 	receivers     map[int]receiverState
+	runReceiver   ReceiverRunner
 	msgStore      MessageStore
 	usrStore      UserStore
 	wg            sync.WaitGroup
@@ -803,6 +804,17 @@ func (m *Manager) stopInbox(id int) {
 	m.mu.Unlock()
 }
 
+// ReceiverRunner runs an inbox's receive loop, which it must start by calling receive, and
+// returns once ctx is done. It lets a cluster keep a single instance polling each inbox.
+type ReceiverRunner func(ctx context.Context, inb Inbox, receive func(context.Context) error)
+
+// SetReceiverRunner makes receivers started from now on run through run.
+func (m *Manager) SetReceiverRunner(run ReceiverRunner) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.runReceiver = run
+}
+
 // startReceiver starts a receiver goroutine for the given inbox.
 // Caller must hold m.mu.
 func (m *Manager) startReceiver(ctx context.Context, inb Inbox) {
@@ -814,6 +826,10 @@ func (m *Manager) startReceiver(ctx context.Context, inb Inbox) {
 	go func() {
 		defer m.wg.Done()
 		defer close(done)
+		if run := m.runReceiver; run != nil {
+			run(receiverCtx, inb, inb.Receive)
+			return
+		}
 		if err := inb.Receive(receiverCtx); err != nil {
 			m.lo.Error("error starting inbox receiver", "error", err)
 		}

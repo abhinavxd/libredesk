@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/cluster"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/fasthttp/websocket"
@@ -34,6 +35,11 @@ type Hub struct {
 
 	userStore         userStore
 	conversationStore conversationStore
+
+	// Set when several instances share the load; see cluster.go.
+	bus      *cluster.Bus
+	presence *cluster.Presence
+	resolver AuthorizedResolver
 }
 
 type userStore interface {
@@ -63,7 +69,14 @@ func NewHub(lo *logf.Logger, userStore userStore) *Hub {
 	}
 }
 
+// KickUser closes the user's connections on every instance.
 func (h *Hub) KickUser(userID int) {
+	if !h.publish(topicKick, kickEvent{UserID: userID}) {
+		h.kickLocal(userID)
+	}
+}
+
+func (h *Hub) kickLocal(userID int) {
 	h.clientsMutex.RLock()
 	clients := append([]*Client(nil), h.clients[userID]...)
 	h.clientsMutex.RUnlock()
@@ -186,6 +199,9 @@ func (h *Hub) AddClient(client *Client) {
 	h.clientsMutex.Lock()
 	defer h.clientsMutex.Unlock()
 	h.clients[client.ID] = append(h.clients[client.ID], client)
+	if len(h.clients[client.ID]) == 1 {
+		h.presenceChanged(client.ID, true)
+	}
 }
 
 // RemoveClient removes a client from the hub.
@@ -199,6 +215,7 @@ func (h *Hub) RemoveClient(client *Client) {
 		}
 		if len(clients) == 0 {
 			delete(h.clients, client.ID)
+			h.presenceChanged(client.ID, false)
 			if h.userStore != nil && !h.closing.Load() {
 				time.AfterFunc(h.offlineGrace, func() { h.markOfflineIfDisconnected(client.ID) })
 			}
@@ -228,28 +245,10 @@ func (h *Hub) PushToClients(clients []*Client, data []byte) {
 	}
 }
 
-// BroadcastMessage broadcasts a message to the specified users.
+// BroadcastMessage broadcasts a message to the specified users on every instance.
 // If no users are specified, the message is broadcast to all users.
 func (h *Hub) BroadcastMessage(msg models.BroadcastMessage) {
-	h.clientsMutex.RLock()
-	defer h.clientsMutex.RUnlock()
-
-	// Broadcast to all users if no users are specified.
-	if len(msg.Users) == 0 {
-		for _, clients := range h.clients {
-			for _, client := range clients {
-				client.SendMessage(msg.Data, websocket.TextMessage)
-			}
-		}
-		return
-	}
-
-	// Broadcast to specified users.
-	for _, userID := range msg.Users {
-		for _, client := range h.clients[userID] {
-			client.SendMessage(msg.Data, websocket.TextMessage)
-		}
-	}
+	h.broadcastMessage(msg)
 }
 
 func (h *Hub) BroadcastTypingToConversation(conversationUUID string, typingMsg models.TypingMessage) {
@@ -259,9 +258,7 @@ func (h *Hub) BroadcastTypingToConversation(conversationUUID string, typingMsg m
 }
 
 func (h *Hub) BroadcastTypingToAllConversationClients(conversationUUID string, data []byte) {
-	for _, c := range h.ListSubscribers(conversationUUID) {
-		c.SendMessage(data, websocket.TextMessage)
-	}
+	h.BroadcastToSubscribers([]string{conversationUUID}, data)
 }
 
 func (h *Hub) removeConversationSub(client *Client, uuid string) {
@@ -286,7 +283,7 @@ func (h *Hub) markOfflineIfDisconnected(userID int) {
 	h.clientsMutex.RLock()
 	connected := len(h.clients[userID]) > 0
 	h.clientsMutex.RUnlock()
-	if connected || h.closing.Load() {
+	if connected || h.closing.Load() || h.connectedElsewhere(userID) {
 		return
 	}
 	if h.userStore.MarkAgentOffline(userID) {

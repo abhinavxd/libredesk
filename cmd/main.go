@@ -151,6 +151,8 @@ type App struct {
 	// Inbox IDs whose provider credentials were recently rejected, keyed to the last error time.
 	inboxAuthErrors sync.Map
 	wsHub           *ws.Hub
+	// cluster is this instance's place among several sharing the database and Redis; nil for one.
+	cluster *clusterNode
 
 	// Global state that stores data on an available app update.
 	update *AppUpdate
@@ -281,6 +283,10 @@ func main() {
 	)
 
 	wsHub.SetConversationStore(conversation)
+	node, err := initCluster(rdb, wsHub, user, automation)
+	if err != nil {
+		log.Fatalf("error initializing cluster: %v", err)
+	}
 	automation.SetConversationStore(conversation)
 	systemUser, err := user.GetSystemUser()
 	if err != nil {
@@ -300,25 +306,26 @@ func main() {
 		log.Fatalf("error clearing help center cache: %v", err)
 	}
 
+	// Event-driven work runs wherever the event happens; scheduled jobs run on one instance.
 	go automation.Run(ctx, automationWorkers)
-	go autoassigner.Run(ctx, autoAssignInterval)
-	go conversation.RunUnsnoozer(ctx, unsnoozeInterval)
-	go conversation.RunContinuity(ctx)
-	go webhook.Run(ctx)
 	go notifier.Run(ctx)
-	go sla.Run(ctx, slaEvaluationInterval)
-	go sla.SendNotifications(ctx)
-	go media.DeleteUnlinkedMedia(ctx)
-	go user.MonitorUserAvailability(ctx, onUsersOffline(conversation))
-	go conversation.RunDraftCleaner(ctx, draftRetentionDuration)
-	go userNotification.RunNotificationCleaner(ctx)
-	go helpCenter.RunSearchLogCleaner(ctx)
+	go webhook.Run(ctx)
+	go pushNotification.Run(ctx)
+	go aiAgent.Run(ctx, cmp.Or(ko.Int("ai_agent.worker_count"), 10))
 	if ko.Bool("notification.email.enabled") {
 		go notificationEmailQueue.Run(ctx)
 	}
-	go pushNotification.Run(ctx)
-	go aiAgent.Run(ctx, cmp.Or(ko.Int("ai_agent.worker_count"), 10))
-	go ai.Run(ctx)
+	node.singleton(ctx, "autoassigner", func(ctx context.Context) { autoassigner.Run(ctx, autoAssignInterval) })
+	node.singleton(ctx, "unsnoozer", func(ctx context.Context) { conversation.RunUnsnoozer(ctx, unsnoozeInterval) })
+	node.singleton(ctx, "continuity", conversation.RunContinuity)
+	node.singleton(ctx, "sla", func(ctx context.Context) { sla.Run(ctx, slaEvaluationInterval) })
+	node.singleton(ctx, "sla_notifications", func(ctx context.Context) { _ = sla.SendNotifications(ctx) })
+	node.singleton(ctx, "unlinked_media", media.DeleteUnlinkedMedia)
+	node.singleton(ctx, "user_availability", func(ctx context.Context) { user.MonitorUserAvailability(ctx, onUsersOffline(conversation)) })
+	node.singleton(ctx, "draft_cleaner", func(ctx context.Context) { conversation.RunDraftCleaner(ctx, draftRetentionDuration) })
+	node.singleton(ctx, "notification_cleaner", userNotification.RunNotificationCleaner)
+	node.singleton(ctx, "search_log_cleaner", helpCenter.RunSearchLogCleaner)
+	node.singleton(ctx, "embeddings", ai.Run)
 
 	var app = &App{
 		ctx:              ctx,
@@ -369,6 +376,7 @@ func main() {
 		notificationPref: notificationPreference,
 		pushNotification: pushNotification,
 		wsHub:            wsHub,
+		cluster:          node,
 	}
 	app.consts.Store(constants)
 	helpCenterCacheOpts.Logger = log.New(helpCenterCacheLogWriter{lo: app.lo}, "", 0)
@@ -378,12 +386,19 @@ func main() {
 		app.lo.Error("error starting whatsapp ingester, inbound whatsapp messages will not be processed", "error", err)
 	}
 
+	node.start(ctx, app)
+	if node != nil {
+		inbox.SetReceiverRunner(node.receiverRunner())
+	}
 	startInboxes(app, ctx, inbox, conversation, user, conversation.SignAvatarURL, waClient, conversation, makeInboxAuthStatusHook(app))
 
 	// The outgoing scanner needs the inboxes registered, else queued messages fail with "inbox not found".
+	if !node.runsJobs() {
+		messageOutgoingQWorkers = 0
+	}
 	go conversation.Run(ctx, messageIncomingQWorkers, messageOutgoingQWorkers, messageOutgoingScanInterval)
 
-	go whatsappTemplateSyncWorker(ctx, app)
+	node.singleton(ctx, "whatsapp_template_sync", func(ctx context.Context) { whatsappTemplateSyncWorker(ctx, app) })
 
 	g := fastglue.NewGlue()
 	g.SetContext(app)
@@ -405,15 +420,19 @@ func main() {
 
 	startMetricsServer(ctx, app, initLogger("metrics"))
 
-	go func() {
-		lo.Info("server starting", "address", ko.String("app.server.address"))
-		if ko.String("app.server.socket") != "" {
-			lo.Info("server using Unix socket", "socket", ko.String("app.server.socket"))
-		}
-		if err := g.ListenAndServe(ko.String("app.server.address"), ko.String("app.server.socket"), s); err != nil {
-			lo.Fatal("error starting server", "error", err)
-		}
-	}()
+	if node.servesWeb() {
+		go func() {
+			lo.Info("server starting", "address", ko.String("app.server.address"))
+			if ko.String("app.server.socket") != "" {
+				lo.Info("server using Unix socket", "socket", ko.String("app.server.socket"))
+			}
+			if err := g.ListenAndServe(ko.String("app.server.address"), ko.String("app.server.socket"), s); err != nil {
+				lo.Fatal("error starting server", "error", err)
+			}
+		}()
+	} else {
+		lo.Info("worker instance, not serving the web app", "mode", node.mode)
+	}
 
 	// Start the app update checker.
 	if ko.Bool("app.check_updates") {

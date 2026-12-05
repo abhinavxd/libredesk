@@ -77,6 +77,10 @@ type previousMessageRow struct {
 	Email       string    `db:"email"`
 }
 
+// outgoingClaimTTL is how long an instance holds a pending message it is sending. Should it
+// die mid-send, another instance picks the message up once the claim lapses.
+const outgoingClaimTTL = 5 * time.Minute
+
 // Run starts a pool of worker goroutines to handle message dispatching via inbox's channel and processes incoming messages. It scans for
 // pending outgoing messages at the specified read interval and pushes them to the outgoing queue to be sent.
 func (m *Manager) Run(ctx context.Context, incomingQWorkers, outgoingQWorkers, scanInterval time.Duration) {
@@ -98,16 +102,28 @@ func (m *Manager) Run(ctx context.Context, incomingQWorkers, outgoingQWorkers, s
 		}()
 	}
 
+	// Without senders (an instance that only serves the web), leave the outgoing queue to others.
+	if outgoingQWorkers <= 0 {
+		<-ctx.Done()
+		return
+	}
+
 	// Scan pending outgoing messages and send them.
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-dbScanner.C:
+			// Claim only what the senders can take now, so no claim lapses while a message
+			// waits in this instance's queue and another instance sends it too.
+			free := cap(m.outgoingMessageQueue) - len(m.outgoingMessageQueue)
+			if free <= 0 {
+				continue
+			}
 			pendingMessages := []models.Message{}
 			processingConversationIDs := m.getOutgoingProcessingConversationIDs()
 
-			if err := m.q.GetOutgoingPendingMessages.Select(&pendingMessages, pq.Array(processingConversationIDs)); err != nil {
+			if err := m.q.GetOutgoingPendingMessages.Select(&pendingMessages, pq.Array(processingConversationIDs), free, outgoingClaimTTL.Seconds()); err != nil {
 				m.lo.Error("error fetching pending messages from db", "error", err)
 				continue
 			}

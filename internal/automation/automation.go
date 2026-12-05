@@ -48,6 +48,9 @@ type ConversationTask struct {
 }
 
 type Engine struct {
+	// timeTriggerGate, when set, decides whether this instance runs the hourly time triggers.
+	timeTriggerGate         func(context.Context) bool
+	onRulesChanged          func()
 	rules                   []models.Rule
 	rulesMu                 sync.RWMutex
 	q                       queries
@@ -146,10 +149,33 @@ func (e *Engine) Run(ctx context.Context, workerCount int) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if gate := e.timeTriggerGate; gate != nil && !gate(ctx) {
+				continue
+			}
 			e.lo.Info("queuing time triggers")
 			e.taskQueue <- ConversationTask{taskType: TimeTrigger}
 		}
 	}
+}
+
+// SetRulesChangedHook sets a function called after this instance changes the rules, so the
+// other instances can reload theirs with ReloadRules.
+func (e *Engine) SetRulesChangedHook(fn func()) {
+	e.onRulesChanged = fn
+}
+
+// rulesChanged reloads the rules after a change made here and tells the other instances.
+func (e *Engine) rulesChanged() {
+	e.ReloadRules()
+	if e.onRulesChanged != nil {
+		e.onRulesChanged()
+	}
+}
+
+// SetTimeTriggerGate makes the hourly time triggers run only when gate returns true, so a
+// cluster runs them on one instance per hour.
+func (e *Engine) SetTimeTriggerGate(gate func(context.Context) bool) {
+	e.timeTriggerGate = gate
 }
 
 // worker processes tasks from the taskQueue until it's closed or context is done.
@@ -219,7 +245,7 @@ func (e *Engine) ToggleRule(id int) (models.RuleRecord, error) {
 		return models.RuleRecord{}, envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	// Reload rules.
-	e.ReloadRules()
+	e.rulesChanged()
 	return result, nil
 }
 
@@ -234,7 +260,7 @@ func (e *Engine) UpdateRule(id int, rule models.RuleRecord) (models.RuleRecord, 
 		return models.RuleRecord{}, envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	// Reload rules.
-	e.ReloadRules()
+	e.rulesChanged()
 	return result, nil
 }
 
@@ -249,7 +275,7 @@ func (e *Engine) CreateRule(rule models.RuleRecord) (models.RuleRecord, error) {
 		return models.RuleRecord{}, envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	// Reload rules.
-	e.ReloadRules()
+	e.rulesChanged()
 	return result, nil
 }
 
@@ -260,7 +286,7 @@ func (e *Engine) DeleteRule(id int) error {
 		return envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	// Reload rules.
-	e.ReloadRules()
+	e.rulesChanged()
 	return nil
 }
 
@@ -273,7 +299,7 @@ func (e *Engine) UpdateRuleWeights(weights map[int]int) error {
 		}
 	}
 	// Reload rules.
-	e.ReloadRules()
+	e.rulesChanged()
 	return nil
 }
 
@@ -284,7 +310,7 @@ func (e *Engine) UpdateRuleExecutionMode(ruleType, mode string) error {
 		return envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	// Reload rules.
-	e.ReloadRules()
+	e.rulesChanged()
 	return nil
 }
 

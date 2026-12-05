@@ -54,7 +54,7 @@ func newSendRetryFixture(t *testing.T, maxRetries int) sendRetryFixture {
 func (f sendRetryFixture) pending(t *testing.T) []models.Message {
 	t.Helper()
 	var out []models.Message
-	if err := f.m.q.GetOutgoingPendingMessages.Select(&out, pq.Array([]int{})); err != nil {
+	if err := f.m.q.GetOutgoingPendingMessages.Select(&out, pq.Array([]int{}), 100, 0); err != nil {
 		t.Fatal(err)
 	}
 	return out

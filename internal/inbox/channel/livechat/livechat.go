@@ -226,6 +226,46 @@ type LiveChat struct {
 	signAvatarURL func(*null.String)   // Signs a raw /uploads/ avatar path into a signed URL.
 	clients       map[string][]*Client // Maps user IDs to slices of clients (to handle multiple devices)
 	clientsMutex  sync.RWMutex
+	// publish, when set, hands widget payloads to every instance (see SetPublisher), since the
+	// contact's widget may be connected to another one.
+	publish Publisher
+}
+
+// Publisher sends a widget payload for a contact of an inbox to every instance, each of which
+// calls DeliverLocal.
+type Publisher func(inboxID int, contactID string, payload []byte)
+
+// SetPublisher makes widget deliveries go through publish, for multi-instance deployments.
+func (lc *LiveChat) SetPublisher(publish Publisher) {
+	lc.publish = publish
+}
+
+// deliver sends payload to the contact's widget connections, on whichever instance they are.
+func (lc *LiveChat) deliver(contactID string, payload []byte, what string) {
+	if lc.publish != nil {
+		lc.publish(lc.id, contactID, payload)
+		return
+	}
+	lc.DeliverLocal(contactID, payload, what)
+}
+
+// DeliverLocal sends payload to the contact's widget connections on this instance and returns how many got it.
+func (lc *LiveChat) DeliverLocal(contactID string, payload []byte, what string) int {
+	lc.clientsMutex.RLock()
+	defer lc.clientsMutex.RUnlock()
+	sent := 0
+	for _, client := range lc.clients[contactID] {
+		if client.closed.Load() {
+			continue
+		}
+		select {
+		case client.Channel <- payload:
+			sent++
+		default:
+			lc.lo.Warn("client channel full, dropping widget update", "kind", what, "contact_id", contactID, "client_id", client.ID)
+		}
+	}
+	return sent
 }
 
 // Opts holds the options required for the live chat inbox.
@@ -411,13 +451,15 @@ func (lc *LiveChat) Send(message models.OutboundMessage) error {
 	}
 
 	msgReceiverStr := strconv.Itoa(message.MessageReceiverID)
-	lc.clientsMutex.RLock()
-	defer lc.clientsMutex.RUnlock()
-
-	clients, exists := lc.clients[msgReceiverStr]
-	if !exists {
-		lc.lo.Debug("websocket client not connected for live chat message", "receiver_id", msgReceiverStr, "message_id", message.UUID)
-		return ErrClientNotConnected
+	// Without a cluster, skip the work when the contact's widget is not open here.
+	if lc.publish == nil {
+		lc.clientsMutex.RLock()
+		_, exists := lc.clients[msgReceiverStr]
+		lc.clientsMutex.RUnlock()
+		if !exists {
+			lc.lo.Debug("websocket client not connected for live chat message", "receiver_id", msgReceiverStr, "message_id", message.UUID)
+			return ErrClientNotConnected
+		}
 	}
 
 	sender, err := lc.userStore.GetAgent(message.SenderID, "")
@@ -462,18 +504,7 @@ func (lc *LiveChat) Send(message models.OutboundMessage) error {
 		return fmt.Errorf("failed to marshal message data: %w", err)
 	}
 
-	for _, client := range clients {
-		if client.closed.Load() {
-			continue
-		}
-		select {
-		case client.Channel <- messageJSON:
-			lc.lo.Debug("message sent to live chat client", "client_id", client.ID, "message_id", message.UUID)
-		default:
-			lc.lo.Warn("client channel full, dropping message", "client_id", client.ID, "message_id", message.UUID)
-		}
-	}
-
+	lc.deliver(msgReceiverStr, messageJSON, "message")
 	return nil
 }
 
@@ -563,10 +594,6 @@ func (lc *LiveChat) RemoveClient(c *Client) {
 
 // BroadcastTypingToClients broadcasts typing status to specific widget clients for a conversation.
 func (lc *LiveChat) BroadcastTypingToClients(conversationUUID string, contactID int, isTyping bool) {
-	lc.clientsMutex.RLock()
-	defer lc.clientsMutex.RUnlock()
-
-	// Create typing status message for widget clients
 	typingMessage := map[string]interface{}{
 		"type": "typing",
 		"data": map[string]interface{}{
@@ -574,90 +601,40 @@ func (lc *LiveChat) BroadcastTypingToClients(conversationUUID string, contactID 
 			"is_typing":         isTyping,
 		},
 	}
-
 	messageJSON, err := json.Marshal(typingMessage)
 	if err != nil {
 		lc.lo.Error("failed to marshal typing message", "error", err)
 		return
 	}
-
-	// Only send to the specific contact's clients
-	contactIDStr := strconv.Itoa(contactID)
-	if clients, exists := lc.clients[contactIDStr]; exists {
-		for _, client := range clients {
-			if client.closed.Load() {
-				continue
-			}
-			select {
-			case client.Channel <- messageJSON:
-				lc.lo.Debug("typing status sent to widget client", "contact_id", contactID, "client_id", client.ID, "conversation_uuid", conversationUUID, "is_typing", isTyping)
-			default:
-				lc.lo.Debug("client channel full, dropping typing message", "contact_id", contactID, "client_id", client.ID)
-			}
-		}
-	}
+	// Only send to the specific contact's clients.
+	lc.deliver(strconv.Itoa(contactID), messageJSON, "typing")
 }
 
 // BroadcastMessageToClients broadcasts a new message to specific widget clients.
 func (lc *LiveChat) BroadcastMessageToClients(conversationUUID string, contactID int, messageData any) {
-	lc.clientsMutex.RLock()
-	defer lc.clientsMutex.RUnlock()
-
 	msg := map[string]any{
 		"type": "new_message",
 		"data": messageData,
 	}
-
 	messageJSON, err := json.Marshal(msg)
 	if err != nil {
 		lc.lo.Error("failed to marshal new message for widget broadcast", "error", err)
 		return
 	}
-
-	contactIDStr := strconv.Itoa(contactID)
-	if clients, exists := lc.clients[contactIDStr]; exists {
-		for _, client := range clients {
-			if client.closed.Load() {
-				continue
-			}
-			select {
-			case client.Channel <- messageJSON:
-			default:
-				lc.lo.Warn("client channel full, dropping message broadcast", "contact_id", contactID, "client_id", client.ID)
-			}
-		}
-	}
+	lc.deliver(strconv.Itoa(contactID), messageJSON, "message_broadcast")
 }
 
 // BroadcastConversationToClients broadcasts conversation updates to specific widget clients.
 func (lc *LiveChat) BroadcastConversationToClients(conversationUUID string, contactID int, conversationData interface{}) {
-	lc.clientsMutex.RLock()
-	defer lc.clientsMutex.RUnlock()
-
 	conversationMessage := map[string]any{
 		"type": "conversation_update",
 		"data": conversationData,
 	}
-
 	messageJSON, err := json.Marshal(conversationMessage)
 	if err != nil {
 		lc.lo.Error("failed to marshal conversation update message", "error", err)
 		return
 	}
-
-	// Only send to the specific contact's clients
-	contactIDStr := strconv.Itoa(contactID)
-	if clients, exists := lc.clients[contactIDStr]; exists {
-		for _, client := range clients {
-			if client.closed.Load() {
-				continue
-			}
-			select {
-			case client.Channel <- messageJSON:
-				lc.lo.Debug("conversation update sent to widget client", "contact_id", contactID, "client_id", client.ID, "conversation_uuid", conversationUUID)
-			default:
-				lc.lo.Warn("client channel full, dropping conversation update", "contact_id", contactID, "client_id", client.ID)
-			}
-		}
-	}
+	// Only send to the specific contact's clients.
+	lc.deliver(strconv.Itoa(contactID), messageJSON, "conversation_update")
 }

@@ -510,8 +510,15 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 	}
 }
 
-// reloadSettings reloads the settings from the database into the Koanf instance.
+// reloadSettings reloads the settings on this instance and on the others in the cluster.
 func reloadSettings(app *App) error {
+	err := reloadSettingsLocal(app)
+	app.cluster.announce(topicReload, reloadEvent{Kind: reloadSettings_})
+	return err
+}
+
+// reloadSettingsLocal loads the settings from the database into the Koanf instance.
+func reloadSettingsLocal(app *App) error {
 	app.lo.Info("reloading settings")
 	j, err := app.setting.GetAllJSON()
 	if err != nil {
@@ -535,8 +542,15 @@ func reloadSettings(app *App) error {
 	return nil
 }
 
-// reloadTemplates reloads the templates from the filesystem.
+// reloadTemplates reloads the templates on this instance and on the others in the cluster.
 func reloadTemplates(app *App) error {
+	err := reloadTemplatesLocal(app)
+	app.cluster.announce(topicReload, reloadEvent{Kind: reloadTemplates_})
+	return err
+}
+
+// reloadTemplatesLocal reloads the templates from the filesystem.
+func reloadTemplatesLocal(app *App) error {
 	app.lo.Info("reloading templates")
 	funcMap := getTmplFuncs(app.consts.Load().(*constants), app.i18n, app.fs)
 	tpls, err := stuffbin.ParseTemplatesGlob(funcMap, app.fs, "/static/email-templates/*.html")
@@ -843,7 +857,14 @@ func makeInboxInitializer(app *App, mgr *inbox.Manager, signAvatarURL func(*null
 		case inbox.ChannelEmail:
 			return initEmailInbox(inboxR, msgStore, usrStore, mgr, authStatusHook)
 		case inbox.ChannelLiveChat:
-			return initLiveChatInbox(inboxR, msgStore, usrStore, signAvatarURL)
+			inb, err := initLiveChatInbox(inboxR, msgStore, usrStore, signAvatarURL)
+			if lc, ok := inb.(*livechat.LiveChat); ok && err == nil {
+				// Widgets can be connected to any instance of a cluster.
+				if publish := app.cluster.liveChatPublisher(); publish != nil {
+					lc.SetPublisher(publish)
+				}
+			}
+			return inb, err
 		case inbox.ChannelWhatsApp:
 			return initWhatsAppInbox(inboxR, msgStore, waClient, sourceUpdater)
 		case inbox.ChannelTelegram:
@@ -854,8 +875,15 @@ func makeInboxInitializer(app *App, mgr *inbox.Manager, signAvatarURL func(*null
 	}
 }
 
-// reloadInbox reloads a single inbox by ID using the signal-aware context.
+// reloadInbox reloads an inbox on this instance and on the others in the cluster.
 func reloadInbox(app *App, id int) error {
+	err := reloadInboxLocal(app, id)
+	app.cluster.announce(topicReload, reloadEvent{Kind: reloadInbox_, ID: id})
+	return err
+}
+
+// reloadInboxLocal reloads a single inbox by ID using the signal-aware context.
+func reloadInboxLocal(app *App, id int) error {
 	app.lo.Info("reloading inbox", "id", id)
 	app.inboxAuthErrors.Delete(id)
 	if err := ensureWhatsAppIngester(app); err != nil {
@@ -958,8 +986,15 @@ func initAuth(o *oidc.Manager, rd *redis.Client, i18n *i18n.I18n, dialControl ss
 	return auth
 }
 
-// reloadAuth reloads the auth providers.
+// reloadAuth reloads the auth providers on this instance and on the others in the cluster.
 func reloadAuth(app *App) error {
+	err := reloadAuthLocal(app)
+	app.cluster.announce(topicReload, reloadEvent{Kind: reloadAuth_})
+	return err
+}
+
+// reloadAuthLocal reloads the auth providers.
+func reloadAuthLocal(app *App) error {
 	app.lo.Info("reloading auth manager")
 	providers, err := buildProviders(app.oidc)
 	if err != nil {

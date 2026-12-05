@@ -86,3 +86,45 @@ La migración `v2.10.0-rc.3.2` crea `webhook_deliveries` y añade `send_attempts
   - CodeQL para Go y JavaScript/TypeScript.
   - `pnpm audit` del frontend, de momento **informativo**: las alertas abiertas (vue-i18n, zod) solo se corrigen subiendo de versión mayor (vue-i18n 9 a 11, zod 3 a 4), lo que requiere migrar código.
 - **Dependabot** (`.github/dependabot.yml`): actualizaciones semanales agrupadas de Go y npm, y mensuales de las GitHub Actions.
+
+## Fase 3: varias instancias (escalado horizontal)
+
+Varias instancias pueden compartir la misma base de datos y el mismo Redis detrás de un balanceador, **sin sesiones pegajosas**. Se activa en la configuración:
+
+```toml
+[app.cluster]
+enabled = true
+mode = "all"   # all | web | worker
+```
+
+Sin `[app.cluster]` (o con `enabled = false`) todo funciona como antes, en una sola instancia.
+
+### Qué se comparte entre instancias
+
+- **Websockets de agentes:** los eventos (mensajes nuevos, cambios de conversación, escritura, disponibilidad, expulsión de sesión) viajan por Redis Pub/Sub a todas las instancias, y cada una decide qué agentes **conectados a ella** pueden verlos. Así no se envía a nadie una conversación a la que no tiene acceso.
+- **Widget de chat en vivo:** la respuesta de un agente llega al cliente aunque su widget esté conectado a otra instancia.
+- **Presencia:** un agente con la app abierta en otra instancia no se marca como desconectado al cerrar una pestaña.
+- **Cachés en memoria:** al cambiar ajustes, plantillas, proveedores de inicio de sesión, inboxes, reglas de automatización o agentes (permisos, roles, equipos, desactivación), el resto de instancias recarga su copia al momento. Antes, un agente desactivado podía seguir operando hasta 10 minutos en otra instancia.
+
+### Qué se reparte para no hacerlo dos veces
+
+- **Jobs programados** (autoasignación, SLA y sus avisos, quitar el posponer, correos de continuidad, limpiezas, monitor de disponibilidad, sincronización de plantillas de WhatsApp, embeddings): cada uno corre en **una sola instancia** que mantiene una concesión en Redis. Si esa instancia se para o pierde Redis, otra lo retoma en unos 10-30 segundos. Los disparadores horarios de automatizaciones se ejecutan una vez por hora en todo el clúster.
+- **Buzones IMAP y bots de Telegram por polling:** cada uno lo lee una sola instancia, con el mismo mecanismo de concesión.
+- **Cola de mensajes salientes:** cada instancia **reclama** en la base de datos (`FOR UPDATE SKIP LOCKED`) solo los mensajes que puede enviar ya, durante 5 minutos. Dos instancias nunca reclaman el mismo mensaje, se mantiene el orden dentro de cada conversación, y si una instancia muere a mitad de envío otra lo retoma cuando caduca el reclamo.
+- Los webhooks ya eran seguros con varias instancias desde la fase 1, y WhatsApp entrante usa Redis Streams con grupo de consumidores.
+
+### Modos
+
+- `all` (por defecto): sirve la web y hace trabajo de fondo. Lo normal es tener N instancias iguales.
+- `web`: solo la web (API, websockets, webhooks de canales) y el procesado de lo que recibe. No ejecuta jobs, no lee buzones y no envía la cola saliente.
+- `worker`: jobs, lectura de buzones y envío de la cola saliente, sin servir la web. Con `[app.metrics]` activado, `GET /health` en esa dirección responde `ok` mientras la base de datos y Redis respondan.
+
+Hace falta al menos una instancia `all` o `worker`, o no se enviarán mensajes ni correrán los jobs.
+
+### Actualizar
+
+La migración `v2.10.0-rc.3.3` añade `send_locked_until` a `conversation_messages` (sin reescribir la tabla). Se aplica con `libredesk --upgrade`.
+
+### Verificado
+
+Además de los tests (dos hubs y dos inboxes de chat en vivo sobre un Redis simulado, reclamo concurrente de 8 instancias sobre Postgres, traspaso de jobs y de buzones), se probó con dos binarios reales: un agente con el websocket en la instancia B recibió los cambios de disponibilidad hechos en la A; al parar la A, los 12 jobs pasaron a la B; y una instancia `worker` no abrió el puerto web pero sí respondió en `/health`.

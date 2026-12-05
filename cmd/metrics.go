@@ -93,6 +93,20 @@ func startMetricsServer(ctx context.Context, app *App, logger *logf.Logger) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metricsHandler(ko.String("app.metrics.token")))
+	// Liveness for instances that do not serve the web app (app.cluster.mode = "worker").
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		if err := app.db.PingContext(r.Context()); err != nil {
+			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
+			return
+		}
+		if app.redis != nil {
+			if err := app.redis.Ping(r.Context()).Err(); err != nil {
+				http.Error(w, "redis unreachable", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		_, _ = w.Write([]byte("ok"))
+	})
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

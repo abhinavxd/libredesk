@@ -47,6 +47,18 @@ enabled = false
 address = "127.0.0.1:9100"
 # Optional bearer token Prometheus must send (Authorization: Bearer <token>).
 token = ""
+# GET http://<address>/health answers "ok" while the database and Redis are reachable.
+
+# Several instances sharing the same Postgres and Redis behind a load balancer.
+# No sticky sessions needed: websocket updates, widget messages and cache changes reach every
+# instance through Redis, each scheduled job and inbox poller runs on one instance at a time,
+# and instances share the outgoing message queue.
+[app.cluster]
+enabled = false
+# all: serve the web app and run background work (default; any number of identical instances).
+# web: serve the web app only. worker: scheduled jobs, inbox polling and outgoing messages only,
+# without the web app (enable [app.metrics] for its /health check).
+mode = "all"
 
 [auth]
 # Allow users to sign in with their libredesk email and password.

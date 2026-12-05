@@ -348,6 +348,7 @@ type Message struct {
 	Status            string                 `db:"status" json:"status"`
 	SendAttempts      int                    `db:"send_attempts" json:"-"`
 	NextSendAt        *time.Time             `db:"next_send_at" json:"-"`
+	SendLockedUntil   *time.Time             `db:"send_locked_until" json:"-"`
 	ConversationID    int                    `db:"conversation_id" json:"conversation_id"`
 	ConversationUUID  string                 `db:"conversation_uuid" json:"conversation_uuid"`
 	Content           string                 `db:"content" json:"content"`
