@@ -83,7 +83,7 @@ provider = "fs"
 
 # Virus scanning of every uploaded or received file with ClamAV (clamd). Files with a
 # virus are refused; attachments with a virus in incoming messages are dropped and the
-# message is kept. See docker-compose.yml for a ClamAV container.
+# message is kept. See docker-compose.antivirus.yml for a ClamAV container.
 [upload.antivirus]
 enabled = false
 # clamd address: "host:3310", "tcp://host:3310" or "unix:///run/clamav/clamd.ctl".

@@ -1,0 +1,24 @@
+# ClamAV, for virus scanning of attachments (optional). Add this file to any of the
+# docker-compose*.yml files:
+#   docker compose -f docker-compose.yml -f docker-compose.antivirus.yml up -d
+# and set in config.toml:
+#   [upload.antivirus]
+#   enabled = true
+#   address = "clamav:3310"
+# clamav/clamav-debian is published for amd64 and arm64 (clamav/clamav is amd64 only).
+# It needs about 1.5 GB of RAM and downloads its signatures on first start.
+services:
+  clamav:
+    image: clamav/clamav-debian:stable
+    container_name: libredesk_clamav
+    restart: unless-stopped
+    networks:
+      - libredesk
+    volumes:
+      - clamav-data:/var/lib/clamav
+
+networks:
+  libredesk:
+
+volumes:
+  clamav-data:

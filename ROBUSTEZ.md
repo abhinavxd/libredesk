@@ -338,7 +338,9 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
   - si lo sube un agente, se rechaza con un 400 que nombra la firma encontrada;
   - si llega en un mensaje entrante, se descarta solo ese adjunto: el mensaje y los demás adjuntos se guardan, y queda un aviso en el log.
 - **Si ClamAV no responde:** por defecto el archivo se guarda sin analizar y se registra un error. Con `fail_closed = true` se rechaza.
-- **Contenedor:** los `docker-compose*.yml` traen el servicio `clamav` en el perfil `antivirus`. Se arranca con `docker compose --profile antivirus up -d` y se configura `address = "clamav:3310"`.
+- **Contenedor:** el servicio `clamav` está en `docker-compose.antivirus.yml`, que se añade a cualquiera de los otros compose: `docker compose -f docker-compose.yml -f docker-compose.antivirus.yml up -d`. Después se configura `address = "clamav:3310"`.
+  - Usa `clamav/clamav-debian`, que existe para amd64 y arm64; `clamav/clamav` solo existe para amd64.
+  - Va en un archivo aparte porque algunas plataformas (Coolify) ignoran los perfiles y descargan todos los servicios.
 - **Métrica y alertas:**
   - la métrica es `libredesk_antivirus_scans_total{result="clean|infected|error"}`;
   - `LibredeskAntivirusUnavailable` avisa si fallan los análisis durante 10 minutos;
