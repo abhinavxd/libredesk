@@ -993,14 +993,28 @@ func (m *Manager) RecordTagRemoval(conversationUUID string, tag string, actor um
 
 // InsertConversationActivity inserts an activity message.
 func (m *Manager) InsertConversationActivity(activityType, conversationUUID, newValue string, actor umodels.User) error {
-	content, err := m.getMessageActivityContent(activityType, newValue, actor.FullName())
+	actorName := strings.TrimSpace(actor.FullName())
+	displayName := actorName
+	if actor.IsSystemUser() {
+		displayName = m.i18n.T("globals.terms.system")
+	}
+	content, err := m.getMessageActivityContent(activityType, newValue, displayName)
 	if err != nil {
 		m.lo.Error("error could not generate activity content", "error", err)
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
 	// Store the activity type structurally so callers can filter activities without parsing i18n content.
-	meta, _ := json.Marshal(map[string]string{"activity_type": activityType})
+	// The actor and value let the UI show the activity in another language.
+	metaFields := map[string]string{
+		"activity_type":  activityType,
+		"activity_actor": actorName,
+		"activity_value": newValue,
+	}
+	if actor.IsSystemUser() {
+		metaFields["activity_actor_system"] = "true"
+	}
+	meta, _ := json.Marshal(metaFields)
 
 	message := models.Message{
 		Type:             models.MessageActivity,
@@ -1031,38 +1045,51 @@ func (m *Manager) getConversationUUIDFromMessageUUID(uuid string) (string, error
 	return conversationUUID, nil
 }
 
-// getMessageActivityContent generates activity content based on the activity type.
+// activityI18nKeys maps each activity type to the translation of its message.
+// The message takes {actor} and {value}.
+var activityI18nKeys = map[string]string{
+	models.ActivityAssignedUserChange:  "conversation.activity.assignedUserChange",
+	models.ActivityAssignedTeamChange:  "conversation.activity.assignedTeamChange",
+	models.ActivityAssigneeUserRemoved: "conversation.activity.assigneeUserRemoved",
+	models.ActivitySelfAssign:          "conversation.activity.selfAssign",
+	models.ActivitySelfUnassign:        "conversation.activity.selfUnassign",
+	models.ActivityPriorityChange:      "conversation.activity.priorityChange",
+	models.ActivityStatusChange:        "conversation.activity.statusChange",
+	models.ActivityTagAdded:            "conversation.activity.tagAdded",
+	models.ActivityTagRemoved:          "conversation.activity.tagRemoved",
+	models.ActivitySLASet:              "conversation.activity.slaSet",
+	models.ActivityParticipantAdded:    "conversation.activity.participantAdded",
+	models.ActivityCSATNotSent:         "conversation.whatsapp.csatNotSent",
+}
+
+// defaultNameI18nKeys translates the built-in status and priority names, which
+// stay stored in English because code matches on them.
+var defaultNameI18nKeys = map[string]map[string]string{
+	models.ActivityStatusChange: {
+		models.StatusOpen:     "conversation.statusName.open",
+		models.StatusSnoozed:  "conversation.statusName.snoozed",
+		models.StatusResolved: "conversation.statusName.resolved",
+		models.StatusClosed:   "conversation.statusName.closed",
+	},
+	models.ActivityPriorityChange: {
+		"Low":    "conversation.priorityName.low",
+		"Medium": "conversation.priorityName.medium",
+		"High":   "conversation.priorityName.high",
+		"Urgent": "conversation.priorityName.urgent",
+	},
+}
+
+// getMessageActivityContent generates activity content based on the activity type,
+// in the app's language.
 func (m *Manager) getMessageActivityContent(activityType, newValue, actorName string) (string, error) {
-	var content = ""
-	switch activityType {
-	case models.ActivityAssignedUserChange:
-		content = fmt.Sprintf("Assigned to %s by %s", newValue, actorName)
-	case models.ActivityAssignedTeamChange:
-		content = fmt.Sprintf("Assigned to %s team by %s", newValue, actorName)
-	case models.ActivityAssigneeUserRemoved:
-		content = fmt.Sprintf("%s removed %s as assignee", actorName, newValue)
-	case models.ActivitySelfAssign:
-		content = fmt.Sprintf("%s self-assigned this conversation", actorName)
-	case models.ActivitySelfUnassign:
-		content = fmt.Sprintf("%s unassigned themselves", actorName)
-	case models.ActivityPriorityChange:
-		content = fmt.Sprintf("%s set priority to %s", actorName, newValue)
-	case models.ActivityStatusChange:
-		content = fmt.Sprintf("%s marked the conversation as %s", actorName, newValue)
-	case models.ActivityTagAdded:
-		content = fmt.Sprintf("%s added tag %s", actorName, newValue)
-	case models.ActivityTagRemoved:
-		content = fmt.Sprintf("%s removed tag %s", actorName, newValue)
-	case models.ActivitySLASet:
-		content = fmt.Sprintf("%s set %s SLA policy", actorName, newValue)
-	case models.ActivityParticipantAdded:
-		content = fmt.Sprintf("%s joined the conversation", newValue)
-	case models.ActivityCSATNotSent:
-		content = m.i18n.T("conversation.whatsapp.csatNotSent")
-	default:
+	key, ok := activityI18nKeys[activityType]
+	if !ok {
 		return "", fmt.Errorf("invalid activity type %s", activityType)
 	}
-	return content, nil
+	if k, ok := defaultNameI18nKeys[activityType][newValue]; ok {
+		newValue = m.i18n.T(k)
+	}
+	return m.i18n.Ts(key, "value", newValue, "actor", actorName), nil
 }
 
 // ProcessIncomingMessage handles the insertion of an incoming message and

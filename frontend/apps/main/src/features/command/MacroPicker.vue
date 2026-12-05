@@ -70,6 +70,7 @@
 </template>
 
 <script setup>
+import { actionValueLabel } from '@main/utils/default-names'
 const MACRO_VALUE_PREFIX = 'macro.'
 const CONTENT_PREVIEW_DELAY = 150
 
@@ -163,7 +164,7 @@ const ACTION_LABEL_KEYS = {
 
 const actionLabel = (action) => {
   const values = action.display_value.length > 0 ? action.display_value : action.value
-  return `${t(ACTION_LABEL_KEYS[action.type])}: ${values.join(', ')}`
+  return `${t(ACTION_LABEL_KEYS[action.type])}: ${values.map((v) => actionValueLabel(action.type, v, t)).join(', ')}`
 }
 
 const onSelect = async (event, macro) => {

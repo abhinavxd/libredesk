@@ -97,7 +97,7 @@ const dateValue = computed(() => toCalendarDate(modelValue.value))
 const formatDisplay = (v) => {
   try {
     // parseISO reads "2026-01-01" as local midnight. new Date() reads it as UTC and shows the previous day west of UTC.
-    return format(parseISO(v), 'MMM dd, yyyy')
+    return format(parseISO(v), 'PP')
   } catch {
     return v
   }

@@ -11,7 +11,7 @@ const date = computed(() => {
   const parsed = new Date(props.value)
   return isValid(parsed) ? parsed : null
 })
-const fullTimestamp = computed(() => date.value ? format(date.value, 'd MMM yyyy, h:mm:ss a OOOO') : '')
+const fullTimestamp = computed(() => date.value ? format(date.value, 'd MMM yyyy, pp OOOO') : '')
 </script>
 
 <template>
@@ -21,5 +21,5 @@ const fullTimestamp = computed(() => date.value ? format(date.value, 'd MMM yyyy
     :title="fullTimestamp"
     :aria-label="fullTimestamp"
     class="whitespace-nowrap"
-  >{{ format(date, 'd MMM yyyy, h:mm a') }}</time>
+  >{{ format(date, 'd MMM yyyy, p') }}</time>
 </template>

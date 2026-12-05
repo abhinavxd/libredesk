@@ -10,11 +10,12 @@
         :aria-label="priorityLabel"
       />
     </TooltipTrigger>
-    <TooltipContent>{{ priorityName }}</TooltipContent>
+    <TooltipContent>{{ translatePriority(priorityName) }}</TooltipContent>
   </Tooltip>
 </template>
 
 <script setup>
+import { priorityLabel as translatePriority } from '@main/utils/default-names'
 import { computed } from 'vue'
 import PriorityIcon from '@shared-ui/components/icons/PriorityIcon.vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
@@ -48,5 +49,5 @@ const priorityName = computed(() => (props.priority || '').trim())
 
 const marker = computed(() => PRIORITY_MARKERS[priorityName.value.toLowerCase()] || UNKNOWN_MARKER)
 
-const priorityLabel = computed(() => `${t('globals.terms.priority', 1)}: ${priorityName.value}`)
+const priorityLabel = computed(() => `${t('globals.terms.priority', 1)}: ${translatePriority(priorityName.value)}`)
 </script>

@@ -136,7 +136,7 @@
           <DropdownMenuItem
             v-for="status in conversationStore.statusOptionsNoSnooze"
             :key="status.value"
-            @click="handleSendAndSetStatus(status.label)"
+            @click="handleSendAndSetStatus(status.name)"
           >
             {{ status.label }}
           </DropdownMenuItem>

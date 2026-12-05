@@ -12,7 +12,7 @@
     >
       <div class="flex items-center gap-2">
         <span class="font-medium">#{{ item.label }}</span>
-        <span class="text-xs text-muted-foreground">{{ item.status }}</span>
+        <span class="text-xs text-muted-foreground">{{ statusLabel(item.status) }}</span>
       </div>
       <div v-if="item.subject" class="text-sm text-muted-foreground truncate">
         {{ item.subject }}
@@ -34,6 +34,7 @@
 </template>
 
 <script setup>
+import { statusLabel } from '@main/utils/default-names'
 import { ref, watch, nextTick } from 'vue'
 import { MIN_REFERENCE_QUERY_LENGTH } from './conversationReference'
 

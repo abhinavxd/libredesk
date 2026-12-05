@@ -12,6 +12,7 @@ import { subscribeToConversation, sendTypingIndicator, subscribeListReplace } fr
 import { playNotificationSound } from '@shared-ui/composables/useNotificationSound'
 import MessageCache from '@main/utils/conversation-message-cache'
 import { getI18n } from '@main/i18n'
+import { statusLabel, priorityLabel } from '@main/utils/default-names'
 import { CONVERSATION_LIST_TYPE, CONVERSATION_DEFAULT_STATUSES, TAG_ACTION } from '@/constants/conversation'
 import { useThrottleFn, useStorage } from '@vueuse/core'
 import { useUserStore } from '@/stores/user'
@@ -109,14 +110,15 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   const priorityOptions = computed(() => {
-    return priorities.value.map(p => ({ label: p.name, value: p.id }))
+    return priorities.value.map(p => ({ label: priorityLabel(p.name), name: p.name, value: p.id }))
   })
   const statusOptions = computed(() => {
-    return statuses.value.map(s => ({ label: s.name, value: s.id }))
+    return statuses.value.map(s => ({ label: statusLabel(s.name), name: s.name, value: s.id }))
   })
   const statusOptionsNoSnooze = computed(() =>
     statuses.value.filter(s => s.name !== CONVERSATION_DEFAULT_STATUSES.SNOOZED).map(s => ({
-      label: s.name,
+      label: statusLabel(s.name),
+      name: s.name,
       value: s.id
     }))
   )

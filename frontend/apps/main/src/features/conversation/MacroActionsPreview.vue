@@ -38,6 +38,7 @@
 </template>
 
 <script setup>
+import { actionValueLabel } from '@main/utils/default-names'
 import { X, Users, User, MessageSquare, Tags, Flag } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { useI18n } from 'vue-i18n'
@@ -66,10 +67,8 @@ const getIcon = (type) =>
   })[type]
 
 const getDisplayValue = (action) => {
-  if (action.display_value?.length) {
-    return action.display_value.join(', ')
-  }
-  return action.value.join(', ')
+  const values = action.display_value?.length ? action.display_value : action.value
+  return values.map((v) => actionValueLabel(action.type, v)).join(', ')
 }
 
 const getTooltip = (action) => {

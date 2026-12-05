@@ -141,13 +141,13 @@ export function useBusinessHours () {
     }
 
     if (isToday(nextWorkingTime)) {
-      return t('globals.messages.backTodayAt', { time: format(nextWorkingTime, 'h:mm a') })
+      return t('globals.messages.backTodayAt', { time: format(nextWorkingTime, 'p') })
     } else if (isTomorrow(nextWorkingTime)) {
-      return t('globals.messages.backTomorrowAt', { time: format(nextWorkingTime, 'h:mm a') })
+      return t('globals.messages.backTomorrowAt', { time: format(nextWorkingTime, 'p') })
     } else {
       return t('globals.messages.backOnDayAt', {
         day: format(nextWorkingTime, 'EEEE'),
-        time: format(nextWorkingTime, 'h:mm a')
+        time: format(nextWorkingTime, 'p')
       })
     }
   }

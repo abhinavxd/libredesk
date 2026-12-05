@@ -136,15 +136,15 @@ export function useConversationCommands({ openSnoozeDatePicker }) {
       group: true
     })
     for (const status of conversationStore.statusOptions) {
-      if (status.label === current) continue
-      const isSnooze = status.label === CONVERSATION_DEFAULT_STATUSES.SNOOZED
+      if (status.name === current) continue
+      const isSnooze = status.name === CONVERSATION_DEFAULT_STATUSES.SNOOZED
       commands.push({
         id: `conv.status.${status.value}`,
         label: status.label,
         parent: 'conv.status',
         icon: isSnooze ? CalendarClock : CircleDot,
         navigateTo: isSnooze ? SNOOZE_COMMAND : undefined,
-        run: isSnooze ? undefined : () => conversationStore.updateStatus(conv.uuid, status.label)
+        run: isSnooze ? undefined : () => conversationStore.updateStatus(conv.uuid, status.name)
       })
     }
     return commands
@@ -162,16 +162,16 @@ export function useConversationCommands({ openSnoozeDatePicker }) {
       shortcut: ['Alt', 'P']
     },
     ...conversationStore.priorityOptions
-      .filter((priority) => priority.label !== conv.priority)
+      .filter((priority) => priority.name !== conv.priority)
       .map((priority) => ({
         id: `conv.priority.${priority.value}`,
         label: priority.label,
         parent: 'conv.priority',
         icon: Flag,
         run: () => {
-          conv.priority = priority.label
+          conv.priority = priority.name
           conv.priority_id = priority.value
-          return conversationStore.updatePriority(priority.label)
+          return conversationStore.updatePriority(priority.name)
         }
       }))
   ]

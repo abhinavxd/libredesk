@@ -43,13 +43,13 @@ export function useListCommands() {
           group: true
         },
         ...conversationStore.statusOptions
-          .filter((status) => status.label !== conversationStore.getListStatus)
+          .filter((status) => status.name !== conversationStore.getListStatus)
           .map((status) => ({
             id: `list.status.${status.value}`,
             label: status.label,
             parent: 'list.status',
             icon: CircleDot,
-            run: () => conversationStore.setListStatus(status.label)
+            run: () => conversationStore.setListStatus(status.name)
           }))
       )
     }

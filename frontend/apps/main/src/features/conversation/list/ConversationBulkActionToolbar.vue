@@ -94,7 +94,7 @@
         <DropdownMenuItem
           v-for="status in conversationStore.statusOptionsNoSnooze"
           :key="status.value"
-          @click="bulkUpdateStatus(status.label)"
+          @click="bulkUpdateStatus(status.name)"
         >
           {{ status.label }}
         </DropdownMenuItem>

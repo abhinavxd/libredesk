@@ -36,7 +36,7 @@ export function useBulkCommands() {
         label: status.label,
         parent: 'bulk.status',
         icon: CircleDot,
-        run: () => bulkUpdateStatus(status.label)
+        run: () => bulkUpdateStatus(status.name)
       })),
       {
         id: 'bulk.assign-agent',

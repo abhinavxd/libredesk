@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { initI18n } from './i18n'
+import { setDateLocale } from '@shared-ui/utils/datetime.js'
 import { useAppSettingsStore } from './stores/appSettings'
 import router from './router'
 import mitt from 'mitt'
@@ -37,6 +38,7 @@ async function initApp () {
   }
 
   const i18n = initI18n(i18nConfig)
+  setDateLocale(lang)
   const app = createApp(Root)
   const pinia = createPinia()
   app.use(pinia)

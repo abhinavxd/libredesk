@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
+import { setDateLocale } from '@shared-ui/utils/datetime.js'
 import App from './App.vue'
 import api from './api/index.js'
 import { resolveLanguage } from './utils/language.js'
@@ -45,6 +46,7 @@ async function initWidget () {
         }
 
         const i18n = createI18n(i18nConfig)
+        setDateLocale(lang)
         const app = createApp(App)
         const pinia = createPinia()
 

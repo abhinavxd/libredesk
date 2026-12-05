@@ -48,7 +48,7 @@
               <span
                 class="rounded-md bg-primary px-2.5 py-1 text-xs lg:text-sm font-medium text-primary-foreground"
               >
-                {{ conversationStore.current?.status }}
+                {{ statusLabel(conversationStore.current?.status) }}
               </span>
             </div>
           </DropdownMenuTrigger>
@@ -56,7 +56,7 @@
             <DropdownMenuItem
               v-for="status in conversationStore.statusOptions"
               :key="status.value"
-              @click="handleUpdateStatus(status.label)"
+              @click="handleUpdateStatus(status.name)"
             >
               {{ status.label }}
             </DropdownMenuItem>
@@ -108,6 +108,7 @@
 </template>
 
 <script setup>
+import { statusLabel } from '@main/utils/default-names'
 const MOBILE_ICON_BUTTON_CLASS = 'w-11 h-11 lg:w-8 lg:h-8 p-0'
 
 import { computed, ref, onMounted, onUnmounted } from 'vue'

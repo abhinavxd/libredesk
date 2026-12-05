@@ -28,6 +28,7 @@ import { useI18n } from 'vue-i18n'
 import { useProactiveStore } from '@widget/store/proactive.js'
 import { useReplyPreviews } from '@widget/composables/useReplyPreviews.js'
 import { resolveLanguage } from '@widget/utils/language.js'
+import { setDateLocale } from '@shared-ui/utils/datetime.js'
 
 const widgetStore = useWidgetStore()
 const chatStore = useChatStore()
@@ -116,6 +117,7 @@ const setLanguage = async (requested) => {
       if (request !== languageRequest) return
       setLocaleMessage(language.locale, messages.data)
       locale.value = language.locale
+      setDateLocale(language.locale)
     }
     help.requestedLocale = language.requestedLocale
     help.fallbackLocale = language.locale
