@@ -12,6 +12,8 @@ RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 COPY static/ /src/static/
 COPY i18n/ /src/i18n/
+# vite.config.js imports the country list from the backend (@countries alias).
+COPY internal/countries/countries.json /src/internal/countries/countries.json
 ARG LIBREDESK_VERSION=v2.10.0-rc.3-telegram
 ENV VITE_APP_VERSION=${LIBREDESK_VERSION}
 RUN pnpm build:main && pnpm build:widget && pnpm build:widget-loader
