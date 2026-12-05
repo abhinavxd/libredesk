@@ -270,7 +270,9 @@ SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels A
 SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 ORDER BY id;
 
 -- name: get-channel-identity
-SELECT identifier FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels ORDER BY id LIMIT 1;
+-- A WhatsApp contact can hold a phone number (wa_id) and business-scoped user IDs ("CO.123..."). The phone number wins: it works from any business portfolio, a BSUID only from the portfolio that issued it.
+SELECT identifier FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels
+ORDER BY ($2::channels = 'whatsapp' AND identifier ~ '^[A-Z]{2}\.'), id LIMIT 1;
 
 -- name: insert-channel-identity
 INSERT INTO contact_channel_identities (contact_id, channel, identifier)
