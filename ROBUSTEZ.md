@@ -166,3 +166,12 @@ Además de los asistentes de IA, en **Admin > IA > Asistentes** se puede crear u
 - **Si falla:** se reintenta ante errores de red, 408, 429 y 5xx (3 intentos, 15 s cada uno, configurable con `ai_agent.bot_timeout`). Si no hay forma de contactarlo, la conversación pasa a una persona con una nota que lo explica, para que el cliente nunca se quede esperando.
 - **Seguridad:** el token solo sirve en conversaciones asignadas al bot (tras un traspaso responde 409), deja de funcionar si el bot se desactiva y se puede regenerar. Secreto y token se guardan cifrados con `app.encryption_key`. Las llamadas al bot pasan por la protección SSRF y no siguen redirecciones.
 - Migración `v2.10.0-rc.3.5` (tabla `ai_assistant_webhooks`).
+
+### Canal API genérico
+
+Un buzón de tipo **API** (Admin > Canales > Buzones > Nuevo > API) conecta cualquier sistema propio (una app móvil, un portal de clientes, otra plataforma de mensajería) sin escribir un canal nuevo:
+
+- **Mensajes del cliente:** `POST /api/v1/channels/api/{uuid}/messages` con `Authorization: Bearer <token>` y `{"contact": {"identifier": "...", "first_name": "...", "email": "..."}, "message_id": "...", "content": "...", "attachments": [{"name": "...", "content_type": "...", "data": "<base64>"}]}`. El contacto se identifica por su `identifier` en ese buzón (y se enlaza por email si llega uno); el mensaje cae en su conversación abierta, o reabre la última según la ventana de reapertura. `message_id` hace la llamada idempotente: repetirla no duplica el mensaje.
+- **Respuestas de los agentes:** si se indica una URL de webhook, cada respuesta pública se envía allí como `message.created` (conversación, identificador del contacto, contenido HTML y texto, adjuntos en base64), firmada en `X-Libredesk-Signature` con el secreto del buzón y con `X-Libredesk-Delivery-Id` para descartar duplicados. Los errores de red, 408, 429 y 5xx se reintentan como en el resto de canales (respetando `Retry-After`); el resto de 4xx marca la respuesta como fallida. Sin URL, las respuestas solo se guardan en Libredesk.
+- **Seguridad:** token y secreto se generan al crear el buzón, se guardan cifrados y no aparecen en el listado; solo `inboxes:manage` puede verlos. Un buzón desactivado rechaza mensajes (409). Las entregas pasan por la protección SSRF y no siguen redirecciones.
+- Migración `v2.10.0-rc.3.6` (valor `api` en el tipo `channels`).

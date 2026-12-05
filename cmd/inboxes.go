@@ -15,6 +15,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/inbox/channel/apichannel"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/email"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/email/oauth"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
@@ -107,6 +108,10 @@ func setComputedInboxFieldsWithRoot(app *App, inb *imodels.Inbox, rootURL string
 	_, inb.TokenInvalid = app.inboxAuthErrors.Load(inb.ID)
 	if inb.Channel == telegramChannel.ChannelTelegram {
 		inb.WebhookURL = telegramWebhookURLFromRoot(rootURL, inb.ID)
+		return
+	}
+	if inb.Channel == apichannel.ChannelAPI {
+		inb.WebhookURL = apiInboundURLFromRoot(rootURL, inb.UUID)
 		return
 	}
 	if inb.Channel != whatsappChannel.ChannelWhatsApp {
@@ -212,6 +217,11 @@ func handleCreateInbox(r *fastglue.Request) error {
 			return sendErrorEnvelope(r, err)
 		}
 	}
+	if inbox.Channel == apichannel.ChannelAPI {
+		if err := prepareAPIInbox(app, &inbox); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
 
 	createdInbox, err := app.inbox.Create(inbox)
 	if err != nil {
@@ -289,6 +299,21 @@ func handleUpdateInbox(r *fastglue.Request) error {
 		}
 		inbox.Config = merged
 		if err := prepareTelegramInbox(r, app, &inbox); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
+
+	if inbox.Channel == apichannel.ChannelAPI {
+		previous, err := app.inbox.GetDBRecord(id)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		merged, err := app.inbox.MergeSecrets(previous.Config, inbox.Config, []string{"webhook_secret", "inbound_token"})
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		inbox.Config = merged
+		if err := prepareAPIInbox(app, &inbox); err != nil {
 			return sendErrorEnvelope(r, err)
 		}
 	}

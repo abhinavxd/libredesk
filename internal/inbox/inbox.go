@@ -33,10 +33,11 @@ const (
 	ChannelLiveChat = "livechat"
 	ChannelWhatsApp = "whatsapp"
 	ChannelTelegram = "telegram"
+	ChannelAPI      = "api"
 )
 
-// secretConfigFields are top-level config fields encrypted at rest (WhatsApp and Telegram).
-var secretConfigFields = []string{"access_token", "app_secret", "webhook_verify_token", "bot_token", "webhook_secret"}
+// secretConfigFields are top-level config fields encrypted at rest (WhatsApp, Telegram and API).
+var secretConfigFields = []string{"access_token", "app_secret", "webhook_verify_token", "bot_token", "webhook_secret", "inbound_token"}
 
 var (
 	// Embedded filesystem
@@ -514,6 +515,12 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			return imodels.Inbox{}, err
 		}
 		inbox.Config = merged
+	case ChannelAPI:
+		merged, err := m.mergeSecrets(current.Config, inbox.Config, []string{"webhook_secret", "inbound_token"})
+		if err != nil {
+			return imodels.Inbox{}, err
+		}
+		inbox.Config = merged
 	}
 
 	// Encrypt sensitive fields before updating
@@ -590,6 +597,11 @@ func (m *Manager) MergeWhatsAppSecrets(current, update json.RawMessage) (json.Ra
 }
 
 // MergeTelegramSecrets restores masked or empty Telegram secrets in an update config from the stored config.
+// MergeSecrets keeps the current value of each secret field the update leaves empty or masked.
+func (m *Manager) MergeSecrets(current, update json.RawMessage, fields []string) (json.RawMessage, error) {
+	return m.mergeSecrets(current, update, fields)
+}
+
 func (m *Manager) MergeTelegramSecrets(current, update json.RawMessage) (json.RawMessage, error) {
 	return m.mergeSecrets(current, update, []string{"bot_token", "webhook_secret"})
 }

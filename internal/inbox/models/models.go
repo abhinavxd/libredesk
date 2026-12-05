@@ -188,13 +188,13 @@ func (m *Inbox) ClearPasswords() error {
 		if m.Secret.Valid && m.Secret.String != "" {
 			m.Secret = null.StringFrom(strings.Repeat(stringutil.PasswordDummy, 10))
 		}
-	case "whatsapp", "telegram":
+	case "whatsapp", "telegram", "api":
 		var cfg map[string]any
 		if err := json.Unmarshal(m.Config, &cfg); err != nil {
 			return err
 		}
 		dummy := strings.Repeat(stringutil.PasswordDummy, 10)
-		for _, field := range []string{"access_token", "app_secret", "webhook_verify_token", "bot_token", "webhook_secret"} {
+		for _, field := range []string{"access_token", "app_secret", "webhook_verify_token", "bot_token", "webhook_secret", "inbound_token"} {
 			if v, ok := cfg[field].(string); ok && v != "" {
 				cfg[field] = dummy
 			}

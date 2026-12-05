@@ -272,6 +272,11 @@ SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1
 -- name: get-channel-identity
 SELECT identifier FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels ORDER BY id LIMIT 1;
 
+-- name: get-channel-identity-with-prefix
+SELECT identifier FROM contact_channel_identities
+WHERE contact_id = $1 AND channel = $2::channels AND starts_with(identifier, $3)
+ORDER BY id LIMIT 1;
+
 -- name: insert-channel-identity
 INSERT INTO contact_channel_identities (contact_id, channel, identifier)
 VALUES ($1, $2::channels, $3)

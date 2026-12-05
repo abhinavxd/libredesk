@@ -200,6 +200,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/inboxes", auth(handleGetInboxes))
 	g.GET("/api/v1/inboxes/{id}/campaign-stats", perm(handleCampaignStats, "inboxes:manage"))
 	g.GET("/api/v1/inboxes/{id}", perm(handleGetInbox, "inboxes:manage"))
+	g.GET("/api/v1/inboxes/{id}/api-credentials", perm(handleGetAPIInboxCredentials, "inboxes:manage"))
 	g.POST("/api/v1/inboxes", perm(handleCreateInbox, "inboxes:manage"))
 	g.PUT("/api/v1/inboxes/{id}/toggle", perm(handleToggleInbox, "inboxes:manage"))
 	g.PUT("/api/v1/inboxes/{id}", perm(handleUpdateInbox, "inboxes:manage"))
@@ -414,6 +415,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	// WhatsApp.
 	g.GET("/webhooks/whatsapp/{inbox_id}", rateLimit(handleWhatsAppWebhookVerify, "public"))
 	g.POST("/webhooks/whatsapp/{inbox_id}", handleWhatsAppWebhookEvent)
+
+	// API inboxes: an external system posts its customers' messages with the inbox token.
+	g.POST("/api/v1/channels/api/{uuid}/messages", handleAPIInboundMessage)
 
 	// Telegram (webhook mode).
 	g.POST("/webhooks/telegram/{inbox_id}", handleTelegramWebhook)

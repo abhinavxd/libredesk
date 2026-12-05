@@ -1134,6 +1134,13 @@ inserted_msg AS (
 )
 SELECT * FROM inserted_msg;
 
+-- name: get-message-ref-by-source-id
+SELECT m.uuid, c.uuid AS conversation_uuid
+FROM conversation_messages m
+JOIN conversations c ON c.id = m.conversation_id
+WHERE m.source_id = $1
+LIMIT 1;
+
 -- name: message-exists-by-source-id
 SELECT conversation_id
 FROM conversation_messages

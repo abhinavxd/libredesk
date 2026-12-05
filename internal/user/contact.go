@@ -345,6 +345,20 @@ func (u *Manager) GetChannelIdentity(contactID int, channel string) (string, err
 	return identifier, nil
 }
 
+// GetChannelIdentityWithPrefix returns a contact's identifier on a channel that starts with
+// prefix, or "" if there is none.
+func (u *Manager) GetChannelIdentityWithPrefix(contactID int, channel, prefix string) (string, error) {
+	var identifier string
+	if err := u.q.GetChannelIdentityWithPrefix.Get(&identifier, contactID, channel, prefix); err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+		u.lo.Error("error fetching channel identity", "contact_id", contactID, "channel", channel, "error", err)
+		return "", fmt.Errorf("fetching channel identity: %w", err)
+	}
+	return identifier, nil
+}
+
 // UpdateContactNameIfDefault replaces the name only while it still equals defaultName, never over agent edits.
 func (u *Manager) UpdateContactNameIfDefault(id int, firstName, lastName, defaultName string) error {
 	if id == 0 || firstName == "" {

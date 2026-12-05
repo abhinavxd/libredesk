@@ -196,6 +196,7 @@ type userStore interface {
 	ResolveContact(user *umodels.User, policy umodels.ContactPolicy) error
 	UpgradeVisitorToContact(visitorID int) error
 	GetChannelIdentity(contactID int, channel string) (string, error)
+	GetChannelIdentityWithPrefix(contactID int, channel, prefix string) (string, error)
 	LinkChannelIdentity(contactID int, channel, identifier string) (int, error)
 }
 
@@ -418,6 +419,7 @@ type queries struct {
 	GetEmailSenderMessage              *sqlx.Stmt `query:"get-email-sender-message"`
 	GetConversationUUIDFromMessageUUID *sqlx.Stmt `query:"get-conversation-uuid-from-message-uuid"`
 	MessageExistsBySourceID            *sqlx.Stmt `query:"message-exists-by-source-id"`
+	GetMessageRefBySourceID            *sqlx.Stmt `query:"get-message-ref-by-source-id"`
 	GetConversationByMessageID         *sqlx.Stmt `query:"get-conversation-by-message-id"`
 	InsertMessage                      *sqlx.Stmt `query:"insert-message"`
 	UpdateMessageStatus                *sqlx.Stmt `query:"update-message-status"`

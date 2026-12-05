@@ -86,6 +86,10 @@
             {{ $t('globals.terms.learnMore') }}
           </a>
         </div>
+        <div class="space-y-1">
+          <p class="text-sm font-medium text-foreground">{{ $t('admin.inbox.api.title') }}</p>
+          <p class="ui-description">{{ $t('admin.inbox.help.api') }}</p>
+        </div>
       </div>
     </template>
   </AdminSplitLayout>

@@ -92,7 +92,7 @@
       />
       <IdCard v-else size="16" class="text-muted-foreground flex-shrink-0" />
       <span class="sidebar-value break-all">
-        {{ identity.channel === 'whatsapp' ? '+' + identity.identifier : identity.identifier }}
+        {{ formatChannelIdentity(identity) }}
       </span>
     </div>
 
@@ -133,6 +133,7 @@
 </template>
 
 <script setup>
+import { formatChannelIdentity } from '@/utils/channel-identity.js'
 import { computed, ref, onMounted } from 'vue'
 import { ViewVerticalIcon } from '@radix-icons/vue'
 import { Button } from '@shared-ui/components/ui/button'

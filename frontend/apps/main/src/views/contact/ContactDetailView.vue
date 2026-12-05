@@ -100,7 +100,7 @@
                 class="size-3.5 flex-shrink-0"
               />
               <IdCardIcon v-else size="14" class="flex-shrink-0" />
-              {{ identity.channel === 'whatsapp' ? '+' + identity.identifier : identity.identifier }}
+              {{ formatChannelIdentity(identity) }}
             </div>
 
             <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -170,6 +170,7 @@
 </template>
 
 <script setup>
+import { formatChannelIdentity } from '@/utils/channel-identity.js'
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { format } from 'date-fns'

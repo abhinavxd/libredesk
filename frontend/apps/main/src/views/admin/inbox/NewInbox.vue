@@ -46,6 +46,14 @@
           :isNewForm="true"
         />
       </div>
+      <div v-else-if="selectedChannel === 'api'">
+        <ApiInboxForm
+          :initial-values="{}"
+          :submitForm="submitApiForm"
+          :isLoading="isLoading"
+          :isNewForm="true"
+        />
+      </div>
       <div v-else-if="selectedChannel === 'whatsapp'">
         <WhatsAppInboxForm
           :initial-values="{}"
@@ -63,7 +71,7 @@ import { ref, onMounted } from 'vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { useRouter } from 'vue-router'
 import { CustomBreadcrumb } from '@shared-ui/components/ui/breadcrumb/index.js'
-import { Mail, MessageCircle } from 'lucide-vue-next'
+import { Mail, MessageCircle, Webhook } from 'lucide-vue-next'
 import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 import MenuCard from '@main/components/layout/MenuCard.vue'
 import FormGrid from '@shared-ui/components/FormGrid.vue'
@@ -71,6 +79,7 @@ import EmailInboxForm from '@/features/admin/inbox/EmailInboxForm.vue'
 import LivechatInboxForm from '@/features/admin/inbox/LivechatInboxForm.vue'
 import WhatsAppInboxForm from '@/features/admin/inbox/WhatsAppInboxForm.vue'
 import TelegramInboxForm from '@/features/admin/inbox/TelegramInboxForm.vue'
+import ApiInboxForm from '@/features/admin/inbox/ApiInboxForm.vue'
 import TelegramIcon from '@main/components/icons/TelegramIcon.vue'
 import api from '@/api'
 import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
@@ -132,6 +141,12 @@ const channels = [
     subTitle: t('admin.inbox.help.telegram'),
     onClick: () => selectChannel('telegram'),
     icon: TelegramIcon
+  },
+  {
+    title: t('admin.inbox.api.title'),
+    subTitle: t('admin.inbox.help.api'),
+    onClick: () => selectChannel('api'),
+    icon: Webhook
   }
 ]
 
@@ -210,13 +225,33 @@ const submitTelegramForm = (values) => {
   })
 }
 
-async function createInbox(payload) {
+const submitApiForm = (values) => {
+  createInbox(
+    {
+      name: values.name,
+      channel: 'api',
+      enabled: values.enabled ?? true,
+      csat_enabled: false,
+      prompt_tags_on_reply: values.prompt_tags_on_reply ?? false,
+      reopen_window_hours: values.reopen_window_hours ?? 0,
+      config: values.config
+    },
+    true
+  )
+}
+
+async function createInbox(payload, openAfterCreate = false) {
   try {
     isLoading.value = true
-    await api.createInbox(payload)
+    const resp = await api.createInbox(payload)
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('globals.messages.savedSuccessfully')
     })
+    // An API inbox's token and URL are on its edit page.
+    if (openAfterCreate && resp.data.data?.id) {
+      router.push({ name: 'edit-inbox', params: { id: resp.data.data.id } })
+      return
+    }
     router.push({ name: 'inbox-list' })
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {

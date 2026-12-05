@@ -423,6 +423,7 @@ const getOverviewMessageVolume = (params) => http.get('/api/v1/reports/overview/
 const getOverviewTagDistribution = (params) => http.get('/api/v1/reports/overview/tags', { params })
 const getLanguage = (lang) => http.get(`/api/v1/lang/${lang}`)
 const getAvailableLanguages = () => http.get('/api/v1/lang')
+const getAPIInboxCredentials = (id) => http.get(`/api/v1/inboxes/${id}/api-credentials`)
 const createInbox = (data) =>
   http.post('/api/v1/inboxes', data, {
     headers: {
@@ -779,6 +780,7 @@ export default {
   deleteMessage,
   createUser,
   createInbox,
+  getAPIInboxCredentials,
   updateInbox,
   deleteInbox,
   toggleInbox,

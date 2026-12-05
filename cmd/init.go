@@ -870,6 +870,8 @@ func makeInboxInitializer(app *App, mgr *inbox.Manager, signAvatarURL func(*null
 			return initWhatsAppInbox(inboxR, msgStore, waClient, sourceUpdater)
 		case inbox.ChannelTelegram:
 			return initTelegramInbox(app, inboxR)
+		case inbox.ChannelAPI:
+			return initAPIInbox(inboxR)
 		default:
 			return nil, fmt.Errorf("unknown inbox channel: %s", inboxR.Channel)
 		}

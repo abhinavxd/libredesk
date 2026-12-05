@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -257,6 +258,15 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 		outbound.To = []string{chatID}
 	}
 
+	// API inbox replies carry the contact's identifier in the external system.
+	if inb.Channel() == inbox.ChannelAPI {
+		identifier, err := m.userStore.GetChannelIdentityWithPrefix(message.MessageReceiverID, inbox.ChannelAPI, strconv.Itoa(message.InboxID)+":")
+		if handleError(err, "error fetching api identifier for contact") {
+			return
+		}
+		outbound.To = []string{identifier}
+	}
+
 	// Send message
 	sendStart := time.Now()
 	err = inb.Send(outbound)
@@ -401,7 +411,7 @@ func (m *Manager) RenderMessageInTemplate(channel string, message *models.Messag
 			m.lo.Error("could not render email content using template", "id", message.ID, "error", err)
 			return fmt.Errorf("could not render email content using template: %w", err)
 		}
-	case inbox.ChannelLiveChat, inbox.ChannelWhatsApp, inbox.ChannelTelegram:
+	case inbox.ChannelLiveChat, inbox.ChannelWhatsApp, inbox.ChannelTelegram, inbox.ChannelAPI:
 		m.RenderArticleReferences(message)
 		return nil
 	default:
@@ -1288,14 +1298,33 @@ func (m *Manager) ProcessIncomingWhatsAppMessage(msg models.Message, isNewConver
 
 // ProcessIncomingTelegramMessage uploads attachments, inserts an inbound Telegram message and runs the incoming hooks.
 func (m *Manager) ProcessIncomingTelegramMessage(msg models.Message, isNewConversation bool) (models.Message, error) {
+	return m.ProcessIncomingChannelMessage(msg, isNewConversation)
+}
+
+// ProcessIncomingChannelMessage stores an incoming message of a channel whose contact and
+// conversation are already resolved, with its attachments, and runs the incoming message hooks.
+func (m *Manager) ProcessIncomingChannelMessage(msg models.Message, isNewConversation bool) (models.Message, error) {
 	if err := m.uploadMessageAttachments(&msg); err != nil {
-		return models.Message{}, fmt.Errorf("uploading telegram attachments: %w", err)
+		return models.Message{}, fmt.Errorf("uploading %s attachments: %w", msg.Channel, err)
 	}
 	if err := m.InsertMessage(&msg); err != nil {
 		return models.Message{}, err
 	}
 	if err := m.ProcessIncomingMessageHooks(msg, isNewConversation); err != nil {
 		m.lo.Error("error processing incoming message hooks", "conversation_uuid", msg.ConversationUUID, "error", err)
+	}
+	return msg, nil
+}
+
+// GetMessageRefBySourceID returns the uuids of a message and its conversation by the message's
+// id in its channel, or sql.ErrNoRows.
+func (m *Manager) GetMessageRefBySourceID(sourceID string) (models.Message, error) {
+	var msg models.Message
+	if err := m.q.GetMessageRefBySourceID.Get(&msg, sourceID); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			m.lo.Error("error fetching message by source id", "error", err)
+		}
+		return msg, err
 	}
 	return msg, nil
 }
