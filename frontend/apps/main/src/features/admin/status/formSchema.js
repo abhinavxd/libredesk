@@ -2,7 +2,7 @@ import * as z from 'zod'
 export const createFormSchema = (t) => z.object({
   name: z
     .string({
-      required_error: t('globals.messages.required'),
+      error: t('globals.messages.required')
     })
     .min(1, {
       message: t('validation.minmax', {
@@ -17,6 +17,6 @@ export const createFormSchema = (t) => z.object({
       })
     }),
   category: z.enum(['open', 'waiting', 'resolved'], {
-    required_error: t('globals.messages.required'),
+    error: t('globals.messages.required')
   })
 })

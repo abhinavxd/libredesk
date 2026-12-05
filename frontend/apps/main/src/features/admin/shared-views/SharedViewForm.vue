@@ -75,7 +75,7 @@
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { ref, watch, computed, provide } from 'vue'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import { Button } from '@shared-ui/components/ui/button'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { Input } from '@shared-ui/components/ui/input'
@@ -157,7 +157,7 @@ const formSchema = toTypedSchema(
     .object({
       name: z
         .string({
-          required_error: t('globals.messages.required')
+          error: t('globals.messages.required')
         })
         .min(2, { message: t('view.form.name.length') })
         .max(140, { message: t('view.form.name.length') }),

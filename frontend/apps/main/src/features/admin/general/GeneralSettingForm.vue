@@ -194,7 +194,7 @@ import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { watch, ref, onMounted } from 'vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import { createFormSchema } from './formSchema.js'
 import {
   FormControl,

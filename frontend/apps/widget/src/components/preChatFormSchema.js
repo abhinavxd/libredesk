@@ -37,14 +37,13 @@ export const createPreChatFormSchema = (t, fields = []) => {
             schemaFields[field.key] = z.preprocess(
               emptyToUndefined,
               z.number({
-                required_error: t('globals.messages.required'),
-                invalid_type_error: t('validation.invalid')
+                error: (issue) => (issue.input === undefined ? t('globals.messages.required') : t('validation.invalid'))
               })
             )
           } else {
             schemaFields[field.key] = z.preprocess(
               emptyToUndefined,
-              z.number({ invalid_type_error: t('validation.invalid') }).optional()
+              z.number({ error: t('validation.invalid') }).optional()
             )
           }
           return

@@ -916,7 +916,7 @@ const AUTH_HINT_CLASS = '!mt-2 flex items-start gap-1.5 text-xs text-muted-foreg
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { watch, computed, nextTick, ref } from 'vue'
 import { useFieldArray, useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import { createFormSchema, FROM_NAME_TEMPLATE_VARS } from './formSchema.js'
 import {
   FormControl,

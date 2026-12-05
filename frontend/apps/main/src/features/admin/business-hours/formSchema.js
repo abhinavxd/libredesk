@@ -7,6 +7,7 @@ export const createFormSchema = (t) => z.object({
     description: z.string().nullable().optional().transform(v => v ?? ''),
     is_always_open: z.boolean(),
     hours: z.record(
+        z.string(),
         z.object({
             open: z.string().regex(timeRegex, t('validation.invalidTimeFormat')),
             close: z.string().regex(timeRegex, t('validation.invalidTimeFormat')),

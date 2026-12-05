@@ -46,7 +46,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import * as z from 'zod'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { Input } from '@shared-ui/components/ui/input/index.js'
@@ -75,10 +75,10 @@ const formLoading = ref(false)
 const form = useForm({
   validationSchema: toTypedSchema(
     z.object({
-      title: z.string({ required_error: t('globals.messages.required') }).min(1, {
+      title: z.string({ error: t('globals.messages.required') }).min(1, {
         message: t('globals.messages.required')
       }),
-      content: z.string({ required_error: t('globals.messages.required') }).min(1, {
+      content: z.string({ error: t('globals.messages.required') }).min(1, {
         message: t('globals.messages.required')
       }),
       enabled: z.boolean().optional()

@@ -265,3 +265,49 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
 - Las conversaciones abiertas, pospuestas o en espera nunca se borran.
 - Los ficheros adjuntos los elimina después la limpieza de adjuntos huérfanos, que ya existía.
 - Se borra por lotes de 500 para no bloquear el resto de la aplicación. Cada ejecución queda en el log y en las métricas `libredesk_retention_deleted_total` y `libredesk_scheduled_job_runs_total{job="retention"}`.
+
+## Fase 7: dependencias y tests E2E
+
+### vue-i18n 11 y zod 4
+
+- **vue-i18n 11:** la aplicación ya usaba el modo de composición (`legacy: false`), así que no ha hecho falta cambiar código. vue-i18n 9 y 10 ya no reciben parches de seguridad.
+- **zod 4:** se cambiaron los 24 esquemas de formularios a la sintaxis nueva (`{ error: ... }` en vez de `required_error` e `invalid_type_error`; `z.record` lleva el tipo de la clave).
+- **Adaptador:** `@vee-validate/zod` solo funciona con zod 3, así que se ha sustituido por `shared-ui/lib/zodSchema.js`. Se comporta igual:
+  - agrupa los errores por campo, también dentro de uniones y listas;
+  - rellena los valores por defecto;
+  - indica qué campos son obligatorios.
+- **Mensaje de campo obligatorio:** zod 4 dice "Invalid input: expected string, received undefined" cuando falta un campo. Ahora se muestra "Requerido" (traducido a cada idioma) en la aplicación y en el widget, salvo que el esquema traiga su propio mensaje.
+- **Auditoría de dependencias:** se añadieron overrides en `pnpm-workspace.yaml` para versiones parcheadas dentro de la misma versión mayor (postcss-selector-parser, cross-spawn, ws y joi). `pnpm audit --prod` no muestra vulnerabilidades.
+
+### Tests E2E de las funciones nuevas
+
+- **Messenger** (`integration/meta/messenger.cy.js`), contra el sustituto de la Graph API:
+  - comprobación de la página y suscripción;
+  - verificación del webhook;
+  - rechazo de firmas falsas;
+  - entregas duplicadas;
+  - nombre del contacto;
+  - respuesta del agente.
+- **Canal API** (`integration/api/channel.cy.js`):
+  - credenciales que no aparecen en el buzón;
+  - token incorrecto;
+  - mensajes idempotentes con adjunto;
+  - respuesta del agente entregada al webhook con firma válida, también cuando la primera entrega falla.
+- **Seguridad de la cuenta** (`api/accountSecurity.cy.js`):
+  - bloqueo tras contraseñas erróneas, también para la contraseña correcta;
+  - el bloqueo es por cuenta;
+  - activar 2FA;
+  - inicio de sesión en dos pasos;
+  - bloqueo tras códigos erróneos;
+  - el administrador puede desactivar el 2FA de un agente.
+
+  Los códigos TOTP los genera la tarea `totp` de `cypress.config.js`.
+- **Mapa de calor** (`api/reportsHeatmap.cy.js`):
+  - rango de días;
+  - conversaciones y resoluciones de un buzón;
+  - tope de 31 días;
+  - métrica desconocida.
+- **DeepSeek** (`api/aiProviders.cy.js`):
+  - se guarda para completado sin devolver la clave;
+  - se rechaza para embeddings.
+- **CI:** la CI usa un umbral de bloqueo de 3 intentos (`LIBREDESK_RATE_LIMIT__LOGIN_LOCKOUT__MAX_ATTEMPTS`), para que el test no choque con el límite de peticiones de inicio de sesión por dirección.

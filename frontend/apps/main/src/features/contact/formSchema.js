@@ -4,7 +4,7 @@ import { phoneNumberSchema } from '@shared-ui/utils/phone.js'
 export const createFormSchema = (t) => z.object({
     first_name: z
         .string({
-            required_error: t('globals.messages.required'),
+            error: t('globals.messages.required')
         })
         .min(2, {
             message: t('validation.minmax', {

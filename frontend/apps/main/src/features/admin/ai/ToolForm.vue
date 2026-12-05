@@ -213,7 +213,7 @@
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { computed, ref, watch } from 'vue'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import * as z from 'zod'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { Input } from '@shared-ui/components/ui/input/index.js'
@@ -271,18 +271,18 @@ const form = useForm({
   validationSchema: toTypedSchema(
     z.object({
       display_name: z
-        .string({ required_error: t('globals.messages.required') })
+        .string({ error: t('globals.messages.required') })
         .trim()
         .min(1, { message: t('globals.messages.required') })
         .max(140, { message: t('globals.messages.maxLength', { max: 140 }) }),
       name: z
-        .string({ required_error: t('globals.messages.required') })
+        .string({ error: t('globals.messages.required') })
         .min(1, { message: t('globals.messages.required') })
         .max(64, { message: t('admin.ai.tool.nameHint') })
         .regex(/^[A-Za-z0-9_-]+$/, { message: t('admin.ai.tool.nameHint') }),
       description: z.string().optional(),
       url: z
-        .string({ required_error: t('globals.messages.required') })
+        .string({ error: t('globals.messages.required') })
         .min(1, { message: t('globals.messages.required') }),
       method: z.string().optional(),
       headers: z

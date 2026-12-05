@@ -3,10 +3,10 @@ import * as z from 'zod';
 export const createFormSchema = (t) => z
   .object({
     name: z.string({
-      required_error: t('globals.messages.required'),
+      error: t('globals.messages.required')
     }),
     body: z.string({
-      required_error: t('globals.messages.required'),
+      error: t('globals.messages.required')
     }),
     type: z.string().optional(),
     subject: z.string().optional(),

@@ -5,13 +5,13 @@ export const createFormSchema = (t) =>
     disabled: z.boolean().optional(),
     name: z
       .string({
-        required_error: t('globals.messages.required')
+        error: t('globals.messages.required')
       })
       .min(1, { message: t('globals.messages.required') }),
     provider: z.string().optional(),
     provider_url: z
       .string({
-        required_error: t('globals.messages.required')
+        error: t('globals.messages.required')
       })
       .url({
         message: t('validation.invalidUrl')
@@ -23,12 +23,12 @@ export const createFormSchema = (t) =>
       .or(z.literal('')),
     client_id: z
       .string({
-        required_error: t('globals.messages.required')
+        error: t('globals.messages.required')
       })
       .min(1, { message: t('globals.messages.required') }),
     client_secret: z
       .string({
-        required_error: t('globals.messages.required')
+        error: t('globals.messages.required')
       })
       .min(1, { message: t('globals.messages.required') }),
     redirect_uri: z.string().readonly().optional(),

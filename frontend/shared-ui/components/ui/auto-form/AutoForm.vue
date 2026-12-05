@@ -1,6 +1,6 @@
 <script setup>
 import { computed, toRefs } from 'vue'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import { getBaseSchema, getBaseType, getDefaultValueInZodStack, getObjectFormSchema } from './utils'
 import AutoFormField from './AutoFormField.vue'
 import { provideDependencies } from './dependencies'

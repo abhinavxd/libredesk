@@ -9,8 +9,7 @@ export const createFormSchema = (t) => z.object({
     }),
     port: z
         .number({
-            invalid_type_error: t('validation.invalidPortValue'),
-            required_error: t('globals.messages.required')
+            error: (issue) => (issue.input === undefined ? t('globals.messages.required') : t('validation.invalidPortValue'))
         })
         .min(1, { message: t('validation.minmaxNumber', { min: 1, max: 65535 }) })
         .max(65535, { message: t('validation.minmaxNumber', { min: 1, max: 65535 }) })
@@ -18,8 +17,7 @@ export const createFormSchema = (t) => z.object({
     password: z.string().default(''),
     max_conns: z
         .number({
-            invalid_type_error: t('globals.messages.mustBeNumber'),
-            required_error: t('globals.messages.required')
+            error: (issue) => (issue.input === undefined ? t('globals.messages.required') : t('globals.messages.mustBeNumber'))
         })
         .min(1, { message: t('validation.minmaxNumber', { min: 1, max: 1000 }) })
         .max(1000, { message: t('validation.minmaxNumber', { min: 1, max: 1000 }) }),
@@ -41,8 +39,7 @@ export const createFormSchema = (t) => z.object({
     }),
     max_msg_retries: z
         .number({
-            invalid_type_error: t('globals.messages.mustBeNumber'),
-            required_error: t('globals.messages.required')
+            error: (issue) => (issue.input === undefined ? t('globals.messages.required') : t('globals.messages.mustBeNumber'))
         })
         .min(0, { message: t('validation.minmaxNumber', { min: 0, max: 1000 }) })
         .max(1000, { message: t('validation.minmaxNumber', { min: 0, max: 1000 }) })

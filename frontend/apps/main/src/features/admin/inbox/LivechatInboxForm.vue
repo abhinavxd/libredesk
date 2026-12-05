@@ -1486,7 +1486,7 @@ import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { usePreferredReducedMotion } from '@vueuse/core'
 import { watch, computed, ref, inject, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import {
   createFormSchema,
   defaultWidgetHelp,

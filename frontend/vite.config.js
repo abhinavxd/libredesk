@@ -96,7 +96,7 @@ export default defineConfig(({ mode, command }) => {
             'radix': ['radix-vue', 'reka-ui'],
             'icons': ['lucide-vue-next', '@radix-icons/vue'],
             'utils': ['@vueuse/core', 'clsx', 'tailwind-merge', 'class-variance-authority'],
-            'forms': ['vee-validate', '@vee-validate/zod', 'zod'],
+            'forms': ['vee-validate', 'zod'],
             'misc': ['axios', 'date-fns', 'mitt', 'qs', 'vue-i18n'],
             // Main-app-only chunks - widget doesn't use these libraries.
             ...(!isWidget && {

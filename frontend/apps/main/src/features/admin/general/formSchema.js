@@ -3,7 +3,7 @@ import * as z from 'zod'
 export const createFormSchema = (t) => z.object({
   site_name: z
     .string({
-      required_error: t('globals.messages.required'),
+      error: t('globals.messages.required')
     })
     .min(1, {
       message: t('admin.general.siteName.min'),
@@ -17,21 +17,21 @@ export const createFormSchema = (t) => z.object({
     .optional(),
   root_url: z
     .string({
-      required_error: t('globals.messages.required')
+      error: t('globals.messages.required')
     })
     .url({
       message: t('admin.general.rootURL.valid')
     }).url(),
   favicon_url: z
     .string({
-      required_error: t('globals.messages.required')
+      error: t('globals.messages.required')
     })
     .url({
       message: t('admin.general.faviconURL.valid')
     }).url(),
   max_file_upload_size: z
     .number({
-      required_error: t('globals.messages.required')
+      error: t('globals.messages.required')
     })
     .min(1, {
       message: t('admin.general.maxAllowedFileUploadSize.valid')

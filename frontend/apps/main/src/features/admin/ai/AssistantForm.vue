@@ -313,7 +313,7 @@
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { computed, ref, watch, onMounted } from 'vue'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import * as z from 'zod'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { Input } from '@shared-ui/components/ui/input/index.js'
@@ -392,7 +392,7 @@ const form = useForm({
     z
       .object({
         name: z
-          .string({ required_error: t('globals.messages.required') })
+          .string({ error: t('globals.messages.required') })
           .min(1, { message: t('globals.messages.required') }),
         description: z.string().optional(),
         expectation: z.string().optional(),

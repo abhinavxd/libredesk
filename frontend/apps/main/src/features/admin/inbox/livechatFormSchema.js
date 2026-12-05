@@ -13,7 +13,7 @@ const optionalUrl = (t) =>
 const rangeNumber = (t, min, max) => {
   const msg = t('validation.minmaxNumber', { min, max })
   return z.coerce
-    .number({ invalid_type_error: msg })
+    .number({ error: msg })
     .min(min, { message: msg })
     .max(max, { message: msg })
 }

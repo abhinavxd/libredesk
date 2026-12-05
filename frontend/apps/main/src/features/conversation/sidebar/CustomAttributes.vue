@@ -220,7 +220,7 @@ const getValidationSchema = (attribute) => {
         (val) => Number(val),
         z
           .number({
-            invalid_type_error: t('validation.invalidValue')
+            error: t('validation.invalidValue')
           })
           .nullable()
       )

@@ -74,7 +74,7 @@ import {
   DialogTrigger
 } from '@shared-ui/components/ui/dialog'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import { createFormSchema } from '@/features/admin/status/formSchema.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'

@@ -3,7 +3,7 @@ import * as z from 'zod'
 export const createFormSchema = (t) => z.object({
   first_name: z
     .string({
-      required_error: t('globals.messages.required'),
+      error: t('globals.messages.required')
     })
     .min(2, {
       message: t('validation.minmax', {
@@ -22,7 +22,7 @@ export const createFormSchema = (t) => z.object({
 
   email: z
     .string({
-      required_error: t('globals.messages.required'),
+      error: t('globals.messages.required')
     })
     .email({
       message: t('validation.invalidEmail'),

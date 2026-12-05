@@ -3,3 +3,11 @@ allowBuilds:
   cypress: true
   esbuild: true
   vue-demi: true
+
+overrides:
+  # @tailwindcss/typography pins 6.0.10 (GHSA for <6.1.5); 6.1.x keeps the same API.
+  '@tailwindcss/typography>postcss-selector-parser': ^6.1.6
+  # Dev-only tools (eslint, cypress, start-server-and-test): patched releases in the same major.
+  cross-spawn@7: ^7.1.1
+  'chrome-remote-interface>ws': ^7.5.14
+  'wait-on>joi': ^18.3.1

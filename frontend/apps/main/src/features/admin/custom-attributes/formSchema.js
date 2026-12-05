@@ -2,11 +2,11 @@ import * as z from 'zod'
 export const createFormSchema = (t) => z.object({
     id: z.number().optional(),
     applies_to: z.enum(['contact', 'conversation'], {
-        required_error: t('globals.messages.required'),
+        error: t('globals.messages.required')
     }),
     name: z
         .string({
-            required_error: t('globals.messages.required'),
+            error: t('globals.messages.required')
         })
         .min(3, {
             message: t('validation.minmax', {
@@ -22,7 +22,7 @@ export const createFormSchema = (t) => z.object({
         }),
     key: z
         .string({
-            required_error: t('globals.messages.required'),
+            error: t('globals.messages.required')
         })
         .min(3, {
             message: t('validation.minmax', {
@@ -41,7 +41,7 @@ export const createFormSchema = (t) => z.object({
         }),
     description: z
         .string({
-            required_error: t('globals.messages.required'),
+            error: t('globals.messages.required')
         })
         .min(3, {
             message: t('validation.minmax', {
@@ -56,7 +56,7 @@ export const createFormSchema = (t) => z.object({
             })
         }),
     data_type: z.enum(['text', 'number', 'checkbox', 'date', 'link', 'list'], {
-        required_error: t('globals.messages.required'),
+        error: t('globals.messages.required')
     }),
     regex: z.string().optional(),
     regex_hint: z.string().optional(),
@@ -70,7 +70,7 @@ export const createFormSchema = (t) => z.object({
                 ctx.addIssue({
                     code: z.ZodIssueCode.too_small,
                     minimum: 1,
-                    type: "array",
+                    origin: "array",
                     inclusive: true,
                     message: t('globals.messages.required'),
                     path: ['values'],

@@ -98,6 +98,11 @@ jobs:
           LIBREDESK_RATE_LIMIT__PUBLIC__REQUESTS_PER_MINUTE: "100000"
           # The WhatsApp suite drives the channel against the stand-in Graph API cypress starts.
           LIBREDESK_WHATSAPP__API_URL: "http://127.0.0.1:9099"
+          # Messenger and Instagram use the same stand-in.
+          LIBREDESK_META__API_URL: "http://127.0.0.1:9099"
+          # The account security suite locks test accounts; a low threshold keeps it within the
+          # per-address sign-in rate limit.
+          LIBREDESK_RATE_LIMIT__LOGIN_LOCKOUT__MAX_ATTEMPTS: "3"
           CYPRESS_SYSTEM_PASSWORD: "StrongPass!123"
           CYPRESS_MAILHOG_URL: "http://localhost:8025"
         run: |

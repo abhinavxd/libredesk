@@ -11,6 +11,7 @@ const state = {
   media: new Map(),
   phoneNumbers: new Set(),
   failSend: 0,
+  failHook: 0,
   failValidate: false,
   failTemplateEdit: false,
   failTemplateDelete: false,
@@ -74,6 +75,7 @@ const handle = async (req, res) => {
     }
     if (action === 'fail') {
       if (url.searchParams.has('send')) state.failSend = Number(url.searchParams.get('send'))
+      if (url.searchParams.has('hook')) state.failHook = Number(url.searchParams.get('hook'))
       if (url.searchParams.has('validate')) state.failValidate = url.searchParams.get('validate') === '1'
       return json(res, 200, { ok: true })
     }
@@ -93,6 +95,21 @@ const handle = async (req, res) => {
     body: isMultipart ? parseUpload(raw, contentType) : body
   })
 
+  // /hooks/... stands in for the webhook receiver of an API inbox: it keeps the signature and the
+  // raw body so a spec can check one against the other, and fails the first failHook deliveries.
+  if (path.startsWith('/hooks/')) {
+    const last = state.requests[state.requests.length - 1]
+    last.signature = req.headers['x-libredesk-signature'] || ''
+    last.event = req.headers['x-libredesk-event'] || ''
+    last.raw = raw.toString()
+    if (state.failHook > 0) {
+      state.failHook--
+      last.failed = true
+      return json(res, 503, { error: 'unavailable' })
+    }
+    return json(res, 200, { ok: true })
+  }
+
   if (path.startsWith('/media/')) {
     const entry = state.media.get(path.replace('/media/', ''))
     if (!entry) return metaError(res, 404, 'media not found')
@@ -104,6 +121,12 @@ const handle = async (req, res) => {
 
   if (parts.length === 2 && parts[1] === 'messages' && req.method === 'POST') {
     if (body?.status === 'read') return json(res, 200, { success: true })
+    // Messenger and Instagram send with a recipient id instead of a phone number.
+    if (body?.recipient?.id || isMultipart) {
+      const messageID = 'm.MOCK' + nextID()
+      state.requests[state.requests.length - 1].messageID = messageID
+      return json(res, 200, { recipient_id: body?.recipient?.id || '', message_id: messageID })
+    }
     if (state.failSend > 0) {
       state.failSend--
       return metaError(res, 400, 'Message failed to send because more than 24 hours have passed since the customer last replied to this number.', 131047)
@@ -160,6 +183,16 @@ const handle = async (req, res) => {
   // A single segment is either media info, a template edit, or the phone number check.
   if (parts.length === 1) {
     const id = parts[0]
+    const fields = url.searchParams.get('fields') || ''
+    // Messenger and Instagram: the page check when an inbox is saved, and the profile of
+    // whoever writes to the page.
+    if (req.method === 'GET' && fields.includes('instagram_business_account')) {
+      if (state.failValidate) return metaError(res, 400, 'Invalid OAuth access token', 190)
+      return json(res, 200, { id, name: 'Mock Page', instagram_business_account: { id: 'IG' + id, username: 'mock.page' } })
+    }
+    if (req.method === 'GET' && (fields.includes('first_name') || fields.includes('username'))) {
+      return json(res, 200, { id, first_name: 'Ana', last_name: 'Cliente', name: 'Ana Cliente', username: 'ana.cliente' })
+    }
     if (req.method === 'POST') {
       if (state.failTemplateEdit) return metaError(res, 400, 'Template edit refused')
       const tmpl = state.templates.get(id)
@@ -204,6 +237,7 @@ export const control = {
     state.media.clear()
     state.phoneNumbers.clear()
     state.failSend = 0
+    state.failHook = 0
     state.failValidate = false
     state.failTemplateEdit = false
     state.failTemplateDelete = false
@@ -230,6 +264,10 @@ export const control = {
   },
   failSend(n) {
     state.failSend = n
+    return null
+  },
+  failHook(n) {
+    state.failHook = n
     return null
   },
   failValidate(on) {

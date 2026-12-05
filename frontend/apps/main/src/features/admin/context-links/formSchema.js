@@ -4,14 +4,14 @@ export const createFormSchema = (t) =>
   z.object({
     name: z
       .string({
-        required_error: t('globals.messages.required')
+        error: t('globals.messages.required')
       })
       .min(1, {
         message: t('globals.messages.required')
       }),
     url_template: z
       .string({
-        required_error: t('globals.messages.required')
+        error: t('globals.messages.required')
       })
       .min(1, {
         message: t('globals.messages.required')

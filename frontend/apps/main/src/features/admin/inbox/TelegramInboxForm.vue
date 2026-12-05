@@ -156,7 +156,7 @@
 <script setup>
 import { watch, computed } from 'vue'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import * as z from 'zod'
 import {
   FormControl,

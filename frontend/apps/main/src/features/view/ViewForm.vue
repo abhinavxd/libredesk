@@ -81,7 +81,7 @@ import {
   createRoot
 } from '@main/components/filter/filterTree'
 import { useConversationFilters } from '@main/composables/useConversationFilters'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useEmitter } from '@main/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
@@ -124,7 +124,7 @@ const formSchema = toTypedSchema(
     id: z.number().optional(),
     name: z
       .string({
-        required_error: t('globals.messages.required')
+        error: t('globals.messages.required')
       })
       .min(2, { message: t('view.form.name.length') })
       .max(140, { message: t('view.form.name.length') }),

@@ -81,7 +81,7 @@ import { createColumns } from '@main/features/admin/custom-attributes/dataTableC
 import CustomAttributesForm from '@/features/admin/custom-attributes/CustomAttributesForm.vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
+import { toTypedSchema } from '@shared-ui/lib/zodSchema'
 import { createFormSchema } from '@main/features/admin/custom-attributes/formSchema.js'
 import LoadingOverlay from '@main/components/layout/LoadingOverlay.vue'
 import { useEmitter } from '@main/composables/useEmitter'
