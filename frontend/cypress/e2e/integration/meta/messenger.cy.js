@@ -107,7 +107,8 @@ describe('Integration: Messenger channel', () => {
     // Give a duplicate time to be processed before counting.
     // eslint-disable-next-line cypress/no-unnecessary-waiting
     cy.wait(1500)
-    cy.waMessages(conversationUUID).then((list) => {
+    // conversationUUID is only known once the poll above has run.
+    cy.then(() => cy.waMessages(conversationUUID)).then((list) => {
       expect(list.filter((m) => m.type === 'incoming' && m.content.includes('mi pedido'))).to.have.length(1)
     })
   })
