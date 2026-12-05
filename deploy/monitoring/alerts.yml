@@ -1,0 +1,134 @@
+# Reglas de alerta de Prometheus para Libredesk.
+# Suponen que el job de scrape se llama "libredesk" (ver prometheus.yml).
+# Comprobar con: promtool check rules alerts.yml && promtool test rules alerts_test.yml
+groups:
+  - name: libredesk
+    rules:
+      - alert: LibredeskDown
+        expr: up{job="libredesk"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Libredesk {{ $labels.instance }} no responde"
+          description: "Prometheus no puede leer /metrics desde hace 2 minutos. Revisa el proceso, la base de datos y Redis (/health)."
+
+      - alert: LibredeskRestarting
+        expr: resets(libredesk_uptime_seconds[30m]) > 2
+        labels:
+          severity: warning
+        annotations:
+          summary: "Libredesk {{ $labels.instance }} se ha reiniciado {{ $value }} veces en 30 minutos"
+          description: "Posible caída en bucle (memoria, pánico al arrancar, migraciones). Revisa los logs."
+
+      - alert: LibredeskHighErrorRate
+        expr: |
+          sum by (instance) (rate(libredesk_http_requests_total{status="5xx"}[5m]))
+            / sum by (instance) (rate(libredesk_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Más del 5% de las peticiones HTTP fallan con 5xx en {{ $labels.instance }}"
+          description: "{{ $value | humanizePercentage }} de errores 5xx en los últimos 5 minutos."
+
+      - alert: LibredeskSlowRequests
+        expr: histogram_quantile(0.95, sum by (instance, le) (rate(libredesk_http_request_seconds_bucket[5m]))) > 2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "El 5% de las peticiones tarda más de 2 s en {{ $labels.instance }}"
+          description: "p95 = {{ $value | humanizeDuration }}. Suele indicar una base de datos saturada."
+
+      - alert: LibredeskPanics
+        expr: increase(libredesk_panics_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pánico recuperado en {{ $labels.instance }} ({{ $labels.source }})"
+          description: "Una petición falló con un pánico. El log 'panic serving request' tiene la traza."
+
+      - alert: LibredeskErrorLogSpike
+        expr: sum by (instance, component) (rate(libredesk_error_logs_total[5m])) * 60 > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Más de 10 errores por minuto en {{ $labels.component }} ({{ $labels.instance }})"
+          description: "{{ $value | printf \"%.0f\" }} errores por minuto en el log del componente {{ $labels.component }}."
+
+      - alert: LibredeskOutgoingMessagesFailing
+        expr: sum by (channel) (increase(libredesk_outgoing_messages_total{result="failed"}[15m])) > 5
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fallan los envíos por {{ $labels.channel }}"
+          description: "{{ $value | printf \"%.0f\" }} mensajes salientes fallidos en 15 minutos. Revisa las credenciales del buzón."
+
+      - alert: LibredeskOutgoingQueueBacklog
+        expr: libredesk_message_queue_depth{queue="outgoing"} > 500
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} mensajes salientes esperando en {{ $labels.instance }}"
+          description: "La cola de envío no avanza. Un proveedor lento o caído puede estar bloqueando a los workers."
+
+      - alert: LibredeskInboundBacklog
+        expr: libredesk_stream_entries{state="waiting"} > 1000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} webhooks de {{ $labels.stream }} sin procesar"
+          description: "Los webhooks recibidos se acumulan en Redis. Comprueba la base de datos y los logs de procesamiento."
+
+      - alert: LibredeskDeadLetters
+        expr: delta(libredesk_stream_entries{state="dead"}[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Webhooks de {{ $labels.stream }} descartados tras 50 intentos"
+          description: "Hay entregas en libredesk:{{ $labels.stream }}:dead. Investiga el error y reprocésalas."
+
+      - alert: LibredeskWebhookDeliveriesFailing
+        expr: libredesk_webhook_deliveries{status="failed_24h"} > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} webhooks salientes fallidos en 24 h"
+          description: "Revisa Admin > Webhooks: el destino puede estar caído o rechazando las entregas."
+
+      - alert: LibredeskWebhookBacklog
+        expr: libredesk_webhook_deliveries{status="pending"} > 1000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} webhooks salientes pendientes"
+
+      - alert: LibredeskDatabasePoolExhausted
+        expr: libredesk_db_connections{state="idle"} == 0 and libredesk_db_connections{state="in_use"} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sin conexiones libres a la base de datos en {{ $labels.instance }}"
+          description: "Todas las conexiones del pool están ocupadas. Sube db.max_open o revisa consultas lentas."
+
+      - alert: LibredeskLoginAttack
+        expr: sum(increase(libredesk_login_failures_total{step=~"password|two_factor"}[10m])) > 50
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} intentos de inicio de sesión fallidos en 10 minutos"
+          description: "Posible ataque de fuerza bruta. El bloqueo de cuentas está activo; revisa el log de actividad."
+
+      - alert: LibredeskHighMemory
+        expr: libredesk_go_memory_bytes{kind="heap_inuse"} > 2e9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Libredesk {{ $labels.instance }} usa {{ $value | humanize1024 }}B de heap"

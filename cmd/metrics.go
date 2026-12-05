@@ -54,6 +54,24 @@ func registerAppGauges(app *App) {
 			{LabelValues: []string{"failed_24h"}, Value: float64(counts["failed"])},
 		}
 	})
+	metrics.Default.NewGaugeVecFunc("libredesk_stream_entries", "Entries in the Redis work streams: waiting to be processed (or being processed), and dead-lettered after too many failures.", []string{"stream", "state"}, func() []metrics.Sample {
+		if app.redis == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		var out []metrics.Sample
+		for _, st := range []struct{ label, key string }{{"whatsapp", whatsAppStream}, {"inbound", inboundStream}} {
+			for _, state := range []struct{ label, suffix string }{{"waiting", ""}, {"dead", ":dead"}} {
+				n, err := app.redis.XLen(ctx, st.key+state.suffix).Result()
+				if err != nil {
+					continue
+				}
+				out = append(out, metrics.Sample{LabelValues: []string{st.label, state.label}, Value: float64(n)})
+			}
+		}
+		return out
+	})
 	metrics.Default.NewGaugeVecFunc("libredesk_db_connections", "Database pool connections by state.", []string{"state"}, func() []metrics.Sample {
 		s := app.db.Stats()
 		return []metrics.Sample{

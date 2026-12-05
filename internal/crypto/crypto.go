@@ -34,6 +34,11 @@ func Encrypt(plaintext, key string) (string, error) {
 		return plaintext, nil
 	}
 
+	return seal(plaintext, key)
+}
+
+// seal encrypts plaintext and adds the prefix.
+func seal(plaintext, key string) (string, error) {
 	if len(key) != 32 {
 		return "", ErrInvalidKey
 	}
@@ -110,4 +115,28 @@ func Decrypt(ciphertext, key string) (string, error) {
 // IsEncrypted checks if a value is encrypted by looking for the prefix.
 func IsEncrypted(value string) bool {
 	return strings.HasPrefix(value, EncryptedPrefix)
+}
+
+// ErrNotOldKey is returned by Reencrypt for a value that decrypts with neither key.
+var ErrNotOldKey = errors.New("value is not encrypted with the old or the new key")
+
+// Reencrypt decrypts value with oldKey and encrypts it again with newKey. Values that are not
+// encrypted are returned unchanged, and so are values already encrypted with newKey, so a
+// rotation that stopped half way can be run again. changed reports whether value was rewritten.
+func Reencrypt(value, oldKey, newKey string) (out string, changed bool, err error) {
+	if !IsEncrypted(value) {
+		return value, false, nil
+	}
+	plain, err := Decrypt(value, oldKey)
+	if err != nil {
+		if _, nerr := Decrypt(value, newKey); nerr == nil {
+			return value, false, nil
+		}
+		return value, false, ErrNotOldKey
+	}
+	out, err = seal(plain, newKey)
+	if err != nil {
+		return value, false, err
+	}
+	return out, true, nil
 }

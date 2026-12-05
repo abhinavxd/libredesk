@@ -153,6 +153,7 @@ func initFlags() {
 	f.Bool("idempotent-install", false, "run idempotent installation, i.e., skip installion if schema is already installed useful for the first time setup")
 	f.Bool("yes", false, "skip confirmation prompt")
 	f.Bool("upgrade", false, "upgrade the database schema")
+	f.Bool("rotate-encryption-key", false, "re-encrypt stored secrets with app.encryption_key; the previous key is read from LIBREDESK_OLD_ENCRYPTION_KEY")
 	f.Bool("set-system-user-password", false, "set password for the system user")
 	f.String("static-dir", "", "path to a directory with custom static files and templates to override the defaults")
 
@@ -1392,13 +1393,13 @@ func initNotifDispatcher(userNotification *notifier.UserNotificationManager, pre
 // initLogger initializes a logf logger.
 func initLogger(src string) *logf.Logger {
 	lvl, env := ko.MustString("app.log_level"), ko.MustString("app.env")
-	lo := logf.New(logf.Opts{
+	lo := newLogger(logf.Opts{
 		Level:                getLogLevel(lvl),
 		EnableColor:          getColor(env),
 		EnableCaller:         true,
 		CallerSkipFrameCount: 3,
 		DefaultFields:        []any{"sc", src},
-	})
+	}, src)
 	return &lo
 }
 

@@ -11,6 +11,7 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
+	"github.com/abhinavxd/libredesk/internal/metrics"
 	"github.com/redis/go-redis/v9"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -79,6 +80,7 @@ func handleTwoFactorLogin(r *fastglue.Request) error {
 	}
 	if err := app.user.VerifyTwoFactor(userID, req.Code); err != nil {
 		app.loginLockout.Fail(ctx, loginUserKey(userID))
+		metrics.LoginFailures.Inc("two_factor")
 		attempts, aerr := app.redis.Incr(ctx, key+":attempts").Result()
 		if aerr == nil {
 			app.redis.Expire(ctx, key+":attempts", twoFactorChallengeTTL)

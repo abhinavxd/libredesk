@@ -26,8 +26,11 @@ var (
 	HTTPRequestSeconds = Default.NewHistogram("libredesk_http_request_seconds",
 		"HTTP request handling time.", nil)
 
+	LoginFailures = Default.NewCounter("libredesk_login_failures_total",
+		"Failed sign-in attempts, by step (password, two_factor), and attempts refused because the account was locked (locked).", "step")
+
 	ScheduledJobRuns = Default.NewCounter("libredesk_scheduled_job_runs_total",
-		"Runs of periodic background jobs, by job and result (ran, skipped).", "job", "result")
+		"Runs of periodic background jobs, by job and result (ran, skipped, failed).", "job", "result")
 )
 
 var startedAt = time.Now()

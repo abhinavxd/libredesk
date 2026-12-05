@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Base de datos Postgres | volumen `postgres-data` | Todo: conversaciones, contactos, configuración, usuarios. |
 | Adjuntos | `./uploads` (con `upload.provider = "fs"`) o el bucket S3 | Ficheros enviados y recibidos, avatares, logos. |
-| `config.toml` | junto al `docker-compose.yml` | Contiene `app.encryption_key`. **Sin esa clave no se pueden descifrar** las contraseñas de buzones, los tokens de canales ni los secretos de 2FA guardados en la base de datos. Guárdala también en un gestor de secretos. |
+| `config.toml` | junto al `docker-compose.yml` | Contiene `app.encryption_key`. **Sin esa clave no se pueden descifrar** las contraseñas de buzones, los tokens de canales ni los secretos de 2FA guardados en la base de datos. Guárdala también en un gestor de secretos. Si se filtra, cámbiala con `--rotate-encryption-key` (ver ROBUSTEZ.md); las copias anteriores siguen necesitando la clave antigua. |
 | Redis (opcional) | volumen `redis-data` | Sesiones abiertas y webhooks recibidos pendientes de procesar. Perderlo cierra las sesiones y, como mucho, pierde las entregas que estaban en cola; no es imprescindible copiarlo. |
 
 Los `docker-compose*.yml` arrancan Redis con `--appendonly yes`, así que un reinicio de Redis no

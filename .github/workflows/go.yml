@@ -69,3 +69,15 @@ jobs:
             base="$(git rev-list --max-parents=0 HEAD | tail -1)"
           fi
           golangci-lint run --new-from-rev="$base" ./...
+
+  monitoring:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # The alert rules must stay valid PromQL and fire on the sample series in alerts_test.yml.
+      - name: Check Prometheus rules
+        run: |
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/deploy/monitoring:/m" -w /m prom/prometheus:v3.5.0 check rules alerts.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/deploy/monitoring:/m" -w /m prom/prometheus:v3.5.0 test rules alerts_test.yml

@@ -226,3 +226,42 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
 
 - Guía en [BACKUPS.md](BACKUPS.md): qué guardar (incluida la clave de cifrado de `config.toml`), copia diaria con `scripts/backup.sh`, copia fuera del servidor, versionado en S3, restauración con `scripts/restore.sh`, prueba mensual de restauración y recuperación a un momento concreto con pgBackRest o WAL-G.
 - `scripts/backup.sh` vuelca la base de datos (`pg_dump -Fc`, dentro del contenedor si existe), archiva los adjuntos, copia `config.toml`, comprueba que el volcado se puede leer, genera sumas SHA-256 y rota las copias antiguas. `scripts/restore.sh` verifica las sumas, recrea la base de datos y restaura volcado y adjuntos.
+
+## Fase 6: operación
+
+### Alertas y panel de Grafana
+
+- `deploy/monitoring/alerts.yml`: 15 reglas de alerta de Prometheus, con descripciones en español. Cubren instancia caída o reiniciándose en bucle, más del 5% de respuestas 5xx, latencia p95 por encima de 2 s, pánicos, picos de errores en el log, envíos salientes fallidos por canal, colas atascadas (en memoria, webhooks en Redis, webhooks salientes), webhooks descartados tras 50 intentos, pool de conexiones agotado, ataques de fuerza bruta al login y memoria alta.
+- `deploy/monitoring/alerts_test.yml` comprueba con `promtool test rules` que las alertas principales saltan con series de ejemplo; el CI lo ejecuta en el job `monitoring` del flujo Go.
+- `deploy/monitoring/grafana-dashboard.json`: panel importable con estado, HTTP (peticiones y latencias p50/p95/p99), mensajes por canal, tiempos de envío, colas, webhooks, base de datos, memoria, websockets, inicios de sesión fallidos, errores por componente y tareas periódicas. Tiene un selector de instancia.
+- `deploy/monitoring/prometheus.yml`: ejemplo de scrape con el token de `[app.metrics]`.
+- Métricas nuevas: `libredesk_stream_entries` (webhooks pendientes y descartados en Redis), `libredesk_login_failures_total`, `libredesk_error_logs_total`, `libredesk_panics_total` y `libredesk_retention_deleted_total`.
+
+### Seguimiento de errores y pánicos
+
+- **Pánicos:** un pánico en un manejador HTTP ya no tumba el proceso. La petición recibe un 500, el pánico se registra en el log con su traza y se cuenta en `libredesk_panics_total`.
+- **Errores:** cada línea de log de nivel error se cuenta por componente (`libredesk_error_logs_total`), sin configurar nada.
+- **Sentry:** con `[app.error_tracking] dsn` (Sentry o un servicio compatible como GlitchTip), los errores del log y los pánicos se envían agrupados por componente, origen y mensaje, con los campos del log como contexto. No se envían cuerpos de petición, cookies ni cabeceras.
+- **Trazas:** `traces_sample_rate` registra esa fracción de las peticiones HTTP como transacciones de rendimiento. Las rutas se agrupan sustituyendo ids y uuids, y se continúan las trazas que llegan con la cabecera `sentry-trace`.
+
+### Rotación de la clave de cifrado
+
+1. Pon la clave nueva en `app.encryption_key`.
+2. Para las instancias.
+3. Ejecuta `LIBREDESK_OLD_ENCRYPTION_KEY=<clave anterior> libredesk --rotate-encryption-key`.
+4. Arranca las instancias con la clave nueva.
+
+- El comando recorre las tablas que guardan secretos (buzones, OIDC, ajustes, proveedores y herramientas de IA, bots, webhooks, enlaces de contexto y 2FA), incluidos los secretos anidados en documentos JSON, y vuelve a cifrar cada valor `enc:`.
+- Todo ocurre en una sola transacción y con el bloqueo de esquema: si un valor no se descifra con ninguna de las dos claves, no se cambia nada y se indica la tabla, la columna y la fila.
+- Repetirlo es seguro: los valores que ya están con la clave nueva se dejan como están.
+
+### Retención de datos
+
+- `[retention]` en `config.toml` activa un trabajo diario, que en un clúster corre en una sola instancia. Borra:
+  - conversaciones resueltas o cerradas cuyo último mensaje tenga más de `conversation_days` días, con sus mensajes;
+  - contactos y visitantes que se hayan quedado sin conversaciones y no se hayan actualizado en `contact_days` días;
+  - entradas del registro de actividad de agentes de más de `activity_log_days` días.
+- Por defecto todo está a 0, es decir, no se borra nada.
+- Las conversaciones abiertas, pospuestas o en espera nunca se borran.
+- Los ficheros adjuntos los elimina después la limpieza de adjuntos huérfanos, que ya existía.
+- Se borra por lotes de 500 para no bloquear el resto de la aplicación. Cada ejecución queda en el log y en las métricas `libredesk_retention_deleted_total` y `libredesk_scheduled_job_runs_total{job="retention"}`.

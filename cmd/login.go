@@ -11,6 +11,7 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
+	"github.com/abhinavxd/libredesk/internal/metrics"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -63,6 +64,7 @@ func handleLogin(r *fastglue.Request) error {
 		var envErr envelope.Error
 		if errors.As(err, &envErr) && envErr.ErrorType == envelope.InputError {
 			app.loginLockout.Fail(ctx, emailKey)
+			metrics.LoginFailures.Inc("password")
 		}
 		return sendErrorEnvelope(r, err)
 	}
@@ -156,6 +158,7 @@ func resetLoginFailures(app *App, user umodels.User) {
 
 // sendAccountLocked answers 429 with the minutes left until the lock ends.
 func sendAccountLocked(r *fastglue.Request, app *App, wait time.Duration) error {
+	metrics.LoginFailures.Inc("locked")
 	minutes := max(1, int(math.Ceil(wait.Minutes())))
 	r.RequestCtx.Response.Header.Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 	return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, app.i18n.Ts("auth.accountLocked", "minutes", strconv.Itoa(minutes)), nil, envelope.RateLimitError)

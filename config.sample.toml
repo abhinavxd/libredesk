@@ -48,6 +48,16 @@ address = "127.0.0.1:9100"
 # Optional bearer token Prometheus must send (Authorization: Bearer <token>).
 token = ""
 # GET http://<address>/health answers "ok" while the database and Redis are reachable.
+# Alert rules and a Grafana dashboard are in deploy/monitoring.
+
+# Optional error reporting to Sentry or a compatible service (GlitchTip, self-hosted Sentry).
+# Error log lines and recovered panics are sent; request bodies, cookies and headers are not.
+[app.error_tracking]
+dsn = ""
+# Defaults to app.env.
+environment = ""
+# Share of HTTP requests recorded as performance traces, from 0 (off) to 1 (all).
+traces_sample_rate = 0
 
 # Several instances sharing the same Postgres and Redis behind a load balancer.
 # No sticky sessions needed: websocket updates, widget messages and cache changes reach every
@@ -214,6 +224,17 @@ continuity_scan_interval = "5m"
 [sla]
 # How often to evaluate SLA compliance for conversations
 evaluation_interval = "5m"
+
+# Data retention: a daily job deletes data older than these periods, in days.
+# 0 keeps it forever (the default). Deleted data cannot be recovered except from a backup.
+[retention]
+# Resolved or closed conversations, with their messages and attachments, this many days
+# after their last message. Open, snoozed and waiting conversations are never deleted.
+conversation_days = 0
+# Contacts and visitors with no conversation left, this many days after their last update.
+contact_days = 0
+# Agent activity log (sign-ins, availability changes).
+activity_log_days = 0
 
 # Rate limits (requests per minute). Most rules count per client IP on
 # unauthenticated endpoints; `api` counts per API key.

@@ -31,6 +31,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/macro"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/report"
+	"github.com/abhinavxd/libredesk/internal/retention"
 	"github.com/abhinavxd/libredesk/internal/search"
 	"github.com/abhinavxd/libredesk/internal/sla"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -182,6 +183,7 @@ func main() {
 
 	// Load the config files into Koanf.
 	initConfig(ko)
+	initErrorTracking()
 
 	// Validate custom static directory if provided.
 	if dir := getCustomStaticDir(); dir != "" {
@@ -228,6 +230,11 @@ func main() {
 	}
 
 	checkPendingUpgrade(db)
+
+	if ko.Bool("rotate-encryption-key") {
+		rotateEncryptionKey(ctx, db)
+		os.Exit(0)
+	}
 
 	// Load app settings from DB into the Koanf instance.
 	settings := initSettings(db)
@@ -336,6 +343,13 @@ func main() {
 	node.singleton(ctx, "notification_cleaner", userNotification.RunNotificationCleaner)
 	node.singleton(ctx, "search_log_cleaner", helpCenter.RunSearchLogCleaner)
 	node.singleton(ctx, "embeddings", ai.Run)
+	node.singleton(ctx, "retention", retention.New(retention.Opts{
+		DB:               db,
+		Lo:               initLogger("retention"),
+		ConversationDays: ko.Int("retention.conversation_days"),
+		ContactDays:      ko.Int("retention.contact_days"),
+		ActivityLogDays:  ko.Int("retention.activity_log_days"),
+	}).Run)
 
 	var app = &App{
 		ctx:              ctx,
@@ -428,7 +442,7 @@ func main() {
 		MaxRequestBodySize:   ko.MustInt("app.server.max_body_size"),
 		MaxKeepaliveDuration: ko.MustDuration("app.server.keepalive_timeout"),
 		ReadBufferSize:       ko.Int("app.server.read_buffer_size"),
-		Handler:              instrumentHTTP(g.Handler()),
+		Handler:              instrumentHTTP(recoverPanic(lo, g.Handler())),
 	}
 
 	startMetricsServer(ctx, app, initLogger("metrics"))
@@ -500,6 +514,7 @@ func main() {
 	lo.Info("shutting down redis")
 	rdb.Close()
 	lo.Info("shutdown complete")
+	flushErrorTracking()
 }
 
 // onUsersOffline returns a callback for MonitorUserAvailability that broadcasts

@@ -1,0 +1,57 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="libredesk", instance="a"}'
+        values: "1 1 0 0 0 0"
+      - series: 'libredesk_http_requests_total{instance="a", method="GET", status="2xx"}'
+        values: "0+90x20"
+      - series: 'libredesk_http_requests_total{instance="a", method="GET", status="5xx"}'
+        values: "0+10x20"
+      - series: 'libredesk_stream_entries{instance="a", stream="inbound", state="dead"}'
+        values: "0 0 0 1 1 1"
+      - series: 'libredesk_outgoing_messages_total{instance="a", channel="email", result="failed"}'
+        values: "0+1x20"
+      - series: 'libredesk_panics_total{instance="a", source="http"}'
+        values: "0 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LibredeskDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: libredesk, instance: a}
+            exp_annotations:
+              summary: "Libredesk a no responde"
+              description: "Prometheus no puede leer /metrics desde hace 2 minutos. Revisa el proceso, la base de datos y Redis (/health)."
+      - eval_time: 15m
+        alertname: LibredeskHighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations:
+              summary: "Más del 5% de las peticiones HTTP fallan con 5xx en a"
+              description: "10% de errores 5xx en los últimos 5 minutos."
+      - eval_time: 5m
+        alertname: LibredeskDeadLetters
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, stream: inbound, state: dead}
+            exp_annotations:
+              summary: "Webhooks de inbound descartados tras 50 intentos"
+              description: "Hay entregas en libredesk:inbound:dead. Investiga el error y reprocésalas."
+      - eval_time: 15m
+        alertname: LibredeskOutgoingMessagesFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, channel: email}
+            exp_annotations:
+              summary: "Fallan los envíos por email"
+              description: "15 mensajes salientes fallidos en 15 minutos. Revisa las credenciales del buzón."
+      - eval_time: 4m
+        alertname: LibredeskPanics
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, source: http}
+            exp_annotations:
+              summary: "Pánico recuperado en a (http)"
+              description: "Una petición falló con un pánico. El log 'panic serving request' tiene la traza."
+      - eval_time: 1m
+        alertname: LibredeskDown
+        exp_alerts: []
