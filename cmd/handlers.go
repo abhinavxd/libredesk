@@ -315,6 +315,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/ai/assistants/{id}/preview", perm(handleAIAssistantPreview, "ai:manage"))
 	g.GET("/api/v1/ai/assistants/{id}/stats", perm(handleGetAIAssistantStats, "ai:manage"))
 
+	// External bots act on the conversations assigned to them with their own token.
+	g.POST("/api/v1/bot/conversations/{uuid}/actions", handleBotAction)
+
 	// AI FAQ learning: review queue for suggestions mined from resolved conversations + on/off setting.
 	g.GET("/api/v1/ai/faq-suggestions", perm(handleGetAIFaqSuggestions, "ai:manage"))
 	g.POST("/api/v1/ai/faq-suggestions/{id}/approve", perm(handleApproveAIFaqSuggestion, "ai:manage"))

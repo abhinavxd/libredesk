@@ -14,6 +14,26 @@ const (
 	FAQStatusRejected = "rejected"
 )
 
+// Assistant kinds.
+const (
+	KindLLM     = "llm"
+	KindWebhook = "webhook"
+)
+
+// BotAction is what an external bot asks for, in its webhook response or through the API: a
+// reply to the customer, and optionally handing the conversation to a human or resolving it.
+type BotAction struct {
+	Reply  string `json:"reply"`
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+}
+
+// Bot actions.
+const (
+	BotActionHandoff = "handoff"
+	BotActionResolve = "resolve"
+)
+
 // Tone and response-length presets shape the customer-facing voice.
 var (
 	Tones           = []string{"friendly", "professional", "neutral", "casual"}
@@ -41,6 +61,18 @@ type Assistant struct {
 	Languages        pq.StringArray `db:"languages" json:"languages"`
 	Enabled          bool           `db:"enabled" json:"enabled"`
 	ToolIDs          []int          `db:"-" json:"tool_ids"`
+
+	// Kind is KindLLM for an assistant that answers with a language model, or KindWebhook for an
+	// external bot that answers through its webhook.
+	Kind       string `db:"kind" json:"kind"`
+	WebhookURL string `db:"webhook_url" json:"webhook_url"`
+	// WebhookSecret signs what is sent to an external bot and BotToken lets the bot call the
+	// API. Both are only returned for a single assistant. On save, an empty secret keeps the
+	// current one.
+	WebhookSecret string `db:"-" json:"webhook_secret,omitempty"`
+	BotToken      string `db:"-" json:"bot_token,omitempty"`
+	// RegenerateToken, when set on a save request, replaces an external bot's API token.
+	RegenerateToken bool `db:"-" json:"regenerate_token,omitempty"`
 
 	// RemoveAvatar, when set on a save request, clears the assistant's current avatar.
 	RemoveAvatar bool `db:"-" json:"remove_avatar"`

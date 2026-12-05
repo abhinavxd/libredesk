@@ -21,6 +21,74 @@
       </FormItem>
     </FormField>
 
+    <FormField v-slot="{ componentField }" name="kind">
+      <FormItem>
+        <FormLabel>{{ t('admin.ai.assistant.kind') }}</FormLabel>
+        <FormControl>
+          <Select v-bind="componentField">
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="llm">{{ t('admin.ai.assistant.kindOption.llm') }}</SelectItem>
+                <SelectItem value="webhook">
+                  {{ t('admin.ai.assistant.kindOption.webhook') }}
+                </SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </FormControl>
+        <FormDescription>{{ t('admin.ai.assistant.kindHint') }}</FormDescription>
+        <FormMessage />
+      </FormItem>
+    </FormField>
+
+    <template v-if="isBot">
+      <FormField v-slot="{ componentField }" name="webhook_url">
+        <FormItem>
+          <FormLabel>{{ t('admin.ai.assistant.bot.url') }}</FormLabel>
+          <FormControl>
+            <Input type="url" placeholder="https://" v-bind="componentField" />
+          </FormControl>
+          <FormDescription>{{ t('admin.ai.assistant.bot.urlHint') }}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+
+      <FormField v-slot="{ componentField }" name="webhook_secret">
+        <FormItem>
+          <FormLabel>{{ t('admin.ai.assistant.bot.secret') }}</FormLabel>
+          <FormControl>
+            <Input
+              type="text"
+              autocomplete="off"
+              :placeholder="t('admin.ai.assistant.bot.secretPlaceholder')"
+              v-bind="componentField"
+            />
+          </FormControl>
+          <FormDescription>{{ t('admin.ai.assistant.bot.secretHint') }}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+
+      <div v-if="initialValues.bot_token" class="space-y-2">
+        <Label for="bot-token">{{ t('admin.ai.assistant.bot.token') }}</Label>
+        <div class="flex gap-2">
+          <Input id="bot-token" :modelValue="initialValues.bot_token" readonly class="font-mono" />
+          <Button type="button" variant="outline" @click="copy(initialValues.bot_token)">
+            {{ t('globals.terms.copy') }}
+          </Button>
+          <Button type="button" variant="outline" :isLoading="formLoading" @click="regenerateToken">
+            {{ t('admin.ai.assistant.bot.regenerate') }}
+          </Button>
+        </div>
+        <p class="ui-description">{{ t('admin.ai.assistant.bot.tokenHint') }}</p>
+        <pre class="text-xs bg-muted rounded-md p-3 overflow-x-auto">{{ apiExample }}</pre>
+      </div>
+      <p v-else class="ui-description">{{ t('admin.ai.assistant.bot.tokenAfterCreate') }}</p>
+    </template>
+
     <div class="space-y-2">
       <div class="text-sm font-medium leading-none">{{ t('admin.ai.assistant.avatar') }}</div>
       <AvatarUpload
@@ -63,7 +131,7 @@
     </FormField>
 
     <FormGrid compact>
-      <FormField v-slot="{ componentField }" name="tone">
+      <FormField v-if="!isBot" v-slot="{ componentField }" name="tone">
         <FormItem>
           <FormLabel>{{ t('admin.ai.assistant.tone') }}</FormLabel>
           <FormControl>
@@ -84,7 +152,7 @@
         </FormItem>
       </FormField>
 
-      <FormField v-slot="{ componentField }" name="response_length">
+      <FormField v-if="!isBot" v-slot="{ componentField }" name="response_length">
         <FormItem>
           <FormLabel>{{ t('admin.ai.assistant.responseLength') }}</FormLabel>
           <FormControl>
@@ -117,7 +185,7 @@
       </FormField>
     </FormGrid>
 
-    <FormField v-slot="{ componentField, handleChange }" name="languages">
+    <FormField v-if="!isBot" v-slot="{ componentField, handleChange }" name="languages">
       <FormItem>
         <FormLabel>{{ t('globals.terms.language', 2) }}</FormLabel>
         <FormControl>
@@ -134,7 +202,11 @@
       </FormItem>
     </FormField>
 
-    <FormField v-slot="{ componentField, handleChange, meta }" name="citations_enabled">
+    <FormField
+      v-if="!isBot"
+      v-slot="{ componentField, handleChange, meta }"
+      name="citations_enabled"
+    >
       <FormItem>
         <SwitchField
           :title="t('admin.ai.assistant.includeArticleReferences')"
@@ -145,7 +217,7 @@
       </FormItem>
     </FormField>
 
-    <FormField v-slot="{ componentField, handleChange }" name="handoff_enabled">
+    <FormField v-if="!isBot" v-slot="{ componentField, handleChange }" name="handoff_enabled">
       <FormItem>
         <SwitchField
           :title="t('admin.ai.assistant.offerHandoff')"
@@ -179,7 +251,7 @@
       </FormItem>
     </FormField>
 
-    <FormField v-slot="{ componentField }" name="instructions">
+    <FormField v-if="!isBot" v-slot="{ componentField }" name="instructions">
       <FormItem>
         <FormLabel>{{ t('admin.ai.assistant.instructions') }}</FormLabel>
         <FormControl>
@@ -194,7 +266,7 @@
       </FormItem>
     </FormField>
 
-    <FormField v-slot="{ componentField }" name="guardrails">
+    <FormField v-if="!isBot" v-slot="{ componentField }" name="guardrails">
       <FormItem>
         <FormLabel>{{ t('admin.ai.assistant.guardrails') }}</FormLabel>
         <FormControl>
@@ -209,7 +281,7 @@
       </FormItem>
     </FormField>
 
-    <div class="space-y-2">
+    <div v-if="!isBot" class="space-y-2">
       <div class="text-sm font-medium leading-none">{{ t('admin.ai.assistant.tools') }}</div>
       <p class="ui-description">{{ t('admin.ai.assistant.toolsHint') }}</p>
       <div class="space-y-3 mt-3">
@@ -255,6 +327,7 @@ import {
   TagsInputItemText
 } from '@shared-ui/components/ui/tags-input'
 import { AvatarUpload } from '@shared-ui/components/ui/avatar'
+import { Label } from '@shared-ui/components/ui/label/index.js'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
 import {
   Select,
@@ -316,27 +389,35 @@ const onAvatarRemove = () => {
 
 const form = useForm({
   validationSchema: toTypedSchema(
-    z.object({
-      name: z
-        .string({ required_error: t('globals.messages.required') })
-        .min(1, { message: t('globals.messages.required') }),
-      description: z.string().optional(),
-      expectation: z.string().optional(),
-      tone: z.string().optional(),
-      response_length: z.string().optional(),
-      max_turns: z.coerce
-        .number()
-        .int()
-        .min(1, { message: t('admin.ai.assistant.maxTurnsHint') })
-        .max(20, { message: t('admin.ai.assistant.maxTurnsHint') }),
-      fallback_team_id: z.string().optional(),
-      handoff_enabled: z.boolean().optional(),
-      citations_enabled: z.boolean().optional(),
-      languages: z.array(z.string()).optional(),
-      instructions: z.string().optional(),
-      guardrails: z.string().optional(),
-      enabled: z.boolean().optional()
-    })
+    z
+      .object({
+        name: z
+          .string({ required_error: t('globals.messages.required') })
+          .min(1, { message: t('globals.messages.required') }),
+        description: z.string().optional(),
+        expectation: z.string().optional(),
+        tone: z.string().optional(),
+        response_length: z.string().optional(),
+        max_turns: z.coerce
+          .number()
+          .int()
+          .min(1, { message: t('admin.ai.assistant.maxTurnsHint') })
+          .max(20, { message: t('admin.ai.assistant.maxTurnsHint') }),
+        fallback_team_id: z.string().optional(),
+        handoff_enabled: z.boolean().optional(),
+        citations_enabled: z.boolean().optional(),
+        languages: z.array(z.string()).optional(),
+        instructions: z.string().optional(),
+        guardrails: z.string().optional(),
+        enabled: z.boolean().optional(),
+        kind: z.enum(['llm', 'webhook']),
+        webhook_url: z.string().optional(),
+        webhook_secret: z.string().max(256).optional()
+      })
+      .refine((v) => v.kind !== 'webhook' || /^https?:\/\/[^/\s]+/i.test(v.webhook_url || ''), {
+        message: t('ai.agent.botInvalidURL'),
+        path: ['webhook_url']
+      })
   ),
   initialValues: {
     name: '',
@@ -351,9 +432,37 @@ const form = useForm({
     languages: [],
     instructions: '',
     guardrails: '',
-    enabled: true
+    enabled: true,
+    kind: 'llm',
+    webhook_url: '',
+    webhook_secret: ''
   }
 })
+
+const isBot = computed(() => form.values.kind === 'webhook')
+const regenerate = ref(false)
+
+const apiExample = computed(
+  () =>
+    `curl -X POST ${window.location.origin}/api/v1/bot/conversations/<conversation_uuid>/actions \\\n` +
+    `  -H "Authorization: Bearer ${props.initialValues.bot_token || '<token>'}" \\\n` +
+    `  -H "Content-Type: application/json" \\\n` +
+    `  -d '{"reply": "Hello!", "action": "handoff", "reason": "Asked for a person"}'`
+)
+
+const copy = async (text) => {
+  await navigator.clipboard.writeText(text)
+  emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { description: t('globals.messages.copied') })
+}
+
+const regenerateToken = async () => {
+  regenerate.value = true
+  try {
+    await onSubmit()
+  } finally {
+    regenerate.value = false
+  }
+}
 
 const toggleTool = (id, checked) => {
   if (checked) {
@@ -380,7 +489,10 @@ watch(
         languages: [...(values.languages || [])],
         instructions: values.instructions || '',
         guardrails: values.guardrails || '',
-        enabled: values.enabled ?? true
+        enabled: values.enabled ?? true,
+        kind: values.kind || 'llm',
+        webhook_url: values.webhook_url || '',
+        webhook_secret: values.webhook_secret || ''
       },
       false
     )
@@ -427,7 +539,11 @@ const onSubmit = form.handleSubmit(async (values) => {
       guardrails: values.guardrails || '',
       enabled: !!values.enabled,
       remove_avatar: removeAvatar.value,
-      tool_ids: [...selectedToolIds.value]
+      tool_ids: [...selectedToolIds.value],
+      kind: values.kind,
+      webhook_url: values.kind === 'webhook' ? values.webhook_url || '' : '',
+      webhook_secret: values.kind === 'webhook' ? values.webhook_secret || '' : '',
+      regenerate_token: regenerate.value
     }
     const formData = new FormData()
     formData.append('data', JSON.stringify(payload))

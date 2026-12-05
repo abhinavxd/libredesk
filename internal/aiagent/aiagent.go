@@ -3,9 +3,11 @@
 package aiagent
 
 import (
+	"cmp"
 	"database/sql"
 	"embed"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +22,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/media"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/setting"
+	"github.com/abhinavxd/libredesk/internal/ssrf"
 	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
@@ -52,6 +55,12 @@ type queries struct {
 	GetAssistantExpectation *sqlx.Stmt `query:"get-assistant-expectation-by-user-id"`
 	InsertAIAgentEvent      *sqlx.Stmt `query:"insert-ai-agent-event"`
 
+	GetAssistantWebhookCredentials *sqlx.Stmt `query:"get-assistant-webhook-credentials"`
+	InsertAssistantWebhook         *sqlx.Stmt `query:"insert-assistant-webhook"`
+	UpdateAssistantWebhook         *sqlx.Stmt `query:"update-assistant-webhook"`
+	DeleteAssistantWebhook         *sqlx.Stmt `query:"delete-assistant-webhook"`
+	GetAssistantIDByBotToken       *sqlx.Stmt `query:"get-assistant-id-by-bot-token"`
+
 	InsertFAQSuggestion           *sqlx.Stmt `query:"insert-faq-suggestion"`
 	CountFAQByConversation        *sqlx.Stmt `query:"count-faq-suggestions-by-conversation"`
 	PendingFAQQuestionExists      *sqlx.Stmt `query:"pending-faq-question-exists"`
@@ -78,6 +87,9 @@ type Manager struct {
 
 	maxSteps           int
 	maxHistoryMessages int
+
+	encryptionKey string
+	botClient     *http.Client
 
 	queue    chan int
 	inflight map[int]bool
@@ -107,6 +119,12 @@ type Opts struct {
 	QueueSize          int
 	MaxSteps           int
 	MaxHistoryMessages int
+	// EncryptionKey encrypts external bots' secrets and tokens.
+	EncryptionKey string
+	// DialControl guards the connections made to external bots.
+	DialControl ssrf.Control
+	// BotTimeout is how long an external bot has to answer each attempt.
+	BotTimeout time.Duration
 }
 
 // New creates the AI agent manager.
@@ -122,21 +140,28 @@ func New(opts Opts, aiManager *ai.Manager, convo *conversation.Manager, inboxMan
 		i18n:               opts.I18n,
 		maxSteps:           opts.MaxSteps,
 		maxHistoryMessages: opts.MaxHistoryMessages,
-		ai:                 aiManager,
-		convo:              convo,
-		inbox:              inboxManager,
-		media:              mediaManager,
-		setting:            settingManager,
-		user:               userManager,
-		notifier:           notifierService,
-		redis:              rdb,
-		queue:              make(chan int, opts.QueueSize),
-		inflight:           map[int]bool{},
-		pending:            map[int]bool{},
-		lastSeen:           map[int]int{},
-		miningQueue:        make(chan int, opts.QueueSize),
-		miningInflight:     map[int]bool{},
-		assistantUserIDs:   map[int]bool{},
+		encryptionKey:      opts.EncryptionKey,
+		botClient: &http.Client{
+			Timeout:   cmp.Or(opts.BotTimeout, defaultBotTimeout),
+			Transport: ssrf.NewTransport(opts.DialControl, 5*time.Second),
+			// A bot answering with a redirect is not followed.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		ai:               aiManager,
+		convo:            convo,
+		inbox:            inboxManager,
+		media:            mediaManager,
+		setting:          settingManager,
+		user:             userManager,
+		notifier:         notifierService,
+		redis:            rdb,
+		queue:            make(chan int, opts.QueueSize),
+		inflight:         map[int]bool{},
+		pending:          map[int]bool{},
+		lastSeen:         map[int]int{},
+		miningQueue:      make(chan int, opts.QueueSize),
+		miningInflight:   map[int]bool{},
+		assistantUserIDs: map[int]bool{},
 	}
 	if err := m.refreshAssistantUserIDs(); err != nil {
 		return nil, err
@@ -193,6 +218,13 @@ func (m *Manager) GetAssistant(id int) (models.Assistant, error) {
 		return a, err
 	}
 	a.ToolIDs = toolIDs
+	if a.Kind == models.KindWebhook {
+		secret, token, err := m.webhookCredentials(a.ID)
+		if err != nil {
+			return a, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		a.WebhookSecret, a.BotToken = secret, token
+	}
 	return a, nil
 }
 
@@ -290,6 +322,10 @@ func (m *Manager) CreateAssistant(a models.Assistant) (models.Assistant, error) 
 		m.lo.Error("error linking assistant tools", "error", err)
 		return models.Assistant{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	if err := m.saveWebhook(tx, id, a, false); err != nil {
+		m.lo.Error("error saving bot webhook", "error", err)
+		return models.Assistant{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
 
 	if err := tx.Commit(); err != nil {
 		m.lo.Error("error committing assistant", "error", err)
@@ -332,6 +368,10 @@ func (m *Manager) UpdateAssistant(id int, a models.Assistant) (models.Assistant,
 	}
 	if err := insertTools(tx, m.q.InsertAssistantTool, id, a.ToolIDs); err != nil {
 		m.lo.Error("error linking assistant tools", "error", err)
+		return models.Assistant{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := m.saveWebhook(tx, id, a, existing.Kind == models.KindWebhook); err != nil {
+		m.lo.Error("error saving bot webhook", "error", err)
 		return models.Assistant{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
@@ -423,7 +463,7 @@ func (m *Manager) validate(a *models.Assistant) error {
 		a.MaxTurns = 6
 	}
 	a.Languages = normalizeLanguages(a.Languages)
-	return nil
+	return m.validateWebhook(a)
 }
 
 // normalizeLanguages trims, drops empties, and dedupes case-insensitively while keeping order.

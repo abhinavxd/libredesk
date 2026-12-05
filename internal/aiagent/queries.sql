@@ -1,23 +1,52 @@
 -- name: get-assistants
 SELECT a.id, a.created_at, a.updated_at, a.user_id, u.first_name AS name, u.avatar_url,
-       a.description, a.instructions, a.guardrails, a.expectation, a.tone, a.response_length, a.max_turns, a.fallback_team_id, a.handoff_enabled, a.citations_enabled, a.languages, a.enabled
+       a.description, a.instructions, a.guardrails, a.expectation, a.tone, a.response_length, a.max_turns, a.fallback_team_id, a.handoff_enabled, a.citations_enabled, a.languages, a.enabled,
+       CASE WHEN w.assistant_id IS NULL THEN 'llm' ELSE 'webhook' END AS kind, COALESCE(w.url, '') AS webhook_url
 FROM ai_assistants a
 JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL
+LEFT JOIN ai_assistant_webhooks w ON w.assistant_id = a.id
 ORDER BY a.updated_at DESC;
 
 -- name: get-assistant
 SELECT a.id, a.created_at, a.updated_at, a.user_id, u.first_name AS name, u.avatar_url,
-       a.description, a.instructions, a.guardrails, a.expectation, a.tone, a.response_length, a.max_turns, a.fallback_team_id, a.handoff_enabled, a.citations_enabled, a.languages, a.enabled
+       a.description, a.instructions, a.guardrails, a.expectation, a.tone, a.response_length, a.max_turns, a.fallback_team_id, a.handoff_enabled, a.citations_enabled, a.languages, a.enabled,
+       CASE WHEN w.assistant_id IS NULL THEN 'llm' ELSE 'webhook' END AS kind, COALESCE(w.url, '') AS webhook_url
 FROM ai_assistants a
 JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL
+LEFT JOIN ai_assistant_webhooks w ON w.assistant_id = a.id
 WHERE a.id = $1;
 
 -- name: get-assistant-by-user-id
 SELECT a.id, a.created_at, a.updated_at, a.user_id, u.first_name AS name, u.avatar_url,
-       a.description, a.instructions, a.guardrails, a.expectation, a.tone, a.response_length, a.max_turns, a.fallback_team_id, a.handoff_enabled, a.citations_enabled, a.languages, a.enabled
+       a.description, a.instructions, a.guardrails, a.expectation, a.tone, a.response_length, a.max_turns, a.fallback_team_id, a.handoff_enabled, a.citations_enabled, a.languages, a.enabled,
+       CASE WHEN w.assistant_id IS NULL THEN 'llm' ELSE 'webhook' END AS kind, COALESCE(w.url, '') AS webhook_url
 FROM ai_assistants a
 JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL
+LEFT JOIN ai_assistant_webhooks w ON w.assistant_id = a.id
 WHERE a.user_id = $1;
+
+-- name: get-assistant-webhook-credentials
+SELECT secret, token FROM ai_assistant_webhooks WHERE assistant_id = $1;
+
+-- name: insert-assistant-webhook
+INSERT INTO ai_assistant_webhooks (assistant_id, url, secret, token, token_hash)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: update-assistant-webhook
+-- $3, $4 and $5 keep the current secret and token when NULL.
+UPDATE ai_assistant_webhooks
+SET url = $2,
+    secret = COALESCE($3, secret),
+    token = COALESCE($4, token),
+    token_hash = COALESCE($5, token_hash),
+    updated_at = now()
+WHERE assistant_id = $1;
+
+-- name: delete-assistant-webhook
+DELETE FROM ai_assistant_webhooks WHERE assistant_id = $1;
+
+-- name: get-assistant-id-by-bot-token
+SELECT assistant_id FROM ai_assistant_webhooks WHERE token_hash = $1;
 
 -- name: get-assistant-user-ids
 -- Deleted assistants stay included: their old replies must still be recognized as AI-authored.

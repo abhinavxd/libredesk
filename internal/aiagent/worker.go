@@ -17,6 +17,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/attachment"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	statusmodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	imageutil "github.com/abhinavxd/libredesk/internal/image"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
@@ -263,6 +264,10 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 	}
 	if turns >= assistant.MaxTurns {
 		m.handoff(conv, assistant, m.i18n.T("ai.agent.handoffMaxTurns"))
+		return
+	}
+	if assistant.Kind == models.KindWebhook {
+		m.runWebhookBot(ctx, conv, assistant, msgs, inbound)
 		return
 	}
 
@@ -561,6 +566,9 @@ func (m *Manager) PreviewReply(ctx context.Context, assistantID int, message str
 	a, err := m.GetAssistant(assistantID)
 	if err != nil {
 		return "", nil, err
+	}
+	if a.Kind == models.KindWebhook {
+		return "", nil, envelope.NewError(envelope.InputError, m.i18n.T("ai.agent.botNoPreview"), nil)
 	}
 	message = strings.TrimSpace(message)
 	if message == "" {

@@ -904,6 +904,21 @@ CREATE TABLE ai_assistant_tools (
 CREATE UNIQUE INDEX index_unique_ai_assistant_tools ON ai_assistant_tools(assistant_id, tool_id);
 CREATE INDEX index_ai_assistant_tools_on_assistant_id ON ai_assistant_tools(assistant_id);
 
+-- External bots: an assistant with a row here answers through a webhook instead of a language
+-- model. The secret signs what is sent to the bot; the token lets the bot act on its
+-- conversations through the API. Both are encrypted with the app encryption key.
+DROP TABLE IF EXISTS ai_assistant_webhooks CASCADE;
+CREATE TABLE ai_assistant_webhooks (
+	assistant_id INTEGER PRIMARY KEY REFERENCES ai_assistants(id) ON DELETE CASCADE,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	url TEXT NOT NULL,
+	secret TEXT NOT NULL,
+	token TEXT NOT NULL,
+	token_hash TEXT NOT NULL UNIQUE,
+	CONSTRAINT constraint_ai_assistant_webhooks_on_url CHECK (length(url) <= 2048)
+);
+
 DROP TABLE IF EXISTS ai_agent_events CASCADE;
 CREATE TABLE ai_agent_events (
 	id BIGSERIAL PRIMARY KEY,

@@ -19,7 +19,9 @@
                 <TabsTrigger value="settings">{{
                   t('admin.ai.assistant.tabs.settings')
                 }}</TabsTrigger>
-                <TabsTrigger value="test">{{ t('admin.ai.assistant.tabs.test') }}</TabsTrigger>
+                <TabsTrigger v-if="assistant.kind !== 'webhook'" value="test">{{
+                  t('admin.ai.assistant.tabs.test')
+                }}</TabsTrigger>
                 <TabsTrigger value="performance">{{
                   t('admin.ai.assistant.tabs.performance')
                 }}</TabsTrigger>
@@ -289,10 +291,17 @@ const breadcrumbLinks = [
 const submitForm = async (values) => {
   try {
     if (props.id) {
-      await api.updateAIAssistant(props.id, values)
+      const resp = await api.updateAIAssistant(props.id, values)
+      assistant.value = resp.data.data
     } else {
-      await api.createAIAssistant(values)
-      router.push({ name: 'ai-assistants' })
+      const resp = await api.createAIAssistant(values)
+      const created = resp.data.data
+      // A new bot's token is on its edit page.
+      if (created.kind === 'webhook') {
+        router.push({ name: 'edit-ai-assistant', params: { id: created.id } })
+      } else {
+        router.push({ name: 'ai-assistants' })
+      }
     }
     aiAssistantStore.invalidate()
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {

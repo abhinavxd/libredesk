@@ -156,3 +156,13 @@ En la ficha de un contacto, **menú (⋮) > Fusionar con otro contacto** (o desd
 - Todo ocurre en una transacción, con los dos contactos bloqueados, y el duplicado se elimina. Queda una nota en el contacto con el nombre y el número del duplicado.
 - Requiere los permisos `contacts:write` y `contacts:delete`. Funciona también con visitantes del chat en vivo: si uno de los dos era contacto, el resultado es contacto.
 - `POST /api/v1/contacts/{id}/merge` con `{"merge_contact_id": N}`.
+
+### Bots externos (webhook)
+
+Además de los asistentes de IA, en **Admin > IA > Asistentes** se puede crear un asistente de tipo **Bot externo (webhook)**: un servicio propio (un menú, un flujo de pedidos, otro motor de IA...) que atiende las conversaciones que se le asignan, igual que un asistente (por regla de automatización o a mano). Se muestra con su nombre y avatar, respeta el límite de turnos y el equipo de respaldo, y sus traspasos y resoluciones cuentan en las estadísticas del asistente.
+
+- **Qué recibe:** por cada mensaje nuevo del cliente, un `POST` a su URL con el evento `message.incoming`: datos de la conversación, del contacto, el mensaje (texto y adjuntos) y los últimos 20 mensajes públicos, cada uno marcado como `contact`, `participant`, `agent` o `bot`. Va firmado en `X-Libredesk-Signature` (`sha256=` + HMAC-SHA256 del cuerpo con el secreto del bot), como los webhooks.
+- **Cómo responde:** en la propia respuesta HTTP, con `{"reply": "...", "action": "handoff" | "resolve", "reason": "..."}` (todo opcional; la respuesta admite Markdown), o más tarde con su token: `POST /api/v1/bot/conversations/{uuid}/actions` y `Authorization: Bearer <token>`, con el mismo cuerpo.
+- **Si falla:** se reintenta ante errores de red, 408, 429 y 5xx (3 intentos, 15 s cada uno, configurable con `ai_agent.bot_timeout`). Si no hay forma de contactarlo, la conversación pasa a una persona con una nota que lo explica, para que el cliente nunca se quede esperando.
+- **Seguridad:** el token solo sirve en conversaciones asignadas al bot (tras un traspaso responde 409), deja de funcionar si el bot se desactiva y se puede regenerar. Secreto y token se guardan cifrados con `app.encryption_key`. Las llamadas al bot pasan por la protección SSRF y no siguen redirecciones.
+- Migración `v2.10.0-rc.3.5` (tabla `ai_assistant_webhooks`).

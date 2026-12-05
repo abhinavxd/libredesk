@@ -166,6 +166,8 @@ queue_size = 1000
 max_steps = 6
 # Conversation messages sent to the model as history. (5-100)
 max_history_messages = 30
+# How long an external bot (webhook) has to answer each attempt.
+bot_timeout = "15s"
 
 [autoassigner]
 # How often to run automatic conversation assignment
