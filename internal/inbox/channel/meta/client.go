@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/abhinavxd/libredesk/internal/ssrf"
 )
 
 const (
@@ -68,22 +70,42 @@ func (e *APIError) IsAuthError() bool { return e.Code == 190 || e.Code == 102 }
 // IsOutsideWindow reports whether the reply came too late for Meta's messaging window.
 func (e *APIError) IsOutsideWindow() bool { return e.Code == 10 && e.Subcode == 2018278 }
 
+// metaCDNSuffixes are the hosts Meta serves customers' attachments from. Webhooks are signed,
+// but a leaked app secret must not let anyone make Libredesk fetch arbitrary URLs.
+var metaCDNSuffixes = []string{".fbsbx.com", ".fbcdn.net", ".facebook.com", ".cdninstagram.com", ".instagram.com"}
+
 // Client calls the Graph API.
 type Client struct {
 	baseURL string
 	http    *http.Client
+	// download fetches attachments: never private or reserved addresses.
+	download *http.Client
+	// testHost is the host of an overridden API URL, whose attachments are also accepted.
+	testHost string
 }
 
 // NewClient returns a Graph API client. apiURL may be empty for Meta's API.
 func NewClient(apiURL string) *Client {
-	if apiURL == "" {
-		apiURL = DefaultAPIURL
-	}
-	return &Client{
-		baseURL: strings.TrimRight(apiURL, "/") + "/" + APIVersion,
+	c := &Client{
 		// Per-request deadlines come from contexts; this only guards stuck connections.
 		http: &http.Client{Timeout: 3 * time.Minute},
 	}
+	if apiURL == "" || apiURL == DefaultAPIURL {
+		apiURL = DefaultAPIURL
+		c.download = &http.Client{
+			Timeout:   3 * time.Minute,
+			Transport: ssrf.NewTransport(ssrf.NewControl(true, nil, nil), 10*time.Second),
+		}
+	} else if u, err := url.Parse(apiURL); err == nil {
+		// A test server stands in for Meta and serves the attachments itself.
+		c.testHost = u.Hostname()
+		c.download = c.http
+	}
+	c.baseURL = strings.TrimRight(apiURL, "/") + "/" + APIVersion
+	if c.download == nil {
+		c.download = c.http
+	}
+	return c
 }
 
 // call sends a request with the page token in the Authorization header, so it never ends up in
@@ -264,11 +286,14 @@ func (c *Client) Download(ctx context.Context, fileURL string, limit int64) ([]b
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, "", fmt.Errorf("invalid attachment url")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
+	if !c.isAttachmentHost(u.Hostname()) {
+		return nil, "", fmt.Errorf("attachment host %q is not a Meta CDN", u.Hostname())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, "", err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.download.Do(req)
 	if err != nil {
 		return nil, "", err
 	}
@@ -284,6 +309,23 @@ func (c *Client) Download(ctx context.Context, fileURL string, limit int64) ([]b
 		return nil, "", ErrTooLarge
 	}
 	return body, resp.Header.Get("Content-Type"), nil
+}
+
+// isAttachmentHost reports whether host is one of Meta's CDNs (or the test server standing in for Meta).
+func (c *Client) isAttachmentHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" {
+		return false
+	}
+	if c.testHost != "" && host == c.testHost {
+		return true
+	}
+	for _, suffix := range metaCDNSuffixes {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizeFilename(name string) string {

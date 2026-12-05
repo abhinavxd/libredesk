@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -200,5 +201,37 @@ func TestNewNeedsAPageAndToken(t *testing.T) {
 	}
 	if ChannelForObject("instagram") != ChannelInstagram || ChannelForObject("page") != ChannelMessenger || ChannelForObject("user") != "" {
 		t.Error("objects mapped wrong")
+	}
+}
+
+func TestAttachmentDownloadOnlyFromMetaCDN(t *testing.T) {
+	c := NewClient("")
+	for host, want := range map[string]bool{
+		"lookaside.fbsbx.com":              true,
+		"scontent.xx.fbcdn.net":            true,
+		"scontent-mad1-1.cdninstagram.com": true,
+		"fbsbx.com.evil.example":           false,
+		"evilfbcdn.net":                    false,
+		"169.254.169.254":                  false,
+		"localhost":                        false,
+		"":                                 false,
+	} {
+		if got := c.isAttachmentHost(host); got != want {
+			t.Errorf("%q: got %v, want %v", host, got, want)
+		}
+	}
+	if _, _, err := c.Download(context.Background(), "http://169.254.169.254/latest/meta-data/", 1024); err == nil {
+		t.Fatal("a non-Meta host must be refused")
+	}
+
+	// A test server standing in for Meta serves the attachments itself.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write([]byte("png"))
+	}))
+	defer srv.Close()
+	body, ct, err := NewClient(srv.URL).Download(context.Background(), srv.URL+"/file.png", 1024)
+	if err != nil || string(body) != "png" || ct != "image/png" {
+		t.Fatalf("test server download: %q %q %v", body, ct, err)
 	}
 }
