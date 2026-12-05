@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	metaChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/meta"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -114,6 +115,10 @@ func setComputedInboxFieldsWithRoot(app *App, inb *imodels.Inbox, rootURL string
 		inb.WebhookURL = apiInboundURLFromRoot(rootURL, inb.UUID)
 		return
 	}
+	if metaChannel.IsChannel(inb.Channel) {
+		inb.WebhookURL = metaWebhookURLFromRoot(rootURL, inb.Channel, inb.ID)
+		return
+	}
 	if inb.Channel != whatsappChannel.ChannelWhatsApp {
 		return
 	}
@@ -222,6 +227,11 @@ func handleCreateInbox(r *fastglue.Request) error {
 			return sendErrorEnvelope(r, err)
 		}
 	}
+	if metaChannel.IsChannel(inbox.Channel) {
+		if err := prepareMetaInbox(r, app, &inbox); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
 
 	createdInbox, err := app.inbox.Create(inbox)
 	if err != nil {
@@ -235,6 +245,9 @@ func handleCreateInbox(r *fastglue.Request) error {
 
 	if createdInbox.Channel == whatsappChannel.ChannelWhatsApp {
 		go postSaveWhatsAppTasks(app, createdInbox.ID)
+	}
+	if metaChannel.IsChannel(createdInbox.Channel) {
+		go subscribeMetaPage(app, createdInbox.ID)
 	}
 
 	// Clear passwords before returning.
@@ -318,6 +331,21 @@ func handleUpdateInbox(r *fastglue.Request) error {
 		}
 	}
 
+	if metaChannel.IsChannel(inbox.Channel) {
+		previous, err := app.inbox.GetDBRecord(id)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		merged, err := app.inbox.MergeSecrets(previous.Config, inbox.Config, metaUpdateKeptFields)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		inbox.Config = merged
+		if err := prepareMetaInbox(r, app, &inbox); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
+
 	updatedInbox, err := app.inbox.Update(id, inbox)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
@@ -330,6 +358,9 @@ func handleUpdateInbox(r *fastglue.Request) error {
 
 	if updatedInbox.Channel == whatsappChannel.ChannelWhatsApp {
 		go postSaveWhatsAppTasks(app, id)
+	}
+	if metaChannel.IsChannel(updatedInbox.Channel) {
+		go subscribeMetaPage(app, id)
 	}
 
 	// Clear passwords before returning.

@@ -90,6 +90,14 @@
           <p class="text-sm font-medium text-foreground">{{ $t('admin.inbox.api.title') }}</p>
           <p class="ui-description">{{ $t('admin.inbox.help.api') }}</p>
         </div>
+        <div class="space-y-1">
+          <p class="text-sm font-medium text-foreground">{{ $t('admin.inbox.messenger.title') }}</p>
+          <p class="ui-description">{{ $t('admin.inbox.help.messenger') }}</p>
+        </div>
+        <div class="space-y-1">
+          <p class="text-sm font-medium text-foreground">{{ $t('admin.inbox.instagram.title') }}</p>
+          <p class="ui-description">{{ $t('admin.inbox.help.instagram') }}</p>
+        </div>
       </div>
     </template>
   </AdminSplitLayout>

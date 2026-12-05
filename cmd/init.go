@@ -872,6 +872,8 @@ func makeInboxInitializer(app *App, mgr *inbox.Manager, signAvatarURL func(*null
 			return initTelegramInbox(app, inboxR)
 		case inbox.ChannelAPI:
 			return initAPIInbox(inboxR)
+		case inbox.ChannelMessenger, inbox.ChannelInstagram:
+			return initMetaInbox(app, inboxR)
 		default:
 			return nil, fmt.Errorf("unknown inbox channel: %s", inboxR.Channel)
 		}

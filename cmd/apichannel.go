@@ -264,19 +264,9 @@ func processAPIInboundMessage(app *App, rec imodels.Inbox, req apiInboundMessage
 	if preview == "" && len(attachments) > 0 {
 		preview = attachments[0].Name
 	}
-	isNew := false
-	convID, convUUID, err := app.conversation.GetLatestOpenConversationForContact(contactID, rec.ID)
-	if errors.Is(err, sql.ErrNoRows) && rec.ReopenWindowHours > 0 {
-		convID, convUUID, err = app.conversation.GetReopenableConversationForContact(contactID, rec.ID, rec.ReopenWindowHours)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		convID, convUUID, err = app.conversation.CreateConversation(contactID, rec.ID, preview, time.Now(), "", false, nil, nil, 0, 0)
-		if err != nil {
-			return "", "", fmt.Errorf("creating conversation: %w", err)
-		}
-		isNew = true
-	} else if err != nil {
-		return "", "", fmt.Errorf("looking up conversation: %w", err)
+	convID, convUUID, isNew, err := contactConversation(app, rec, contactID, preview)
+	if err != nil {
+		return "", "", err
 	}
 
 	msg := cmodels.Message{
@@ -298,4 +288,24 @@ func processAPIInboundMessage(app *App, rec imodels.Inbox, req apiInboundMessage
 		return "", "", err
 	}
 	return convUUID, saved.UUID, nil
+}
+
+// contactConversation returns the contact's open conversation in the inbox, or the one it may
+// reopen within the inbox's reopen window, or a new one.
+func contactConversation(app *App, rec imodels.Inbox, contactID int, preview string) (int, string, bool, error) {
+	convID, convUUID, err := app.conversation.GetLatestOpenConversationForContact(contactID, rec.ID)
+	if errors.Is(err, sql.ErrNoRows) && rec.ReopenWindowHours > 0 {
+		convID, convUUID, err = app.conversation.GetReopenableConversationForContact(contactID, rec.ID, rec.ReopenWindowHours)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		convID, convUUID, err = app.conversation.CreateConversation(contactID, rec.ID, preview, time.Now(), "", false, nil, nil, 0, 0)
+		if err != nil {
+			return 0, "", false, fmt.Errorf("creating conversation: %w", err)
+		}
+		return convID, convUUID, true, nil
+	}
+	if err != nil {
+		return 0, "", false, fmt.Errorf("looking up conversation: %w", err)
+	}
+	return convID, convUUID, false, nil
 }

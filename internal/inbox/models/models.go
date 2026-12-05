@@ -188,7 +188,7 @@ func (m *Inbox) ClearPasswords() error {
 		if m.Secret.Valid && m.Secret.String != "" {
 			m.Secret = null.StringFrom(strings.Repeat(stringutil.PasswordDummy, 10))
 		}
-	case "whatsapp", "telegram", "api":
+	case "whatsapp", "telegram", "api", "messenger", "instagram":
 		var cfg map[string]any
 		if err := json.Unmarshal(m.Config, &cfg); err != nil {
 			return err

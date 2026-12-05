@@ -29,14 +29,17 @@ import (
 )
 
 const (
-	ChannelEmail    = "email"
-	ChannelLiveChat = "livechat"
-	ChannelWhatsApp = "whatsapp"
-	ChannelTelegram = "telegram"
-	ChannelAPI      = "api"
+	ChannelEmail     = "email"
+	ChannelLiveChat  = "livechat"
+	ChannelWhatsApp  = "whatsapp"
+	ChannelTelegram  = "telegram"
+	ChannelAPI       = "api"
+	ChannelMessenger = "messenger"
+	ChannelInstagram = "instagram"
 )
 
-// secretConfigFields are top-level config fields encrypted at rest (WhatsApp, Telegram and API).
+// secretConfigFields are top-level config fields encrypted at rest (WhatsApp, Telegram, API,
+// Messenger and Instagram).
 var secretConfigFields = []string{"access_token", "app_secret", "webhook_verify_token", "bot_token", "webhook_secret", "inbound_token"}
 
 var (
@@ -521,6 +524,12 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			return imodels.Inbox{}, err
 		}
 		inbox.Config = merged
+	case ChannelMessenger, ChannelInstagram:
+		merged, err := m.mergeSecrets(current.Config, inbox.Config, MetaSecretFields)
+		if err != nil {
+			return imodels.Inbox{}, err
+		}
+		inbox.Config = merged
 	}
 
 	// Encrypt sensitive fields before updating
@@ -596,15 +605,18 @@ func (m *Manager) MergeWhatsAppSecrets(current, update json.RawMessage) (json.Ra
 	return m.mergeSecrets(current, update, []string{"access_token", "app_secret", "webhook_verify_token"})
 }
 
-// MergeTelegramSecrets restores masked or empty Telegram secrets in an update config from the stored config.
 // MergeSecrets keeps the current value of each secret field the update leaves empty or masked.
 func (m *Manager) MergeSecrets(current, update json.RawMessage, fields []string) (json.RawMessage, error) {
 	return m.mergeSecrets(current, update, fields)
 }
 
+// MergeTelegramSecrets restores masked or empty Telegram secrets in an update config from the stored config.
 func (m *Manager) MergeTelegramSecrets(current, update json.RawMessage) (json.RawMessage, error) {
 	return m.mergeSecrets(current, update, []string{"bot_token", "webhook_secret"})
 }
+
+// MetaSecretFields are the secrets of Messenger and Instagram inboxes.
+var MetaSecretFields = []string{"access_token", "app_secret"}
 
 func (m *Manager) mergeSecrets(current, update json.RawMessage, fields []string) (json.RawMessage, error) {
 	var currentCfg, updateCfg map[string]any

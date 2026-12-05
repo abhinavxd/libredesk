@@ -296,6 +296,7 @@ func main() {
 	conversation.SetAIAgent(aiAgent)
 
 	waClient := initWhatsAppClient()
+	warnMetaAPIURL()
 	waTemplates := initWhatsAppTemplates(db, i18n, waClient, inbox)
 	conversation.SetWhatsAppTemplateStore(waTemplates)
 	conversation.SetArticleReferenceStore(helpCenter)

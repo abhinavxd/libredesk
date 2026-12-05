@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	metaChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/meta"
 	"mime"
 	"net/http"
 	"path"
@@ -421,6 +422,12 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 
 	// Telegram (webhook mode).
 	g.POST("/webhooks/telegram/{inbox_id}", handleTelegramWebhook)
+
+	// Facebook Messenger and Instagram.
+	g.GET("/webhooks/messenger/{inbox_id}", rateLimit(handleMetaWebhookVerify(metaChannel.ChannelMessenger), "public"))
+	g.POST("/webhooks/messenger/{inbox_id}", handleMetaWebhookEvent(metaChannel.ChannelMessenger))
+	g.GET("/webhooks/instagram/{inbox_id}", rateLimit(handleMetaWebhookVerify(metaChannel.ChannelInstagram), "public"))
+	g.POST("/webhooks/instagram/{inbox_id}", handleMetaWebhookEvent(metaChannel.ChannelInstagram))
 
 	g.GET("/api/v1/whatsapp/contacts/{contact_id}/open-conversation", perm(handleGetWhatsAppOpenConversation, "conversations:read"))
 

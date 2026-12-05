@@ -54,6 +54,16 @@
           :isNewForm="true"
         />
       </div>
+      <div v-else-if="selectedChannel === 'messenger' || selectedChannel === 'instagram'">
+        <MetaInboxForm
+          :key="selectedChannel"
+          :channel="selectedChannel"
+          :initial-values="{}"
+          :submitForm="submitMetaForm"
+          :isLoading="isLoading"
+          :isNewForm="true"
+        />
+      </div>
       <div v-else-if="selectedChannel === 'whatsapp'">
         <WhatsAppInboxForm
           :initial-values="{}"
@@ -71,13 +81,14 @@ import { ref, onMounted } from 'vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { useRouter } from 'vue-router'
 import { CustomBreadcrumb } from '@shared-ui/components/ui/breadcrumb/index.js'
-import { Mail, MessageCircle, Webhook } from 'lucide-vue-next'
+import { Mail, MessageCircle, Webhook, Facebook, Instagram } from 'lucide-vue-next'
 import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 import MenuCard from '@main/components/layout/MenuCard.vue'
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import EmailInboxForm from '@/features/admin/inbox/EmailInboxForm.vue'
 import LivechatInboxForm from '@/features/admin/inbox/LivechatInboxForm.vue'
 import WhatsAppInboxForm from '@/features/admin/inbox/WhatsAppInboxForm.vue'
+import MetaInboxForm from '@/features/admin/inbox/MetaInboxForm.vue'
 import TelegramInboxForm from '@/features/admin/inbox/TelegramInboxForm.vue'
 import ApiInboxForm from '@/features/admin/inbox/ApiInboxForm.vue'
 import TelegramIcon from '@main/components/icons/TelegramIcon.vue'
@@ -147,6 +158,18 @@ const channels = [
     subTitle: t('admin.inbox.help.api'),
     onClick: () => selectChannel('api'),
     icon: Webhook
+  },
+  {
+    title: t('admin.inbox.messenger.title'),
+    subTitle: t('admin.inbox.help.messenger'),
+    onClick: () => selectChannel('messenger'),
+    icon: Facebook
+  },
+  {
+    title: t('admin.inbox.instagram.title'),
+    subTitle: t('admin.inbox.help.instagram'),
+    onClick: () => selectChannel('instagram'),
+    icon: Instagram
   }
 ]
 
@@ -240,6 +263,22 @@ const submitApiForm = (values) => {
   )
 }
 
+// Meta inboxes open on their edit page, which shows the callback URL and verify token.
+const submitMetaForm = (values) => {
+  createInbox(
+    {
+      name: values.name,
+      channel: selectedChannel.value,
+      enabled: values.enabled ?? true,
+      csat_enabled: false,
+      prompt_tags_on_reply: values.prompt_tags_on_reply ?? false,
+      reopen_window_hours: values.reopen_window_hours ?? 0,
+      config: values.config
+    },
+    true
+  )
+}
+
 async function createInbox(payload, openAfterCreate = false) {
   try {
     isLoading.value = true
@@ -247,7 +286,7 @@ async function createInbox(payload, openAfterCreate = false) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('globals.messages.savedSuccessfully')
     })
-    // An API inbox's token and URL are on its edit page.
+    // API and Meta inboxes show what to configure on the other side on their edit page.
     if (openAfterCreate && resp.data.data?.id) {
       router.push({ name: 'edit-inbox', params: { id: resp.data.data.id } })
       return

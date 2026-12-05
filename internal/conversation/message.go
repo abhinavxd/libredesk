@@ -258,6 +258,15 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 		outbound.To = []string{chatID}
 	}
 
+	// Messenger and Instagram replies go to the person's page-scoped id.
+	if inb.Channel() == inbox.ChannelMessenger || inb.Channel() == inbox.ChannelInstagram {
+		recipient, err := m.userStore.GetChannelIdentity(message.MessageReceiverID, inb.Channel())
+		if handleError(err, "error fetching "+inb.Channel()+" id for contact") {
+			return
+		}
+		outbound.To = []string{recipient}
+	}
+
 	// API inbox replies carry the contact's identifier in the external system.
 	if inb.Channel() == inbox.ChannelAPI {
 		identifier, err := m.userStore.GetChannelIdentityWithPrefix(message.MessageReceiverID, inbox.ChannelAPI, strconv.Itoa(message.InboxID)+":")
@@ -411,7 +420,7 @@ func (m *Manager) RenderMessageInTemplate(channel string, message *models.Messag
 			m.lo.Error("could not render email content using template", "id", message.ID, "error", err)
 			return fmt.Errorf("could not render email content using template: %w", err)
 		}
-	case inbox.ChannelLiveChat, inbox.ChannelWhatsApp, inbox.ChannelTelegram, inbox.ChannelAPI:
+	case inbox.ChannelLiveChat, inbox.ChannelWhatsApp, inbox.ChannelTelegram, inbox.ChannelAPI, inbox.ChannelMessenger, inbox.ChannelInstagram:
 		m.RenderArticleReferences(message)
 		return nil
 	default:
