@@ -1,6 +1,10 @@
 # Libredesk built from this source tree (includes the Telegram channel).
 #   docker compose -f docker-compose.build.yml up -d --build
-# Secrets live in .env (system user password) and config.toml (encryption key), both git-ignored.
+# Configuration comes from environment variables (in .env, git-ignored, or in the platform's
+# settings, e.g. Coolify): no config.toml is mounted, so a missing file cannot break the start.
+# The image holds config.sample.toml as its defaults; any of its keys can be set as
+# LIBREDESK_<SECTION>__<KEY>, e.g. LIBREDESK_UPLOAD__ANTIVIRUS__ENABLED=true.
+# Required: LIBREDESK_APP__ENCRYPTION_KEY (32 characters, `openssl rand -hex 16`).
 name: libredesk
 
 services:
@@ -16,6 +20,18 @@ services:
     environment:
       # Sets the System user's password on the first install.
       LIBREDESK_SYSTEM_USER_PASSWORD: ${LIBREDESK_SYSTEM_USER_PASSWORD:-}
+      # Encrypts stored secrets (inbox passwords, API keys). Keep it: changing it needs
+      # `--rotate-encryption-key`.
+      LIBREDESK_APP__ENCRYPTION_KEY: ${LIBREDESK_APP__ENCRYPTION_KEY:?set LIBREDESK_APP__ENCRYPTION_KEY to 32 characters (openssl rand -hex 16)}
+      LIBREDESK_APP__ENV: ${LIBREDESK_APP__ENV:-prod}
+      LIBREDESK_APP__LOG_LEVEL: ${LIBREDESK_APP__LOG_LEVEL:-info}
+      # Header with the client IP set by the reverse proxy (X-Real-Ip behind Traefik/Coolify).
+      # Leave empty when port 9000 is reached directly.
+      LIBREDESK_APP__SERVER__CLIENT_IP_HEADER: ${LIBREDESK_APP__SERVER__CLIENT_IP_HEADER:-}
+      # The same credentials as the db service below.
+      LIBREDESK_DB__USER: ${POSTGRES_USER:-libredesk}
+      LIBREDESK_DB__PASSWORD: ${POSTGRES_PASSWORD:-libredesk}
+      LIBREDESK_DB__DATABASE: ${POSTGRES_DB:-libredesk}
     networks:
       - libredesk
     depends_on:
@@ -25,7 +41,6 @@ services:
         condition: service_started
     volumes:
       - ./uploads:/libredesk/uploads:rw
-      - ./config.toml:/libredesk/config.toml:ro
     command: [sh, -c, "./libredesk --install --idempotent-install --yes --config /libredesk/config.toml && ./libredesk --upgrade --yes --config /libredesk/config.toml && ./libredesk --config /libredesk/config.toml"]
 
   db:
