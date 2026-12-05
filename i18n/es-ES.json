@@ -155,7 +155,7 @@
   "admin.ai.baseUrlHint": "URL base de una API compatible con OpenAI. Déjala vacía para usar la de OpenAI.",
   "admin.ai.completion": "Generación",
   "admin.ai.completionDescription": "El modelo que redacta las respuestas y hace funcionar el copiloto.",
-  "admin.ai.deepseekHint": "Usa deepseek-chat para respuestas y herramientas, o deepseek-reasoner para preguntas más complejas. DeepSeek no lee imágenes ni tiene modelo de embeddings, así que mantén otro proveedor para la base de conocimiento.",
+  "admin.ai.deepseekHint": "Usa deepseek-flash, que también lee imágenes. deepseek-v4-pro no lee imágenes: si lo usas, desactiva «El modelo soporta entrada de imagen». Con el esfuerzo de razonamiento \"none\" responde más rápido; low, high o max activan el modo de razonamiento. DeepSeek no tiene modelo de embeddings, así que mantén otro proveedor para la base de conocimiento.",
   "admin.ai.deepseekNoEmbeddings": "DeepSeek no tiene modelo de embeddings. Elige otro proveedor para los embeddings, como OpenAI u Ollama.",
   "admin.ai.dimensions": "Dimensiones",
   "admin.ai.dimensionsHint": "Debe coincidir con el tamaño de salida del modelo (p. ej. 1536 para text-embedding-3-small). Al cambiarlo, los fragmentos existentes se vuelven a procesar automáticamente.",

@@ -188,7 +188,8 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
 
 ### Proveedor de IA DeepSeek
 
-- En **Administración > IA**, el preset **DeepSeek** rellena `https://api.deepseek.com` y el modelo `deepseek-chat`; `deepseek-reasoner` también funciona. Usa el mismo cliente compatible con OpenAI que el resto de proveedores, con reintentos y límites de uso incluidos.
-- DeepSeek no admite imágenes ni el parámetro `reasoning_effort`, así que con este proveedor no se envían y el formulario oculta esas opciones.
-- El razonamiento que devuelve `deepseek-reasoner` se reenvía mientras el asistente sigue llamando a herramientas en la misma petición, como exige DeepSeek. Con otros proveedores ese campo no se guarda ni se envía.
+- En **Administración > IA**, el preset **DeepSeek** rellena `https://api.deepseek.com` y el modelo `deepseek-flash` (los nombres antiguos `deepseek-chat` y `deepseek-reasoner` se retiraron en julio de 2026). Usa el mismo cliente compatible con OpenAI que el resto de proveedores, con reintentos y límites de uso incluidos.
+- `deepseek-flash` lee imágenes con el mismo formato que OpenAI, así que el preset deja activada la opción **El modelo soporta entrada de imagen**; `deepseek-v4-pro` no lee imágenes y hay que desactivarla.
+- El **esfuerzo de razonamiento** se envía como `reasoning_effort`: `none` desactiva el modo de razonamiento (el preset lo deja así por rapidez) y `low`, `high` o `max` lo activan.
+- Con herramientas, DeepSeek exige que se le reenvíe el razonamiento de todos los turnos anteriores. Dentro de una misma ejecución del asistente se reenvía. Si en el historial hay respuestas sin razonamiento guardado (por ejemplo, conversaciones anteriores del copiloto), esa petición se hace sin modo de razonamiento para que DeepSeek no la rechace. Con otros proveedores el razonamiento no se guarda ni se envía.
 - DeepSeek no tiene modelo de embeddings: se rechaza para ese tipo, y la base de conocimiento necesita otro proveedor (OpenAI, Ollama...).

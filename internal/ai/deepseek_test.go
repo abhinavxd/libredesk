@@ -20,12 +20,54 @@ func TestDeepSeekDefaults(t *testing.T) {
 	if c.cfg.BaseURL != defaultDeepSeekBaseURL || c.cfg.Model != defaultDeepSeekModel {
 		t.Fatalf("unexpected defaults: %q %q", c.cfg.BaseURL, c.cfg.Model)
 	}
-	if c.cfg.Vision || c.cfg.ReasoningEffort != "" {
-		t.Fatal("DeepSeek must not send images or reasoning_effort")
+	// deepseek-flash reads images and takes reasoning_effort, so both are kept.
+	if !c.cfg.Vision || c.cfg.ReasoningEffort != "high" {
+		t.Fatal("DeepSeek must keep vision and reasoning_effort as configured")
 	}
 }
 
-// deepseek-reasoner returns its reasoning apart from the answer and expects it back while a
+// With tools, DeepSeek's thinking mode rejects a request whose earlier assistant turns lack
+// their reasoning, so thinking is turned off for such requests only.
+func TestDeepSeekThinkingOffWithoutReasoningHistory(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+	lo := logf.New(logf.Opts{Writer: &bytes.Buffer{}})
+	tools := []models.ToolDef{{Type: "function", Function: models.ToolFunction{Name: "search", Parameters: []byte(`{}`)}}}
+	history := []models.ChatMessage{{Role: "user", Content: "a"}, {Role: models.RoleAssistant, Content: "b"}, {Role: "user", Content: "c"}}
+	withReasoning := []models.ChatMessage{{Role: "user", Content: "a"}, {Role: models.RoleAssistant, ReasoningContent: "r", ToolCalls: []models.ToolCall{{ID: "1", Type: "function"}}}}
+
+	cases := []struct {
+		name     string
+		effort   string
+		msgs     []models.ChatMessage
+		tools    []models.ToolDef
+		provider string
+		want     any
+	}{
+		{"history without reasoning", "high", history, tools, models.ProviderDeepSeek, "none"},
+		{"default effort is thinking", "", history, tools, models.ProviderDeepSeek, "none"},
+		{"reasoning kept in the run", "high", withReasoning, tools, models.ProviderDeepSeek, "high"},
+		{"no tools", "high", history, nil, models.ProviderDeepSeek, "high"},
+		{"other providers untouched", "high", history, tools, models.ProviderOpenAI, "high"},
+	}
+	for i, c := range cases {
+		client := NewOpenAIClient(models.ProviderConfig{Provider: c.provider, BaseURL: srv.URL, APIKey: "k", Model: "m", ReasoningEffort: c.effort}, &lo, srv.Client(), time.UTC)
+		if _, err := client.SendChatCompletion(context.Background(), models.ChatCompletionPayload{Messages: c.msgs, Tools: c.tools}); err != nil {
+			t.Fatal(err)
+		}
+		if got := bodies[i]["reasoning_effort"]; got != c.want {
+			t.Errorf("%s: reasoning_effort %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// DeepSeek's thinking mode returns its reasoning apart from the answer and expects it back while a
 // run keeps calling tools. Other providers must neither keep nor send it.
 func TestDeepSeekReasoningRoundTrip(t *testing.T) {
 	var bodies []map[string]any
@@ -39,7 +81,7 @@ func TestDeepSeekReasoningRoundTrip(t *testing.T) {
 	}))
 	defer srv.Close()
 	lo := logf.New(logf.Opts{Writer: &bytes.Buffer{}})
-	payload := models.ChatCompletionPayload{Messages: []models.ChatMessage{{Role: "user", Content: "hi", Images: []models.ChatImage{{MediaType: "image/png", Data: "AA=="}}}}}
+	payload := models.ChatCompletionPayload{Messages: []models.ChatMessage{{Role: "user", Content: "hi"}}}
 
 	for _, tc := range []struct {
 		provider string
@@ -55,10 +97,6 @@ func TestDeepSeekReasoningRoundTrip(t *testing.T) {
 		}
 	}
 
-	// The DeepSeek request carried no image parts.
-	if content, ok := bodies[0]["messages"].([]any)[1].(map[string]any)["content"].(string); !ok || content != "hi" {
-		t.Fatalf("DeepSeek request should send plain text content, got %#v", bodies[0]["messages"])
-	}
 
 	b, err := json.Marshal(models.ChatMessage{Role: models.RoleAssistant, ReasoningContent: "look it up"})
 	if err != nil {

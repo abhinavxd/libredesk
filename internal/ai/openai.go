@@ -21,7 +21,7 @@ import (
 const (
 	defaultOpenAIBaseURL   = "https://api.openai.com/v1"
 	defaultDeepSeekBaseURL = "https://api.deepseek.com"
-	defaultDeepSeekModel   = "deepseek-chat"
+	defaultDeepSeekModel   = "deepseek-flash"
 	defaultCompletionModel = "gpt-5.4-mini"
 	defaultEmbeddingModel  = "text-embedding-3-small"
 
@@ -101,13 +101,8 @@ func NewOpenAIClient(cfg models.ProviderConfig, lo *logf.Logger, client *http.Cl
 			cfg.BaseURL = defaultDeepSeekBaseURL
 		}
 	}
-	if cfg.Provider == models.ProviderDeepSeek {
-		if cfg.Model == "" {
-			cfg.Model = defaultDeepSeekModel
-		}
-		// DeepSeek rejects image parts and has no reasoning_effort parameter.
-		cfg.Vision = false
-		cfg.ReasoningEffort = ""
+	if cfg.Provider == models.ProviderDeepSeek && cfg.Model == "" {
+		cfg.Model = defaultDeepSeekModel
 	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 	return &OpenAIClient{cfg: cfg, lo: lo, client: client, loc: loc}
@@ -166,6 +161,12 @@ func (o *OpenAIClient) SendChatCompletion(ctx context.Context, payload models.Ch
 	}
 	if o.cfg.ReasoningEffort != "" {
 		body["reasoning_effort"] = o.cfg.ReasoningEffort
+	}
+	if o.cfg.Provider == models.ProviderDeepSeek && len(payload.Tools) > 0 && deepSeekMissingReasoning(o.cfg.ReasoningEffort, messages) {
+		// With tools, DeepSeek's thinking mode needs the reasoning of every earlier assistant turn
+		// sent back and rejects the request otherwise. Stored chat history keeps only the answers.
+		o.lo.Debug("disabling deepseek thinking for a request whose history has no reasoning", "model", model)
+		body["reasoning_effort"] = deepSeekThinkingOff
 	}
 	if len(payload.Tools) > 0 {
 		body["tools"] = payload.Tools
@@ -400,6 +401,23 @@ func (o *OpenAIClient) doRequest(ctx context.Context, path string, bodyBytes []b
 	default:
 		return respBytes, 0, false, fmt.Errorf("provider API error: status %d: %s", resp.StatusCode, string(respBytes))
 	}
+}
+
+// deepSeekThinkingOff is the reasoning_effort value that turns DeepSeek's thinking mode off.
+const deepSeekThinkingOff = "none"
+
+// deepSeekMissingReasoning reports whether thinking would be on (it is DeepSeek's default)
+// while some earlier assistant turn has no reasoning to send back.
+func deepSeekMissingReasoning(effort string, msgs []models.ChatMessage) bool {
+	if effort == deepSeekThinkingOff {
+		return false
+	}
+	for _, msg := range msgs {
+		if msg.Role == models.RoleAssistant && msg.ReasoningContent == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func backoffDelay(attempt int) time.Duration {

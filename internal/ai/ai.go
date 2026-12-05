@@ -370,10 +370,6 @@ func (m *Manager) UpdateProviderConfig(providerType string, in models.ProviderCo
 	cfg := in
 	cfg.Provider = provider
 	cfg.APIKey = apiKey
-	if provider == models.ProviderDeepSeek {
-		cfg.Vision = false
-		cfg.ReasoningEffort = ""
-	}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		m.lo.Error("error marshaling provider config", "error", err)

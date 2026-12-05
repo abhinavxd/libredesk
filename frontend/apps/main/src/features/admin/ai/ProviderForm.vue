@@ -66,7 +66,7 @@
             </FormItem>
           </FormField>
           <FormField
-            v-if="showCompletionFields && !isDeepSeek"
+            v-if="showCompletionFields"
             v-slot="{ componentField }"
             name="reasoning_effort"
           >
@@ -121,7 +121,7 @@
               <FormMessage />
             </FormItem>
           </FormField>
-          <FormField v-if="!isDeepSeek" v-slot="{ componentField, handleChange }" name="vision">
+          <FormField v-slot="{ componentField, handleChange }" name="vision">
             <FormItem class="col-span-full">
               <SwitchField
                 :title="t('admin.ai.vision')"
@@ -226,7 +226,10 @@ const completionPresets = [
     label: 'DeepSeek',
     provider: 'deepseek',
     base_url: 'https://api.deepseek.com',
-    model: 'deepseek-chat'
+    model: 'deepseek-flash',
+    // deepseek-flash reads images; "none" answers without the slower thinking mode.
+    vision: true,
+    reasoning_effort: 'none'
   },
   {
     value: 'openrouter',
@@ -283,10 +286,8 @@ const applyPreset = (value) => {
   const preset = presets.value.find((p) => p.value === value)
   if (!preset) return
   provider.value = preset.provider || 'openai'
-  if (isDeepSeek.value) {
-    form.setFieldValue('vision', false)
-    form.setFieldValue('reasoning_effort', '')
-  }
+  if (preset.vision != null) form.setFieldValue('vision', preset.vision)
+  if (preset.reasoning_effort != null) form.setFieldValue('reasoning_effort', preset.reasoning_effort)
   form.setFieldValue('base_url', preset.base_url)
   form.setFieldValue('model', preset.model)
   if (props.showEmbeddingFields && preset.dimensions != null) {
@@ -383,8 +384,8 @@ const buildPayload = (values) => {
   payload.api_key = values.api_key || ''
   if (props.showCompletionFields) {
     payload.instructions = values.instructions || ''
-    payload.vision = !isDeepSeek.value && !!values.vision
-    payload.reasoning_effort = isDeepSeek.value ? '' : (values.reasoning_effort || '').trim()
+    payload.vision = !!values.vision
+    payload.reasoning_effort = (values.reasoning_effort || '').trim()
     if (values.temperature !== '' && values.temperature != null)
       payload.temperature = Number(values.temperature)
     if (values.max_tokens !== '' && values.max_tokens != null)
