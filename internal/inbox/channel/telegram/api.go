@@ -250,3 +250,13 @@ func sanitizeFilename(name string) string {
 	}
 	return name
 }
+
+// Transient reports whether Telegram may accept the same call later (rate limits and server errors).
+func (e *APIError) Transient() bool {
+	return e.ErrorCode == http.StatusTooManyRequests || e.StatusCode == http.StatusTooManyRequests || e.StatusCode >= http.StatusInternalServerError
+}
+
+// RetryAfterDuration is the wait Telegram asked for, or zero.
+func (e *APIError) RetryAfterDuration() time.Duration {
+	return time.Duration(e.RetryAfter) * time.Second
+}

@@ -42,3 +42,30 @@ const (
 	// Test event
 	EventWebhookTest WebhookEvent = "webhook.test"
 )
+
+// Delivery statuses.
+const (
+	DeliveryStatusPending   = "pending"
+	DeliveryStatusDelivered = "delivered"
+	DeliveryStatusFailed    = "failed"
+	DeliveryStatusCancelled = "cancelled"
+)
+
+// Delivery is one stored delivery of an event to a webhook, with the outcome of its last attempt.
+type Delivery struct {
+	Total          int        `db:"total" json:"-"`
+	ID             int64      `db:"id" json:"id"`
+	UUID           string     `db:"uuid" json:"uuid"`
+	CreatedAt      time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt      time.Time  `db:"updated_at" json:"updated_at"`
+	WebhookID      int        `db:"webhook_id" json:"webhook_id"`
+	Event          string     `db:"event" json:"event"`
+	Body           string     `db:"body" json:"body"`
+	Status         string     `db:"status" json:"status"`
+	Attempts       int        `db:"attempts" json:"attempts"`
+	NextAttemptAt  time.Time  `db:"next_attempt_at" json:"next_attempt_at"`
+	LastStatusCode *int       `db:"last_status_code" json:"last_status_code"`
+	LastError      string     `db:"last_error" json:"last_error"`
+	LastResponse   string     `db:"last_response" json:"last_response"`
+	DeliveredAt    *time.Time `db:"delivered_at" json:"delivered_at"`
+}

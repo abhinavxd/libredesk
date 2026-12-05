@@ -619,6 +619,10 @@ const updateWebhook = (id, data) =>
 const deleteWebhook = (id) => http.delete(`/api/v1/webhooks/${id}`)
 const toggleWebhook = (id) => http.put(`/api/v1/webhooks/${id}/toggle`)
 const testWebhook = (id) => http.post(`/api/v1/webhooks/${id}/test`)
+const getWebhookDeliveries = (id, params) =>
+  http.get(`/api/v1/webhooks/${id}/deliveries`, { params })
+const retryWebhookDelivery = (id, deliveryId) =>
+  http.post(`/api/v1/webhooks/${id}/deliveries/${deliveryId}/retry`)
 
 const getContextLinks = () => http.get('/api/v1/context-links')
 const getContextLink = (id) => http.get(`/api/v1/context-links/${id}`)
@@ -902,6 +906,8 @@ export default {
   deleteWebhook,
   toggleWebhook,
   testWebhook,
+  getWebhookDeliveries,
+  retryWebhookDelivery,
   getContextLinks,
   getContextLink,
   createContextLink,

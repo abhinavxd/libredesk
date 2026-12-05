@@ -24,12 +24,16 @@
       </template>
     </WebhookForm>
   </LoadingOverlay>
+  <div v-if="!isNewForm" class="mt-10">
+    <WebhookDeliveries :webhookId="props.id" />
+  </div>
 </template>
 
 <script setup>
 import { onMounted, ref, computed } from 'vue'
 import api from '../../../api'
 import WebhookForm from '@/features/admin/webhooks/WebhookForm.vue'
+import WebhookDeliveries from '@/features/admin/webhooks/WebhookDeliveries.vue'
 import LoadingOverlay from '@/components/layout/LoadingOverlay.vue'
 import { CustomBreadcrumb } from '@shared-ui/components/ui/breadcrumb'
 import { Button } from '@shared-ui/components/ui/button'

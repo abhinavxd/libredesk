@@ -26,6 +26,7 @@ import (
 	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
+	"github.com/abhinavxd/libredesk/internal/metrics"
 	"github.com/abhinavxd/libredesk/internal/sla"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
@@ -241,14 +242,21 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 	}
 
 	// Send message
+	sendStart := time.Now()
 	err = inb.Send(outbound)
+	metrics.OutgoingSendSeconds.Observe(time.Since(sendStart).Seconds(), inb.Channel())
 	if err != nil && err != livechat.ErrClientNotConnected {
+		if m.scheduleSendRetry(message, inb.Channel(), err) {
+			return
+		}
+		metrics.OutgoingMessages.Inc(inb.Channel(), "failed")
 		if inb.Channel() == inbox.ChannelWhatsApp {
 			m.RecordWhatsAppSendFailure(message.UUID, err.Error())
 		}
 		handleError(err, "error sending message")
 		return
 	}
+	metrics.OutgoingMessages.Inc(inb.Channel(), "sent")
 
 	if errors.Is(err, livechat.ErrClientNotConnected) {
 		m.lo.Info("outgoing message stored for offline widget", "message_uuid", message.UUID, "conversation_uuid", message.ConversationUUID, "inbox_id", message.InboxID)
@@ -300,6 +308,41 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 			m.automation.EvaluateConversationUpdateRulesByID(message.ConversationID, "", amodels.EventConversationMessageOutgoing, umodels.User{ID: message.SenderID})
 		}
 	}
+}
+
+// scheduleSendRetry keeps a message that failed with a transient error pending and schedules
+// another attempt with exponential backoff. It reports false when the message should be failed.
+func (m *Manager) scheduleSendRetry(message models.Message, channel string, sendErr error) bool {
+	if m.sendMaxRetries <= 0 || message.SendAttempts >= m.sendMaxRetries || !inbox.IsTransientSendError(sendErr) {
+		return false
+	}
+	delay := sendRetryDelay(m.sendRetryBackoff, message.SendAttempts+1)
+	if wait := inbox.SendRetryAfter(sendErr); wait > delay {
+		delay = min(wait, maxSendRetryBackoff)
+	}
+	res, err := m.q.ScheduleMessageSendRetry.Exec(message.UUID, delay.Seconds())
+	if err != nil {
+		m.lo.Error("error scheduling outgoing message retry", "message_uuid", message.UUID, "error", err)
+		return false
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// The message left the pending state meanwhile (deleted, or retried by hand).
+		return true
+	}
+	metrics.OutgoingMessages.Inc(channel, "retry")
+	m.lo.Warn("transient error sending message, will retry",
+		"message_uuid", message.UUID, "conversation_uuid", message.ConversationUUID, "inbox_id", message.InboxID,
+		"channel", channel, "attempt", message.SendAttempts+1, "max_retries", m.sendMaxRetries, "delay", delay, "error", sendErr)
+	return true
+}
+
+// sendRetryDelay is backoff doubled for each retry after the first, capped at maxSendRetryBackoff.
+func sendRetryDelay(backoff time.Duration, retry int) time.Duration {
+	delay := backoff
+	for i := 1; i < retry && delay < maxSendRetryBackoff; i++ {
+		delay *= 2
+	}
+	return min(delay, maxSendRetryBackoff)
 }
 
 // BuildTemplateData builds the common template data map for rendering message content variables.
@@ -1903,4 +1946,9 @@ func (m *Manager) getConversationMessages(conversationUUID string, page, pageSiz
 	}
 
 	return messages, pageSize, nil
+}
+
+// QueueDepths returns how many messages wait in the in-memory incoming and outgoing queues.
+func (m *Manager) QueueDepths() (incoming, outgoing int) {
+	return len(m.incomingMessageQueue), len(m.outgoingMessageQueue)
 }

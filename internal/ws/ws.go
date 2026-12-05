@@ -311,3 +311,14 @@ func closeClients(clients []*Client, closeCode int, reason string) {
 		c.close()
 	}
 }
+
+// ClientCount returns the number of connected agent websocket clients.
+func (h *Hub) ClientCount() int {
+	h.clientsMutex.RLock()
+	defer h.clientsMutex.RUnlock()
+	n := 0
+	for _, clients := range h.clients {
+		n += len(clients)
+	}
+	return n
+}

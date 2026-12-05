@@ -171,3 +171,8 @@ func (e *MetaAPIError) Error() string {
 	}
 	return e.Message
 }
+
+// Transient reports whether Meta may accept the same call later (rate limits and server errors).
+func (e *MetaAPIError) Transient() bool {
+	return e.StatusCode == 429 || e.StatusCode >= 500
+}

@@ -39,6 +39,15 @@ read_buffer_size = 65536
 # Keepalive settings.
 keepalive_timeout = "10s"
 
+# Prometheus metrics (queue depths, message sends and retries, webhook deliveries, HTTP requests,
+# Go runtime) served at /metrics on a separate address, so they are not exposed with the app.
+[app.metrics]
+enabled = false
+# Keep it on loopback or a private network; Prometheus scrapes http://<address>/metrics.
+address = "127.0.0.1:9100"
+# Optional bearer token Prometheus must send (Authorization: Bearer <token>).
+token = ""
+
 [auth]
 # Allow users to sign in with their libredesk email and password.
 # Disable this only after configuring and enabling at least one OIDC provider.
@@ -117,6 +126,12 @@ message_outgoing_scan_interval = "50ms"
 incoming_queue_size = 5000
 # Maximum number of messages that can be queued for outgoing processing
 outgoing_queue_size = 5000
+# Retries of an outgoing message after a transient channel error (network failure, timeout,
+# provider rate limit or 5xx, SMTP 4xx) before it is marked failed. 0 disables automatic retries.
+# Later replies in the same conversation wait for the retried one, so they go out in order.
+send_max_retries = 5
+# First retry delay. Doubles on each retry (30s, 1m, 2m, 4m, 8m), capped at 30 minutes.
+send_retry_backoff = "30s"
 
 [notification]
 # Number of concurrent notification workers
@@ -147,17 +162,21 @@ autoassign_interval = "5m"
 [webhook]
 # Number of webhook delivery workers
 workers = 5
-# Maximum number of webhook deliveries that can be queued
+# Unused: deliveries are queued in the database. Kept for compatibility.
 queue_size = 10000
 # HTTP timeout for webhook requests
 timeout = "15s"
 # Maximum retries after the initial delivery. 0 disables retries.
 # Network errors and HTTP 408, 425, 429 and 5xx responses are retried.
 # Retries preserve the body, signature and X-Libredesk-Delivery-Id so receivers can drop duplicates.
-# Pending retries live in memory and are lost on restart.
+# Deliveries are stored in the database before they are sent, so pending ones survive restarts.
 max_retries = 3
 # Initial retry delay. Doubles between retries (5s, 10s, 20s), capped at 10 minutes.
 retry_backoff = "5s"
+# How often to look for due deliveries queued by other instances or scheduled for retry.
+poll_interval = "1s"
+# How long to keep finished deliveries in the delivery log.
+delivery_retention = "168h"
 
 # SSRF guard for admin-configured outbound URLs (webhooks, OIDC discovery, AI provider and tool calls).
 [ssrf]

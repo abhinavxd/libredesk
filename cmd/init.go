@@ -326,6 +326,8 @@ func initConversations(
 		IncomingMessageQueueSize: ko.MustInt("message.incoming_queue_size"),
 		ContinuityConfig:         continuityConfig,
 		SubjectRefFormat:         ko.String("conversation.subject_ref_format"),
+		SendMaxRetries:           ko.Int("message.send_max_retries"),
+		SendRetryBackoff:         ko.Duration("message.send_retry_backoff"),
 	})
 	if err != nil {
 		log.Fatalf("error initializing conversation manager: %v", err)
@@ -1251,6 +1253,8 @@ func initWebhook(db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.Control) *webhoo
 		DialControl:   dialControl,
 		MaxRetries:    ko.Int("webhook.max_retries"),
 		RetryBackoff:  ko.Duration("webhook.retry_backoff"),
+		PollInterval:  ko.Duration("webhook.poll_interval"),
+		Retention:     ko.Duration("webhook.delivery_retention"),
 	})
 	if err != nil {
 		log.Fatalf("error initializing webhook manager: %v", err)

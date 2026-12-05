@@ -192,3 +192,48 @@ func validateWebhook(app *App, webhook models.Webhook) error {
 	}
 	return nil
 }
+
+// handleGetWebhookDeliveries returns a page of a webhook's delivery log, newest first.
+func handleGetWebhookDeliveries(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
+	status := string(r.RequestCtx.QueryArgs().Peek("status"))
+	switch status {
+	case "", models.DeliveryStatusPending, models.DeliveryStatusDelivered, models.DeliveryStatusFailed, models.DeliveryStatusCancelled:
+	default:
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
+	page, pageSize := getPagination(r)
+	deliveries, total, err := app.webhook.GetDeliveries(id, status, page, pageSize)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(envelope.PageResults{
+		Results:    deliveries,
+		Total:      total,
+		PerPage:    pageSize,
+		TotalPages: (total + pageSize - 1) / pageSize,
+		Page:       page,
+	})
+}
+
+// handleRetryWebhookDelivery queues a finished delivery again.
+func handleRetryWebhookDelivery(r *fastglue.Request) error {
+	var (
+		app           = r.Context.(*App)
+		id, _         = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+		deliveryID, _ = strconv.ParseInt(r.RequestCtx.UserValue("delivery_id").(string), 10, 64)
+	)
+	if id <= 0 || deliveryID <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
+	if err := app.webhook.RetryDelivery(id, deliveryID); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(true)
+}

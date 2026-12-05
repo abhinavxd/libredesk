@@ -339,7 +339,10 @@ CREATE TABLE conversation_messages (
     source_id TEXT NULL,
  	sender_id BIGINT REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE NOT NULL,
     sender_type message_sender_type NOT NULL,
-    meta JSONB DEFAULT '{}'::JSONB NULL
+    meta JSONB DEFAULT '{}'::JSONB NULL,
+    -- Automatic retries of outgoing messages after transient channel errors.
+    send_attempts INT NOT NULL DEFAULT 0,
+    next_send_at TIMESTAMPTZ NULL
 );
 CREATE INDEX index_trgm_conversation_messages_on_text_content ON conversation_messages USING GIN (text_content gin_trgm_ops);
 CREATE INDEX index_conversation_messages_on_conversation_id ON conversation_messages (conversation_id);
@@ -996,6 +999,33 @@ CREATE TABLE webhooks (
 	CONSTRAINT constraint_webhooks_on_secret CHECK (length(secret) <= 255),
 	CONSTRAINT constraint_webhooks_on_events_not_empty CHECK (array_length(events, 1) > 0)
 );
+
+-- Durable outbox of webhook deliveries. Rows are claimed with FOR UPDATE SKIP LOCKED, so several instances can deliver without sending twice.
+DROP TYPE IF EXISTS "webhook_delivery_status" CASCADE; CREATE TYPE "webhook_delivery_status" AS ENUM ('pending', 'delivered', 'failed', 'cancelled');
+DROP TABLE IF EXISTS webhook_deliveries CASCADE;
+CREATE TABLE webhook_deliveries (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	uuid UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+	webhook_id INT NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE ON UPDATE CASCADE,
+	event TEXT NOT NULL,
+	body TEXT NOT NULL,
+	status webhook_delivery_status NOT NULL DEFAULT 'pending',
+	attempts INT NOT NULL DEFAULT 0,
+	next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	locked_until TIMESTAMPTZ NULL,
+	-- The webhook's updated_at when it was last attempted; a retry is cancelled if the webhook was edited since.
+	webhook_updated_at TIMESTAMPTZ NULL,
+	last_status_code INT NULL,
+	last_error TEXT NOT NULL DEFAULT '',
+	last_response TEXT NOT NULL DEFAULT '',
+	delivered_at TIMESTAMPTZ NULL,
+	CONSTRAINT constraint_webhook_deliveries_on_event CHECK (length(event) <= 255)
+);
+CREATE INDEX IF NOT EXISTS index_webhook_deliveries_on_due ON webhook_deliveries (next_attempt_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS index_webhook_deliveries_on_webhook_id_created_at ON webhook_deliveries (webhook_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS index_webhook_deliveries_on_updated_at ON webhook_deliveries (updated_at) WHERE status <> 'pending';
 
 DROP TABLE IF EXISTS context_links CASCADE;
 CREATE TABLE context_links (

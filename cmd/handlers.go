@@ -218,6 +218,8 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.DELETE("/api/v1/webhooks/{id}", perm(handleDeleteWebhook, "webhooks:manage"))
 	g.PUT("/api/v1/webhooks/{id}/toggle", perm(handleToggleWebhook, "webhooks:manage"))
 	g.POST("/api/v1/webhooks/{id}/test", perm(handleTestWebhook, "webhooks:manage"))
+	g.GET("/api/v1/webhooks/{id}/deliveries", perm(handleGetWebhookDeliveries, "webhooks:manage"))
+	g.POST("/api/v1/webhooks/{id}/deliveries/{delivery_id}/retry", perm(handleRetryWebhookDelivery, "webhooks:manage"))
 
 	// Context Links.
 	g.GET("/api/v1/context-links", perm(handleGetContextLinks, "context_links:manage"))
@@ -693,7 +695,8 @@ func sendErrorEnvelope(r *fastglue.Request, err error) error {
 // healthCheckTimeout bounds the database ping, so a hung connection fails the check instead of stalling it.
 const healthCheckTimeout = 3 * time.Second
 
-// handleHealthCheck handles the health check endpoint. It reports healthy only while the database answers.
+// handleHealthCheck handles the health check endpoint. It reports healthy only while the database
+// and Redis (sessions, cache, queues) answer.
 func handleHealthCheck(r *fastglue.Request) error {
 	app := r.Context.(*App)
 
@@ -702,6 +705,12 @@ func handleHealthCheck(r *fastglue.Request) error {
 	if err := app.db.PingContext(ctx); err != nil {
 		app.lo.Error("health check: database unreachable", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "database unreachable", nil, envelope.GeneralError)
+	}
+	if app.redis != nil {
+		if err := app.redis.Ping(ctx).Err(); err != nil {
+			app.lo.Error("health check: redis unreachable", "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "redis unreachable", nil, envelope.GeneralError)
+		}
 	}
 	return r.SendEnvelope(true)
 }

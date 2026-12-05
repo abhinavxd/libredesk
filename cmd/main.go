@@ -400,7 +400,10 @@ func main() {
 		MaxRequestBodySize:   ko.MustInt("app.server.max_body_size"),
 		MaxKeepaliveDuration: ko.MustDuration("app.server.keepalive_timeout"),
 		ReadBufferSize:       ko.Int("app.server.read_buffer_size"),
+		Handler:              instrumentHTTP(g.Handler()),
 	}
+
+	startMetricsServer(ctx, app, initLogger("metrics"))
 
 	go func() {
 		lo.Info("server starting", "address", ko.String("app.server.address"))

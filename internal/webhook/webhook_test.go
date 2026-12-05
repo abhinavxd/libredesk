@@ -11,6 +11,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/webhook/models"
+	"github.com/jmoiron/sqlx"
 	"github.com/zerodha/logf"
 )
 
@@ -28,59 +29,13 @@ type recordingReceiver struct {
 	mu         sync.Mutex
 	deliveries []receivedDelivery
 	statuses   []int
+	fallback   int
 	arrived    chan struct{}
 }
 
+// newRecordingReceiver answers with the given statuses in turn, then 200.
 func newRecordingReceiver(statuses ...int) *recordingReceiver {
-	return &recordingReceiver{statuses: statuses, arrived: make(chan struct{}, 16)}
-}
-
-func newDeliveryManager(maxRetries int) *Manager {
-	lo := logf.New(logf.Opts{})
-	return &Manager{
-		lo:            &lo,
-		deliveryQueue: make(chan DeliveryTask, 4),
-		httpClient:    &http.Client{Timeout: 2 * time.Second},
-		maxRetries:    max(maxRetries, 0),
-		retryBackoff:  time.Millisecond,
-	}
-}
-
-func newStoredWebhook(t *testing.T, url string, retryBackoff time.Duration) (*Manager, models.Webhook) {
-	t.Helper()
-	db := testutil.NewDB(t, "webhook_delivery")
-	lo := logf.New(logf.Opts{})
-	m, err := New(Opts{
-		DB:            db,
-		Lo:            &lo,
-		I18n:          testutil.NewI18n(t),
-		Workers:       2,
-		QueueSize:     16,
-		Timeout:       2 * time.Second,
-		EncryptionKey: testEncryptionKey,
-		MaxRetries:    2,
-		RetryBackoff:  retryBackoff,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	webhook, err := m.Create(models.Webhook{
-		Name:     "receiver",
-		URL:      url,
-		Events:   []string{string(models.EventConversationCreated)},
-		Secret:   "receiver-secret",
-		IsActive: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	m.Run(ctx)
-	t.Cleanup(func() {
-		cancel()
-		m.Close()
-	})
-	return m, webhook
+	return &recordingReceiver{statuses: statuses, fallback: http.StatusOK, arrived: make(chan struct{}, 256)}
 }
 
 func (r *recordingReceiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -93,7 +48,7 @@ func (r *recordingReceiver) ServeHTTP(w http.ResponseWriter, req *http.Request) 
 		signature:  req.Header.Get("X-Libredesk-Signature"),
 		body:       string(body),
 	})
-	status := http.StatusOK
+	status := r.fallback
 	if len(r.statuses) > 0 {
 		status = r.statuses[0]
 		r.statuses = r.statuses[1:]
@@ -103,19 +58,123 @@ func (r *recordingReceiver) ServeHTTP(w http.ResponseWriter, req *http.Request) 
 	r.arrived <- struct{}{}
 }
 
+func (r *recordingReceiver) received() []receivedDelivery {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]receivedDelivery(nil), r.deliveries...)
+}
+
+func (r *recordingReceiver) waitFor(t *testing.T, count int) []receivedDelivery {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for len(r.received()) < count {
+		select {
+		case <-r.arrived:
+		case <-deadline:
+			t.Fatalf("received %d deliveries, want %d", len(r.received()), count)
+		}
+	}
+	return r.received()
+}
+
+type managerOpts struct {
+	maxRetries   int
+	retryBackoff time.Duration
+	workers      int
+}
+
+// newManager builds a manager on db without starting it.
+func newManager(t *testing.T, db *sqlx.DB, o managerOpts) *Manager {
+	t.Helper()
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{
+		DB:            db,
+		Lo:            &lo,
+		I18n:          testutil.NewI18n(t),
+		Workers:       max(o.workers, 2),
+		Timeout:       2 * time.Second,
+		EncryptionKey: testEncryptionKey,
+		MaxRetries:    o.maxRetries,
+		RetryBackoff:  max(o.retryBackoff, 10*time.Millisecond),
+		PollInterval:  20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func start(t *testing.T, m *Manager) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.Run(ctx)
+	t.Cleanup(func() {
+		cancel()
+		m.Close()
+	})
+}
+
+func createWebhook(t *testing.T, m *Manager, url string) models.Webhook {
+	t.Helper()
+	webhook, err := m.Create(models.Webhook{
+		Name:     "receiver " + url,
+		URL:      url,
+		Events:   []string{string(models.EventConversationCreated)},
+		Secret:   "receiver-secret",
+		IsActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return webhook
+}
+
+// setup returns a started manager with one webhook pointing at receiver.
+func setup(t *testing.T, receiver http.Handler, o managerOpts) (*Manager, models.Webhook, *sqlx.DB) {
+	t.Helper()
+	server := httptest.NewServer(receiver)
+	t.Cleanup(server.Close)
+	db := testutil.NewDB(t, "webhook_delivery")
+	m := newManager(t, db, o)
+	webhook := createWebhook(t, m, server.URL)
+	start(t, m)
+	return m, webhook, db
+}
+
+func deliveryStatus(t *testing.T, db *sqlx.DB) (string, int) {
+	t.Helper()
+	var row struct {
+		Status   string `db:"status"`
+		Attempts int    `db:"attempts"`
+	}
+	if err := db.Get(&row, `SELECT status, attempts FROM webhook_deliveries ORDER BY id LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	return row.Status, row.Attempts
+}
+
+func waitForStatus(t *testing.T, db *sqlx.DB, want string) int {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		status, attempts := deliveryStatus(t, db)
+		if status == want {
+			return attempts
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("delivery status = %s after %d attempts, want %s", status, attempts, want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestRetriedDeliveriesKeepTheirIdentityBodyAndSignature(t *testing.T) {
 	receiver := newRecordingReceiver(http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusOK)
-	server := httptest.NewServer(receiver)
-	defer server.Close()
-	m := newDeliveryManager(3 /** maxRetries **/)
-	webhook := models.Webhook{ID: 7, URL: server.URL, Secret: "receiver-secret", IsActive: true}
+	m, _, db := setup(t, receiver, managerOpts{maxRetries: 3})
 
-	deliverUntilSettled(t, m, webhook, DeliveryTask{Event: models.EventConversationCreated, Payload: map[string]any{"uuid": "c-1"}})
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
 
-	deliveries := receiver.received()
-	if len(deliveries) != 3 {
-		t.Fatalf("received %d deliveries, want 3", len(deliveries))
-	}
+	deliveries := receiver.waitFor(t, 3)
 	first := deliveries[0]
 	if first.deliveryID == "" || first.signature == "" {
 		t.Fatalf("the first delivery lacks its id or signature: %+v", first)
@@ -131,50 +190,35 @@ func TestRetriedDeliveriesKeepTheirIdentityBodyAndSignature(t *testing.T) {
 			t.Fatalf("attempt header = %q, want %q", delivery.attempt, want)
 		}
 	}
+	if attempts := waitForStatus(t, db, models.DeliveryStatusDelivered); attempts != 3 {
+		t.Fatalf("stored attempts = %d, want 3", attempts)
+	}
 }
 
 func TestEveryDeliveryGetsItsOwnIdentity(t *testing.T) {
 	receiver := newRecordingReceiver()
-	server := httptest.NewServer(receiver)
-	defer server.Close()
-	m := newDeliveryManager(3 /** maxRetries **/)
-	webhook := models.Webhook{ID: 7, URL: server.URL, IsActive: true}
+	m, _, _ := setup(t, receiver, managerOpts{})
 
-	m.deliverSingleWebhook(webhook, DeliveryTask{Event: models.EventConversationCreated, Payload: map[string]any{"uuid": "c-1"}})
-	m.deliverSingleWebhook(webhook, DeliveryTask{Event: models.EventConversationCreated, Payload: map[string]any{"uuid": "c-2"}})
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-2"})
 
-	deliveries := receiver.received()
-	if len(deliveries) != 2 || deliveries[0].deliveryID == deliveries[1].deliveryID {
-		t.Fatalf("two events share a delivery id: %+v", deliveries)
+	deliveries := receiver.waitFor(t, 2)
+	if deliveries[0].deliveryID == deliveries[1].deliveryID {
+		t.Fatalf("two events share the delivery id %q", deliveries[0].deliveryID)
 	}
 }
 
 func TestOnlyTransientFailuresAreRetried(t *testing.T) {
-	for _, tt := range []struct {
-		status int
-		want   int
-	}{
-		{http.StatusBadRequest, 1},
-		{http.StatusUnauthorized, 1},
-		{http.StatusNotFound, 1},
-		{http.StatusRequestTimeout, 2},
-		{http.StatusTooEarly, 2},
-		{http.StatusTooManyRequests, 2},
-		{http.StatusInternalServerError, 2},
-		{http.StatusBadGateway, 2},
-	} {
-		t.Run(http.StatusText(tt.status), func(t *testing.T) {
-			receiver := newRecordingReceiver(tt.status, http.StatusOK)
-			server := httptest.NewServer(receiver)
-			defer server.Close()
-			m := newDeliveryManager(3 /** maxRetries **/)
+	receiver := newRecordingReceiver(http.StatusBadRequest)
+	m, _, db := setup(t, receiver, managerOpts{maxRetries: 3})
 
-			deliverUntilSettled(t, m, models.Webhook{ID: 7, URL: server.URL, IsActive: true}, DeliveryTask{Event: models.EventConversationCreated})
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
 
-			if got := len(receiver.received()); got != tt.want {
-				t.Fatalf("received %d deliveries after %d, want %d", got, tt.status, tt.want)
-			}
-		})
+	if attempts := waitForStatus(t, db, models.DeliveryStatusFailed); attempts != 1 {
+		t.Fatalf("a 400 was attempted %d times, want 1", attempts)
+	}
+	if got := len(receiver.received()); got != 1 {
+		t.Fatalf("receiver got %d requests, want 1", got)
 	}
 }
 
@@ -182,126 +226,124 @@ func TestUnreachableReceiversAreRetried(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	url := server.URL
 	server.Close()
-	m := newDeliveryManager(1 /** maxRetries **/)
-	edited := time.Date(2026, 10, 27, 9, 0, 0, 0, time.UTC)
+	db := testutil.NewDB(t, "webhook_delivery")
+	m := newManager(t, db, managerOpts{maxRetries: 2})
+	createWebhook(t, m, url)
+	start(t, m)
 
-	m.deliverSingleWebhook(models.Webhook{ID: 7, URL: url, IsActive: true, UpdatedAt: edited}, DeliveryTask{Event: models.EventConversationCreated})
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
 
-	next, ok := scheduledRetry(t, m)
-	if !ok || next.attempt != 2 {
-		t.Fatalf("no second attempt was scheduled after a connection error: %+v", next)
-	}
-	if !next.webhookUpdatedAt.Equal(edited) {
-		t.Fatalf("the retry remembers revision %v, want %v", next.webhookUpdatedAt, edited)
-	}
-}
-
-func TestARetryIsStaleOnlyWhenTheWebhookChanged(t *testing.T) {
-	first := time.Date(2026, 10, 27, 9, 0, 0, 0, time.UTC)
-	later := first.Add(time.Minute)
-	for _, tt := range []struct {
-		name    string
-		task    DeliveryTask
-		webhook models.Webhook
-		stale   bool
-	}{
-		{"first attempt", DeliveryTask{}, models.Webhook{UpdatedAt: later}, false},
-		{"unchanged webhook", DeliveryTask{webhookUpdatedAt: first}, models.Webhook{UpdatedAt: first}, false},
-		{"edited webhook", DeliveryTask{webhookUpdatedAt: first}, models.Webhook{UpdatedAt: later}, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.task.staleFor(tt.webhook); got != tt.stale {
-				t.Fatalf("staleFor = %v, want %v", got, tt.stale)
-			}
-		})
+	if attempts := waitForStatus(t, db, models.DeliveryStatusFailed); attempts != 3 {
+		t.Fatalf("unreachable receiver attempted %d times, want 3", attempts)
 	}
 }
 
 func TestDeliveryStopsAfterMaxRetries(t *testing.T) {
-	for _, tt := range []struct {
-		name       string
-		maxRetries int
-		want       int
-	}{
-		{"negative", -1, 1},
-		{"zero", 0, 1},
-		{"one", 1, 2},
-		{"three", 3, 4},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			statuses := make([]int, tt.want+1)
-			for i := range statuses {
-				statuses[i] = http.StatusServiceUnavailable
-			}
-			receiver := newRecordingReceiver(statuses...)
-			server := httptest.NewServer(receiver)
-			defer server.Close()
-			m := newDeliveryManager(tt.maxRetries)
-
-			deliverUntilSettled(t, m, models.Webhook{ID: 7, URL: server.URL, IsActive: true}, DeliveryTask{Event: models.EventConversationCreated})
-
-			if got := len(receiver.received()); got != tt.want {
-				t.Fatalf("received %d deliveries with max_retries %d, want %d", got, tt.maxRetries, tt.want)
-			}
-		})
-	}
-}
-
-func TestTestDeliveriesAreNotRetried(t *testing.T) {
-	receiver := newRecordingReceiver(http.StatusServiceUnavailable)
-	server := httptest.NewServer(receiver)
-	defer server.Close()
-	m := newDeliveryManager(3 /** maxRetries **/)
-
-	deliverUntilSettled(t, m, models.Webhook{ID: 7, URL: server.URL, IsActive: true}, DeliveryTask{Event: models.EventWebhookTest})
-
-	if got := len(receiver.received()); got != 1 {
-		t.Fatalf("received %d test deliveries, want 1", got)
-	}
-}
-
-func TestNoRetryIsQueuedAfterClose(t *testing.T) {
-	m := newDeliveryManager(3 /** maxRetries **/)
-	m.Close()
-
-	m.enqueueRetry(DeliveryTask{Event: models.EventConversationCreated, WebhookID: 7, attempt: 2})
-
-	if _, ok := <-m.deliveryQueue; ok {
-		t.Fatal("a retry was queued after Close")
-	}
-}
-
-func TestRetryDelayDoublesUpToTheCap(t *testing.T) {
-	m := &Manager{retryBackoff: time.Second}
-	for attempt, want := range map[int]time.Duration{1: time.Second, 2: 2 * time.Second, 3: 4 * time.Second, 20: maxRetryBackoff} {
-		if got := m.retryDelay(attempt); got != want {
-			t.Fatalf("retryDelay(%d) = %v, want %v", attempt, got, want)
-		}
-	}
-}
-
-func TestRetriesGoThroughTheWorkerAndReadTheWebhookAgain(t *testing.T) {
-	receiver := newRecordingReceiver(http.StatusServiceUnavailable, http.StatusOK)
-	server := httptest.NewServer(receiver)
-	defer server.Close()
-	m, _ := newStoredWebhook(t, server.URL, 10*time.Millisecond)
+	receiver := newRecordingReceiver()
+	receiver.fallback = http.StatusServiceUnavailable
+	m, _, db := setup(t, receiver, managerOpts{maxRetries: 2})
 
 	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
 
-	deliveries := receiver.waitFor(t, 2)
-	if deliveries[0].deliveryID != deliveries[1].deliveryID || deliveries[1].attempt != "2" {
-		t.Fatalf("the retry is not the same delivery: %+v", deliveries)
+	waitForStatus(t, db, models.DeliveryStatusFailed)
+	time.Sleep(100 * time.Millisecond)
+	if got := len(receiver.received()); got != 3 {
+		t.Fatalf("receiver got %d requests, want 3 (first + 2 retries)", got)
+	}
+}
+
+func TestTestDeliveriesAreNotStoredOrRetried(t *testing.T) {
+	receiver := newRecordingReceiver(http.StatusServiceUnavailable)
+	m, webhook, db := setup(t, receiver, managerOpts{maxRetries: 3})
+
+	if err := m.SendTestWebhook(webhook.ID); err != nil {
+		t.Fatal(err)
+	}
+	receiver.waitFor(t, 1)
+	time.Sleep(100 * time.Millisecond)
+	if got := len(receiver.received()); got != 1 {
+		t.Fatalf("test webhook sent %d times, want 1", got)
+	}
+	var stored int
+	db.Get(&stored, `SELECT COUNT(*) FROM webhook_deliveries`)
+	if stored != 0 {
+		t.Fatalf("test delivery was stored %d times", stored)
+	}
+}
+
+func TestDeliveriesSurviveARestart(t *testing.T) {
+	receiver := newRecordingReceiver()
+	server := httptest.NewServer(receiver)
+	defer server.Close()
+	db := testutil.NewDB(t, "webhook_delivery")
+
+	// Queued while nothing is running, as if the process died before sending.
+	stopped := newManager(t, db, managerOpts{})
+	createWebhook(t, stopped, server.URL)
+	stopped.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
+	stopped.Close()
+	if status, _ := deliveryStatus(t, db); status != models.DeliveryStatusPending {
+		t.Fatalf("queued delivery status = %s, want pending", status)
+	}
+
+	start(t, newManager(t, db, managerOpts{}))
+	receiver.waitFor(t, 1)
+	waitForStatus(t, db, models.DeliveryStatusDelivered)
+}
+
+func TestAStaleLockIsReclaimed(t *testing.T) {
+	receiver := newRecordingReceiver()
+	m, _, db := setup(t, receiver, managerOpts{})
+	// A claim whose instance crashed: locked, with its lock expired.
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
+	receiver.waitFor(t, 1)
+	waitForStatus(t, db, models.DeliveryStatusDelivered)
+	db.MustExec(`UPDATE webhook_deliveries SET status = 'pending', locked_until = NOW() - INTERVAL '1 second'`)
+	m.Wake()
+
+	receiver.waitFor(t, 2)
+}
+
+func TestTwoInstancesNeverDeliverTheSameEventTwice(t *testing.T) {
+	receiver := newRecordingReceiver()
+	server := httptest.NewServer(receiver)
+	defer server.Close()
+	db := testutil.NewDB(t, "webhook_delivery")
+	a := newManager(t, db, managerOpts{workers: 4})
+	b := newManager(t, db, managerOpts{workers: 4})
+	createWebhook(t, a, server.URL)
+	start(t, a)
+	start(t, b)
+
+	const events = 60
+	for i := 0; i < events; i++ {
+		if i%2 == 0 {
+			a.TriggerEvent(models.EventConversationCreated, map[string]any{"n": i})
+		} else {
+			b.TriggerEvent(models.EventConversationCreated, map[string]any{"n": i})
+		}
+	}
+	receiver.waitFor(t, events)
+	time.Sleep(200 * time.Millisecond)
+
+	seen := map[string]bool{}
+	for _, d := range receiver.received() {
+		if seen[d.deliveryID] {
+			t.Fatalf("delivery %s was sent twice", d.deliveryID)
+		}
+		seen[d.deliveryID] = true
+	}
+	if len(seen) != events {
+		t.Fatalf("got %d distinct deliveries, want %d", len(seen), events)
 	}
 }
 
 func TestARetryIsDroppedWhenTheWebhookWasEdited(t *testing.T) {
 	oldReceiver := newRecordingReceiver(http.StatusServiceUnavailable, http.StatusOK)
-	oldServer := httptest.NewServer(oldReceiver)
-	defer oldServer.Close()
 	newReceiver := newRecordingReceiver()
 	newServer := httptest.NewServer(newReceiver)
 	defer newServer.Close()
-	m, webhook := newStoredWebhook(t, oldServer.URL, 300*time.Millisecond)
+	m, webhook, db := setup(t, oldReceiver, managerOpts{maxRetries: 2, retryBackoff: 300 * time.Millisecond})
 
 	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
 	oldReceiver.waitFor(t, 1)
@@ -309,53 +351,137 @@ func TestARetryIsDroppedWhenTheWebhookWasEdited(t *testing.T) {
 	if _, err := m.Update(webhook.ID, webhook); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(time.Second)
 
+	waitForStatus(t, db, models.DeliveryStatusCancelled)
 	if got := len(oldReceiver.received()) + len(newReceiver.received()); got != 1 {
 		t.Fatalf("received %d deliveries after the webhook was edited, want only the first one", got)
 	}
 }
 
-func (r *recordingReceiver) received() []receivedDelivery {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]receivedDelivery(nil), r.deliveries...)
-}
-
-func (r *recordingReceiver) waitFor(t *testing.T, count int) []receivedDelivery {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for len(r.received()) < count {
-		select {
-		case <-r.arrived:
-		case <-deadline:
-			t.Fatalf("received %d deliveries, want %d", len(r.received()), count)
-		}
+func TestDeliveriesOfADisabledWebhookAreCancelled(t *testing.T) {
+	receiver := newRecordingReceiver()
+	server := httptest.NewServer(receiver)
+	defer server.Close()
+	db := testutil.NewDB(t, "webhook_delivery")
+	m := newManager(t, db, managerOpts{})
+	webhook := createWebhook(t, m, server.URL)
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
+	if _, err := m.Toggle(webhook.ID); err != nil {
+		t.Fatal(err)
 	}
-	return r.received()
-}
+	start(t, m)
 
-func scheduledRetry(t *testing.T, m *Manager) (DeliveryTask, bool) {
-	t.Helper()
-	select {
-	case task := <-m.deliveryQueue:
-		return task, true
-	case <-time.After(100 * time.Millisecond):
-		return DeliveryTask{}, false
+	waitForStatus(t, db, models.DeliveryStatusCancelled)
+	if got := len(receiver.received()); got != 0 {
+		t.Fatalf("disabled webhook received %d deliveries", got)
 	}
 }
 
-func deliverUntilSettled(t *testing.T, m *Manager, webhook models.Webhook, first DeliveryTask) {
-	t.Helper()
-	m.deliverSingleWebhook(webhook, first)
-	for {
-		next, ok := scheduledRetry(t, m)
-		if !ok {
-			return
+func TestOnlySubscribedWebhooksGetAnEvent(t *testing.T) {
+	receiver := newRecordingReceiver()
+	m, _, db := setup(t, receiver, managerOpts{})
+
+	m.TriggerEvent(models.EventMessageCreated, map[string]any{"uuid": "m-1"})
+
+	var stored int
+	if err := db.Get(&stored, `SELECT COUNT(*) FROM webhook_deliveries`); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 0 {
+		t.Fatalf("an unsubscribed event made %d deliveries", stored)
+	}
+}
+
+func TestATargetedDeliveryIgnoresSubscriptions(t *testing.T) {
+	receiver := newRecordingReceiver()
+	m, webhook, _ := setup(t, receiver, managerOpts{})
+
+	m.TriggerWebhook(webhook.ID, "priority_escalated", map[string]any{"uuid": "c-1"})
+
+	if d := receiver.waitFor(t, 1)[0]; d.event != "priority_escalated" {
+		t.Fatalf("event header = %q", d.event)
+	}
+}
+
+func TestAFailedDeliveryCanBeRetriedByHand(t *testing.T) {
+	receiver := newRecordingReceiver(http.StatusBadRequest)
+	m, webhook, db := setup(t, receiver, managerOpts{})
+
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
+	waitForStatus(t, db, models.DeliveryStatusFailed)
+
+	deliveries, total, err := m.GetDeliveries(webhook.ID, models.DeliveryStatusFailed, 1, 10)
+	if err != nil || total != 1 || len(deliveries) != 1 {
+		t.Fatalf("GetDeliveries = %d rows, total %d, err %v", len(deliveries), total, err)
+	}
+	if deliveries[0].LastStatusCode == nil || *deliveries[0].LastStatusCode != http.StatusBadRequest {
+		t.Fatalf("last status code = %v, want 400", deliveries[0].LastStatusCode)
+	}
+	if err := m.RetryDelivery(webhook.ID, deliveries[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	receiver.waitFor(t, 2)
+	waitForStatus(t, db, models.DeliveryStatusDelivered)
+
+	if err := m.RetryDelivery(webhook.ID+1, deliveries[0].ID); err == nil {
+		t.Fatal("retrying a delivery through another webhook succeeded")
+	}
+}
+
+func TestOldFinishedDeliveriesAreDeleted(t *testing.T) {
+	db := testutil.NewDB(t, "webhook_delivery")
+	m := newManager(t, db, managerOpts{})
+	createWebhook(t, m, "http://127.0.0.1:1")
+	for i := 0; i < 3; i++ {
+		m.TriggerEvent(models.EventConversationCreated, map[string]any{"n": i})
+	}
+	db.MustExec(`UPDATE webhook_deliveries SET status = 'delivered', updated_at = NOW() - INTERVAL '30 days' WHERE id IN (SELECT id FROM webhook_deliveries ORDER BY id LIMIT 2)`)
+
+	m.DeleteOldDeliveries(context.Background())
+
+	var left int
+	db.Get(&left, `SELECT COUNT(*) FROM webhook_deliveries`)
+	if left != 1 {
+		t.Fatalf("%d deliveries left, want only the pending one", left)
+	}
+	counts, err := m.DeliveryCounts()
+	if err != nil || counts["pending"] != 1 {
+		t.Fatalf("DeliveryCounts = %v, %v", counts, err)
+	}
+}
+
+func TestEventsAfterCloseAreKeptForTheNextStart(t *testing.T) {
+	receiver := newRecordingReceiver()
+	server := httptest.NewServer(receiver)
+	defer server.Close()
+	db := testutil.NewDB(t, "webhook_delivery")
+	m := newManager(t, db, managerOpts{})
+	createWebhook(t, m, server.URL)
+	start(t, m)
+	m.Close()
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
+	time.Sleep(100 * time.Millisecond)
+	if got := len(receiver.received()); got != 0 {
+		t.Fatalf("a closed manager sent %d deliveries", got)
+	}
+
+	start(t, newManager(t, db, managerOpts{}))
+	receiver.waitFor(t, 1)
+}
+
+func TestRetryDelayDoublesUpToTheCap(t *testing.T) {
+	m := &Manager{retryBackoff: 5 * time.Second}
+	for attempt, want := range map[int]time.Duration{1: 5 * time.Second, 2: 10 * time.Second, 3: 20 * time.Second, 12: maxRetryBackoff} {
+		if got := m.retryDelay(attempt); got != want {
+			t.Errorf("retryDelay(%d) = %s, want %s", attempt, got, want)
 		}
-		if next.WebhookID != webhook.ID {
-			t.Fatalf("retry targets webhook %d, want %d", next.WebhookID, webhook.ID)
+	}
+}
+
+func TestRetryableStatuses(t *testing.T) {
+	for code, want := range map[int]bool{200: false, 400: false, 404: false, 408: true, 425: true, 429: true, 500: true, 503: true} {
+		if got := retryableStatus(code); got != want {
+			t.Errorf("retryableStatus(%d) = %v, want %v", code, got, want)
 		}
-		m.deliverSingleWebhook(webhook, next)
 	}
 }

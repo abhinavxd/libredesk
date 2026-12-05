@@ -1864,5 +1864,18 @@
   "admin.inbox.telegram.pollTimeout": "Long-poll wait (seconds)",
   "admin.inbox.telegram.pollTimeout.description": "How long each request waits for new messages, 1 to 50.",
   "admin.inbox.telegram.apiURL": "Bot API URL (optional)",
-  "admin.inbox.telegram.apiURL.description": "Leave empty to use api.telegram.org, or point it at your own Bot API server."
+  "admin.inbox.telegram.apiURL.description": "Leave empty to use api.telegram.org, or point it at your own Bot API server.",
+  "webhook.deliveries": "Delivery log",
+  "webhook.deliveriesDescription": "Every event sent to this webhook. Failed deliveries are retried with backoff; you can also retry them by hand.",
+  "webhook.deliveryStatus.pending": "Pending",
+  "webhook.deliveryStatus.delivered": "Delivered",
+  "webhook.deliveryStatus.failed": "Failed",
+  "webhook.deliveryStatus.cancelled": "Cancelled",
+  "webhook.attempts": "Attempts",
+  "webhook.lastResult": "Last result",
+  "webhook.nextAttempt": "Next attempt {time}",
+  "webhook.retryDelivery": "Retry",
+  "webhook.deliveryRetried": "Delivery queued again",
+  "webhook.allStatuses": "All statuses",
+  "webhook.noDeliveries": "No deliveries yet"
 }

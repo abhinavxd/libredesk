@@ -128,6 +128,8 @@ type Manager struct {
 	continuityConfig           ContinuityConfig
 	subjectRefFormat           string
 	aiAgent                    AIAgentEngine
+	sendMaxRetries             int
+	sendRetryBackoff           time.Duration
 }
 
 type replyNotificationGroup struct {
@@ -256,7 +258,17 @@ type Opts struct {
 	IncomingMessageQueueSize int
 	ContinuityConfig         *ContinuityConfig
 	SubjectRefFormat         string
+	// SendMaxRetries is how many times an outgoing message is retried after a transient channel error
+	// before it is marked failed. Zero disables automatic retries.
+	SendMaxRetries int
+	// SendRetryBackoff is the first retry delay; it doubles on each retry, up to maxSendRetryBackoff.
+	SendRetryBackoff time.Duration
 }
+
+const (
+	defaultSendRetryBackoff = 30 * time.Second
+	maxSendRetryBackoff     = 30 * time.Minute
+)
 
 // New initializes a new conversation Manager.
 func New(
@@ -325,6 +337,8 @@ func New(
 		outgoingProcessingMessages: sync.Map{},
 		continuityConfig:           continuityConfig,
 		subjectRefFormat:           subjectRefFormat,
+		sendMaxRetries:             max(opts.SendMaxRetries, 0),
+		sendRetryBackoff:           cmp.Or(opts.SendRetryBackoff, defaultSendRetryBackoff),
 	}
 
 	return c, nil
@@ -404,6 +418,7 @@ type queries struct {
 	InsertMessage                      *sqlx.Stmt `query:"insert-message"`
 	UpdateMessageStatus                *sqlx.Stmt `query:"update-message-status"`
 	MarkMessagePendingForRetry         *sqlx.Stmt `query:"mark-message-pending-for-retry"`
+	ScheduleMessageSendRetry           *sqlx.Stmt `query:"schedule-message-send-retry"`
 	ClearMessageHandoffFormPending     *sqlx.Stmt `query:"clear-message-handoff-form-pending"`
 	UpdateMessageSourceID              *sqlx.Stmt `query:"update-message-source-id"`
 	UpdateMessageSourceIDByUUID        *sqlx.Stmt `query:"update-message-source-id-by-uuid"`
