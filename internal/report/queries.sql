@@ -362,3 +362,26 @@ SELECT
     ) AS result
 FROM
     tagging;
+-- name: get-overview-heatmap
+-- Counts conversations created ($4 = 'conversations') or resolved ($4 = 'resolutions')
+-- per day and hour in the workspace timezone $1, over the last $2 days including today,
+-- optionally limited to inbox $3 (0 = all inboxes).
+WITH bounds AS (
+    SELECT (DATE_TRUNC('day', NOW() AT TIME ZONE $1) - ($2::int - 1) * INTERVAL '1 day') AT TIME ZONE $1 AS since
+),
+events AS (
+    SELECT c.created_at AS ts
+    FROM conversations c, bounds b
+    WHERE $4 = 'conversations' AND c.created_at >= b.since AND ($3::int = 0 OR c.inbox_id = $3::int)
+    UNION ALL
+    SELECT c.resolved_at AS ts
+    FROM conversations c, bounds b
+    WHERE $4 = 'resolutions' AND c.resolved_at >= b.since AND ($3::int = 0 OR c.inbox_id = $3::int)
+)
+SELECT
+    TO_CHAR(ts AT TIME ZONE $1, 'YYYY-MM-DD') AS date,
+    EXTRACT(HOUR FROM ts AT TIME ZONE $1)::int AS hour,
+    COUNT(*) AS count
+FROM events
+GROUP BY 1, 2
+ORDER BY 1, 2;

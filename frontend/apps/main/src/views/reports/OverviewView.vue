@@ -65,6 +65,7 @@
             :counts="cardCounts"
             :labels="conversationCountLabels"
             size="large"
+            live
           />
           <Card
             class="flex-1"
@@ -72,8 +73,21 @@
             :counts="agentStatusCounts"
             :labels="agentStatusLabels"
             size="large"
+            live
           />
         </div>
+
+        <!-- Heatmaps: when conversations arrive and get resolved -->
+        <ReportHeatmap
+          metric="conversations"
+          :title="$t('report.heatmap.trafficTitle')"
+          :refresh-key="refreshKey"
+        />
+        <ReportHeatmap
+          metric="resolutions"
+          :title="$t('report.heatmap.resolutionsTitle')"
+          :refresh-key="refreshKey"
+        />
 
         <!-- Row 2: CSAT and Message Volume -->
         <div :class="REPORT_ROW_CLASS">
@@ -288,6 +302,7 @@ import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { formatDuration } from '@shared-ui/utils/datetime.js'
 import Card from '@/features/reports/OverviewCard.vue'
 import LineChart from '@/features/reports/OverviewLineChart.vue'
+import ReportHeatmap from '@/features/reports/ReportHeatmap.vue'
 import Spinner from '@shared-ui/components/ui/spinner/Spinner.vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { Input } from '@shared-ui/components/ui/input'
@@ -296,7 +311,8 @@ import { useI18n } from 'vue-i18n'
 import api from '@main/api'
 
 const emitter = useEmitter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const refreshKey = ref(0)
 const isLoading = ref(false)
 const lastUpdate = ref(new Date())
 const rangeOptions = [7, 30, 90]
@@ -391,7 +407,7 @@ const formatPercent = (value) => {
 
 const formatCompactNumber = (value) => {
   if (!value || value < 1000) return value
-  return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(
+  return new Intl.NumberFormat(locale.value, { notation: 'compact', maximumFractionDigits: 1 }).format(
     value
   )
 }
@@ -403,10 +419,10 @@ const formattedSlaCounts = computed(() => ({
   avg_resolution_time_sec: formatDuration(slaCounts.value.avg_resolution_time_sec, false)
 }))
 
-const lastUpdateFormatted = computed(() => lastUpdate.value.toLocaleTimeString())
+const lastUpdateFormatted = computed(() => lastUpdate.value.toLocaleTimeString(locale.value))
 
 const conversationCountLabels = computed(() => ({
-  open: t('globals.terms.open'),
+  open: t('report.open'),
   awaiting_response: t('globals.terms.awaitingResponse'),
   unassigned: t('globals.terms.unassigned'),
   pending: t('report.awaitingFirstReply')
@@ -518,7 +534,8 @@ const applyCustom = () => {
   fetchSections()
 }
 
-const loadDashboardData = async () => {
+const loadDashboardData = async (refreshHeatmaps = true) => {
+  if (refreshHeatmaps) refreshKey.value++
   isLoading.value = true
   try {
     const results = await Promise.all([
@@ -565,7 +582,8 @@ watch(visibility, (v) => {
   }
 })
 
-onMounted(loadDashboardData)
+// The heatmaps load themselves when mounted.
+onMounted(() => loadDashboardData(false))
 </script>
 
 <style scoped>

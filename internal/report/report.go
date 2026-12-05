@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -49,6 +50,7 @@ type queries struct {
 	GetOverviewCSAT            string `query:"get-overview-csat"`
 	GetOverviewMessageVolume   string `query:"get-overview-message-volume"`
 	GetOverviewTagDistribution string `query:"get-overview-tag-distribution"`
+	GetOverviewHeatmap         string `query:"get-overview-heatmap"`
 }
 
 // New creates and returns a new instance of the Manager.
@@ -88,6 +90,48 @@ func (m *Manager) GetOverViewCounts() (json.RawMessage, error) {
 	}
 
 	return counts, nil
+}
+
+const (
+	// HeatmapConversations counts conversations by the hour they were created.
+	HeatmapConversations = "conversations"
+	// HeatmapResolutions counts conversations by the hour they were resolved.
+	HeatmapResolutions = "resolutions"
+
+	maxHeatmapDays     = 31
+	defaultHeatmapDays = 7
+)
+
+// GetOverviewHeatmap returns per-day, per-hour counts of created or resolved conversations
+// over the last days (today included), in the workspace timezone. inboxID 0 means all inboxes.
+func (m *Manager) GetOverviewHeatmap(metric string, days, inboxID int, timezone string) (models.Heatmap, error) {
+	if metric != HeatmapConversations && metric != HeatmapResolutions {
+		return models.Heatmap{}, envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
+	}
+	if days < 1 {
+		days = defaultHeatmapDays
+	}
+	if days > maxHeatmapDays {
+		days = maxHeatmapDays
+	}
+	if inboxID < 0 {
+		inboxID = 0
+	}
+	tz := stringutil.NormalizeTimezone(timezone)
+	out := models.Heatmap{Cells: []models.HeatmapCell{}}
+	if err := m.db.Select(&out.Cells, m.q.GetOverviewHeatmap, tz, days, inboxID, metric); err != nil {
+		m.lo.Error("error fetching overview heatmap", "metric", metric, "error", err)
+		return models.Heatmap{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	today := time.Now().In(loc)
+	for i := days - 1; i >= 0; i-- {
+		out.Dates = append(out.Dates, today.AddDate(0, 0, -i).Format("2006-01-02"))
+	}
+	return out, nil
 }
 
 // GetOverviewSLA returns overview SLA data

@@ -421,6 +421,7 @@ const getOverviewSLA = (params) => http.get('/api/v1/reports/overview/sla', { pa
 const getOverviewCSAT = (params) => http.get('/api/v1/reports/overview/csat', { params })
 const getOverviewMessageVolume = (params) => http.get('/api/v1/reports/overview/messages', { params })
 const getOverviewTagDistribution = (params) => http.get('/api/v1/reports/overview/tags', { params })
+const getOverviewHeatmap = (params) => http.get('/api/v1/reports/overview/heatmap', { params })
 const getLanguage = (lang) => http.get(`/api/v1/lang/${lang}`)
 const getAvailableLanguages = () => http.get('/api/v1/lang')
 const getAPIInboxCredentials = (id) => http.get(`/api/v1/inboxes/${id}/api-credentials`)
@@ -743,6 +744,7 @@ export default {
   getOverviewCSAT,
   getOverviewMessageVolume,
   getOverviewTagDistribution,
+  getOverviewHeatmap,
   getConversationMessage,
   getConversationMessages,
   getConversationTranscript,

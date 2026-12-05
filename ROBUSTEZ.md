@@ -193,3 +193,10 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
 - El **esfuerzo de razonamiento** se envía como `reasoning_effort`: `none` desactiva el modo de razonamiento (el preset lo deja así por rapidez) y `low`, `high` o `max` lo activan.
 - Con herramientas, DeepSeek exige que se le reenvíe el razonamiento de todos los turnos anteriores. Dentro de una misma ejecución del asistente se reenvía. Si en el historial hay respuestas sin razonamiento guardado (por ejemplo, conversaciones anteriores del copiloto), esa petición se hace sin modo de razonamiento para que DeepSeek no la rechace. Con otros proveedores el razonamiento no se guarda ni se envía.
 - DeepSeek no tiene modelo de embeddings: se rechaza para ese tipo, y la base de conocimiento necesita otro proveedor (OpenAI, Ollama...).
+
+### Mapas de calor en Informes
+
+- **Informes > Resumen** muestra dos mapas de calor (día × hora): **Tráfico de conversaciones** (conversaciones creadas) y **Resoluciones** (conversaciones resueltas). Cada uno tiene su propio periodo (7, 14 o 30 días), filtro por buzón y descarga en CSV con todas las horas, incluidas las vacías.
+- Los días y las horas se calculan en la zona horaria del espacio de trabajo, no en la del navegador. La intensidad de cada casilla es relativa a la hora con más actividad del periodo mostrado; al pasar el ratón se ve el número exacto.
+- Las tarjetas de conversaciones abiertas y estado de los agentes, y los mapas de calor, llevan la etiqueta **En vivo**: reflejan el estado actual y se actualizan solas cada 5 minutos, sin depender del rango de fechas de arriba.
+- Endpoint `GET /api/v1/reports/overview/heatmap?metric=conversations|resolutions&days=7&inbox_id=0` (permiso `reports:manage`).

@@ -1,7 +1,10 @@
 <template>
   <div class="flex flex-1 flex-col gap-4 box p-5">
     <div class="flex items-center justify-between">
-      <h3 class="ui-heading">{{ title }}</h3>
+      <div class="flex items-center gap-2">
+        <h3 class="ui-heading">{{ title }}</h3>
+        <LiveBadge v-if="live" />
+      </div>
       <slot name="header-right"></slot>
     </div>
     <div :class="gridClass">
@@ -19,13 +22,16 @@
 
 <script setup>
 import { computed } from 'vue'
+import LiveBadge from './LiveBadge.vue'
 
 const props = defineProps({
   counts: { type: Object, required: true },
   labels: { type: Object, required: true },
   title: { type: String, required: true },
   size: { type: String, default: 'default' }, // 'default' | 'large'
-  columns: { type: Number, default: 4 }
+  columns: { type: Number, default: 4 },
+  // Shows the "Live" badge for counts that reflect the current state, not the date range.
+  live: { type: Boolean, default: false }
 })
 
 // Filter out counts that don't have a label

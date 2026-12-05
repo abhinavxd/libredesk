@@ -82,3 +82,19 @@ func handleOverviewTagDistribution(r *fastglue.Request) error {
 	}
 	return r.SendEnvelope(tags)
 }
+
+// handleOverviewHeatmap returns conversations created or resolved per day and hour.
+func handleOverviewHeatmap(r *fastglue.Request) error {
+	var (
+		app        = r.Context.(*App)
+		args       = r.RequestCtx.QueryArgs()
+		metric     = string(args.Peek("metric"))
+		days, _    = strconv.Atoi(string(args.Peek("days")))
+		inboxID, _ = strconv.Atoi(string(args.Peek("inbox_id")))
+	)
+	cells, err := app.report.GetOverviewHeatmap(metric, days, inboxID, app.setting.GetAppTimezone())
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(cells)
+}
