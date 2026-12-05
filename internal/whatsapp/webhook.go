@@ -51,13 +51,16 @@ type WebhookContact struct {
 		Name string `json:"name"`
 	} `json:"profile"`
 	WAID string `json:"wa_id"`
+	// UserID is the business-scoped user ID (BSUID). WAID is omitted when Meta does not share the user's phone number.
+	UserID string `json:"user_id"`
 }
 
 type WebhookMessage struct {
-	From      string `json:"from"`
-	ID        string `json:"id"`
-	Timestamp string `json:"timestamp"`
-	Type      string `json:"type"`
+	From       string `json:"from"`
+	FromUserID string `json:"from_user_id"`
+	ID         string `json:"id"`
+	Timestamp  string `json:"timestamp"`
+	Type       string `json:"type"`
 
 	Text *struct {
 		Body string `json:"body"`
@@ -111,6 +114,10 @@ type WebhookMessage struct {
 		WAID     string `json:"wa_id,omitempty"`
 		NewWAID  string `json:"new_wa_id,omitempty"`
 		Customer string `json:"customer,omitempty"`
+
+		// Set on user_changed_user_id.
+		UserID         string `json:"user_id,omitempty"`
+		PreviousUserID string `json:"previous_user_id,omitempty"`
 	} `json:"system,omitempty"`
 
 	Context *struct {
@@ -167,17 +174,26 @@ func (p *WebhookPayload) ExtractMessages() []ParsedMessage {
 			if c.Field != "messages" {
 				continue
 			}
-			namesByWAID := make(map[string]string, len(c.Value.Contacts))
+			names := make(map[string]string, len(c.Value.Contacts))
 			for _, ct := range c.Value.Contacts {
-				namesByWAID[ct.WAID] = ct.Profile.Name
+				if ct.WAID != "" {
+					names[ct.WAID] = ct.Profile.Name
+				}
+				if ct.UserID != "" {
+					names[ct.UserID] = ct.Profile.Name
+				}
 			}
 			for _, m := range c.Value.Messages {
-				contactName, ok := namesByWAID[m.From]
+				contactName, ok := names[m.From]
+				if !ok && m.FromUserID != "" {
+					contactName, ok = names[m.FromUserID]
+				}
 				if !ok && len(c.Value.Contacts) == 1 {
 					contactName = c.Value.Contacts[0].Profile.Name
 				}
 				pm := ParsedMessage{
 					From:          m.From,
+					FromUserID:    m.FromUserID,
 					ID:            m.ID,
 					Timestamp:     parseUnixSeconds(m.Timestamp),
 					Type:          m.Type,
@@ -238,6 +254,8 @@ func (p *WebhookPayload) ExtractMessages() []ParsedMessage {
 					if m.System != nil {
 						pm.SystemType = m.System.Type
 						pm.SystemNewWAID = firstNonEmptyStr(m.System.NewWAID, m.System.WAID)
+						pm.SystemNewUserID = m.System.UserID
+						pm.SystemPreviousUserID = m.System.PreviousUserID
 						pm.Text = m.System.Body
 					}
 				}
@@ -307,6 +325,13 @@ func VerifySignature(body []byte, signatureHeader, appSecret string) bool {
 	expected := hex.EncodeToString(mac.Sum(nil))
 	return hmac.Equal([]byte(expected), []byte(parts[1]))
 }
+
+// IsBSUID reports whether a WhatsApp identifier is a business-scoped user ID ("CO.1234...") rather than a phone number (wa_id), which is digits only.
+func IsBSUID(id string) bool {
+	return len(id) > 3 && id[2] == '.' && isUpperASCII(id[0]) && isUpperASCII(id[1])
+}
+
+func isUpperASCII(b byte) bool { return b >= 'A' && b <= 'Z' }
 
 func applyMedia(pm *ParsedMessage, m *WebhookMedia) {
 	if m == nil {

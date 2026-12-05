@@ -374,6 +374,80 @@ func TestExtractMessages_SystemNumberChangeLegacyField(t *testing.T) {
 	}
 }
 
+// Users who don't share their phone number are identified only by a business-scoped user ID (BSUID).
+func TestExtractMessages_BSUIDWithoutPhone(t *testing.T) {
+	p := wrapValue(t, `{
+		"messaging_product": "whatsapp",
+		"metadata": {"display_phone_number": "+1", "phone_number_id": "PN-1"},
+		"contacts": [{"profile": {"name": "Jane Doe", "username": "jane"}, "user_id": "CO.13491208655302741918"}],
+		"messages": [{"from_user_id": "CO.13491208655302741918", "id": "wamid.BSUID", "timestamp": "1716000000", "type": "text", "text": {"body": "hello"}}]
+	}`)
+	msgs := p.ExtractMessages()
+	if len(msgs) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(msgs))
+	}
+	m := msgs[0]
+	if m.From != "" || m.FromUserID != "CO.13491208655302741918" || m.ID != "wamid.BSUID" || m.Text != "hello" {
+		t.Fatalf("unexpected parsed message: %+v", m)
+	}
+	if m.ContactName != "Jane Doe" {
+		t.Fatalf("expected contact name Jane Doe, got %q", m.ContactName)
+	}
+}
+
+func TestExtractMessages_BSUIDWithPhone(t *testing.T) {
+	p := wrapValue(t, `{
+		"contacts": [
+			{"profile": {"name": "Other"}, "wa_id": "15550000000", "user_id": "US.111"},
+			{"profile": {"name": "Jane Doe"}, "wa_id": "919876543210", "user_id": "IN.222"}
+		],
+		"messages": [{"from": "919876543210", "from_user_id": "IN.222", "id": "wamid.BOTH", "timestamp": "1716000000", "type": "text", "text": {"body": "hi"}}]
+	}`)
+	m := p.ExtractMessages()[0]
+	if m.From != "919876543210" || m.FromUserID != "IN.222" || m.ContactName != "Jane Doe" {
+		t.Fatalf("unexpected parsed message: %+v", m)
+	}
+}
+
+// With several contacts and no phone, the name is matched by user_id.
+func TestExtractMessages_BSUIDContactNameByUserID(t *testing.T) {
+	p := wrapValue(t, `{
+		"contacts": [
+			{"profile": {"name": "Other"}, "user_id": "US.111"},
+			{"profile": {"name": "Jane Doe"}, "user_id": "IN.222"}
+		],
+		"messages": [{"from_user_id": "IN.222", "id": "wamid.NAME", "timestamp": "1716000000", "type": "text", "text": {"body": "hi"}}]
+	}`)
+	if got := p.ExtractMessages()[0].ContactName; got != "Jane Doe" {
+		t.Fatalf("expected contact name Jane Doe, got %q", got)
+	}
+}
+
+func TestExtractMessages_SystemUserIDChange(t *testing.T) {
+	msgs := messagesFrom(t, `{"id":"wamid.SYS4","timestamp":"1716000000","type":"system","system":{"type":"user_changed_user_id","body":"User changed","user_id":"CO.NEW","previous_user_id":"CO.OLD"}}`)
+	m := msgs[0]
+	if m.SystemType != "user_changed_user_id" || m.SystemNewUserID != "CO.NEW" || m.SystemPreviousUserID != "CO.OLD" {
+		t.Fatalf("unexpected system message: %+v", m)
+	}
+}
+
+func TestIsBSUID(t *testing.T) {
+	cases := map[string]bool{
+		"CO.13491208655302741918":     true,
+		"US.ENT.11815799212886844830": true,
+		"919876543210":                false,
+		"+919876543210":               false,
+		"":                            false,
+		"CO.":                         false,
+		"co.123":                      false,
+	}
+	for id, want := range cases {
+		if got := IsBSUID(id); got != want {
+			t.Errorf("IsBSUID(%q) = %v, want %v", id, got, want)
+		}
+	}
+}
+
 func TestExtractMessages_SystemMissingPayload(t *testing.T) {
 	msgs := messagesFrom(t, `{"from":"91","id":"wamid.SYS3","timestamp":"1716000000","type":"system"}`)
 	if msgs[0].SystemType != "" || msgs[0].SystemNewWAID != "" {

@@ -124,6 +124,12 @@ func TestSendText(t *testing.T) {
 	if id != "wamid.1" {
 		t.Fatalf("unexpected message id %q", id)
 	}
+	if body["to"] != "919876543210" {
+		t.Fatalf("expected the phone number in to: %v", body)
+	}
+	if _, ok := body["recipient"]; ok {
+		t.Fatalf("recipient must be omitted for a phone number: %v", body)
+	}
 	text := body["text"].(map[string]any)
 	if body["type"] != "text" || text["body"] != "hello" || text["preview_url"] != false {
 		t.Fatalf("unexpected payload: %v", body)
@@ -202,6 +208,42 @@ func TestSendMediaAsReply(t *testing.T) {
 	}
 	if body["context"] == nil {
 		t.Fatal("expected a reply context")
+	}
+}
+
+// Meta takes a business-scoped user ID in "recipient", never in "to".
+func TestSendToBSUIDUsesRecipient(t *testing.T) {
+	var body map[string]any
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		decode(t, r, &body)
+		writeJSON(w, 200, sendResponse("wamid.3"))
+	})
+	const bsuid = "CO.13491208655302741918"
+	sends := map[string]func() error{
+		"text": func() error {
+			_, err := c.SendText(context.Background(), testAccount(), bsuid, "hello", "")
+			return err
+		},
+		"media": func() error {
+			_, err := c.SendMedia(context.Background(), testAccount(), bsuid, "image", "media-1", "", "", "")
+			return err
+		},
+		"template": func() error {
+			_, err := c.SendTemplate(context.Background(), testAccount(), bsuid, "order_update", "en_US", nil)
+			return err
+		},
+	}
+	for name, send := range sends {
+		if err := send(); err != nil {
+			t.Fatalf("%s: unexpected error: %v", name, err)
+		}
+		if body["recipient"] != bsuid || body["recipient_type"] != "individual" {
+			t.Fatalf("%s: expected the BSUID in recipient: %v", name, body)
+		}
+		if _, ok := body["to"]; ok {
+			t.Fatalf("%s: to must be omitted for a BSUID: %v", name, body)
+		}
 	}
 }
 
