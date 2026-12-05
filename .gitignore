@@ -13,3 +13,6 @@ static/widget.min.js
 .playwright-mcp/
 bin/
 shots/
+
+# Local Redis snapshot
+dump.rdb
