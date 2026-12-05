@@ -35,3 +35,11 @@ type Settings struct {
 	EmailNotification
 	General
 }
+
+// Marketing holds the opt-out and opt-in keywords and their replies.
+type Marketing struct {
+	OptOutKeywords []string `json:"marketing.opt_out_keywords"`
+	OptInKeywords  []string `json:"marketing.opt_in_keywords"`
+	OptOutReply    string   `json:"marketing.opt_out_reply"`
+	OptInReply     string   `json:"marketing.opt_in_reply"`
+}

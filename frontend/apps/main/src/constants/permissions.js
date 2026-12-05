@@ -41,6 +41,8 @@ export const permissions = {
   CONTACTS_BLOCK: 'contacts:block',
   CONTACTS_DELETE: 'contacts:delete',
   CONTACTS_EXPORT: 'contacts:export',
+  CONTACTS_IMPORT: 'contacts:import',
+  CAMPAIGNS_MANAGE: 'campaigns:manage',
   CONTACT_NOTES_READ: 'contact_notes:read',
   CONTACT_NOTES_WRITE: 'contact_notes:write',
   CONTACT_NOTES_DELETE: 'contact_notes:delete',

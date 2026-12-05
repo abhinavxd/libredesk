@@ -26,6 +26,7 @@ DROP TYPE IF EXISTS "user_notification_type" CASCADE; CREATE TYPE "user_notifica
 DROP TYPE IF EXISTS "notification_channel" CASCADE; CREATE TYPE "notification_channel" AS ENUM ('in_app', 'email', 'push');
 DROP TYPE IF EXISTS "conversation_status_category" CASCADE; CREATE TYPE "conversation_status_category" AS ENUM ('open', 'waiting', 'resolved');
 DROP TYPE IF EXISTS "ai_knowledge_type" CASCADE; CREATE TYPE "ai_knowledge_type" AS ENUM ('snippet');
+DROP TYPE IF EXISTS "marketing_consent" CASCADE; CREATE TYPE "marketing_consent" AS ENUM ('unknown', 'granted', 'revoked');
 DROP TYPE IF EXISTS "webhook_event" CASCADE; CREATE TYPE webhook_event AS ENUM (
 	'conversation.created',
 	'conversation.status_changed',
@@ -204,6 +205,9 @@ CREATE TABLE users (
 	api_key TEXT NULL,
 	api_secret TEXT NULL,
 	api_key_last_used_at TIMESTAMPTZ NULL,
+	-- Whether the contact accepts marketing messages (campaigns). See contact_consent_events.
+	marketing_consent marketing_consent DEFAULT 'unknown' NOT NULL,
+	marketing_consent_at TIMESTAMPTZ NULL,
     CONSTRAINT constraint_users_on_country CHECK (LENGTH(country) <= 140),
     CONSTRAINT constraint_users_on_phone_number CHECK (LENGTH(phone_number) <= 20),
 	CONSTRAINT constraint_users_on_phone_number_country_code CHECK (LENGTH(phone_number_country_code) <= 10),
@@ -1006,6 +1010,45 @@ CREATE TABLE contact_channel_identities (
 CREATE UNIQUE INDEX index_unique_contact_channel_identities_on_channel_identifier ON contact_channel_identities (channel, identifier);
 CREATE INDEX index_contact_channel_identities_on_contact_id ON contact_channel_identities (contact_id);
 
+-- History of a contact's marketing consent: who changed it, when and how.
+DROP TABLE IF EXISTS contact_consent_events CASCADE;
+CREATE TABLE contact_consent_events (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+	contact_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+	status marketing_consent NOT NULL,
+	-- agent, import, keyword or api.
+	source TEXT NOT NULL,
+	actor_id BIGINT NULL REFERENCES users(id) ON DELETE SET NULL ON UPDATE CASCADE,
+	note TEXT DEFAULT '' NOT NULL,
+	CONSTRAINT constraint_contact_consent_events_on_source CHECK (length(source) <= 50),
+	CONSTRAINT constraint_contact_consent_events_on_note CHECK (length(note) <= 1000)
+);
+CREATE INDEX index_contact_consent_events_on_contact_id ON contact_consent_events (contact_id, created_at DESC);
+
+-- Tags on contacts, for segments and campaigns. Conversations have their own tags.
+DROP TABLE IF EXISTS contact_tags CASCADE;
+CREATE TABLE contact_tags (
+	contact_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+	tag_id INT NOT NULL REFERENCES tags(id) ON DELETE CASCADE ON UPDATE CASCADE,
+	created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+	PRIMARY KEY (contact_id, tag_id)
+);
+CREATE INDEX index_contact_tags_on_tag_id ON contact_tags (tag_id, contact_id);
+
+-- Saved groups of contacts, defined by rules (tags, channel, consent, attributes...).
+DROP TABLE IF EXISTS contact_segments CASCADE;
+CREATE TABLE contact_segments (
+	id SERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+	updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+	"name" TEXT NOT NULL UNIQUE,
+	description TEXT DEFAULT '' NOT NULL,
+	rules JSONB DEFAULT '{}'::jsonb NOT NULL,
+	CONSTRAINT constraint_contact_segments_on_name CHECK (length("name") <= 140),
+	CONSTRAINT constraint_contact_segments_on_description CHECK (length(description) <= 1000)
+);
+
 DROP TABLE IF EXISTS activity_logs CASCADE;
 CREATE TABLE activity_logs (
 	id BIGSERIAL PRIMARY KEY,
@@ -1197,6 +1240,10 @@ VALUES
 	('app.show_conversation_subject', 'true'::jsonb),
 	('app.block_assign_away_reassigning', 'false'::jsonb),
 	('ai_agent.faq_learning_enabled', 'false'::jsonb),
+	('marketing.opt_out_keywords', '["STOP", "BAJA", "UNSUBSCRIBE", "CANCELAR"]'::jsonb),
+	('marketing.opt_in_keywords', '["START", "ALTA", "SUBSCRIBE"]'::jsonb),
+	('marketing.opt_out_reply', '""'::jsonb),
+	('marketing.opt_in_reply', '""'::jsonb),
     ('notification.email.username', '"admin@yourcompany.com"'::jsonb),
     ('notification.email.host', '""'::jsonb),
     ('notification.email.port', '587'::jsonb),
@@ -1243,7 +1290,7 @@ VALUES
 	(
 		'Admin',
 		'Role for users who have complete access to everything.',
-		'{webhooks:manage,context_links:manage,activity_logs:manage,custom_attributes:manage,contacts:read_all,contacts:read,contacts:write,contacts:block,contacts:delete,contacts:export,contact_notes:read,contact_notes:write,contact_notes:delete,conversations:write,ai:manage,help_center:manage,general_settings:manage,notification_settings:manage,oidc:manage,conversations:read_all,conversations:read_unassigned,conversations:read_assigned,conversations:read_team_inbox,conversations:read_team_all,conversations:read,conversations:update_user_assignee,conversations:update_team_assignee,conversations:update_priority,conversations:update_status,conversations:update_tags,messages:read,messages:write,messages:write_private,view:manage,shared_views:manage,status:manage,tags:manage,macros:manage,users:manage,teams:manage,automations:manage,inboxes:manage,roles:manage,reports:manage,templates:manage,business_hours:manage,sla:manage}'
+		'{webhooks:manage,context_links:manage,activity_logs:manage,custom_attributes:manage,contacts:read_all,contacts:read,contacts:write,contacts:block,contacts:delete,contacts:export,contacts:import,campaigns:manage,contact_notes:read,contact_notes:write,contact_notes:delete,conversations:write,ai:manage,help_center:manage,general_settings:manage,notification_settings:manage,oidc:manage,conversations:read_all,conversations:read_unassigned,conversations:read_assigned,conversations:read_team_inbox,conversations:read_team_all,conversations:read,conversations:update_user_assignee,conversations:update_team_assignee,conversations:update_priority,conversations:update_status,conversations:update_tags,messages:read,messages:write,messages:write_private,view:manage,shared_views:manage,status:manage,tags:manage,macros:manage,users:manage,teams:manage,automations:manage,inboxes:manage,roles:manage,reports:manage,templates:manage,business_hours:manage,sla:manage}'
 	);
 
 

@@ -206,6 +206,8 @@ const permissions = ref([
       { name: perms.CONTACTS_BLOCK, label: t('admin.role.contacts.block') },
       { name: perms.CONTACTS_DELETE, label: t('admin.role.contacts.delete') },
       { name: perms.CONTACTS_EXPORT, label: t('admin.role.contacts.export') },
+      { name: perms.CONTACTS_IMPORT, label: t('admin.role.contacts.import') },
+      { name: perms.CAMPAIGNS_MANAGE, label: t('admin.role.campaigns.manage') },
       { name: perms.CONTACT_NOTES_READ, label: t('admin.role.contactNotes.read') },
       { name: perms.CONTACT_NOTES_WRITE, label: t('admin.role.contactNotes.write') },
       { name: perms.CONTACT_NOTES_DELETE, label: t('admin.role.contactNotes.delete') }

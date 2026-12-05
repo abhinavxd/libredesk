@@ -87,6 +87,10 @@ const (
 	PermContactsBlock   = "contacts:block"
 	PermContactsDelete  = "contacts:delete"
 	PermContactsExport  = "contacts:export"
+	PermContactsImport  = "contacts:import"
+
+	// Campaigns and contact segments
+	PermCampaignsManage = "campaigns:manage"
 
 	// Contact Notes
 	PermContactNotesRead   = "contact_notes:read"
@@ -142,6 +146,8 @@ var validPermissions = map[string]struct{}{
 	PermContactsWrite:                   {},
 	PermContactsBlock:                   {},
 	PermContactsDelete:                  {},
+	PermContactsImport:                  {},
+	PermCampaignsManage:                 {},
 	PermContactsExport:                  {},
 	PermContactNotesRead:                {},
 	PermContactNotesWrite:               {},

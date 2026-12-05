@@ -52,11 +52,49 @@
           </PopoverContent>
         </Popover>
 
+        <Importer
+          v-if="userStore.can('contacts:import')"
+          class="ml-auto"
+          entity-key="globals.terms.contact"
+          :upload-fn="api.importContacts"
+          :get-status-fn="api.getContactImportStatus"
+          :form-fields="{ default_country: importCountry }"
+          @import-complete="fetchContacts"
+        >
+          <template #options>
+            <div class="space-y-1">
+              <label class="text-sm font-medium">{{ $t('contact.import.defaultCountry') }}</label>
+              <ComboBox
+                v-model="importCountry"
+                :items="countryOptions"
+                :placeholder="$t('globals.terms.select')"
+                button-class="bg-transparent w-full"
+              >
+                <template #item="{ item }">
+                  <span class="mr-2">{{ item.emoji }}</span>{{ item.label }}
+                </template>
+                <template #selected="{ selected }">
+                  <span v-if="selected">{{ selected.emoji }} {{ selected.label }}</span>
+                </template>
+              </ComboBox>
+              <p class="text-xs text-muted-foreground">{{ $t('contact.import.defaultCountryHint') }}</p>
+            </div>
+          </template>
+          <template #csv-example>
+            <div class="bg-muted p-3 rounded-md text-xs font-mono overflow-x-auto leading-relaxed">
+              <div>first_name,last_name,email,phone,tags,marketing_consent,attr.plan</div>
+              <div>Ana,Ruiz,ana@example.com,+34600112233,vip;madrid,yes,pro</div>
+              <div>Luis,Gil,,612345678,nuevo,,basic</div>
+            </div>
+            <p class="text-xs mt-2 text-muted-foreground">{{ $t('contact.import.formatHint') }}</p>
+          </template>
+        </Importer>
         <Button
           v-if="userStore.can('contacts:write')"
           type="button"
           size="sm"
-          class="flex items-center h-8 ml-auto"
+          class="flex items-center h-8"
+          :class="{ 'ml-auto': !userStore.can('contacts:import') }"
           @click="showCreateDialog = true"
         >
           {{ $t('contact.new') }}
@@ -156,6 +194,9 @@ import { useEmitter } from '@main/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import PaginationBar from '@main/components/pagination/PaginationBar.vue'
 import CreateContactDialog from './CreateContactDialog.vue'
+import Importer from '@main/components/importer/Importer.vue'
+import ComboBox from '@shared-ui/components/ui/combobox/ComboBox.vue'
+import { countryOptions } from '@shared-ui/constants/countries.js'
 import { useUserStore } from '@main/stores/user'
 import api from '@main/api'
 
@@ -169,6 +210,7 @@ const orderByField = ref('users.created_at')
 const orderByDirection = ref('desc')
 const total = ref(0)
 const showCreateDialog = ref(false)
+const importCountry = ref('')
 const emitter = useEmitter()
 const router = useRouter()
 const userStore = useUserStore()

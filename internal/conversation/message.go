@@ -1765,6 +1765,10 @@ func (m *Manager) uploadThumbnailForMedia(media mmodels.Media, content []byte) e
 func (m *Manager) ProcessIncomingMessageHooks(message models.Message, isNewConversation bool) error {
 	conversationUUID := message.ConversationUUID
 
+	for _, hook := range m.incomingHooks {
+		hook(message)
+	}
+
 	// Start waiting since clock, cleared when agent replies.
 	m.StartConversationWaitingSince(conversationUUID, time.Now())
 

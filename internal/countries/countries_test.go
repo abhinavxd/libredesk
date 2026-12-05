@@ -28,3 +28,16 @@ func TestDialCodeForISO(t *testing.T) {
 		})
 	}
 }
+
+func TestISOForDialCode(t *testing.T) {
+	for dial, want := range map[string]string{"34": "ES", "1": "US", "44": "GB", "52": "MX", "999": ""} {
+		if got := ISOForDialCode(dial); got != want {
+			t.Errorf("ISOForDialCode(%q) = %q, want %q", dial, got, want)
+		}
+	}
+	for dial, iso := range isoByDialCode {
+		if DialCodeForISO(iso) != dial {
+			t.Errorf("%s maps to %s, whose dial code is %s", dial, iso, DialCodeForISO(iso))
+		}
+	}
+}

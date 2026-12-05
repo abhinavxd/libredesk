@@ -13,6 +13,21 @@ export const reportsNavItems = [
   }
 ]
 
+export const campaignsNavItems = [
+  {
+    titleKey: 'campaign.segment.title',
+    href: '/campaigns/segments',
+    permission: 'campaigns:manage',
+    icon: 'Filter'
+  },
+  {
+    titleKey: 'campaign.settings.title',
+    href: '/campaigns/settings',
+    permission: 'campaigns:manage',
+    icon: 'MessageSquareOff'
+  }
+]
+
 export const adminNavItems = [
   {
     titleKey: 'globals.terms.workspace',

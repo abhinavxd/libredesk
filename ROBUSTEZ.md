@@ -365,3 +365,43 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
   - el servidor rechaza DeepSeek como proveedor de embeddings con un mensaje que propone OpenAI u Ollama;
   - el formulario lo explica.
 - Para la base de conocimiento con DeepSeek en el chat se puede usar Ollama en local (por ejemplo `nomic-embed-text` o `bge-m3`) como proveedor de embeddings. Así ningún texto sale del servidor para indexarse.
+
+## Fase 9: contactos para campañas
+
+Esta fase prepara los contactos para las campañas de WhatsApp de la fase 10. Todo está en el menú **Campañas**, que ven los roles con el permiso `campaigns:manage`.
+
+### Importación de contactos desde CSV
+
+- **Permiso:** `contacts:import`. El botón Importar está en la lista de contactos.
+- **Columnas:** `first_name`, `last_name`, `email`, `phone`, `phone_country`, `country`, `tags`, `marketing_consent` y `attr.<clave>`. El orden no importa y las columnas que no se reconocen se ignoran. Hace falta al menos `email` o `phone`.
+  - **Teléfono:** puede llevar `+`, `00`, espacios y guiones. Si no lleva prefijo de país, se usa `phone_country` de la fila o el país por defecto que se elige al importar. El número se guarda como identidad de WhatsApp (`34600112233`).
+  - **País:** código ISO (`ES`, `MX`). Si falta, se usa el del teléfono, para que funcionen los segmentos por país.
+  - **Etiquetas:** separadas por `;` o `|`. Las que no existen se crean.
+  - **Consentimiento:** `yes`/`sí`/`si`/`true`/`1` o `no`/`false`/`0`. Vacío deja el que tenga el contacto.
+  - **Atributos:** `attr.plan` escribe el atributo de contacto `plan`. Si alguna columna nombra un atributo que no existe, la importación se rechaza antes de empezar. Los atributos numéricos y de sí/no se convierten a su tipo, y una fila con un valor que no encaja da error; el resto se guarda como texto.
+- **Contactos existentes:** se buscan por número de WhatsApp y después por email, y se actualizan. Un email solo se escribe si el contacto no tenía.
+- **Seguimiento:** la importación corre en segundo plano, como la de agentes. El diálogo muestra filas correctas, filas con error y un registro con la línea y el motivo de cada error (hasta 200). Límite: 50.000 filas.
+
+### Segmentos
+
+- **Definición:** un segmento es un conjunto de reglas que se evalúan al usarlo, así que siempre está al día. Se combinan con "todas" o "alguna" (hasta 20 reglas):
+  - etiqueta: la tiene o no;
+  - canal: tiene identidad de WhatsApp, email, teléfono, Telegram, Messenger, Instagram, API o chat web;
+  - consentimiento: aceptado, sin dar o dado de baja;
+  - país;
+  - atributo de contacto: igual, distinto, contiene, existe o no existe;
+  - fecha de alta y de la última conversación: en los últimos N días o hace más de N días.
+- **Vista previa:** el formulario muestra en directo cuántos contactos cumplen las reglas y la primera página.
+- **Exportación:** CSV con nombre, email, teléfono, país, WhatsApp, etiquetas y consentimiento. Lleva BOM para que Excel lea bien los acentos, y escapa los valores que empiezan por `=`, `+`, `-` o `@`.
+- **Seguridad:** las reglas se validan en el servidor y todos los valores van como parámetros SQL; una regla desconocida devuelve 400. Las consultas tienen un límite de 30 segundos.
+
+### Consentimiento de marketing y bajas
+
+- **Estado por contacto:** sin dar, aceptado o dado de baja. Se ve y se cambia en la ficha del contacto, en el bloque Marketing, junto con sus etiquetas.
+- **Historial:** cada cambio guarda el origen (agente, importación, palabra clave o API), quién lo hizo y una nota.
+- **Palabras clave:** si un contacto escribe solo una palabra de baja (por defecto `STOP`, `BAJA`, `UNSUBSCRIBE`, `CANCELAR`), queda dado de baja. Si escribe una de alta (`START`, `ALTA`, `SUBSCRIBE`), vuelve a aceptar.
+  - No distingue mayúsculas, acentos ni signos: "¡Baja!" cuenta, pero "baja por favor no me escribáis más" no, para no dar de baja a quien solo menciona la palabra.
+  - Funciona en todos los canales menos el email.
+  - Deja una nota privada en la conversación y, si está configurada, envía una respuesta automática ("Te hemos dado de baja. Escribe ALTA para volver.").
+  - Las palabras y las respuestas se configuran en Campañas → Palabras de baja.
+- **Uso en la fase 10:** las campañas solo se enviarán a contactos que no estén dados de baja.

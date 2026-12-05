@@ -128,6 +128,7 @@ type Manager struct {
 	continuityConfig           ContinuityConfig
 	subjectRefFormat           string
 	aiAgent                    AIAgentEngine
+	incomingHooks              []func(models.Message)
 	sendMaxRetries             int
 	sendRetryBackoff           time.Duration
 }
@@ -144,6 +145,12 @@ type AIAgentEngine interface {
 	HandleConversationEvent(conversationID, assigneeUserID int)
 	HandleConversationResolved(conversationID int)
 	AssistantExpectation(userID int) string
+}
+
+// AddIncomingMessageHook registers fn to run for every stored incoming message, before the
+// automations. Hooks are added at startup, before any message is processed.
+func (c *Manager) AddIncomingMessageHook(fn func(models.Message)) {
+	c.incomingHooks = append(c.incomingHooks, fn)
 }
 
 // SetAIAgent wires the AI agent engine after construction to avoid an import cycle.

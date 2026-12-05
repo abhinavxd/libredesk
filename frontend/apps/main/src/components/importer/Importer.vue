@@ -12,6 +12,7 @@
 
         <div class="space-y-4 py-4">
           <div v-if="!loading && !status" class="space-y-4">
+            <slot name="options" />
             <div
               @click="$refs.fileInput.click()"
               class="flex items-center h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm cursor-pointer hover:bg-accent hover:text-accent-foreground"
@@ -115,7 +116,9 @@ const emitter = useEmitter()
 const props = defineProps({
   entityKey: { type: String, required: true },
   uploadFn: { type: Function, required: true },
-  getStatusFn: { type: Function, required: true }
+  getStatusFn: { type: Function, required: true },
+  // Extra form values sent with the file.
+  formFields: { type: Object, default: () => ({}) }
 })
 
 const showDialog = ref(false)
@@ -159,6 +162,9 @@ const startImport = async () => {
 
   const formData = new FormData()
   formData.append('file', file.value)
+  for (const [key, value] of Object.entries(props.formFields)) {
+    if (value !== undefined && value !== null && value !== '') formData.append(key, value)
+  }
   try {
     await props.uploadFn(formData)
     startPolling()

@@ -38,6 +38,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/view"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/abhinavxd/libredesk/internal/audience"
 	"github.com/abhinavxd/libredesk/internal/automation"
 	contextlink "github.com/abhinavxd/libredesk/internal/context_link"
 	"github.com/abhinavxd/libredesk/internal/conversation"
@@ -118,6 +119,7 @@ type App struct {
 	status             *status.Manager
 	priority           *priority.Manager
 	tag                *tag.Manager
+	audience           *audience.Manager
 	inbox              *inbox.Manager
 	tmpl               *template.Manager
 	macro              *macro.Manager
@@ -382,6 +384,7 @@ func main() {
 		search:           initSearch(db, i18n, conversation),
 		role:             initRole(db, i18n),
 		tag:              initTag(db, i18n),
+		audience:         initAudience(db, i18n),
 		macro:            initMacro(db, i18n),
 		ai:               ai,
 		aiAgent:          aiAgent,
@@ -406,6 +409,7 @@ func main() {
 	app.consts.Store(constants)
 	helpCenterCacheOpts.Logger = log.New(helpCenterCacheLogWriter{lo: app.lo}, "", 0)
 
+	conversation.AddIncomingMessageHook(makeConsentKeywordHook(app))
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
 	if err := ensureWhatsAppIngester(app); err != nil {
 		app.lo.Error("error starting whatsapp ingester, inbound whatsapp messages will not be processed", "error", err)

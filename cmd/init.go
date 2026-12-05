@@ -17,6 +17,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/ai"
 	"github.com/abhinavxd/libredesk/internal/aiagent"
 	"github.com/abhinavxd/libredesk/internal/antivirus"
+	"github.com/abhinavxd/libredesk/internal/audience"
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	"github.com/abhinavxd/libredesk/internal/authz"
 	"github.com/abhinavxd/libredesk/internal/autoassigner"
@@ -339,6 +340,15 @@ func initConversations(
 }
 
 // initTag inits tag manager.
+func initAudience(db *sqlx.DB, i18n *i18n.I18n) *audience.Manager {
+	mgr, err := audience.New(audience.Opts{DB: db, Lo: initLogger("audience"), I18n: i18n})
+	if err != nil {
+		log.Fatalf("error initializing audience: %v", err)
+	}
+	mgr.SetKeywords(keywordSettingsFromConfig())
+	return mgr
+}
+
 func initTag(db *sqlx.DB, i18n *i18n.I18n) *tag.Manager {
 	var lo = initLogger("tag_manager")
 	mgr, err := tag.New(tag.Opts{
@@ -542,6 +552,9 @@ func reloadSettingsLocal(app *App) error {
 	}
 	newConsts := initConstants()
 	app.consts.Store(newConsts)
+	if app.audience != nil {
+		app.audience.SetKeywords(keywordSettingsFromConfig())
+	}
 	return nil
 }
 

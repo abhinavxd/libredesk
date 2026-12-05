@@ -423,6 +423,23 @@ const getOverviewMessageVolume = (params) => http.get('/api/v1/reports/overview/
 const getOverviewTagDistribution = (params) => http.get('/api/v1/reports/overview/tags', { params })
 const getOverviewHeatmap = (params) => http.get('/api/v1/reports/overview/heatmap', { params })
 const getReportBreakdown = (params) => http.get('/api/v1/reports/breakdown', { params })
+
+// Contact marketing: consent, tags, import and segments.
+const getContactMarketing = (id) => http.get(`/api/v1/contacts/${id}/marketing`)
+const setContactConsent = (id, data) => http.put(`/api/v1/contacts/${id}/consent`, data)
+const setContactTags = (id, data) => http.put(`/api/v1/contacts/${id}/tags`, data)
+const importContacts = (data) =>
+  http.post('/api/v1/contacts/import', data, { headers: { 'Content-Type': 'multipart/form-data' } })
+const getContactImportStatus = () => http.get('/api/v1/contacts/import')
+const getSegments = () => http.get('/api/v1/contact-segments')
+const getSegment = (id) => http.get(`/api/v1/contact-segments/${id}`)
+const createSegment = (data) => http.post('/api/v1/contact-segments', data)
+const updateSegment = (id, data) => http.put(`/api/v1/contact-segments/${id}`, data)
+const deleteSegment = (id) => http.delete(`/api/v1/contact-segments/${id}`)
+const previewSegment = (data) => http.post('/api/v1/contact-segments/preview', data)
+const getSegmentContacts = (id, params) => http.get(`/api/v1/contact-segments/${id}/contacts`, { params })
+const getMarketingSettings = () => http.get('/api/v1/settings/marketing')
+const updateMarketingSettings = (data) => http.put('/api/v1/settings/marketing', data)
 const getLanguage = (lang) => http.get(`/api/v1/lang/${lang}`)
 const getAvailableLanguages = () => http.get('/api/v1/lang')
 const getAPIInboxCredentials = (id) => http.get(`/api/v1/inboxes/${id}/api-credentials`)
@@ -747,6 +764,20 @@ export default {
   getOverviewTagDistribution,
   getOverviewHeatmap,
   getReportBreakdown,
+  getContactMarketing,
+  setContactConsent,
+  setContactTags,
+  importContacts,
+  getContactImportStatus,
+  getSegments,
+  getSegment,
+  createSegment,
+  updateSegment,
+  deleteSegment,
+  previewSegment,
+  getSegmentContacts,
+  getMarketingSettings,
+  updateMarketingSettings,
   getConversationMessage,
   getConversationMessages,
   getConversationTranscript,

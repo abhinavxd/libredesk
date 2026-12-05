@@ -2,6 +2,7 @@
 import {
   adminNavItems,
   reportsNavItems,
+  campaignsNavItems,
   accountNavItems,
   contactNavItems
 } from '@main/constants/navigation'
@@ -120,6 +121,7 @@ const { navigateToInbox, navigateToTeamInbox, navigateToViewInbox } = useInboxNa
 
 const filteredAdminNavItems = computed(() => filterNavItems(adminNavItems, userStore.can))
 const filteredReportsNavItems = computed(() => filterNavItems(reportsNavItems, userStore.can))
+const filteredCampaignsNavItems = computed(() => filterNavItems(campaignsNavItems, userStore.can))
 const filteredContactsNavItems = computed(() => filterNavItems(contactNavItems, userStore.can))
 
 // For auto opening admin collapsibles when a child route is active
@@ -219,6 +221,34 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
           <SidebarGroup>
             <SidebarMenu>
               <SidebarMenuItem v-for="item in filteredReportsNavItems" :key="item.titleKey">
+                <SidebarMenuButton :isActive="isActiveParent(item.href)" asChild>
+                  <router-link :to="item.href">
+                    <component :is="navIconMap[item.icon]" v-if="item.icon" />
+                    <span>{{ t(item.titleKey) }}</span>
+                  </router-link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+        </SidebarContent>
+        <MobileDrawerFooter />
+      </Sidebar>
+    </template>
+
+    <!-- Campaigns sidebar -->
+    <template
+      v-if="
+        userStore.hasCampaignTabPermissions &&
+        route.matched.some((record) => record.name && record.name.startsWith('campaign'))
+      "
+    >
+      <Sidebar collapsible="offcanvas" class="sidebar-secondary">
+        <SidebarSectionHeader :title="t('campaign.title')" />
+        <SidebarContent>
+          <MobileDrawerNav />
+          <SidebarGroup>
+            <SidebarMenu>
+              <SidebarMenuItem v-for="item in filteredCampaignsNavItems" :key="item.titleKey">
                 <SidebarMenuButton :isActive="isActiveParent(item.href)" asChild>
                   <router-link :to="item.href">
                     <component :is="navIconMap[item.icon]" v-if="item.icon" />

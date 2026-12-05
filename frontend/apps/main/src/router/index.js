@@ -64,6 +64,37 @@ const routes = [
         ]
       },
       {
+        path: '/campaigns',
+        name: 'campaigns',
+        redirect: '/campaigns/segments',
+        children: [
+          {
+            path: 'segments',
+            name: 'campaign-segments',
+            component: () => import('@main/views/campaigns/SegmentsView.vue'),
+            meta: { titleKey: 'campaign.segment.title' }
+          },
+          {
+            path: 'segments/new',
+            name: 'campaign-segment-new',
+            component: () => import('@main/views/campaigns/SegmentFormView.vue'),
+            meta: { titleKey: 'campaign.segment.new' }
+          },
+          {
+            path: 'segments/:id',
+            name: 'campaign-segment-edit',
+            component: () => import('@main/views/campaigns/SegmentFormView.vue'),
+            meta: { titleKey: 'campaign.segment.edit' }
+          },
+          {
+            path: 'settings',
+            name: 'campaign-settings',
+            component: () => import('@main/views/campaigns/MarketingSettingsView.vue'),
+            meta: { titleKey: 'campaign.settings.title' }
+          }
+        ]
+      },
+      {
         path: '/inboxes/teams/:teamID',
         name: 'teams',
         props: true,

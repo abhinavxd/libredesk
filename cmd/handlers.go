@@ -175,6 +175,24 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/contacts/{id}/merge", perm(handleMergeContact, "contacts:delete"))
 
 	// Contact notes.
+	g.GET("/api/v1/contacts/{id}/marketing", perm(handleGetContactMarketing, "contacts:read"))
+	g.PUT("/api/v1/contacts/{id}/consent", perm(handleSetContactConsent, "contacts:write"))
+	g.PUT("/api/v1/contacts/{id}/tags", perm(handleSetContactTags, "contacts:write"))
+	g.POST("/api/v1/contacts/import", perm(handleImportContacts, "contacts:import"))
+	g.GET("/api/v1/contacts/import", perm(handleGetContactImportStatus, "contacts:import"))
+
+	// Contact segments.
+	g.GET("/api/v1/contact-segments", perm(handleGetSegments, "campaigns:manage"))
+	g.POST("/api/v1/contact-segments", perm(handleCreateSegment, "campaigns:manage"))
+	g.POST("/api/v1/contact-segments/preview", perm(handlePreviewSegment, "campaigns:manage"))
+	g.GET("/api/v1/contact-segments/{id}", perm(handleGetSegment, "campaigns:manage"))
+	g.PUT("/api/v1/contact-segments/{id}", perm(handleUpdateSegment, "campaigns:manage"))
+	g.DELETE("/api/v1/contact-segments/{id}", perm(handleDeleteSegment, "campaigns:manage"))
+	g.GET("/api/v1/contact-segments/{id}/contacts", perm(handleGetSegmentContacts, "campaigns:manage"))
+	g.GET("/api/v1/contact-segments/{id}/export", perm(handleExportSegment, "campaigns:manage"))
+	g.GET("/api/v1/settings/marketing", perm(handleGetMarketingSettings, "campaigns:manage"))
+	g.PUT("/api/v1/settings/marketing", perm(handleUpdateMarketingSettings, "campaigns:manage"))
+
 	g.GET("/api/v1/contacts/{id}/notes", perm(handleGetContactNotes, "contact_notes:read"))
 	g.POST("/api/v1/contacts/{id}/notes", perm(handleCreateContactNote, "contact_notes:write"))
 	g.DELETE("/api/v1/contacts/{id}/notes/{note_id}", perm(handleDeleteContactNote, "contact_notes:delete"))
@@ -456,6 +474,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/admin/{all:*}", authPage(serveIndexPage))
 	g.GET("/contacts/{all:*}", authPage(serveIndexPage))
 	g.GET("/reports/{all:*}", authPage(serveIndexPage))
+	g.GET("/campaigns/{all:*}", authPage(serveIndexPage))
 	g.GET("/account/{all:*}", authPage(serveIndexPage))
 	g.GET("/reset-password", notAuthPage(serveIndexPage))
 	g.GET("/set-password", notAuthPage(serveIndexPage))
