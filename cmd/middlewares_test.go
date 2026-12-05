@@ -7,6 +7,7 @@ import (
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
+	"github.com/abhinavxd/libredesk/internal/ratelimit"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/alicebob/miniredis/v2"
@@ -112,4 +113,43 @@ func TestAgentAccessRefusedOnHelpCenterDomain(t *testing.T) {
 		}
 	}
 	checkAppSession(t)
+}
+
+func TestAPIKeyRequestsAreLimitedPerKey(t *testing.T) {
+	db := testutil.NewDB(t, "cmd_api_key_limit")
+	var agentID int
+	if err := db.Get(&agentID, `INSERT INTO users (type, email, first_name, last_name, enabled) VALUES ('agent', 'bot@example.com', 'Bot', '', true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	app := newValidatorTestApp(t)
+	var err error
+	app.user, err = user.New(app.i18n, user.Opts{DB: db, Lo: app.lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, secret, err := app.user.GenerateAPIKey(agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	app.rateLimit = ratelimit.New(rd, app.lo, "")
+	app.rateLimit.AddRule(ratelimit.Rule{Name: "api", Enabled: true, RequestsPerMinute: 2})
+
+	call := func() int {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.Header.Set("Authorization", "token "+key+":"+secret)
+		_ = auth(func(r *fastglue.Request) error { return r.SendEnvelope(true) })(&fastglue.Request{RequestCtx: ctx, Context: app})
+		return ctx.Response.StatusCode()
+	}
+	for range 2 {
+		if code := call(); code != fasthttp.StatusOK {
+			t.Fatalf("HTTP %d", code)
+		}
+	}
+	if code := call(); code != fasthttp.StatusTooManyRequests {
+		t.Fatalf("over the limit: HTTP %d", code)
+	}
 }

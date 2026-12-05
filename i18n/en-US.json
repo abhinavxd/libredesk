@@ -727,6 +727,8 @@
   "ai.urlImport.invalidUrl": "Enter a valid http or https URL.",
   "ai.urlImport.noContent": "No readable content was found at that URL.",
   "ai.urlImport.unsupportedContentType": "That URL doesn't return a web page, so it can't be imported. Enter a link to an HTML page, or add the content manually as a snippet.",
+  "auth.accountLocked": "Too many failed sign-in attempts. Try again in {minutes} minutes, or reset your password.",
+  "auth.apiRateLimited": "Too many requests with this API key. Wait a minute and try again.",
   "auth.backToLogin": "Back to login",
   "auth.checkEmailForReset": "Check your email for the password reset link.",
   "auth.confirmPassword": "Confirm password",

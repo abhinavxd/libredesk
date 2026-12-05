@@ -1,6 +1,9 @@
 package ratelimit
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -41,15 +44,32 @@ func (l *Limiter) AddRule(rule Rule) {
 	l.rules[rule.Name] = rule
 }
 
-// Check checks if the request should be rate limited for the given rule.
+// Check checks if the request should be rate limited for the given rule, counting per client IP.
 func (l *Limiter) Check(ctx *fasthttp.RequestCtx, ruleName string) error {
+	return l.check(ctx, ruleName, httputil.ClientIP(ctx, l.clientIPHeader))
+}
+
+// CheckKey is Check counting per identity (an API key, for example) instead of per client IP,
+// so one client cannot spread its requests over many addresses, nor several clients behind one
+// address share a limit.
+func (l *Limiter) CheckKey(ctx *fasthttp.RequestCtx, ruleName, identity string) error {
+	sum := sha256.Sum256([]byte(identity))
+	return l.check(ctx, ruleName, "key:"+hex.EncodeToString(sum[:12]))
+}
+
+// ErrExceeded is returned once a client went over the limit. The 429 response is already written.
+var ErrExceeded = errors.New("rate limit exceeded")
+
+func (l *Limiter) check(ctx *fasthttp.RequestCtx, ruleName, subject string) error {
+	if l == nil {
+		return nil
+	}
 	rule, ok := l.rules[ruleName]
 	if !ok || !rule.Enabled {
 		return nil
 	}
 
-	clientIP := httputil.ClientIP(ctx, l.clientIPHeader)
-	key := fmt.Sprintf("rate_limit:%s:%s", ruleName, clientIP)
+	key := fmt.Sprintf("rate_limit:%s:%s", ruleName, subject)
 
 	now := time.Now()
 	nowUnix := now.Unix()
@@ -79,7 +99,7 @@ func (l *Limiter) Check(ctx *fasthttp.RequestCtx, ruleName string) error {
 		ctx.Response.Header.Set("Content-Type", "application/json")
 		ctx.SetStatusCode(fasthttp.StatusTooManyRequests)
 		ctx.SetBodyString(`{"status":"error","message":"Rate limit exceeded"}`)
-		return fmt.Errorf("rate limit exceeded")
+		return ErrExceeded
 	}
 
 	remaining := max(int(limit-count), 0)

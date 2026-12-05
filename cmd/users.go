@@ -505,6 +505,10 @@ func handleSetPassword(r *fastglue.Request) error {
 	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	// Whoever proved control of the mailbox may sign in again right away.
+	if u, err := app.user.GetAgent(id, ""); err == nil {
+		resetLoginFailures(app, u)
+	}
 
 	return r.SendEnvelope(true)
 }

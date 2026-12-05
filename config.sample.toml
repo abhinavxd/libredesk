@@ -215,7 +215,8 @@ continuity_scan_interval = "5m"
 # How often to evaluate SLA compliance for conversations
 evaluation_interval = "5m"
 
-# Per-IP rate limits (requests per minute) for unauthenticated endpoints.
+# Rate limits (requests per minute). Most rules count per client IP on
+# unauthenticated endpoints; `api` counts per API key.
 # Setting enabled = false disables that rule entirely.
 
 # Livechat widget APIs.
@@ -237,3 +238,15 @@ requests_per_minute = 100
 [rate_limit.media]
 enabled = true
 requests_per_minute = 300
+
+# Requests made with an API key, counted per key whatever address they come from.
+[rate_limit.api]
+enabled = true
+requests_per_minute = 600
+
+# Account lockout: this many failed sign-ins (wrong password or wrong two-factor
+# code) within `window` lock the account until the window ends, whatever address
+# the attempts come from. A password reset unlocks it. max_attempts = 0 disables it.
+[rate_limit.login_lockout]
+max_attempts = 10
+window = "15m"

@@ -74,7 +74,11 @@ func handleTwoFactorLogin(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 
+	if locked, wait := app.loginLockout.Locked(ctx, loginUserKey(userID)); locked {
+		return sendAccountLocked(r, app, wait)
+	}
 	if err := app.user.VerifyTwoFactor(userID, req.Code); err != nil {
+		app.loginLockout.Fail(ctx, loginUserKey(userID))
 		attempts, aerr := app.redis.Incr(ctx, key+":attempts").Result()
 		if aerr == nil {
 			app.redis.Expire(ctx, key+":attempts", twoFactorChallengeTTL)

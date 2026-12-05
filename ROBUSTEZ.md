@@ -201,3 +201,28 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
 - Los días y las horas se calculan en la zona horaria del espacio de trabajo, no en la del navegador. La intensidad de cada casilla es relativa a la hora con más actividad del periodo mostrado; al pasar el ratón se ve el número exacto.
 - Las tarjetas de conversaciones abiertas y estado de los agentes, y los mapas de calor, llevan la etiqueta **En vivo**: reflejan el estado actual y se actualizan solas cada 5 minutos, sin depender del rango de fechas de arriba.
 - Endpoint `GET /api/v1/reports/overview/heatmap?metric=conversations|resolutions&days=7&inbox_id=0` (permiso `reports:manage`).
+
+## Fase 5: riesgos de producción
+
+### Migraciones seguras con varias instancias
+
+- `--install` y `--upgrade` toman un *advisory lock* de Postgres (`pg_advisory_lock`) antes de tocar el esquema. Si arrancan varias instancias a la vez (el `docker-compose` ejecuta `--install --idempotent-install` y `--upgrade` en cada arranque), una migra y las demás esperan; al obtener el bloqueo vuelven a mirar qué falta y encuentran la base de datos al día. El bloqueo vive en una conexión dedicada: si el proceso muere, Postgres lo libera solo.
+- Las migraciones nuevas pueden declararse con `txFn`: se ejecutan en una transacción junto con el registro de la versión, así que un fallo no deja la migración a medias ni la marca como aplicada. Las antiguas siguen con `fn` (son idempotentes, y alguna usa `CREATE INDEX CONCURRENTLY`, que no admite transacción).
+
+### Cola duradera para Messenger, Instagram y Telegram
+
+- Los webhooks de Messenger, Instagram y Telegram (modo webhook) ya no procesan el mensaje mientras el proveedor espera. Se comprueba la firma o el token secreto, se guarda la entrega en un stream de Redis (`libredesk:inbound`) y se responde 200; unos workers en segundo plano la procesan. Es el mismo mecanismo que ya usaba WhatsApp: entrega al menos una vez, reintento de lo que falla, reparto entre instancias por grupo de consumidores y `libredesk:inbound:dead` para las entregas que fallan 50 veces.
+- Una base de datos lenta o una descarga de adjuntos larga ya no provoca que Meta o Telegram den el webhook por fallido, y un reinicio no pierde entregas aceptadas pero aún no procesadas. Los mensajes siguen guardándose una sola vez por su id.
+- Si Redis no está disponible al guardar la entrega, se procesa en el momento, como antes; si eso también falla se responde 503 para que el proveedor reintente.
+- El canal API sigue siendo síncrono: es el cliente quien llama, necesita el `conversation_uuid` en la respuesta y ya reintenta con `message_id` idempotente.
+- Los `docker-compose*.yml` arrancan Redis con `appendonly yes` para que las colas sobrevivan a un reinicio de Redis.
+
+### Bloqueo de cuenta y límite por API key
+
+- **Bloqueo de cuenta:** 10 intentos fallidos en 15 minutos (contraseña o código de verificación en dos pasos) bloquean la cuenta hasta que pasan esos 15 minutos, vengan de la IP que vengan. Mientras dura, el login responde 429 con los minutos que faltan, aunque la contraseña sea correcta. Los códigos 2FA erróneos cuentan por usuario aunque se pidan desafíos nuevos. Un inicio de sesión correcto o un restablecimiento de contraseña borran el contador. Los contadores están en Redis, compartidos por todas las instancias; si Redis no responde, no se bloquea a nadie. Se configura en `[rate_limit.login_lockout]` (`max_attempts = 0` lo desactiva).
+- **Límite por API key:** las peticiones autenticadas con API key tienen un límite propio de 600 por minuto por clave (`[rate_limit.api]`), independiente de la IP. Al superarlo se responde 429 con `Retry-After`. En Redis se guarda un hash de la clave, no la clave.
+
+### Copias de seguridad
+
+- Guía en [BACKUPS.md](BACKUPS.md): qué guardar (incluida la clave de cifrado de `config.toml`), copia diaria con `scripts/backup.sh`, copia fuera del servidor, versionado en S3, restauración con `scripts/restore.sh`, prueba mensual de restauración y recuperación a un momento concreto con pgBackRest o WAL-G.
+- `scripts/backup.sh` vuelca la base de datos (`pg_dump -Fc`, dentro del contenedor si existe), archiva los adjuntos, copia `config.toml`, comprueba que el volcado se puede leer, genera sumas SHA-256 y rota las copias antiguas. `scripts/restore.sh` verifica las sumas, recrea la base de datos y restaura volcado y adjuntos.

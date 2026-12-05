@@ -97,6 +97,11 @@ func metaInboxFromPath(r *fastglue.Request, channel string) (imodels.Inbox, meta
 	if err != nil {
 		return imodels.Inbox{}, metaChannel.Config{}, err
 	}
+	return metaInboxByID(app, inboxID, channel)
+}
+
+// metaInboxByID loads a Messenger or Instagram inbox and its config.
+func metaInboxByID(app *App, inboxID int, channel string) (imodels.Inbox, metaChannel.Config, error) {
 	rec, err := app.inbox.GetDBRecord(inboxID)
 	if err != nil {
 		return rec, metaChannel.Config{}, err
@@ -128,8 +133,9 @@ func handleMetaWebhookVerify(channel string) fastglue.FastRequestHandler {
 	}
 }
 
-// handleMetaWebhookEvent receives Messenger or Instagram events. A failure answers 503 so Meta
-// delivers again; messages are stored once by their id.
+// handleMetaWebhookEvent receives Messenger or Instagram events. A signed delivery is stored in
+// the inbound queue and processed in the background; if it cannot be stored or processed the
+// answer is 503 so Meta delivers again. Messages are stored once by their id.
 func handleMetaWebhookEvent(channel string) fastglue.FastRequestHandler {
 	return func(r *fastglue.Request) error {
 		app := r.Context.(*App)
@@ -154,23 +160,43 @@ func handleMetaWebhookEvent(channel string) fastglue.FastRequestHandler {
 			return r.SendEnvelope(map[string]string{"status": "ignored"})
 		}
 
-		ctx, cancel := context.WithTimeout(app.ctx, metaEventTimeout)
-		defer cancel()
-		for _, entry := range payload.Entry {
-			target, targetCfg, ok := metaInboxForEntry(app, rec, cfg, channel, entry.ID)
-			if !ok {
-				app.lo.Debug("meta event for an account without an inbox", "channel", channel, "account_id", entry.ID)
-				continue
-			}
-			for _, ev := range entry.Messaging {
-				if err := processMetaEvent(ctx, app, target, targetCfg, ev); err != nil {
-					app.lo.Error("error processing meta event, asking meta to retry", "inbox_id", target.ID, "channel", channel, "error", err)
-					return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "retry later", nil, envelope.GeneralError)
-				}
-			}
+		// fasthttp reuses the body buffer once the handler returns.
+		job := inboundJob{Kind: inboundKindMeta, Channel: channel, InboxID: rec.ID, Body: append([]byte(nil), body...)}
+		if err := enqueueOrProcess(app, job); err != nil {
+			app.lo.Error("error processing meta event, asking meta to retry", "inbox_id", rec.ID, "channel", channel, "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "retry later", nil, envelope.GeneralError)
 		}
 		return r.SendEnvelope(map[string]string{"status": "ok"})
 	}
+}
+
+// processMetaDelivery stores the events of one signed webhook delivery. An error means the
+// delivery should be retried; events already stored are skipped on the next attempt.
+func processMetaDelivery(ctx context.Context, app *App, channel string, inboxID int, body []byte) error {
+	rec, cfg, err := metaInboxByID(app, inboxID, channel)
+	if err != nil {
+		// The inbox was deleted or changed since the delivery was accepted.
+		app.lo.Warn("dropping meta delivery for a missing inbox", "inbox_id", inboxID, "channel", channel, "error", err)
+		return nil
+	}
+	var payload metaChannel.WebhookPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		app.lo.Warn("dropping unparseable meta webhook", "inbox_id", inboxID, "error", err)
+		return nil
+	}
+	for _, entry := range payload.Entry {
+		target, targetCfg, ok := metaInboxForEntry(app, rec, cfg, channel, entry.ID)
+		if !ok {
+			app.lo.Debug("meta event for an account without an inbox", "channel", channel, "account_id", entry.ID)
+			continue
+		}
+		for _, ev := range entry.Messaging {
+			if err := processMetaEvent(ctx, app, target, targetCfg, ev); err != nil {
+				return fmt.Errorf("inbox %d: %w", target.ID, err)
+			}
+		}
+	}
+	return nil
 }
 
 // metaInboxForEntry finds the inbox of the page or Instagram account an entry belongs to. One

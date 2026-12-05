@@ -1427,6 +1427,23 @@ func getLogLevel(lvl string) logf.Level {
 	}
 }
 
+// initLoginLockout reads [rate_limit.login_lockout]: by default 10 failed sign-ins within
+// 15 minutes lock the account until those 15 minutes have passed.
+func initLoginLockout(rd *redis.Client) *ratelimit.Lockout {
+	maxAttempts := 10
+	window := 15 * time.Minute
+	if ko.Exists("rate_limit.login_lockout.max_attempts") {
+		maxAttempts = ko.Int("rate_limit.login_lockout.max_attempts")
+	}
+	if d := ko.Duration("rate_limit.login_lockout.window"); d > 0 {
+		window = d
+	}
+	if maxAttempts <= 0 {
+		log.Printf("WARNING: account lockout after failed sign-ins is disabled")
+	}
+	return ratelimit.NewLockout(rd, maxAttempts, window)
+}
+
 // initRateLimit initializes the rate limiter with default rules.
 // Defaults are used unless overridden in config.toml under [rate_limit.<name>].
 func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.Limiter {
@@ -1440,6 +1457,7 @@ func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.
 		{"auth", 30},
 		{"public", 100},
 		{"media", 300},
+		{"api", 600},
 	}
 
 	for _, d := range defaults {

@@ -100,19 +100,43 @@ func handleTelegramWebhook(r *fastglue.Request) error {
 		return r.SendEnvelope(map[string]string{"status": "ignored"})
 	}
 
+	body := r.RequestCtx.PostBody()
 	var u telegramChannel.Update
-	if err := json.Unmarshal(r.RequestCtx.PostBody(), &u); err != nil {
+	if err := json.Unmarshal(body, &u); err != nil {
 		app.lo.Warn("dropping unparseable telegram update", "inbox_id", inboxID, "error", err)
 		return r.SendEnvelope(map[string]string{"status": "ignored"})
 	}
 
-	ctx, cancel := context.WithTimeout(app.ctx, telegramUpdateTimeout)
-	defer cancel()
-	if err := processTelegramUpdate(ctx, app, inboxID, cfg, u); err != nil {
+	// fasthttp reuses the body buffer once the handler returns.
+	job := inboundJob{Kind: inboundKindTelegram, InboxID: inboxID, Body: append([]byte(nil), body...)}
+	if err := enqueueOrProcess(app, job); err != nil {
 		app.lo.Error("error processing telegram update, asking telegram to retry", "inbox_id", inboxID, "update_id", u.UpdateID, "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusServiceUnavailable, "retry later", nil, envelope.GeneralError)
 	}
 	return r.SendEnvelope(map[string]string{"status": "ok"})
+}
+
+// processTelegramDelivery processes an update received by webhook. The inbox is loaded again
+// because it may have changed since the update was queued.
+func processTelegramDelivery(ctx context.Context, app *App, inboxID int, body []byte) error {
+	rec, err := app.inbox.GetDBRecord(inboxID)
+	if err != nil || rec.Channel != telegramChannel.ChannelTelegram {
+		app.lo.Warn("dropping telegram update for a missing inbox", "inbox_id", inboxID, "error", err)
+		return nil
+	}
+	var cfg telegramChannel.Config
+	if err := json.Unmarshal(rec.Config, &cfg); err != nil {
+		return fmt.Errorf("decoding telegram config: %w", err)
+	}
+	if !rec.Enabled || cfg.EffectiveMode() != telegramChannel.ModeWebhook {
+		return nil
+	}
+	var u telegramChannel.Update
+	if err := json.Unmarshal(body, &u); err != nil {
+		app.lo.Warn("dropping unparseable telegram update", "inbox_id", inboxID, "error", err)
+		return nil
+	}
+	return processTelegramUpdate(ctx, app, inboxID, cfg, u)
 }
 
 // processTelegramUpdate turns one Bot API update into a contact, conversation and incoming message.

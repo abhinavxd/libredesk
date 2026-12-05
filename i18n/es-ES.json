@@ -741,6 +741,8 @@
   "ai.urlImport.invalidUrl": "Introduce una URL http o https válida.",
   "ai.urlImport.noContent": "No se encontró contenido legible en esa URL.",
   "ai.urlImport.unsupportedContentType": "Esa URL no devuelve una página web, así que no se puede importar. Introduce un enlace a una página HTML o añade el contenido a mano como fragmento.",
+  "auth.accountLocked": "Demasiados intentos fallidos de inicio de sesión. Vuelve a intentarlo en {minutes} minutos o restablece tu contraseña.",
+  "auth.apiRateLimited": "Demasiadas peticiones con esta clave de API. Espera un minuto y vuelve a intentarlo.",
   "auth.backToLogin": "Volver al inicio de sesión",
   "auth.checkEmailForReset": "Revisa tu correo electrónico para obtener el enlace de restablecimiento de contraseña.",
   "auth.confirmPassword": "Confirmar contraseña",

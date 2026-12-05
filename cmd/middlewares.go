@@ -37,6 +37,10 @@ func authenticateUser(r *fastglue.Request, app *App) (models.User, error) {
 		if err != nil {
 			return user, err
 		}
+		// Each API key has its own budget, whatever address its requests come from.
+		if err := app.rateLimit.CheckKey(r.RequestCtx, "api", string(apiKey)); err != nil {
+			return user, envelope.NewError(envelope.RateLimitError, app.i18n.T("auth.apiRateLimited"), nil)
+		}
 		r.RequestCtx.SetUserValue("auth_method", authMethodAPIKey)
 		return user, nil
 	}
@@ -127,6 +131,9 @@ func auth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
 				if envErr.ErrorType == envelope.PermissionError {
 					return r.SendErrorEnvelope(http.StatusForbidden, envErr.Message, nil, envelope.PermissionError)
 				}
+				if envErr.ErrorType == envelope.RateLimitError {
+					return r.SendErrorEnvelope(http.StatusTooManyRequests, envErr.Message, nil, envelope.RateLimitError)
+				}
 				return r.SendErrorEnvelope(http.StatusUnauthorized, envErr.Message, nil, envelope.GeneralError)
 			}
 			return sendErrorEnvelope(r, err)
@@ -156,6 +163,9 @@ func perm(handler fastglue.FastRequestHandler, perm string) fastglue.FastRequest
 			if envErr, ok := err.(envelope.Error); ok {
 				if envErr.ErrorType == envelope.PermissionError {
 					return r.SendErrorEnvelope(http.StatusForbidden, envErr.Message, nil, envelope.PermissionError)
+				}
+				if envErr.ErrorType == envelope.RateLimitError {
+					return r.SendErrorEnvelope(http.StatusTooManyRequests, envErr.Message, nil, envelope.RateLimitError)
 				}
 				return r.SendErrorEnvelope(http.StatusUnauthorized, envErr.Message, nil, envelope.GeneralError)
 			}

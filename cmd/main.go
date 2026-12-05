@@ -26,6 +26,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/colorlog"
 	"github.com/abhinavxd/libredesk/internal/csat"
 	customAttribute "github.com/abhinavxd/libredesk/internal/custom_attribute"
+	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
 	"github.com/abhinavxd/libredesk/internal/macro"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
@@ -139,6 +140,7 @@ type App struct {
 	webhook            *webhook.Manager
 	contextLink        *contextlink.Manager
 	rateLimit          *ratelimit.Limiter
+	loginLockout       *ratelimit.Lockout
 	clientIPHeader     string
 	redis              *redis.Client
 	db                 *sqlx.DB
@@ -148,6 +150,7 @@ type App struct {
 	whatsappClient     *whatsappapi.Client
 	whatsappIngester   atomic.Pointer[WhatsAppIngester]
 	whatsappIngesterMu sync.Mutex
+	inboundQueue       *InboundQueue
 	// Inbox IDs whose provider credentials were recently rejected, keyed to the last error time.
 	inboxAuthErrors sync.Map
 	wsHub           *ws.Hub
@@ -194,7 +197,13 @@ func main() {
 	db := initDB()
 
 	if ko.Bool("install") {
-		install(ctx, db, fs, ko.Bool("idempotent-install"), !ko.Bool("yes"))
+		// The lock stops two instances started with --idempotent-install from
+		// both installing the schema.
+		if err := dbutil.WithAdvisoryLock(ctx, db, dbutil.SchemaLockKey, func() error {
+			return install(ctx, db, fs, ko.Bool("idempotent-install"), !ko.Bool("yes"))
+		}); err != nil {
+			log.Fatalf("error installing: %v", err)
+		}
 		os.Exit(0)
 	}
 
@@ -368,6 +377,7 @@ func main() {
 		contextLink:      initContextLink(db, i18n),
 		proactive:        initProactive(db, i18n),
 		rateLimit:        rateLimiter,
+		loginLockout:     initLoginLockout(rdb),
 		redis:            rdb,
 		db:               db,
 		fc:               fc,
@@ -386,6 +396,8 @@ func main() {
 	if err := ensureWhatsAppIngester(app); err != nil {
 		app.lo.Error("error starting whatsapp ingester, inbound whatsapp messages will not be processed", "error", err)
 	}
+
+	startInboundQueue(app)
 
 	node.start(ctx, app)
 	if node != nil {
@@ -455,6 +467,10 @@ func main() {
 		}
 	}
 	cancelShutdown()
+	if app.inboundQueue != nil {
+		lo.Info("shutting down inbound webhook queue")
+		app.inboundQueue.Close()
+	}
 	if ing := app.ingester(); ing != nil {
 		lo.Info("shutting down whatsapp ingester")
 		ing.Close()

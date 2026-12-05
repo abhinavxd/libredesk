@@ -49,6 +49,9 @@ services:
 
   redis:
     image: redis:7-alpine
+    # Append-only file: queued webhooks (WhatsApp, Messenger, Instagram, Telegram)
+    # and sessions survive a Redis restart, losing at most one second of writes.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     container_name: libredesk_redis
     restart: unless-stopped
     networks:

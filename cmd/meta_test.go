@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/conversation"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
@@ -17,7 +18,9 @@ import (
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/abhinavxd/libredesk/internal/ws"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/jmoiron/sqlx"
+	"github.com/redis/go-redis/v9"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -181,5 +184,52 @@ func TestMetaWebhookStoresMessagesOnce(t *testing.T) {
 	}
 	if post(metaMessage("instagram", "111", "psid-1", "m.6", "ig"), "sec") != 200 || count(inb.ID) != 2 {
 		t.Fatal("an instagram event was stored in a messenger inbox")
+	}
+}
+
+func TestMetaWebhookQueuedDelivery(t *testing.T) {
+	app, db := newMetaTestApp(t)
+	mr := miniredis.RunT(t)
+	app.redis = redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = app.redis.Close() })
+	inb := createMetaInbox(t, app, metaChannel.ChannelMessenger, metaChannel.Config{PageID: "111", AccessToken: "tok", AppSecret: "sec"})
+
+	// Accepted while no worker runs: the delivery waits in Redis.
+	q, err := newInboundQueue(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.inboundQueue = q
+	r := metaRequest(app, "POST", inb.ID, metaMessage("page", "111", "psid-1", "m.q1", "En cola"), "sec")
+	_ = handleMetaWebhookEvent(metaChannel.ChannelMessenger)(r)
+	if code := r.RequestCtx.Response.StatusCode(); code != 200 {
+		t.Fatalf("HTTP %d", code)
+	}
+	count := func() int {
+		var n int
+		if err := db.Get(&n, `SELECT COUNT(*) FROM conversation_messages WHERE source_id = 'messenger:m.q1'`); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("stored before a worker ran: %d", n)
+	}
+	if n, _ := app.redis.XLen(context.Background(), inboundStream).Result(); n != 1 {
+		t.Fatalf("stream length %d, want 1", n)
+	}
+
+	// A worker started later, as after a restart, stores it.
+	go q.Run()
+	t.Cleanup(q.Close)
+	deadline := time.Now().Add(10 * time.Second)
+	for count() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("queued delivery was not processed")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("%d messages", n)
 	}
 }
