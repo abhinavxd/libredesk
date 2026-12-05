@@ -210,7 +210,26 @@ func (t *Telegram) Send(m models.OutboundMessage) error {
 	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 	defer cancel()
 
+	sentFormatted := false
+	if m.ContentType == models.ContentTypeHTML && m.Content != "" {
+		// Formatted when it fits in one message; Telegram cannot split HTML for us.
+		if formatted, n := toTelegramHTML(m.Content); formatted != "" && n <= maxTextLen {
+			_, err := t.client.SendHTMLMessage(ctx, chatID, formatted)
+			switch {
+			case err == nil:
+				sentFormatted = true
+			case IsParseError(err):
+				t.lo.Warn("telegram refused the message formatting, sending plain text", "inbox_id", t.id, "error", err)
+			default:
+				return fmt.Errorf("sending telegram message: %w", err)
+			}
+		}
+	}
+
 	text := strings.TrimSpace(outboundText(m))
+	if sentFormatted {
+		text = ""
+	}
 	for _, chunk := range splitText(text, maxTextLen) {
 		if _, err := t.client.SendMessage(ctx, chatID, chunk); err != nil {
 			return fmt.Errorf("sending telegram message: %w", err)

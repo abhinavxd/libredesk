@@ -468,6 +468,8 @@
   "conversation.couldNotFetch": "No se pudieron obtener las conversaciones",
   "conversation.hideQuotedText": "Ocultar texto citado",
   "conversation.mentions": "Menciones",
+  "conversation.messageEdited": "editado",
+  "conversation.messageEditedOriginal": "Mensaje original:",
   "conversation.myInbox": "Mi bandeja de entrada",
   "conversation.newConversation": "Nueva conversación",
   "conversation.noConversationsFound": "No se encontraron conversaciones",

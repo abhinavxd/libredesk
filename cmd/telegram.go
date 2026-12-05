@@ -117,6 +117,9 @@ func handleTelegramWebhook(r *fastglue.Request) error {
 
 // processTelegramUpdate turns one Bot API update into a contact, conversation and incoming message.
 func processTelegramUpdate(ctx context.Context, app *App, inboxID int, cfg telegramChannel.Config, u telegramChannel.Update) error {
+	if u.EditedMessage != nil {
+		return processTelegramEdit(app, inboxID, u.EditedMessage)
+	}
 	m := u.Message
 	if m == nil || m.From == nil || m.From.IsBot {
 		return nil
@@ -281,6 +284,28 @@ func fetchTelegramAttachments(ctx context.Context, app *App, cfg telegramChannel
 			Disposition: attachment.DispositionAttachment,
 		},
 	}
+}
+
+// processTelegramEdit applies a customer's edit to the message they sent earlier. Only the
+// text or caption can change; edits of messages never stored are ignored.
+func processTelegramEdit(app *App, inboxID int, m *telegramChannel.Message) error {
+	if m.From == nil || m.From.IsBot || m.Chat.Type != "private" {
+		return nil
+	}
+	text := m.Text
+	if text == "" {
+		text = m.Caption
+	}
+	if text == "" {
+		return nil
+	}
+	chatID := strconv.FormatInt(m.Chat.ID, 10)
+	sourceID := "telegram:" + chatID + ":" + strconv.FormatInt(m.MessageID, 10)
+	defer telegramLocks.lock(chatID + ":" + strconv.Itoa(inboxID))()
+	if _, err := app.conversation.EditIncomingMessage(sourceID, text); err != nil {
+		return fmt.Errorf("editing telegram message: %w", err)
+	}
+	return nil
 }
 
 func telegramTextPreview(m *telegramChannel.Message) string {

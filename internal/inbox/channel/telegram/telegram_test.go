@@ -25,6 +25,7 @@ type fakeBotAPI struct {
 	webhookURL  string
 	webhookTok  string
 	updatesSent bool
+	rejectHTML  bool
 }
 
 func (f *fakeBotAPI) handler(t *testing.T) http.Handler {
@@ -67,6 +68,10 @@ func (f *fakeBotAPI) handler(t *testing.T) http.Handler {
 		case "sendMessage":
 			var p map[string]any
 			json.NewDecoder(r.Body).Decode(&p)
+			if p["parse_mode"] != nil && f.rejectHTML {
+				io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities: unexpected end tag"}`)
+				return
+			}
 			f.mu.Lock()
 			f.sent = append(f.sent, p)
 			f.mu.Unlock()
@@ -189,7 +194,7 @@ func TestSendTextAndAttachments(t *testing.T) {
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if len(fake.sent) != 1 || fake.sent[0]["chat_id"] != "42" || !strings.Contains(fake.sent[0]["text"].(string), "Hello") || strings.Contains(fake.sent[0]["text"].(string), "<b>") {
+	if len(fake.sent) != 1 || fake.sent[0]["chat_id"] != "42" || fake.sent[0]["text"] != "Hello <b>there</b>" || fake.sent[0]["parse_mode"] != "HTML" {
 		t.Fatalf("unexpected text sends: %v", fake.sent)
 	}
 	want := []string{"sendPhoto:pic.png:42", "sendDocument:doc.pdf:42"}
@@ -230,5 +235,36 @@ func TestMediaPicksLargestPhoto(t *testing.T) {
 	}
 	if _, _, ok := (&Message{Text: "hi"}).Media(); ok {
 		t.Fatal("text message has no media")
+	}
+}
+
+func TestSendFallsBackToPlainTextWhenFormattingIsRefused(t *testing.T) {
+	fake := &fakeBotAPI{rejectHTML: true}
+	srv := httptest.NewServer(fake.handler(t))
+	defer srv.Close()
+	inb := newTestInbox(t, srv, Config{}, func(context.Context, int, Config, Update) error { return nil }, "")
+	if err := inb.Send(models.OutboundMessage{To: []string{"42"}, Content: "<p>Hello <b>there</b></p>", ContentType: models.ContentTypeHTML}); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.sent) != 1 || fake.sent[0]["parse_mode"] != nil || strings.Contains(fake.sent[0]["text"].(string), "<b>") {
+		t.Fatalf("unexpected sends: %v", fake.sent)
+	}
+}
+
+func TestSendLongFormattedRepliesAsPlainChunks(t *testing.T) {
+	fake := &fakeBotAPI{}
+	srv := httptest.NewServer(fake.handler(t))
+	defer srv.Close()
+	inb := newTestInbox(t, srv, Config{}, func(context.Context, int, Config, Update) error { return nil }, "")
+	long := "<p><b>" + strings.Repeat("a", maxTextLen) + "</b></p><p>end</p>"
+	if err := inb.Send(models.OutboundMessage{To: []string{"42"}, Content: long, ContentType: models.ContentTypeHTML}); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.sent) != 2 || fake.sent[0]["parse_mode"] != nil {
+		t.Fatalf("want 2 plain chunks, got %d: parse_mode %v", len(fake.sent), fake.sent[0]["parse_mode"])
 	}
 }

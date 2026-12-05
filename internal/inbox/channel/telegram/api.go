@@ -129,17 +129,20 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSecs int) 
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset":          offset,
 		"timeout":         timeoutSecs,
-		"allowed_updates": []string{"message"},
+		"allowed_updates": allowedUpdates,
 	}, &ups)
 	return ups, err
 }
+
+// allowedUpdates are the update kinds the inbox handles.
+var allowedUpdates = []string{"message", "edited_message"}
 
 // SetWebhook points the bot at a public HTTPS URL, protected by a secret token header.
 func (c *Client) SetWebhook(ctx context.Context, hookURL, secret string) error {
 	return c.call(ctx, "setWebhook", map[string]any{
 		"url":             hookURL,
 		"secret_token":    secret,
-		"allowed_updates": []string{"message"},
+		"allowed_updates": allowedUpdates,
 	}, nil)
 }
 
@@ -150,12 +153,31 @@ func (c *Client) DeleteWebhook(ctx context.Context) error {
 
 // SendMessage sends a plain text message.
 func (c *Client) SendMessage(ctx context.Context, chatID, text string) (Message, error) {
-	var m Message
-	err := c.call(ctx, "sendMessage", map[string]any{
+	return c.sendMessage(ctx, chatID, text, "")
+}
+
+// SendHTMLMessage sends a message formatted with the Bot API's HTML subset.
+func (c *Client) SendHTMLMessage(ctx context.Context, chatID, text string) (Message, error) {
+	return c.sendMessage(ctx, chatID, text, "HTML")
+}
+
+func (c *Client) sendMessage(ctx context.Context, chatID, text, parseMode string) (Message, error) {
+	params := map[string]any{
 		"chat_id": chatID,
 		"text":    text,
-	}, &m)
+	}
+	if parseMode != "" {
+		params["parse_mode"] = parseMode
+	}
+	var m Message
+	err := c.call(ctx, "sendMessage", params, &m)
 	return m, err
+}
+
+// IsParseError reports whether Telegram refused a message's formatting.
+func IsParseError(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.ErrorCode == 400 && strings.Contains(strings.ToLower(ae.Description), "can't parse entities")
 }
 
 // SendFile uploads a file with sendPhoto (method "photo") or sendDocument (method "document").

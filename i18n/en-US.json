@@ -774,6 +774,8 @@
   "conversation.filters.tooManyGroups": "Too many filter groups. A view can have at most {max}. Remove the extra groups and save again.",
   "conversation.hideQuotedText": "Hide quoted text",
   "conversation.mentions": "Mentions",
+  "conversation.messageEdited": "edited",
+  "conversation.messageEditedOriginal": "Original message:",
   "conversation.myInbox": "My inbox",
   "conversation.newConversation": "New conversation",
   "conversation.noConversationsFound": "No conversations found",

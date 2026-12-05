@@ -1453,3 +1453,17 @@ SET send_attempts = send_attempts + 1,
     send_locked_until = NULL,
     updated_at = NOW()
 WHERE uuid = $1 AND status = 'pending';
+
+-- name: edit-incoming-message
+-- Replaces the text of a customer message the customer edited in their app, keeping the first
+-- version in meta.original_content. Returns nothing when the message is unknown.
+UPDATE conversation_messages m
+SET content = $2,
+    text_content = $2,
+    meta = COALESCE(m.meta, '{}'::jsonb)
+        || jsonb_build_object('edited_at', NOW(),
+                              'original_content', COALESCE(m.meta->'original_content', to_jsonb(m.content))),
+    updated_at = NOW()
+FROM conversations c
+WHERE m.source_id = $1 AND m.type = 'incoming' AND c.id = m.conversation_id
+RETURNING m.uuid, c.uuid AS conversation_uuid, m.meta;

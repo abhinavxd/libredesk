@@ -245,6 +245,21 @@
         </TooltipContent>
       </Tooltip>
     </div>
+
+    <!-- Edited by the customer in their messaging app -->
+    <div v-if="isEdited" :class="isOutgoing ? 'lg:pr-10' : 'lg:pl-10'">
+      <Tooltip>
+        <TooltipTrigger>
+          <span class="text-muted-foreground text-xs italic">
+            {{ t('conversation.messageEdited') }}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent class="max-w-sm">
+          <p class="text-xs">{{ t('conversation.messageEditedOriginal') }}</p>
+          <p class="whitespace-pre-wrap">{{ message.meta.original_content }}</p>
+        </TooltipContent>
+      </Tooltip>
+    </div>
   </div>
 
   <AlertDialog :open="alertOpen" @update:open="alertOpen = $event">
@@ -448,6 +463,7 @@ const bubbleClasses = computed(() => ({
 
 const isPrivateMessage = computed(() => isOutgoing.value && props.message.private)
 const isDeleted = computed(() => !!props.message.meta?.deleted_at)
+const isEdited = computed(() => !isDeleted.value && !!props.message.meta?.edited_at)
 const canDeleteNote = computed(
   () =>
     isPrivateMessage.value &&
