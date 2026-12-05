@@ -178,7 +178,9 @@ watch(
 const handleSelect = (ev) => {
   if (typeof ev.detail.value === 'string') {
     try {
-      const selected = JSON.parse(ev.detail.value)
+      const parsed = JSON.parse(ev.detail.value)
+      // Options are serialized as label and value only; hand back the full item.
+      const selected = displayedItems.value.find((item) => item.value === parsed.value) || parsed
       selectItem(selected)
     } catch (e) {
       console.error('Invalid selection value')
