@@ -55,7 +55,7 @@ func TestHealthCheckFailsWhenRedisIsDown(t *testing.T) {
 	db := testutil.NewDB(t, "cmd_health")
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
-	t.Cleanup(func() { rdb.Close() })
+	t.Cleanup(func() { _ = rdb.Close() })
 
 	if got := healthStatusWithRedis(t, db, rdb); got != fasthttp.StatusOK {
 		t.Fatalf("redis up: status = %d, want 200", got)

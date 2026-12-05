@@ -76,3 +76,13 @@ Métricas principales:
 ### Actualizar
 
 La migración `v2.10.0-rc.3.2` crea `webhook_deliveries` y añade `send_attempts` y `next_send_at` a `conversation_messages` (sin reescribir la tabla). Se aplica con `libredesk --upgrade`, como siempre.
+
+## Fase 2: calidad en CI
+
+- **Tests con detector de carreras:** el workflow de Go ejecuta `make test GO_TEST_FLAGS=-race`. Todo el suite pasa con `-race`.
+- **Lint:** `.golangci.yml` (golangci-lint v2: errcheck, govet, ineffassign, staticcheck, unused, bodyclose, misspell y gofmt). El CI solo falla por avisos **nuevos** respecto a la base del cambio; los ~68 que ya traía el código original no bloquean. En local: `make lint`. golangci-lint debe compilarse con Go 1.27 (`go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`), porque los binarios publicados están hechos con una versión anterior y no cargan el módulo.
+- **Seguridad** (`.github/workflows/security.yml`, en cada push/PR a `main` y cada lunes):
+  - `govulncheck`: vulnerabilidades conocidas en dependencias Go que el código llega a usar.
+  - CodeQL para Go y JavaScript/TypeScript.
+  - `pnpm audit` del frontend, de momento **informativo**: las alertas abiertas (vue-i18n, zod) solo se corrigen subiendo de versión mayor (vue-i18n 9 a 11, zod 3 a 4), lo que requiere migrar código.
+- **Dependabot** (`.github/dependabot.yml`): actualizaciones semanales agrupadas de Go y npm, y mensuales de las GitHub Actions.

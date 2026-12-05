@@ -37,4 +37,35 @@ jobs:
         run: go get -v ./...
 
       - name: Run tests
-        run: make test
+        # The race detector catches data races between the queue workers, dispatchers and handlers.
+        run: make test GO_TEST_FLAGS=-race
+
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+
+      # golangci-lint must be built with the Go version the module targets, so build it here
+      # instead of downloading a release binary built with an older Go.
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+
+      # Only issues introduced since the merge base fail the job; existing ones are reported elsewhere.
+      - name: Lint
+        run: |
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base="$(git rev-list --max-parents=0 HEAD | tail -1)"
+          fi
+          golangci-lint run --new-from-rev="$base" ./...

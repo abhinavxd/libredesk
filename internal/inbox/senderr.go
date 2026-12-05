@@ -56,10 +56,7 @@ func IsTransientSendError(err error) bool {
 		return dnsErr.IsTemporary || dnsErr.IsTimeout
 	}
 	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
-	}
-	return false
+	return errors.As(err, &netErr)
 }
 
 // SendRetryAfter returns the wait the provider asked for, or zero.

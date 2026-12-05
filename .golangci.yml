@@ -1,0 +1,47 @@
+version: "2"
+
+run:
+  timeout: 10m
+  tests: true
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - misspell
+  settings:
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+        - (*database/sql.DB).Close
+        - (*github.com/jmoiron/sqlx.DB).Close
+        - (*github.com/redis/go-redis/v9.Client).Close
+        - (*github.com/jmoiron/sqlx.Tx).Rollback
+        - (*database/sql.Tx).Rollback
+        - (net/http.ResponseWriter).Write
+    staticcheck:
+      checks:
+        - all
+        - -ST1000 # package comments
+        - -ST1003 # naming of initialisms, too noisy for existing code
+        - -QF1008 # embedded field selectors
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+    paths:
+      - frontend
+      - static
+    rules:
+      # Tests may ignore errors from fixtures and helpers.
+      - path: _test\.go
+        linters:
+          - errcheck
+
+formatters:
+  enable:
+    - gofmt
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

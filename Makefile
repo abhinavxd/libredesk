@@ -88,6 +88,9 @@ build-backend: $(STUFFBIN)
 		-ldflags="-X 'main.buildString=${BUILDSTR}' -X 'main.versionString=${VERSION}' -X 'github.com/abhinavxd/libredesk/internal/version.Version=${VERSION}' -s -w" \
 		-o ${BIN} cmd/*.go
 
+# Extra flags for go test, e.g. `make test GO_TEST_FLAGS=-race`.
+GO_TEST_FLAGS ?=
+
 # Main build target: builds both frontend and backend, then stuffs static assets into the binary.
 .PHONY: build
 build: frontend-build build-backend
@@ -110,9 +113,14 @@ demo-build:
 .PHONY: test
 test:
 	@echo "→ Running Go tests..."
-	go test -count=1 ./...
+	go test -count=1 $(GO_TEST_FLAGS) ./...
 	@echo "→ Running frontend tests..."
 	cd ${FRONTEND_DIR} && npx pnpm install --frozen-lockfile && npx pnpm test:run
+
+# Run the Go linters the CI runs (needs golangci-lint v2 built with the repo's Go version).
+.PHONY: lint
+lint:
+	golangci-lint run ./...
 
 # Start a throwaway Postgres for integration tests. Remove it with `make test-db-down`.
 .PHONY: test-db
