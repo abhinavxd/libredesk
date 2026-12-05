@@ -25,6 +25,7 @@ const (
 func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	// Authentication.
 	g.POST("/api/v1/auth/login", rateLimit(sessionLogin(handleLogin), "auth"))
+	g.POST("/api/v1/auth/login/2fa", rateLimit(sessionLogin(handleTwoFactorLogin), "auth"))
 	g.POST("/api/v1/auth/logout", auth(handleLogout))
 	g.GET("/api/v1/oidc/{id}/login", rateLimit(handleOIDCLogin, "auth"))
 	g.GET("/api/v1/oidc/{id}/finish", rateLimit(sessionLogin(handleOIDCCallback), "auth"))
@@ -142,6 +143,11 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/agents/me/teams", auth(handleGetCurrentAgentTeams))
 	g.PUT("/api/v1/agents/me/availability", auth(handleUpdateAgentAvailability))
 	g.DELETE("/api/v1/agents/me/avatar", auth(clearsHCCache(handleDeleteCurrentAgentAvatar)))
+	g.GET("/api/v1/agents/me/2fa", auth(handleGetTwoFactorStatus))
+	g.POST("/api/v1/agents/me/2fa/setup", auth(handleBeginTwoFactorSetup))
+	g.POST("/api/v1/agents/me/2fa/enable", rateLimit(auth(handleEnableTwoFactor), "auth"))
+	g.POST("/api/v1/agents/me/2fa/disable", rateLimit(auth(handleDisableTwoFactor), "auth"))
+	g.POST("/api/v1/agents/me/2fa/recovery-codes", rateLimit(auth(handleRegenerateRecoveryCodes), "auth"))
 
 	g.GET("/api/v1/agents/compact", auth(handleGetAgentsCompact))
 	g.GET("/api/v1/agents", perm(handleGetAgents, "users:manage"))
@@ -153,6 +159,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/agents/import/status", perm(handleGetAgentImportStatus, "users:manage"))
 	g.POST("/api/v1/agents/{id}/api-key", perm(handleGenerateAPIKey, "users:manage"))
 	g.DELETE("/api/v1/agents/{id}/api-key", perm(handleRevokeAPIKey, "users:manage"))
+	g.DELETE("/api/v1/agents/{id}/2fa", perm(handleResetAgentTwoFactor, "users:manage"))
 	g.POST("/api/v1/agents/reset-password", rateLimit(tryAuth(handleResetPassword), "auth"))
 	g.POST("/api/v1/agents/set-password", rateLimit(tryAuth(sessionChange(handleSetPassword)), "auth"))
 

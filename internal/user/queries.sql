@@ -616,3 +616,39 @@ SELECT jsonb_build_object(
         WHERE c.contact_id = $1
     )
 );
+
+-- name: get-two-factor
+SELECT secret, enabled_at, last_used_step,
+    (SELECT COUNT(*) FROM user_recovery_codes r WHERE r.user_id = $1 AND r.used_at IS NULL) AS recovery_codes_left
+FROM user_two_factor WHERE user_id = $1;
+
+-- name: begin-two-factor
+-- Stores a new secret for a user still setting up two-factor; refused once it is enabled.
+INSERT INTO user_two_factor (user_id, secret) VALUES ($1, $2)
+ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, created_at = NOW(), last_used_step = 0
+WHERE user_two_factor.enabled_at IS NULL
+RETURNING user_id;
+
+-- name: enable-two-factor
+UPDATE user_two_factor SET enabled_at = NOW(), last_used_step = $2
+WHERE user_id = $1 AND enabled_at IS NULL;
+
+-- name: use-two-factor-step
+-- Records the step a code was accepted for; no row when that step (or a later one) was used.
+UPDATE user_two_factor SET last_used_step = $2
+WHERE user_id = $1 AND enabled_at IS NOT NULL AND last_used_step < $2
+RETURNING user_id;
+
+-- name: use-recovery-code
+UPDATE user_recovery_codes SET used_at = NOW()
+WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+RETURNING id;
+
+-- name: delete-recovery-codes
+DELETE FROM user_recovery_codes WHERE user_id = $1;
+
+-- name: insert-recovery-code
+INSERT INTO user_recovery_codes (user_id, code_hash) VALUES ($1, $2);
+
+-- name: delete-two-factor
+DELETE FROM user_two_factor WHERE user_id = $1;

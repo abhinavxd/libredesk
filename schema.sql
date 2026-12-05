@@ -213,6 +213,27 @@ CREATE TABLE users (
 );
 CREATE INDEX index_tgrm_users_on_email ON users USING GIN (email gin_trgm_ops);
 CREATE INDEX index_tgrm_users_on_phone_number ON users USING GIN (phone_number gin_trgm_ops);
+
+-- Two-factor authentication with an authenticator app. The secret is encrypted with the app
+-- encryption key; enabled_at is NULL while the user is still setting it up.
+CREATE TABLE user_two_factor (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    secret TEXT NOT NULL,
+    enabled_at TIMESTAMPTZ NULL,
+    -- The last time step a code was accepted for, so a code works only once.
+    last_used_step BIGINT NOT NULL DEFAULT 0
+);
+
+-- One-time codes for signing in without the authenticator app, stored as SHA-256 hashes.
+CREATE TABLE user_recovery_codes (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at TIMESTAMPTZ NULL,
+    CONSTRAINT constraint_user_recovery_codes_unique UNIQUE (user_id, code_hash)
+);
 CREATE INDEX index_tgrm_users_on_full_name ON users USING GIN ((first_name || ' ' || COALESCE(last_name, '')) gin_trgm_ops);
 CREATE INDEX index_users_on_api_key ON users(api_key);
 CREATE INDEX index_users_on_availability_status_when_agent ON users(availability_status) WHERE type = 'agent' AND deleted_at IS NULL;

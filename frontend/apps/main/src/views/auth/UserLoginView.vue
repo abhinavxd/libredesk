@@ -42,7 +42,46 @@
           </div>
         </div>
 
-        <form v-if="localLoginEnabled" @submit.prevent="loginAction" class="space-y-3">
+        <form v-if="twoFactorToken" @submit.prevent="twoFactorAction" class="space-y-3">
+          <div class="space-y-2">
+            <Label for="two-factor-code" class="text-muted-foreground">
+              {{ useRecoveryCode ? t('auth.twoFactor.recoveryCode') : t('auth.twoFactor.code') }}
+            </Label>
+            <p class="text-xs text-muted-foreground">
+              {{ useRecoveryCode ? t('auth.twoFactor.recoveryCodeHelp') : t('auth.twoFactor.codeHelp') }}
+            </p>
+            <Input
+              id="two-factor-code"
+              v-model.trim="twoFactorCode"
+              autofocus
+              autocomplete="one-time-code"
+              autocapitalize="none"
+              spellcheck="false"
+              :inputmode="useRecoveryCode ? 'text' : 'numeric'"
+            />
+          </div>
+          <div class="flex items-center justify-between">
+            <button
+              type="button"
+              class="text-sm text-muted-foreground hover:text-foreground transition-colors"
+              @click="useRecoveryCode = !useRecoveryCode"
+            >
+              {{ useRecoveryCode ? t('auth.twoFactor.useApp') : t('auth.twoFactor.useRecoveryCode') }}
+            </button>
+            <button
+              type="button"
+              class="text-sm text-muted-foreground hover:text-foreground transition-colors"
+              @click="cancelTwoFactor"
+            >
+              {{ t('globals.messages.cancel') }}
+            </button>
+          </div>
+          <Button class="w-full" :disabled="isLoading || !twoFactorCode" type="submit">
+            {{ t('auth.twoFactor.verify') }}
+          </Button>
+        </form>
+
+        <form v-else-if="localLoginEnabled" @submit.prevent="loginAction" class="space-y-3">
           <div class="space-y-2">
             <Label for="email" class="text-muted-foreground">{{ t('globals.terms.email') }}</Label>
             <Input
@@ -241,22 +280,61 @@ const loginAction = () => {
       password: loginForm.value.password
     })
     .then((resp) => {
-      if (resp?.data?.data) {
-        userStore.setCurrentUser(resp.data.data)
+      const data = resp?.data?.data
+      if (data?.two_factor_required) {
+        // The password was right; the account also needs a code.
+        twoFactorToken.value = data.two_factor_token
+        loginForm.value.password = ''
+        return
       }
-      // Also fetch general setting as user's logged in.
-      appSettingsStore.fetchSettings('general')
-
-      // Redirect to the 'next' parameter if it exists
-      const nextParam = router.currentRoute.value.query.next
-      if (nextParam) {
-        router.push(nextParam)
-      } else {
-        router.push({ name: 'inboxes' })
-      }
+      finishLogin(data)
     })
     .catch((error) => {
       errorMessage.value = handleHTTPError(error).message
+      applyTemporaryClass('login-container', 'animate-shake')
+    })
+    .finally(() => {
+      isLoading.value = false
+    })
+}
+
+const twoFactorToken = ref('')
+const twoFactorCode = ref('')
+const useRecoveryCode = ref(false)
+
+const finishLogin = (user) => {
+  if (user) {
+    userStore.setCurrentUser(user)
+  }
+  // Also fetch general setting as user's logged in.
+  appSettingsStore.fetchSettings('general')
+
+  // Redirect to the 'next' parameter if it exists
+  const nextParam = router.currentRoute.value.query.next
+  if (nextParam) {
+    router.push(nextParam)
+  } else {
+    router.push({ name: 'inboxes' })
+  }
+}
+
+const cancelTwoFactor = () => {
+  twoFactorToken.value = ''
+  twoFactorCode.value = ''
+  useRecoveryCode.value = false
+  errorMessage.value = ''
+}
+
+const twoFactorAction = () => {
+  errorMessage.value = ''
+  isLoading.value = true
+  api
+    .loginTwoFactor({ token: twoFactorToken.value, code: twoFactorCode.value })
+    .then((resp) => finishLogin(resp?.data?.data))
+    .catch((error) => {
+      const err = handleHTTPError(error)
+      errorMessage.value = err.message
+      twoFactorCode.value = ''
       applyTemporaryClass('login-container', 'animate-shake')
     })
     .finally(() => {

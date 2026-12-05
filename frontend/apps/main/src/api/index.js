@@ -156,7 +156,18 @@ const login = (data) => http.post(`/api/v1/auth/login`, data, {
     'Content-Type': 'application/json'
   }
 })
+const loginTwoFactor = (data) => http.post(`/api/v1/auth/login/2fa`, data, {
+  headers: {
+    'Content-Type': 'application/json'
+  }
+})
 const logout = () => http.post(`/api/v1/auth/logout`)
+const getTwoFactorStatus = () => http.get(`/api/v1/agents/me/2fa`)
+const beginTwoFactorSetup = () => http.post(`/api/v1/agents/me/2fa/setup`)
+const enableTwoFactor = (data) => http.post(`/api/v1/agents/me/2fa/enable`, data)
+const disableTwoFactor = (data) => http.post(`/api/v1/agents/me/2fa/disable`, data)
+const regenerateRecoveryCodes = (data) => http.post(`/api/v1/agents/me/2fa/recovery-codes`, data)
+const resetAgentTwoFactor = (id) => http.delete(`/api/v1/agents/${id}/2fa`)
 const getAutomationRules = (type) =>
   http.get(`/api/v1/automations/rules`, {
     params: { type: type }
@@ -674,6 +685,13 @@ export default {
  getCampaignStats,
   login,
   logout,
+  loginTwoFactor,
+  getTwoFactorStatus,
+  beginTwoFactorSetup,
+  enableTwoFactor,
+  disableTwoFactor,
+  regenerateRecoveryCodes,
+  resetAgentTwoFactor,
   deleteUser,
   importAgents,
   getAgentImportStatus,

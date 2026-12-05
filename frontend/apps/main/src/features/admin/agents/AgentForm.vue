@@ -270,6 +270,17 @@
       </DialogContent>
     </Dialog>
 
+    <!-- Two-factor reset, for an agent who lost their authenticator app -->
+    <div class="bg-muted/30 box p-4 flex items-center justify-between gap-4" v-if="!isNewForm">
+      <div>
+        <p class="text-base font-semibold text-foreground">{{ $t('account.twoFactor.title') }}</p>
+        <p class="ui-description">{{ $t('admin.agent.twoFactor.resetDescription') }}</p>
+      </div>
+      <Button type="button" variant="outline" size="sm" :isLoading="isResettingTwoFactor" @click="resetTwoFactor">
+        {{ $t('admin.agent.twoFactor.reset') }}
+      </Button>
+    </div>
+
     <FormField name="send_welcome_email" v-slot="{ value, handleChange }" v-if="isNewForm">
       <FormItem>
         <FormControl>
@@ -289,6 +300,7 @@
 <script setup>
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { watch, onMounted, ref, computed } from 'vue'
+import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
@@ -482,6 +494,23 @@ const revokeAPIKey = async () => {
     })
   } finally {
     isAPIKeyLoading.value = false
+  }
+}
+
+const isResettingTwoFactor = ref(false)
+const resetTwoFactor = async () => {
+  if (!props.initialValues?.id || !window.confirm(t('admin.agent.twoFactor.resetConfirm'))) return
+  try {
+    isResettingTwoFactor.value = true
+    await api.resetAgentTwoFactor(props.initialValues.id)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { description: t('admin.agent.twoFactor.resetDone') })
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isResettingTwoFactor.value = false
   }
 }
 

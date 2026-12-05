@@ -22,12 +22,15 @@
       >
         {{ $t('globals.messages.saveChanges') }}
       </Button>
+
+      <TwoFactorSettings class="pt-6" />
     </div>
   </div>
 </template>
 
 <script setup>
 import { useUserStore } from '../../../stores/user'
+import TwoFactorSettings from '../../../features/account/TwoFactorSettings.vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { AvatarUpload } from '@shared-ui/components/ui/avatar'
 import { ref } from 'vue'

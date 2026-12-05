@@ -4,6 +4,7 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -52,6 +53,22 @@ func handleLogin(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("user.accountDisabled"), nil))
 	}
 
+	// With two-factor on, the password only earns a short-lived challenge for the second step.
+	if on, err := app.user.TwoFactorEnabled(user.ID); err != nil {
+		return sendErrorEnvelope(r, err)
+	} else if on {
+		token, err := newTwoFactorChallenge(app, user.ID)
+		if err != nil {
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+		return r.SendEnvelope(map[string]any{"two_factor_required": true, "two_factor_token": token})
+	}
+
+	return completeLogin(r, app, user, ip)
+}
+
+// completeLogin starts the session of a user who proved who they are.
+func completeLogin(r *fastglue.Request, app *App, user umodels.User, ip string) error {
 	if err := app.auth.SaveSession(amodels.User{
 		ID:        user.ID,
 		Email:     user.Email.String,

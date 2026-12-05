@@ -66,6 +66,8 @@ type Manager struct {
 
 	lastActiveFlushAt   map[int]time.Time
 	lastActiveFlushAtMu sync.Mutex
+
+	encryptionKey string
 }
 
 type cachedAgent struct {
@@ -77,6 +79,8 @@ type cachedAgent struct {
 type Opts struct {
 	DB *sqlx.DB
 	Lo *logf.Logger
+	// EncryptionKey encrypts two-factor secrets at rest.
+	EncryptionKey string
 }
 
 // queries contains prepared SQL queries.
@@ -141,6 +145,15 @@ type queries struct {
 	MergeVisitorToContact *sqlx.Stmt `query:"merge-visitor-to-contact"`
 	DeleteContact         *sqlx.Stmt `query:"delete-contact"`
 	ExportContactData     *sqlx.Stmt `query:"export-contact-data"`
+
+	GetTwoFactor        *sqlx.Stmt `query:"get-two-factor"`
+	BeginTwoFactor      *sqlx.Stmt `query:"begin-two-factor"`
+	EnableTwoFactor     *sqlx.Stmt `query:"enable-two-factor"`
+	UseTwoFactorStep    *sqlx.Stmt `query:"use-two-factor-step"`
+	UseRecoveryCode     *sqlx.Stmt `query:"use-recovery-code"`
+	DeleteRecoveryCodes *sqlx.Stmt `query:"delete-recovery-codes"`
+	InsertRecoveryCode  *sqlx.Stmt `query:"insert-recovery-code"`
+	DeleteTwoFactor     *sqlx.Stmt `query:"delete-two-factor"`
 }
 
 // New creates and returns a new instance of the Manager.
@@ -156,6 +169,7 @@ func New(i18n *i18n.I18n, opts Opts) (*Manager, error) {
 		db:                opts.DB,
 		agentCache:        make(map[int]cachedAgent),
 		lastActiveFlushAt: make(map[int]time.Time),
+		encryptionKey:     opts.EncryptionKey,
 	}, nil
 }
 

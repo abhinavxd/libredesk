@@ -424,6 +424,9 @@ func TestDownloadMediaSizeCap(t *testing.T) {
 			}
 		}
 	})
+	// Streaming 100MB over TLS takes longer than the other tests' 5s budget under -race;
+	// give the download the production media timeout.
+	c.mediaHTTPClient = &http.Client{Transport: srv.Client().Transport, Timeout: mediaTimeout}
 	_, err := c.DownloadMedia(context.Background(), testAccount(), srv.URL+"/media/big", maxMediaDownloadBytes)
 	if err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("expected a size error, got %v", err)

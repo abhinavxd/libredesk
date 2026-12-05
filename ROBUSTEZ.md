@@ -128,3 +128,21 @@ La migración `v2.10.0-rc.3.3` añade `send_locked_until` a `conversation_messag
 ### Verificado
 
 Además de los tests (dos hubs y dos inboxes de chat en vivo sobre un Redis simulado, reclamo concurrente de 8 instancias sobre Postgres, traspaso de jobs y de buzones), se probó con dos binarios reales: un agente con el websocket en la instancia B recibió los cambios de disponibilidad hechos en la A; al parar la A, los 12 jobs pasaron a la B; y una instancia `worker` no abrió el puerto web pero sí respondió en `/health`.
+
+## Fase 4: funcionalidad
+
+### Telegram
+
+- **Respuestas con formato:** negrita, cursiva, subrayado, tachado, enlaces, código, citas y listas se envían con el formato HTML de Telegram. Si la respuesta no cabe en un solo mensaje (4096 caracteres) o Telegram rechaza el formato, se envía como texto plano, troceada como antes.
+- **Mensajes editados:** cuando el cliente edita un mensaje en Telegram, el mensaje se actualiza en la conversación, se marca como "editado" y el texto original queda visible al pasar el ratón.
+
+### Verificación en dos pasos (2FA)
+
+Cada agente puede activarla en **Cuenta > Perfil**: escanea un QR con una app de autenticación (Google Authenticator, 1Password, Authy...) y confirma un código. Recibe **10 códigos de recuperación** de un solo uso, que solo se muestran una vez (se pueden copiar o descargar y regenerar más tarde).
+
+- Al entrar con contraseña, se pide el código de la app o un código de recuperación. El paso intermedio caduca a los 5 minutos o tras 5 códigos erróneos.
+- Cada código de la app solo vale una vez, aunque lleguen varias peticiones a la vez.
+- El secreto se guarda cifrado con `app.encryption_key`; los códigos de recuperación, como hash SHA-256.
+- Desactivarla pide contraseña y código. Un administrador (permiso `users:manage`) puede restablecerla desde la ficha del agente si este pierde el móvil y los códigos.
+- El inicio de sesión con OIDC no pide 2FA: eso lo gestiona el proveedor de identidad. Las API keys tampoco, porque son una credencial aparte.
+- Migración `v2.10.0-rc.3.4` (tablas `user_two_factor` y `user_recovery_codes`).
