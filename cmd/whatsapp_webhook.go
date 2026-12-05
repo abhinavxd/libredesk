@@ -302,35 +302,33 @@ func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsap
 }
 
 // applyWhatsAppSystemEvent repoints a contact's wa_id or BSUID when the customer moves to a new number or user ID, so their replies keep threading to the same contact.
+// Meta regenerates the BSUID on a number change too, so user_changed_number can carry both transitions. Each is applied on its own and is a no-op once done, so a retry finishes whichever one is left.
 func applyWhatsAppSystemEvent(app *App, m whatsapp.ParsedMessage) error {
 	switch m.SystemType {
 	case "user_changed_number":
-		if m.From == "" || m.SystemNewWAID == "" || m.SystemNewWAID == m.From {
-			return nil
+		if err := repointWhatsAppIdentity(app, "wa_id", m.From, m.SystemNewWAID); err != nil {
+			return err
 		}
-		contactID, err := app.user.UpdateChannelIdentity(whatsappChannel.ChannelWhatsApp, m.From, m.SystemNewWAID)
-		if err != nil {
-			return fmt.Errorf("repointing whatsapp identity: %w", err)
-		}
-		if contactID == 0 {
-			app.lo.Warn("whatsapp number change not applied, new number already belongs to a contact", "old_wa_id", m.From, "new_wa_id", m.SystemNewWAID)
-			return nil
-		}
-		app.lo.Info("whatsapp contact changed number", "contact_id", contactID, "old_wa_id", m.From, "new_wa_id", m.SystemNewWAID)
+		return repointWhatsAppIdentity(app, "user_id", m.SystemPreviousUserID, m.SystemNewUserID)
 	case "user_changed_user_id":
-		if m.SystemPreviousUserID == "" || m.SystemNewUserID == "" || m.SystemNewUserID == m.SystemPreviousUserID {
-			return nil
-		}
-		contactID, err := app.user.UpdateChannelIdentity(whatsappChannel.ChannelWhatsApp, m.SystemPreviousUserID, m.SystemNewUserID)
-		if err != nil {
-			return fmt.Errorf("repointing whatsapp identity: %w", err)
-		}
-		if contactID == 0 {
-			app.lo.Warn("whatsapp user id change not applied, new user id already belongs to a contact", "old_user_id", m.SystemPreviousUserID, "new_user_id", m.SystemNewUserID)
-			return nil
-		}
-		app.lo.Info("whatsapp contact changed user id", "contact_id", contactID, "old_user_id", m.SystemPreviousUserID, "new_user_id", m.SystemNewUserID)
+		return repointWhatsAppIdentity(app, "user_id", m.SystemPreviousUserID, m.SystemNewUserID)
 	}
+	return nil
+}
+
+func repointWhatsAppIdentity(app *App, kind, oldID, newID string) error {
+	if oldID == "" || newID == "" || oldID == newID {
+		return nil
+	}
+	contactID, err := app.user.UpdateChannelIdentity(whatsappChannel.ChannelWhatsApp, oldID, newID)
+	if err != nil {
+		return fmt.Errorf("repointing whatsapp %s: %w", kind, err)
+	}
+	if contactID == 0 {
+		app.lo.Warn("whatsapp identity change not applied, old identity unknown or new one already belongs to a contact", "kind", kind, "old", oldID, "new", newID)
+		return nil
+	}
+	app.lo.Info("whatsapp contact identity changed", "kind", kind, "contact_id", contactID, "old", oldID, "new", newID)
 	return nil
 }
 
@@ -515,6 +513,9 @@ func upsertWhatsAppContact(app *App, m whatsapp.ParsedMessage, identities []stri
 		}
 		if id == 0 {
 			id = contactID
+		} else if contactID != id {
+			// The phone and the BSUID already belong to different contacts. Merging contacts is left to an agent; the message goes to the phone's contact.
+			app.lo.Warn("whatsapp identities belong to different contacts", "user_id", id, "other_user_id", contactID)
 		}
 	}
 	if id == 0 {
