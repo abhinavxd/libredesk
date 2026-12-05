@@ -193,6 +193,30 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 	if got := contactFor("CO.200"); got != contactID {
 		t.Fatalf("new user id linked to contact %d, want %d", got, contactID)
 	}
+
+	// Replies go to the phone number, which works from any business portfolio, even though the BSUID was linked first.
+	if to, err := app.user.GetChannelIdentity(contactID, "whatsapp"); err != nil || to != "573001112233" {
+		t.Fatalf("outbound identity = %q, %v; want the phone number", to, err)
+	}
+
+	// A number change regenerates the BSUID too. Applying it twice (a redelivery) must leave both transitions done.
+	numChange := whatsapp.ParsedMessage{ID: "wamid.bsuid.num", Type: "system", SystemType: "user_changed_number",
+		From: "573001112233", SystemNewWAID: "573009998877", SystemPreviousUserID: "CO.200", SystemNewUserID: "CO.300"}
+	for range 2 {
+		if err := ingestWhatsAppMessage(t.Context(), app, inboxID, numChange); err != nil {
+			t.Fatalf("applying number change: %v", err)
+		}
+	}
+	for _, identifier := range []string{"573009998877", "CO.300"} {
+		if got := contactFor(identifier); got != contactID {
+			t.Fatalf("%s linked to contact %d, want %d", identifier, got, contactID)
+		}
+	}
+	for _, retired := range []string{"573001112233", "CO.200"} {
+		if _, err := app.user.GetContactIDByChannelIdentity("whatsapp", retired); err == nil {
+			t.Fatalf("%s still resolves after the number change", retired)
+		}
+	}
 }
 
 // Redelivering a message without an id or sender cannot fix it, so it must not keep the stream entry pending.
