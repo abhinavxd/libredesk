@@ -51,6 +51,7 @@ type queries struct {
 	GetOverviewMessageVolume   string `query:"get-overview-message-volume"`
 	GetOverviewTagDistribution string `query:"get-overview-tag-distribution"`
 	GetOverviewHeatmap         string `query:"get-overview-heatmap"`
+	GetBreakdown               string `query:"get-breakdown"`
 }
 
 // New creates and returns a new instance of the Manager.
@@ -250,6 +251,30 @@ func (m *Manager) GetOverviewTagDistribution(days int, timezone string) (json.Ra
 		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return stats, nil
+}
+
+// Breakdown groupings.
+const (
+	GroupByAgent = "agent"
+	GroupByTeam  = "team"
+	GroupByInbox = "inbox"
+	GroupByTag   = "tag"
+)
+
+// GetBreakdown returns conversation metrics per agent, team, inbox or tag over the last days
+// (0 is today), in the workspace timezone.
+func (m *Manager) GetBreakdown(groupBy string, days int, timezone string) ([]models.BreakdownRow, error) {
+	switch groupBy {
+	case GroupByAgent, GroupByTeam, GroupByInbox, GroupByTag:
+	default:
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
+	}
+	rows := []models.BreakdownRow{}
+	if err := m.db.Select(&rows, m.q.GetBreakdown, stringutil.NormalizeTimezone(timezone), clampDays(days), groupBy); err != nil {
+		m.lo.Error("error fetching report breakdown", "group_by", groupBy, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return rows, nil
 }
 
 func clampDays(days int) int {

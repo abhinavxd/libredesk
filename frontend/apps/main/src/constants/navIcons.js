@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Table2,
   Bell,
   Bot,
   BookOpen,
@@ -35,6 +36,7 @@ import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 // Icon names referenced by string in navigation.js.
 export const navIconMap = {
   BarChart3,
+  Table2,
   Bell,
   Bot,
   BookOpen,

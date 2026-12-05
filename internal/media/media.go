@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/antivirus"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/image"
@@ -57,12 +58,35 @@ type SignedURLStore interface {
 	GetSignedURL(name string) string
 }
 
+// Scanner checks files for viruses.
+type Scanner interface {
+	Scan(ctx context.Context, r io.Reader) (antivirus.Result, error)
+}
+
+// Infected is the Data of the error Upload returns for a file with a virus.
+type Infected struct {
+	Signature string `json:"signature"`
+}
+
+// IsInfected reports whether err is Upload refusing a file with a virus.
+func IsInfected(err error) bool {
+	var e envelope.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	_, ok := e.Data.(Infected)
+	return ok
+}
+
 type Manager struct {
 	store   Store
 	lo      *logf.Logger
 	i18n    *i18n.I18n
 	rootURL func() string
 	queries queries
+
+	scanner    Scanner
+	failClosed bool
 }
 
 // Opts provides options for configuring the Manager.
@@ -72,6 +96,11 @@ type Opts struct {
 	DB      *sqlx.DB
 	I18n    *i18n.I18n
 	RootURL func() string
+	// Scanner, when set, checks every file before it is stored.
+	Scanner Scanner
+	// FailClosed refuses files that could not be scanned (antivirus down or too slow) instead of
+	// storing them unscanned.
+	FailClosed bool
 }
 
 // New initializes and returns a new Manager instance for handling media operations.
@@ -86,6 +115,9 @@ func New(opt Opts) (*Manager, error) {
 		i18n:    opt.I18n,
 		rootURL: opt.RootURL,
 		queries: q,
+
+		scanner:    opt.Scanner,
+		failClosed: opt.FailClosed,
 	}, nil
 }
 
@@ -132,6 +164,10 @@ func (m *Manager) Upload(fileName, contentType string, content io.ReadSeeker) (s
 	// On store file is named by UUID to avoid collisions and the actual filename is stored in DB.
 	m.lo.Debug("detecting content type for file before upload", "uuid", fileName, "source_content_type", contentType)
 
+	if err := m.scan(fileName, content); err != nil {
+		return "", "", err
+	}
+
 	// Detect content type and override if needed.
 	contentType, err := m.detectContentType(contentType, content)
 	if err != nil {
@@ -145,6 +181,37 @@ func (m *Manager) Upload(fileName, contentType string, content io.ReadSeeker) (s
 		return "", "", envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUploadingFile"), nil)
 	}
 	return fName, contentType, nil
+}
+
+// scanTimeout bounds one antivirus scan.
+const scanTimeout = 2 * time.Minute
+
+// scan checks content with the antivirus, when there is one, and rewinds it. Thumbnails are
+// made by the app from images that were already scanned, so they are not scanned again.
+func (m *Manager) scan(fileName string, content io.ReadSeeker) error {
+	if m.scanner == nil || strings.HasPrefix(fileName, image.ThumbPrefix) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
+	defer cancel()
+	res, err := m.scanner.Scan(ctx, content)
+	if _, serr := content.Seek(0, io.SeekStart); serr != nil {
+		m.lo.Error("error rewinding file after antivirus scan", "error", serr, "file_name", fileName)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUploadingFile"), nil)
+	}
+	if err != nil {
+		if m.failClosed {
+			m.lo.Error("refusing file that could not be scanned for viruses", "error", err, "file_name", fileName)
+			return envelope.NewError(envelope.GeneralError, m.i18n.T("media.virusScanFailed"), nil)
+		}
+		m.lo.Error("storing file without virus scan, antivirus unavailable", "error", err, "file_name", fileName)
+		return nil
+	}
+	if res.Infected {
+		m.lo.Warn("refused file with a virus", "file_name", fileName, "signature", res.Signature)
+		return envelope.NewError(envelope.InputError, m.i18n.Ts("media.virusFound", "name", res.Signature), Infected{Signature: res.Signature})
+	}
+	return nil
 }
 
 // Insert inserts media details into the database and returns the inserted media record.

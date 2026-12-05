@@ -97,7 +97,6 @@ func TestDeepSeekReasoningRoundTrip(t *testing.T) {
 		}
 	}
 
-
 	b, err := json.Marshal(models.ChatMessage{Role: models.RoleAssistant, ReasoningContent: "look it up"})
 	if err != nil {
 		t.Fatal(err)

@@ -54,6 +54,12 @@ const routes = [
             name: 'overview',
             component: () => import('@main/views/reports/OverviewView.vue'),
             meta: { titleKey: 'globals.terms.overview' }
+          },
+          {
+            path: 'breakdown',
+            name: 'report-breakdown',
+            component: () => import('@main/views/reports/BreakdownView.vue'),
+            meta: { titleKey: 'report.breakdown.title' }
           }
         ]
       },

@@ -55,3 +55,24 @@ tests:
       - eval_time: 1m
         alertname: LibredeskDown
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'libredesk_antivirus_scans_total{instance="a", result="error"}'
+        values: "0+1x30"
+      - series: 'libredesk_antivirus_scans_total{instance="a", result="infected"}'
+        values: "0 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: LibredeskAntivirusUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations:
+              summary: "El antivirus no responde en a"
+              description: "Fallan los escaneos de adjuntos. Con fail_closed = false se guardan sin escanear; revisa el contenedor de ClamAV."
+      - eval_time: 5m
+        alertname: LibredeskVirusFound
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations:
+              summary: "Archivos con virus bloqueados en la última hora: 1"
+              description: "El log 'refused file with a virus' o 'dropped incoming attachment with a virus' dice cuáles y de qué conversación."

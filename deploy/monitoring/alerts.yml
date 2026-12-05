@@ -125,6 +125,23 @@ groups:
           summary: "{{ $value | printf \"%.0f\" }} intentos de inicio de sesión fallidos en 10 minutos"
           description: "Posible ataque de fuerza bruta. El bloqueo de cuentas está activo; revisa el log de actividad."
 
+      - alert: LibredeskAntivirusUnavailable
+        expr: sum by (instance) (increase(libredesk_antivirus_scans_total{result="error"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "El antivirus no responde en {{ $labels.instance }}"
+          description: "Fallan los escaneos de adjuntos. Con fail_closed = false se guardan sin escanear; revisa el contenedor de ClamAV."
+
+      - alert: LibredeskVirusFound
+        expr: sum(increase(libredesk_antivirus_scans_total{result="infected"}[1h])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "Archivos con virus bloqueados en la última hora: {{ $value | printf \"%.0f\" }}"
+          description: "El log 'refused file with a virus' o 'dropped incoming attachment with a virus' dice cuáles y de qué conversación."
+
       - alert: LibredeskHighMemory
         expr: libredesk_go_memory_bytes{kind="heap_inuse"} > 2e9
         for: 15m

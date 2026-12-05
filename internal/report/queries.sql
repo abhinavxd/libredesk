@@ -385,3 +385,105 @@ SELECT
 FROM events
 GROUP BY 1, 2
 ORDER BY 1, 2;
+
+-- name: get-breakdown
+-- Conversation metrics per agent, team, inbox or tag ($3), over the last $2 days ($2 = 0 is today)
+-- in the timezone $1. Agents and teams get a row with id 0 for unassigned conversations. A
+-- conversation with several tags counts for each of them.
+WITH bounds AS (
+    SELECT CASE
+        WHEN $2::int = 0 THEN DATE_TRUNC('day', NOW() AT TIME ZONE $1) AT TIME ZONE $1
+        ELSE NOW() - make_interval(days => $2::int)
+    END AS since
+),
+groups AS (
+    SELECT u.id::bigint AS id, CONCAT_WS(' ', u.first_name, NULLIF(u.last_name, '')) AS name
+    FROM users u WHERE $3 = 'agent' AND u.type = 'agent' AND u.deleted_at IS NULL
+    UNION ALL
+    SELECT t.id::bigint, t.name FROM teams t WHERE $3 = 'team'
+    UNION ALL
+    SELECT i.id::bigint, i.name FROM inboxes i WHERE $3 = 'inbox' AND i.deleted_at IS NULL
+    UNION ALL
+    SELECT g.id::bigint, g.name FROM tags g WHERE $3 = 'tag'
+    UNION ALL
+    SELECT 0, '' WHERE $3 IN ('agent', 'team')
+),
+-- Conversations that count for the range: created or resolved in it, or still open.
+relevant AS (
+    SELECT c.id, c.created_at, c.first_reply_at, c.resolved_at, c.assigned_user_id, c.assigned_team_id,
+        c.inbox_id, s.category != 'resolved' AS is_open
+    FROM conversations c
+    JOIN conversation_statuses s ON s.id = c.status_id, bounds b
+    WHERE c.created_at >= b.since OR c.resolved_at >= b.since OR s.category != 'resolved'
+),
+conv_groups AS (
+    SELECT r.*, COALESCE(r.assigned_user_id, 0) AS group_id FROM relevant r WHERE $3 = 'agent'
+    UNION ALL
+    SELECT r.*, COALESCE(r.assigned_team_id, 0) FROM relevant r WHERE $3 = 'team'
+    UNION ALL
+    SELECT r.*, r.inbox_id FROM relevant r WHERE $3 = 'inbox'
+    UNION ALL
+    SELECT r.*, ct.tag_id FROM relevant r JOIN conversation_tags ct ON ct.conversation_id = r.id WHERE $3 = 'tag'
+),
+conv AS (
+    SELECT
+        cg.group_id,
+        COUNT(*) FILTER (WHERE cg.created_at >= b.since) AS conversations,
+        COUNT(*) FILTER (WHERE cg.resolved_at >= b.since) AS resolved,
+        COUNT(*) FILTER (WHERE cg.is_open) AS open,
+        AVG(EXTRACT(EPOCH FROM cg.first_reply_at - cg.created_at))
+            FILTER (WHERE cg.created_at >= b.since AND cg.first_reply_at IS NOT NULL) AS avg_first_response,
+        AVG(EXTRACT(EPOCH FROM cg.resolved_at - cg.created_at))
+            FILTER (WHERE cg.resolved_at >= b.since) AS avg_resolution
+    FROM conv_groups cg, bounds b
+    GROUP BY cg.group_id
+),
+replies AS (
+    SELECT
+        CASE WHEN $3 = 'agent' THEN m.sender_id
+            WHEN $3 = 'team' THEN COALESCE(c.assigned_team_id, 0)
+            WHEN $3 = 'inbox' THEN c.inbox_id
+            ELSE ct.tag_id
+        END AS group_id,
+        COUNT(*) AS replies
+    FROM conversation_messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    LEFT JOIN conversation_tags ct ON $3 = 'tag' AND ct.conversation_id = c.id, bounds b
+    WHERE m.created_at >= b.since AND m.type = 'outgoing' AND m.sender_type = 'agent'
+        AND m.private = false AND m.status = 'sent'
+        AND ($3 != 'tag' OR ct.tag_id IS NOT NULL)
+    GROUP BY 1
+),
+csat AS (
+    SELECT
+        CASE WHEN $3 = 'agent' THEN COALESCE(c.assigned_user_id, 0)
+            WHEN $3 = 'team' THEN COALESCE(c.assigned_team_id, 0)
+            WHEN $3 = 'inbox' THEN c.inbox_id
+            ELSE ct.tag_id
+        END AS group_id,
+        AVG(r.rating) FILTER (WHERE r.rating > 0) AS csat_average,
+        COUNT(*) FILTER (WHERE r.rating > 0) AS csat_responses
+    FROM csat_responses r
+    JOIN conversations c ON c.id = r.conversation_id
+    LEFT JOIN conversation_tags ct ON $3 = 'tag' AND ct.conversation_id = c.id, bounds b
+    WHERE r.created_at >= b.since AND ($3 != 'tag' OR ct.tag_id IS NOT NULL)
+    GROUP BY 1
+)
+SELECT
+    g.id,
+    g.name,
+    COALESCE(conv.conversations, 0) AS conversations,
+    COALESCE(conv.resolved, 0) AS resolved,
+    COALESCE(conv.open, 0) AS open,
+    COALESCE(replies.replies, 0) AS replies,
+    COALESCE(ROUND(conv.avg_first_response), 0)::bigint AS avg_first_response_seconds,
+    COALESCE(ROUND(conv.avg_resolution), 0)::bigint AS avg_resolution_seconds,
+    COALESCE(ROUND(csat.csat_average, 2), 0)::float8 AS csat_average,
+    COALESCE(csat.csat_responses, 0) AS csat_responses
+FROM groups g
+LEFT JOIN conv ON conv.group_id = g.id
+LEFT JOIN replies ON replies.group_id = g.id
+LEFT JOIN csat ON csat.group_id = g.id
+-- The unassigned row only shows when it has something to show.
+WHERE g.id != 0 OR conv.group_id IS NOT NULL OR csat.group_id IS NOT NULL
+ORDER BY COALESCE(conv.conversations, 0) DESC, COALESCE(conv.open, 0) DESC, g.name, g.id;

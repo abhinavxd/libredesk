@@ -311,3 +311,55 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
   - se guarda para completado sin devolver la clave;
   - se rechaza para embeddings.
 - **CI:** la CI usa un umbral de bloqueo de 3 intentos (`LIBREDESK_RATE_LIMIT__LOGIN_LOCKOUT__MAX_ATTEMPTS`), para que el test no choque con el límite de peticiones de inicio de sesión por dirección.
+
+## Fase 8: funcionalidad
+
+### Informes por agente, equipo, buzón y etiqueta
+
+- **Página nueva** en Informes → Desglose (`/reports/breakdown`). Para cada agente, equipo, buzón o etiqueta muestra, en hoy, 7, 30 o 90 días:
+  - conversaciones nuevas, resueltas y abiertas ahora;
+  - respuestas enviadas por agentes;
+  - tiempo medio hasta la primera respuesta y hasta la resolución;
+  - valoración media de CSAT y número de valoraciones.
+- **Tabla:** se puede ordenar por cualquier columna, buscar por nombre y ocultar las filas sin actividad.
+- **Agentes y equipos** tienen además una fila "Sin asignar". Una conversación con varias etiquetas cuenta en cada una.
+- **CSV:** el botón "Descargar CSV" (o `GET /api/v1/reports/breakdown?group_by=agent|team|inbox|tag&days=N&format=csv`) exporta las mismas filas.
+  - Lleva BOM para que Excel lo abra como UTF-8.
+  - Los nombres que empiezan por `=`, `+`, `-` o `@` se escapan para que una hoja de cálculo no los ejecute como fórmula.
+- **Consulta:** es una sola consulta SQL, que solo recorre las conversaciones creadas o resueltas en el periodo y las abiertas.
+
+### Antivirus para adjuntos (ClamAV)
+
+- **Activación:** con `[upload.antivirus] enabled = true`, cada archivo se analiza con ClamAV antes de guardarse.
+  - Cubre todo lo que se guarda: lo que suben los agentes, los avatares y los adjuntos que llegan por email, chat web, WhatsApp, Messenger, Instagram, Telegram o el canal API.
+  - Se usa el protocolo de clamd (INSTREAM), así que no hace falta ninguna librería ni binario de ClamAV en la aplicación.
+  - Las miniaturas no se vuelven a analizar, porque salen de imágenes ya analizadas.
+- **Archivo con virus:**
+  - si lo sube un agente, se rechaza con un 400 que nombra la firma encontrada;
+  - si llega en un mensaje entrante, se descarta solo ese adjunto: el mensaje y los demás adjuntos se guardan, y queda un aviso en el log.
+- **Si ClamAV no responde:** por defecto el archivo se guarda sin analizar y se registra un error. Con `fail_closed = true` se rechaza.
+- **Contenedor:** los `docker-compose*.yml` traen el servicio `clamav` en el perfil `antivirus`. Se arranca con `docker compose --profile antivirus up -d` y se configura `address = "clamav:3310"`.
+- **Métrica y alertas:**
+  - la métrica es `libredesk_antivirus_scans_total{result="clean|infected|error"}`;
+  - `LibredeskAntivirusUnavailable` avisa si fallan los análisis durante 10 minutos;
+  - `LibredeskVirusFound` avisa si se ha bloqueado algún archivo.
+
+### Traducciones
+
+- **Francés, portugués de Brasil y sueco**, que estaban en torno al 90%, quedan completos, igual que inglés y español.
+- **Errores corregidos** que se veían en pantalla:
+  - en 8 idiomas, incluido el español, botones y mensajes como "Nuevo", "Eliminar" o "No encontrado" llevaban un `{name}` que nadie rellena, y salía "Nuevo {name}" o un hueco;
+  - en portugués se habían traducido los nombres de los marcadores (`{retornados}` en vez de `{returned}`);
+  - una barra `|` partía un texto en formas de plural.
+- **Test:** `TestLanguageFiles` comprueba en cada idioma que:
+  - no hay claves que el inglés no tenga;
+  - no hay marcadores que el código no pase;
+  - no hay `|` donde el inglés no los tiene.
+- **Idiomas incompletos:** el resto está en torno al 50%. Lo que falta se muestra en inglés, porque el servidor combina cada idioma con en-US. `scripts/i18n_coverage.py` muestra el porcentaje de cada idioma, y `scripts/i18n_coverage.py de-DE` saca las claves pendientes con su texto en inglés, listas para traducir.
+
+### Embeddings con DeepSeek
+
+- La API de DeepSeek no tiene endpoint de embeddings, solo de chat. Por eso:
+  - el servidor rechaza DeepSeek como proveedor de embeddings con un mensaje que propone OpenAI u Ollama;
+  - el formulario lo explica.
+- Para la base de conocimiento con DeepSeek en el chat se puede usar Ollama en local (por ejemplo `nomic-embed-text` o `bge-m3`) como proveedor de embeddings. Así ningún texto sale del servidor para indexarse.

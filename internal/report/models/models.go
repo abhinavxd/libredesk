@@ -27,3 +27,18 @@ type HeatmapCell struct {
 	Hour  int    `db:"hour" json:"hour"`
 	Count int    `db:"count" json:"count"`
 }
+
+// BreakdownRow holds the conversation metrics of one agent, team, inbox or tag. ID 0 is the
+// row of unassigned conversations when grouping by agent or team.
+type BreakdownRow struct {
+	ID                      int64   `db:"id" json:"id"`
+	Name                    string  `db:"name" json:"name"`
+	Conversations           int     `db:"conversations" json:"conversations"`
+	Resolved                int     `db:"resolved" json:"resolved"`
+	Open                    int     `db:"open" json:"open"`
+	Replies                 int     `db:"replies" json:"replies"`
+	AvgFirstResponseSeconds int64   `db:"avg_first_response_seconds" json:"avg_first_response_seconds"`
+	AvgResolutionSeconds    int64   `db:"avg_resolution_seconds" json:"avg_resolution_seconds"`
+	CSATAverage             float64 `db:"csat_average" json:"csat_average"`
+	CSATResponses           int     `db:"csat_responses" json:"csat_responses"`
+}

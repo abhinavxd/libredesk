@@ -59,9 +59,26 @@ services:
     volumes:
       - redis-data:/data
 
+  # ClamAV, for virus scanning of attachments (optional). Start it with
+  # `docker compose --profile antivirus up -d` and set in config.toml:
+  #   [upload.antivirus]
+  #   enabled = true
+  #   address = "clamav:3310"
+  # It needs about 1.5 GB of RAM and downloads its signatures on first start.
+  clamav:
+    image: clamav/clamav:stable
+    container_name: libredesk_clamav
+    restart: unless-stopped
+    profiles: ["antivirus"]
+    networks:
+      - libredesk
+    volumes:
+      - clamav-data:/var/lib/clamav
+
 networks:
   libredesk:
 
 volumes:
   postgres-data:
   redis-data:
+  clamav-data:

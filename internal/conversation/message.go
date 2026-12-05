@@ -26,6 +26,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
+	medialib "github.com/abhinavxd/libredesk/internal/media"
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 	"github.com/abhinavxd/libredesk/internal/metrics"
 	"github.com/abhinavxd/libredesk/internal/sla"
@@ -1542,6 +1543,11 @@ func (m *Manager) uploadMessageAttachments(message *models.Message) error {
 			[]byte("{}"), /** meta **/
 			true,         /** private **/
 		)
+		if medialib.IsInfected(err) {
+			// Drop the file but keep the message: the agent still sees what the customer wrote.
+			m.lo.Warn("dropped incoming attachment with a virus", "name", attachment.Name, "conversation_uuid", message.ConversationUUID, "message_source_id", message.SourceID.String, "error", err)
+			continue
+		}
 		if err != nil {
 			m.lo.Error("failed to upload attachment", "name", attachment.Name, "content_type", attachment.ContentType, "size", attachment.Size, "content_id", contentID, "disposition", attachment.Disposition, "conversation_uuid", message.ConversationUUID, "message_source_id", message.SourceID.String, "error", err)
 			return fmt.Errorf("failed to upload media %s: %w", attachment.Name, err)

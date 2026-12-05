@@ -4,6 +4,12 @@ export const reportsNavItems = [
     href: '/reports/overview',
     permission: 'reports:manage',
     icon: 'BarChart3'
+  },
+  {
+    titleKey: 'report.breakdown.title',
+    href: '/reports/breakdown',
+    permission: 'reports:manage',
+    icon: 'Table2'
   }
 ]
 

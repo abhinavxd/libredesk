@@ -16,6 +16,7 @@ import (
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	"github.com/abhinavxd/libredesk/internal/ai"
 	"github.com/abhinavxd/libredesk/internal/aiagent"
+	"github.com/abhinavxd/libredesk/internal/antivirus"
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	"github.com/abhinavxd/libredesk/internal/authz"
 	"github.com/abhinavxd/libredesk/internal/autoassigner"
@@ -651,13 +652,29 @@ func initMedia(db *sqlx.DB, i18n *i18n.I18n, settings *setting.Manager) *media.M
 		log.Fatalf("unknown media store: %s", s)
 	}
 
-	media, err := media.New(media.Opts{
+	opts := media.Opts{
 		Store:   store,
 		Lo:      lo,
 		DB:      db,
 		I18n:    i18n,
 		RootURL: rootURL,
-	})
+	}
+	if ko.Bool("upload.antivirus.enabled") {
+		scanner, err := antivirus.New(ko.String("upload.antivirus.address"), ko.Duration("upload.antivirus.timeout"))
+		if err != nil {
+			log.Fatalf("error initializing antivirus: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := scanner.Ping(ctx); err != nil {
+			lo.Warn("antivirus not reachable at startup", "error", err)
+		}
+		cancel()
+		opts.Scanner = scanner
+		opts.FailClosed = ko.Bool("upload.antivirus.fail_closed")
+		lo.Info("antivirus scanning of uploads enabled", "address", ko.String("upload.antivirus.address"), "fail_closed", opts.FailClosed)
+	}
+
+	media, err := media.New(opts)
 	if err != nil {
 		log.Fatalf("error initializing media: %v", err)
 	}
