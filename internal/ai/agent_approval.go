@@ -137,7 +137,7 @@ func (m *Manager) continueAgentRun(ctx context.Context, run *pendingAgentRun) (m
 			m.lo.Debug("ai run final answer", "answer", res.Content)
 			return completedAgentRun(res.Content), nil
 		}
-		run.Messages = append(run.Messages, models.ChatMessage{Role: models.RoleAssistant, Content: res.Content, ToolCalls: res.ToolCalls})
+		run.Messages = append(run.Messages, models.ChatMessage{Role: models.RoleAssistant, Content: res.Content, ToolCalls: res.ToolCalls, ReasoningContent: res.ReasoningContent})
 		run.ToolCalls = res.ToolCalls
 		run.NextToolCall = 0
 		run.Step++

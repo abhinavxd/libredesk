@@ -20,6 +20,8 @@ import (
 
 const (
 	defaultOpenAIBaseURL   = "https://api.openai.com/v1"
+	defaultDeepSeekBaseURL = "https://api.deepseek.com"
+	defaultDeepSeekModel   = "deepseek-chat"
 	defaultCompletionModel = "gpt-5.4-mini"
 	defaultEmbeddingModel  = "text-embedding-3-small"
 
@@ -70,8 +72,9 @@ type embeddingBatch struct{ start, end int }
 type chatCompletionResponse struct {
 	Choices []struct {
 		Message struct {
-			Content   string            `json:"content"`
-			ToolCalls []models.ToolCall `json:"tool_calls"`
+			Content          string            `json:"content"`
+			ToolCalls        []models.ToolCall `json:"tool_calls"`
+			ReasoningContent string            `json:"reasoning_content"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage json.RawMessage `json:"usage"`
@@ -94,6 +97,17 @@ type apiErrorResponse struct {
 func NewOpenAIClient(cfg models.ProviderConfig, lo *logf.Logger, client *http.Client, loc *time.Location) *OpenAIClient {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = defaultOpenAIBaseURL
+		if cfg.Provider == models.ProviderDeepSeek {
+			cfg.BaseURL = defaultDeepSeekBaseURL
+		}
+	}
+	if cfg.Provider == models.ProviderDeepSeek {
+		if cfg.Model == "" {
+			cfg.Model = defaultDeepSeekModel
+		}
+		// DeepSeek rejects image parts and has no reasoning_effort parameter.
+		cfg.Vision = false
+		cfg.ReasoningEffort = ""
 	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 	return &OpenAIClient{cfg: cfg, lo: lo, client: client, loc: loc}
@@ -178,11 +192,16 @@ func (o *OpenAIClient) SendChatCompletion(ctx context.Context, payload models.Ch
 		}
 	}
 	o.lo.Debug("chat completion response", "model", model, "prompt_tokens", usage.PromptTokens, "completion_tokens", usage.CompletionTokens, "total_tokens", usage.TotalTokens)
-	return models.ChatCompletionResult{
+	result := models.ChatCompletionResult{
 		Content:   parsed.Choices[0].Message.Content,
 		ToolCalls: parsed.Choices[0].Message.ToolCalls,
 		Usage:     usage,
-	}, nil
+	}
+	// Other OpenAI-compatible servers may also return reasoning_content but reject it when sent back.
+	if o.cfg.Provider == models.ProviderDeepSeek {
+		result.ReasoningContent = parsed.Choices[0].Message.ReasoningContent
+	}
+	return result, nil
 }
 
 // GetEmbeddings returns the embedding vector for the given text.

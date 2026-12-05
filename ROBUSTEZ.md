@@ -185,3 +185,10 @@ Dos canales nuevos (Admin > Canales > Buzones > Nuevo > Messenger / Instagram) s
 - **Respuestas:** texto (troceado a 2000 caracteres en Messenger y 1000 bytes en Instagram) y adjuntos (subidos en Messenger; en Instagram, por URL firmada temporal, porque Meta solo los acepta así). Los límites de uso y errores temporales de Meta se reintentan como en el resto de canales; un token caducado marca el buzón con error de credenciales. Por defecto solo se puede responder en las 24 horas siguientes al último mensaje del cliente; con la opción **Responder hasta 7 días después** se usa la etiqueta `HUMAN_AGENT` (requiere que Meta apruebe el permiso).
 - Token y clave secreta se guardan cifrados y no se devuelven en la API. `meta.api_url` en la configuración permite apuntar a otro servidor (solo para pruebas).
 - Migración `v2.10.0-rc.3.7` (valores `messenger` e `instagram` en el tipo `channels`).
+
+### Proveedor de IA DeepSeek
+
+- En **Administración > IA**, el preset **DeepSeek** rellena `https://api.deepseek.com` y el modelo `deepseek-chat`; `deepseek-reasoner` también funciona. Usa el mismo cliente compatible con OpenAI que el resto de proveedores, con reintentos y límites de uso incluidos.
+- DeepSeek no admite imágenes ni el parámetro `reasoning_effort`, así que con este proveedor no se envían y el formulario oculta esas opciones.
+- El razonamiento que devuelve `deepseek-reasoner` se reenvía mientras el asistente sigue llamando a herramientas en la misma petición, como exige DeepSeek. Con otros proveedores ese campo no se guarda ni se envía.
+- DeepSeek no tiene modelo de embeddings: se rechaza para ese tipo, y la base de conocimiento necesita otro proveedor (OpenAI, Ollama...).

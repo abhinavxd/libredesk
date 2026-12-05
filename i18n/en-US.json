@@ -155,6 +155,8 @@
   "admin.ai.baseUrlHint": "OpenAI-compatible API base URL. Leave blank for the OpenAI default.",
   "admin.ai.completion": "Completion",
   "admin.ai.completionDescription": "The model used to draft replies and power copilot.",
+  "admin.ai.deepseekHint": "Use deepseek-chat for replies and tools, or deepseek-reasoner for harder questions. DeepSeek does not read images and has no embeddings model, so keep another provider for the knowledge base.",
+  "admin.ai.deepseekNoEmbeddings": "DeepSeek has no embeddings model. Choose another provider for embeddings, such as OpenAI or Ollama.",
   "admin.ai.dimensions": "Dimensions",
   "admin.ai.dimensionsHint": "Must match the model's output size (e.g. 1536 for text-embedding-3-small). Existing snippets are re-embedded automatically after you change this.",
   "admin.ai.editorPrompt.contentPlaceholder": "Rewrite the text in a warm, friendly tone while keeping the original meaning.",

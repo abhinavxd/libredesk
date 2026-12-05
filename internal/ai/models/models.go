@@ -21,6 +21,12 @@ const (
 	ProviderTypeCompletion = "completion"
 	ProviderTypeEmbedding  = "embedding"
 
+	// ProviderOpenAI covers OpenAI and every OpenAI-compatible API reached through base_url.
+	ProviderOpenAI = "openai"
+	// ProviderDeepSeek speaks the OpenAI chat API but has no embeddings, no image input and
+	// returns the reasoning of deepseek-reasoner apart from the answer.
+	ProviderDeepSeek = "deepseek"
+
 	KnowledgeTypeSnippet = "snippet"
 
 	// Source types for embeddings.
@@ -183,6 +189,9 @@ type ChatMessage struct {
 	Name       string     `json:"name,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	// ReasoningContent is DeepSeek's reasoning for a tool-calling assistant turn. It must be
+	// sent back while the same run keeps calling tools; other providers never set it.
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 
 	// Images are folded into the OpenAI multimodal content array by MarshalJSON; empty keeps the plain string content.
 	Images []ChatImage `json:"-"`
@@ -211,8 +220,10 @@ func (m ChatMessage) MarshalJSON() ([]byte, error) {
 		Name       string     `json:"name,omitempty"`
 		ToolCallID string     `json:"tool_call_id,omitempty"`
 		ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+		// Reasoning is only set on DeepSeek runs.
+		ReasoningContent string `json:"reasoning_content,omitempty"`
 	}
-	w := wire{Role: m.Role, Name: m.Name, ToolCallID: m.ToolCallID, ToolCalls: m.ToolCalls}
+	w := wire{Role: m.Role, Name: m.Name, ToolCallID: m.ToolCallID, ToolCalls: m.ToolCalls, ReasoningContent: m.ReasoningContent}
 	if len(m.Images) == 0 {
 		w.Content = m.Content
 		return json.Marshal(w)
@@ -272,6 +283,8 @@ type ChatCompletionResult struct {
 	Content   string     `json:"content"`
 	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
 	Usage     TokenUsage `json:"usage"`
+	// ReasoningContent is set only for DeepSeek, see ChatMessage.ReasoningContent.
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 }
 
 // TokenUsage carries the provider's token accounting for one completion.

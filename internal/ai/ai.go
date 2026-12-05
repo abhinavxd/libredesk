@@ -340,6 +340,11 @@ func (m *Manager) UpdateProviderConfig(providerType string, in models.ProviderCo
 		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
+	provider, err := m.providerFor(providerType, in.Provider)
+	if err != nil {
+		return err
+	}
+
 	existing, err := m.getRawProviderConfig(providerType)
 	if err != nil {
 		return err
@@ -363,8 +368,12 @@ func (m *Manager) UpdateProviderConfig(providerType string, in models.ProviderCo
 	}
 
 	cfg := in
-	cfg.Provider = "openai"
+	cfg.Provider = provider
 	cfg.APIKey = apiKey
+	if provider == models.ProviderDeepSeek {
+		cfg.Vision = false
+		cfg.ReasoningEffort = ""
+	}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		m.lo.Error("error marshaling provider config", "error", err)
@@ -390,8 +399,12 @@ func (m *Manager) TestProviderConfig(providerType string, in models.ProviderConf
 		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
+	provider, err := m.providerFor(providerType, in.Provider)
+	if err != nil {
+		return err
+	}
 	cfg := in
-	cfg.Provider = "openai"
+	cfg.Provider = provider
 	if strings.Contains(cfg.APIKey, stringutil.PasswordDummy) {
 		stored, err := m.getProviderConfig(providerType)
 		if err != nil {
@@ -417,6 +430,18 @@ func (m *Manager) TestProviderConfig(providerType string, in models.ProviderConf
 			"configured", strconv.Itoa(cfg.Dimensions), "returned", strconv.Itoa(len(vec))), nil)
 	}
 	return nil
+}
+
+// providerFor validates the provider chosen for a provider type. Anything but DeepSeek is
+// treated as an OpenAI-compatible API.
+func (m *Manager) providerFor(providerType, provider string) (string, error) {
+	if provider != models.ProviderDeepSeek {
+		return models.ProviderOpenAI, nil
+	}
+	if providerType == models.ProviderTypeEmbedding {
+		return "", envelope.NewError(envelope.InputError, m.i18n.T("admin.ai.deepseekNoEmbeddings"), nil)
+	}
+	return models.ProviderDeepSeek, nil
 }
 
 // WorkspaceLocation returns UTC when the workspace timezone is unset or invalid.

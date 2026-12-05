@@ -19,6 +19,7 @@
             </SelectContent>
           </Select>
           <p class="ui-description">{{ t('admin.ai.presetHint') }}</p>
+          <p v-if="isDeepSeek" class="ui-description">{{ t('admin.ai.deepseekHint') }}</p>
         </div>
 
         <FormGrid class="provider-grid"
@@ -65,7 +66,7 @@
             </FormItem>
           </FormField>
           <FormField
-            v-if="showCompletionFields"
+            v-if="showCompletionFields && !isDeepSeek"
             v-slot="{ componentField }"
             name="reasoning_effort"
           >
@@ -120,7 +121,7 @@
               <FormMessage />
             </FormItem>
           </FormField>
-          <FormField v-slot="{ componentField, handleChange }" name="vision">
+          <FormField v-if="!isDeepSeek" v-slot="{ componentField, handleChange }" name="vision">
             <FormItem class="col-span-full">
               <SwitchField
                 :title="t('admin.ai.vision')"
@@ -194,6 +195,9 @@ const formLoading = ref(false)
 const testLoading = ref(false)
 const hasApiKey = ref(false)
 const selectedPreset = ref('')
+// The provider is "deepseek" only for the DeepSeek preset; everything else is OpenAI-compatible.
+const provider = ref('openai')
+const isDeepSeek = computed(() => provider.value === 'deepseek')
 
 // Sensible starting values shown when a provider has none saved yet.
 // Temperature stays blank: some models reject non-default values, so the provider default is the safe start.
@@ -216,6 +220,13 @@ const completionPresets = [
     label: 'Anthropic (Claude)',
     base_url: 'https://api.anthropic.com/v1',
     model: 'claude-sonnet-4-6'
+  },
+  {
+    value: 'deepseek',
+    label: 'DeepSeek',
+    provider: 'deepseek',
+    base_url: 'https://api.deepseek.com',
+    model: 'deepseek-chat'
   },
   {
     value: 'openrouter',
@@ -271,6 +282,11 @@ const presets = computed(() => (props.showEmbeddingFields ? embeddingPresets : c
 const applyPreset = (value) => {
   const preset = presets.value.find((p) => p.value === value)
   if (!preset) return
+  provider.value = preset.provider || 'openai'
+  if (isDeepSeek.value) {
+    form.setFieldValue('vision', false)
+    form.setFieldValue('reasoning_effort', '')
+  }
   form.setFieldValue('base_url', preset.base_url)
   form.setFieldValue('model', preset.model)
   if (props.showEmbeddingFields && preset.dimensions != null) {
@@ -330,6 +346,8 @@ onMounted(async () => {
     const resp = await api.getAIConfig(props.type)
     const data = resp.data.data || {}
     hasApiKey.value = !!data.has_api_key
+    provider.value = data.provider === 'deepseek' && props.showCompletionFields ? 'deepseek' : 'openai'
+    if (isDeepSeek.value) selectedPreset.value = 'deepseek'
     // Defaults only seed a provider with nothing saved; on a saved one an absent value was cleared on purpose.
     const configured = !!(data.model || data.base_url || data.has_api_key)
     const seed = configured ? { temperature: '', maxTokens: '', dimensions: '' } : fieldDefaults
@@ -358,14 +376,15 @@ onMounted(async () => {
 
 const buildPayload = (values) => {
   const payload = {
+    provider: provider.value,
     model: values.model,
     base_url: values.base_url || ''
   }
   payload.api_key = values.api_key || ''
   if (props.showCompletionFields) {
     payload.instructions = values.instructions || ''
-    payload.vision = !!values.vision
-    payload.reasoning_effort = (values.reasoning_effort || '').trim()
+    payload.vision = !isDeepSeek.value && !!values.vision
+    payload.reasoning_effort = isDeepSeek.value ? '' : (values.reasoning_effort || '').trim()
     if (values.temperature !== '' && values.temperature != null)
       payload.temperature = Number(values.temperature)
     if (values.max_tokens !== '' && values.max_tokens != null)
