@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-4">
-    <div class="flex items-start justify-between gap-4">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
       <div>
         <h3 class="text-lg font-semibold">{{ t('webhook.deliveries') }}</h3>
         <p class="text-sm text-muted-foreground">{{ t('webhook.deliveriesDescription') }}</p>
@@ -27,9 +27,9 @@
         <TableHeader>
           <TableRow>
             <TableHead>{{ t('globals.terms.createdAt') }}</TableHead>
-            <TableHead>{{ t('globals.terms.event', 1) }}</TableHead>
+            <TableHead class="hidden sm:table-cell">{{ t('globals.terms.event', 1) }}</TableHead>
             <TableHead>{{ t('globals.terms.status', 1) }}</TableHead>
-            <TableHead>{{ t('webhook.attempts') }}</TableHead>
+            <TableHead class="hidden sm:table-cell">{{ t('webhook.attempts') }}</TableHead>
             <TableHead>{{ t('webhook.lastResult') }}</TableHead>
             <TableHead />
           </TableRow>
@@ -41,8 +41,12 @@
             </TableCell>
           </TableRow>
           <TableRow v-for="d in deliveries" :key="d.id">
-            <TableCell class="whitespace-nowrap">{{ formatTime(d.created_at) }}</TableCell>
-            <TableCell class="font-mono text-xs">{{ d.event }}</TableCell>
+            <TableCell class="whitespace-nowrap">
+              {{ formatTime(d.created_at) }}
+              <!-- On a phone the event goes under the date instead of in its own column. -->
+              <div class="sm:hidden font-mono text-xs text-muted-foreground">{{ d.event }}</div>
+            </TableCell>
+            <TableCell class="hidden sm:table-cell font-mono text-xs">{{ d.event }}</TableCell>
             <TableCell>
               <Badge :variant="badgeVariant(d.status)">
                 {{ t(`webhook.deliveryStatus.${d.status}`) }}
@@ -51,7 +55,7 @@
                 {{ t('webhook.nextAttempt', { time: formatTime(d.next_attempt_at) }) }}
               </div>
             </TableCell>
-            <TableCell>{{ d.attempts }}</TableCell>
+            <TableCell class="hidden sm:table-cell">{{ d.attempts }}</TableCell>
             <TableCell class="max-w-xs">
               <span v-if="d.last_status_code" class="font-mono text-xs">HTTP {{ d.last_status_code }}</span>
               <div

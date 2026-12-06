@@ -22,12 +22,16 @@ const props = defineProps({
     :disabled="isLoading || disabled"
     :aria-busy="isLoading || undefined"
   >
-    <span class="contents" :class="{ invisible: isLoading }"><slot /></span>
-    <span
-      v-if="isLoading"
-      class="absolute inset-0 flex items-center justify-center pointer-events-none"
-    >
-      <Loader2 class="h-5 w-5 animate-spin" aria-hidden="true" />
-    </span>
+    <!-- With as-child the styles go to the child (a link, say): wrapping it would give them to the wrapper. -->
+    <slot v-if="asChild" />
+    <template v-else>
+      <span class="contents" :class="{ invisible: isLoading }"><slot /></span>
+      <span
+        v-if="isLoading"
+        class="absolute inset-0 flex items-center justify-center pointer-events-none"
+      >
+        <Loader2 class="h-5 w-5 animate-spin" aria-hidden="true" />
+      </span>
+    </template>
   </Primitive>
 </template>

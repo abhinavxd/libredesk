@@ -61,8 +61,10 @@
         <div
           v-for="hour in HEATMAP_HOURS"
           :key="hour"
-          class="pt-1 text-center text-[0.65rem] tabular-nums text-muted-foreground"
+          class="pt-1 text-center text-[0.65rem] tabular-nums text-muted-foreground whitespace-nowrap"
+          :class="{ 'invisible xl:visible': hour % 2 }"
         >
+          <!-- Narrow columns fit a label every two hours; the cell titles still give the exact hour. -->
           {{ hourLabel(hour) }}
         </div>
       </div>

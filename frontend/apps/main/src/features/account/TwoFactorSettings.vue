@@ -14,7 +14,7 @@
       <div class="grid grid-cols-2 gap-2 font-mono text-sm bg-muted rounded-md p-3">
         <span v-for="code in recoveryCodes" :key="code">{{ code }}</span>
       </div>
-      <div class="flex gap-2">
+      <div class="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" @click="copyCodes">{{ t('globals.terms.copy') }}</Button>
         <Button variant="outline" size="sm" @click="downloadCodes">
           {{ t('globals.terms.download') }}
@@ -31,7 +31,7 @@
         {{ t('account.twoFactor.manualKey') }}
         <code class="font-mono break-all">{{ setup.secret }}</code>
       </p>
-      <form class="flex gap-2 items-end" @submit.prevent="enable">
+      <form class="flex flex-wrap gap-2 items-end" @submit.prevent="enable">
         <div class="space-y-1">
           <Label for="two-factor-enable-code">{{ t('account.twoFactor.enterCode') }}</Label>
           <Input
@@ -76,7 +76,7 @@
             />
           </div>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
           <Button variant="outline" :isLoading="isSaving" :disabled="!code" @click="regenerate">
             {{ t('account.twoFactor.newCodes') }}
           </Button>

@@ -9,14 +9,15 @@
       </div>
       <div class="rounded-md border" :class="{ 'opacity-50': loading }">
         <Table>
+          <!-- On a phone only name, status and progress show; the detail page has the rest. -->
           <TableHeader>
             <TableRow>
               <TableHead>{{ $t('globals.terms.name') }}</TableHead>
               <TableHead>{{ $t('globals.terms.status') }}</TableHead>
-              <TableHead>{{ $t('campaign.form.segment') }}</TableHead>
-              <TableHead>{{ $t('campaign.form.template') }}</TableHead>
+              <TableHead class="hidden md:table-cell">{{ $t('campaign.form.segment') }}</TableHead>
+              <TableHead class="hidden md:table-cell">{{ $t('campaign.form.template') }}</TableHead>
               <TableHead>{{ $t('campaign.list.progress') }}</TableHead>
-              <TableHead>{{ $t('campaign.list.date') }}</TableHead>
+              <TableHead class="hidden md:table-cell">{{ $t('campaign.list.date') }}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -28,9 +29,9 @@
                 <div class="text-xs text-muted-foreground">{{ c.inbox_name }}</div>
               </TableCell>
               <TableCell><CampaignStatusBadge :status="c.status" /></TableCell>
-              <TableCell class="text-muted-foreground">{{ c.segment_name || '–' }}</TableCell>
-              <TableCell class="text-muted-foreground">{{ c.template_name || '–' }}</TableCell>
-              <TableCell class="w-48">
+              <TableCell class="hidden md:table-cell text-muted-foreground">{{ c.segment_name || '–' }}</TableCell>
+              <TableCell class="hidden md:table-cell text-muted-foreground">{{ c.template_name || '–' }}</TableCell>
+              <TableCell class="w-32 md:w-48">
                 <template v-if="c.audience_ready">
                   <div class="flex items-center gap-2">
                     <div class="h-1.5 flex-1 rounded-full bg-muted overflow-hidden">
@@ -41,7 +42,7 @@
                 </template>
                 <span v-else class="text-muted-foreground">–</span>
               </TableCell>
-              <TableCell class="text-muted-foreground text-sm">{{ when(c) }}</TableCell>
+              <TableCell class="hidden md:table-cell text-muted-foreground text-sm">{{ when(c) }}</TableCell>
             </TableRow>
             <TableEmpty v-if="!loading && !campaigns.length" :colspan="6">
               {{ $t('campaign.list.empty') }}

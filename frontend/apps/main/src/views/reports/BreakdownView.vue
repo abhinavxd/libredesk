@@ -20,7 +20,7 @@
           >
             {{ option === 0 ? $t('globals.terms.today') : $t('globals.messages.nDays', { days: option }) }}
           </Button>
-          <Separator orientation="vertical" class="h-6 mx-1" />
+          <Separator orientation="vertical" class="hidden sm:block h-6 mx-1" />
           <Button size="sm" variant="outline" as="a" :href="csvURL" data-testid="breakdown-csv">
             <Download class="h-4 w-4 mr-1" />
             {{ $t('report.heatmap.download') }}

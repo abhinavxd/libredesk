@@ -1,7 +1,8 @@
 <template>
-  <div class="flex flex-wrap items-center gap-2" data-testid="segment-condition">
+  <!-- On a phone each condition is a box with full-width fields, so conditions do not run together. -->
+  <div class="flex flex-wrap items-center gap-2 max-sm:rounded-md max-sm:border max-sm:p-3" data-testid="segment-condition">
     <Select :model-value="modelValue.field" @update:model-value="(f) => emit('update:modelValue', changeField(modelValue, f))">
-      <SelectTrigger class="h-9 w-48" data-testid="condition-field">
+      <SelectTrigger class="h-9 w-full sm:w-48" data-testid="condition-field">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -16,7 +17,7 @@
       :model-value="modelValue.key"
       @update:model-value="(k) => update({ key: k })"
     >
-      <SelectTrigger class="h-9 w-44">
+      <SelectTrigger class="h-9 w-full sm:w-44">
         <SelectValue :placeholder="$t('campaign.segment.pickAttribute')" />
       </SelectTrigger>
       <SelectContent>
@@ -25,7 +26,7 @@
     </Select>
 
     <Select :model-value="modelValue.op" @update:model-value="(op) => update({ op })">
-      <SelectTrigger class="h-9 w-44" data-testid="condition-op">
+      <SelectTrigger class="h-9 w-full sm:w-44" data-testid="condition-op">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -36,7 +37,7 @@
     </Select>
 
     <template v-if="needsValue(modelValue)">
-      <div v-if="def.input === 'tag'" class="w-56">
+      <div v-if="def.input === 'tag'" class="w-full sm:w-56">
         <SelectTagCombobox
           value-field="id"
           :model-value="modelValue.value"
@@ -48,7 +49,7 @@
         :model-value="modelValue.value"
         @update:model-value="(v) => update({ value: v })"
       >
-        <SelectTrigger class="h-9 w-44" data-testid="condition-value">
+        <SelectTrigger class="h-9 w-full sm:w-44" data-testid="condition-value">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -57,7 +58,7 @@
           </SelectItem>
         </SelectContent>
       </Select>
-      <div v-else-if="def.input === 'country'" class="w-56">
+      <div v-else-if="def.input === 'country'" class="w-full sm:w-56">
         <ComboBox
           :model-value="modelValue.value"
           :items="countryOptions"
@@ -85,13 +86,13 @@
       </div>
       <Input
         v-else
-        class="h-9 w-56"
+        class="h-9 w-full sm:w-56"
         :model-value="modelValue.value"
         @update:model-value="(v) => update({ value: v })"
       />
     </template>
 
-    <Button variant="ghost" size="icon" class="h-9 w-9" :aria-label="$t('globals.messages.delete')" @click="emit('remove')">
+    <Button variant="ghost" size="icon" class="h-9 w-9 max-sm:ml-auto" :aria-label="$t('globals.messages.delete')" @click="emit('remove')">
       <X class="h-4 w-4" />
     </Button>
   </div>

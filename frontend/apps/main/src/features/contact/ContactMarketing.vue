@@ -16,7 +16,7 @@
         </div>
         <div v-if="canWrite" class="flex flex-wrap items-center gap-2">
           <Select v-model="newStatus">
-            <SelectTrigger class="h-8 w-44" data-testid="consent-select">
+            <SelectTrigger class="h-8 w-full sm:w-56" data-testid="consent-select">
               <SelectValue :placeholder="$t('contact.marketing.changeConsent')" />
             </SelectTrigger>
             <SelectContent>
@@ -27,7 +27,7 @@
           </Select>
           <Input
             v-model="note"
-            class="h-8 max-w-xs"
+            class="h-8 sm:max-w-xs"
             maxlength="1000"
             :placeholder="$t('contact.marketing.notePlaceholder')"
           />

@@ -5,7 +5,7 @@
       <div class="flex flex-wrap items-center gap-3 mb-4 w-full">
         <!-- Search Input -->
         <SearchInput
-          class="min-w-0 flex-1 max-w-sm"
+          class="min-w-0 basis-full sm:basis-auto flex-1 sm:max-w-sm"
           v-model="searchTerm"
           :placeholder="$t('globals.messages.searchByNameEmailOrPhone')"
           :clear-label="$t('globals.messages.clearSearch')"

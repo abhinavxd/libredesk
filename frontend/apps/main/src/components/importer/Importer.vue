@@ -10,7 +10,7 @@
           <DialogTitle>{{ $t('globals.messages.import') }}</DialogTitle>
         </DialogHeader>
 
-        <div class="space-y-4 py-4">
+        <div class="min-w-0 space-y-4 py-4">
           <div v-if="!loading && !status" class="space-y-4">
             <slot name="options" />
             <div

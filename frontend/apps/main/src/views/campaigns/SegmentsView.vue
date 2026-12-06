@@ -12,9 +12,9 @@
           <TableHeader>
             <TableRow>
               <TableHead>{{ $t('globals.terms.name') }}</TableHead>
-              <TableHead>{{ $t('globals.terms.description') }}</TableHead>
+              <TableHead class="hidden sm:table-cell">{{ $t('globals.terms.description') }}</TableHead>
               <TableHead class="text-right">{{ $t('globals.terms.contact', 2) }}</TableHead>
-              <TableHead class="w-40" />
+              <TableHead class="w-px" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -24,11 +24,11 @@
                   {{ s.name }}
                 </router-link>
               </TableCell>
-              <TableCell class="text-muted-foreground">{{ s.description || '–' }}</TableCell>
+              <TableCell class="hidden sm:table-cell text-muted-foreground">{{ s.description || '–' }}</TableCell>
               <TableCell class="text-right tabular-nums" data-testid="segment-count">
                 {{ s.contacts >= 0 ? s.contacts : '–' }}
               </TableCell>
-              <TableCell class="text-right space-x-1">
+              <TableCell class="text-right whitespace-nowrap space-x-1">
                 <Button variant="ghost" size="sm" as="a" :href="`/api/v1/contact-segments/${s.id}/export`">
                   <Download class="h-4 w-4" />
                   <span class="sr-only">CSV</span>

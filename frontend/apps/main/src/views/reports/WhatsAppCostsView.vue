@@ -4,7 +4,7 @@
       <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div class="flex flex-wrap items-center gap-2">
           <Select :model-value="inboxId" @update:model-value="selectInbox">
-            <SelectTrigger class="w-56 h-8" data-testid="costs-inbox">
+            <SelectTrigger class="w-full sm:w-56 h-8" data-testid="costs-inbox">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -24,7 +24,7 @@
           >
             {{ option === 0 ? $t('globals.terms.today') : $t('globals.messages.nDays', { days: option }) }}
           </Button>
-          <Separator orientation="vertical" class="h-6 mx-1" />
+          <Separator orientation="vertical" class="hidden sm:block h-6 mx-1" />
           <Button size="sm" variant="outline" data-testid="costs-rates" @click="openRates">
             <Coins class="h-4 w-4 mr-1" />
             {{ $t('report.whatsappCosts.rates') }}
@@ -59,7 +59,7 @@
       </p>
 
       <div class="grid gap-4 lg:grid-cols-2">
-        <div class="rounded-md border" :class="{ 'opacity-50 transition-opacity duration-300': isLoading }">
+        <div class="min-w-0 rounded-md border" :class="{ 'opacity-50 transition-opacity duration-300': isLoading }">
           <h3 class="px-4 pt-3 text-sm font-medium">{{ $t('report.whatsappCosts.byCategory') }}</h3>
           <Table>
             <TableHeader>
@@ -86,7 +86,7 @@
           </Table>
         </div>
 
-        <div class="rounded-md border p-4 space-y-2" :class="{ 'opacity-50 transition-opacity duration-300': isLoading }">
+        <div class="min-w-0 rounded-md border p-4 space-y-2" :class="{ 'opacity-50 transition-opacity duration-300': isLoading }">
           <h3 class="text-sm font-medium">{{ $t('report.whatsappCosts.byDay') }}</h3>
           <p v-if="!isLoading && bars.length === 0" class="text-sm text-muted-foreground">
             {{ $t('report.whatsappCosts.empty') }}

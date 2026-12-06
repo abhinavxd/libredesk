@@ -674,3 +674,22 @@ La guía completa está en [brand/README.md](brand/README.md). Todo se cambia en
   - Queda por debajo de `v2.10.0-rc.4` y de `v2.10.0`, así que la app sigue avisando cuando el proyecto original publica una versión nueva.
 - **Dónde está:** `DEFAULT_VERSION` en el `Makefile`, que `make build` usa cuando no hay etiqueta de git (antes daba `v0.0.0`). `Dockerfile.build` y `TELEGRAM.md` repiten el número.
 - **Etiquetas de git:** crear una `v*` lanza el flujo de publicación, que sube imágenes a Docker Hub y a ghcr.io; no se crea ninguna sin decidirlo.
+
+## Revisión en móvil de las pantallas nuevas
+
+Revisadas a 390×844, táctil, con capturas y con una comprobación automática de elementos que se salen de la pantalla. También se comprobó que el escritorio sigue igual.
+
+- **Botones-enlace invisibles (también en escritorio):** con `as-child`, `Button` envolvía el contenido en un `<span>` que se quedaba los estilos, y el enlace salía en blanco sin fondo. Afectaba a "Nueva campaña", "Nuevo segmento", los "Cancelar" de los formularios de campaña y segmento, y el buscador de la barra lateral. Ahora el hijo recibe los estilos; lo cubre un test.
+- **Costes de WhatsApp:** las tarjetas por categoría y por día se salían por la derecha. Ahora la tabla se desplaza dentro de su tarjeta, y el selector de bandeja ocupa todo el ancho.
+- **Contactos:** la búsqueda se quedaba en dos letras al lado de "Importar". En móvil ocupa su propia fila.
+- **Diálogo de importar:** el ejemplo CSV ensanchaba el diálogo más allá de la pantalla. Ahora se desplaza dentro de su caja.
+- **Mapa de calor:** las horas se pisaban. Con columnas estrechas se muestra una de cada dos.
+- **Listas de campañas y segmentos:** en móvil se ocultan las columnas secundarias (segmento, plantilla, fecha, descripción). La lista de campañas muestra nombre, estado y progreso.
+- **Entregas de webhooks:** en móvil el evento va bajo la fecha y se ocultan los intentos, así el estado se ve sin desplazar.
+- **Condiciones de segmento:** en móvil cada condición es una caja con campos a todo el ancho.
+- **Detalles menores:**
+  - Selector de consentimiento a todo el ancho.
+  - Botones de la verificación en dos pasos que ya no se salen de la tarjeta.
+  - Separadores sueltos ocultos en informes.
+
+Las demás tablas anchas se desplazan en horizontal, como las del resto de la aplicación.
