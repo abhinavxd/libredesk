@@ -4,11 +4,11 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="preload" href="/static/public/static/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+    {{ with BrandFontPreload }}<link rel="preload" href="{{ . }}" as="font" type="{{ BrandFontPreloadType }}" crossorigin />{{ end }}
     <link rel="stylesheet" href="/static/public/static/fonts.css?v={{ AssetVer }}" />
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: "Geist", "Inter", sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100dvh; background: transparent; }
+        body { font-family: var(--font-brand, system-ui), "Inter", sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100dvh; background: transparent; }
         .stars { display: flex; justify-content: center; gap: 8px; font-size: 2.2em; }
         .star { font: inherit; border: 0; background: transparent; cursor: pointer; padding: 4px; color: #ddd; transition: color 0.15s ease, transform 0.15s ease; }
         .star.sel { color: #f59e0b; }

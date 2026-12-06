@@ -619,3 +619,49 @@ La guía para integradores, con ejemplos de llamadas y de configuración de asis
 - Migración `v2.10.0-rc.3.11`:
   - crea `api_idempotency_keys` (clave única por usuario, con índice por fecha) y `whatsapp_message_pricing`;
   - añade el ajuste `whatsapp.rates`.
+
+## Fase 13: marca centralizada
+
+La guía completa está en [brand/README.md](brand/README.md). Todo se cambia en el código, al compilar; no hay pantalla de administración nueva.
+
+### Un solo archivo: `brand/brand.json`
+
+- **Color:** `color.primary` en hex, `hsl()` o triplete.
+  - El resto sale de él si no se da: el primario del modo oscuro, los anillos de foco, el texto sobre el primario y los grises tintados del modo oscuro.
+  - `dark_neutrals: "neutral"` deja esos grises sin tinte.
+- **Fuente:** `font.family` y sus archivos en `static/public/static/fonts/`. Sin archivos, usa una fuente del sistema como `system-ui`.
+- **Valores por defecto:** reproducen exactamente el verde y la fuente Geist de antes.
+
+### Cómo llega a cada sitio
+
+- **Colores de la app y del widget:**
+  - `frontend/brand-theme.cjs` calcula las variables.
+  - `tailwind.config.cjs` las expone como `theme('brand.light.…')` y `theme('brand.dark.…')`, y `main.scss` las lee en el mismo sitio y orden que antes.
+  - Así no cambia la precedencia entre `:root` y `.dark`.
+- **Fuente de la app:** `fontFamily.sans` de Tailwind.
+- **Barra del navegador y PWA:** un plugin de Vite rellena el `theme-color` y la precarga de la fuente en `index.html`, y el `theme_color` del manifest, en desarrollo y al compilar.
+- **Fuente en el servidor:**
+  - El paquete Go `brand` incrusta `brand.json` y sirve `/static/public/static/fonts.css` generado: la variable `--font-brand` y los `@font-face`.
+  - Las plantillas web precargan el archivo con `BrandFontPreload`.
+  - Los correos usan `BrandFont`.
+  - Las hojas del centro de ayuda y de las páginas públicas usan `var(--font-brand, system-ui)`.
+- **Iconos:** `make brand-icons` genera el favicon (16, 32 y 48 px), los iconos PWA de 192 y 512 px y el logo de los correos desde `brand/icon.png` y `brand/logo.png`. Rechaza iconos que no sean cuadrados o tengan menos de 512 px.
+
+### Validación
+
+- **Contraste:** el build avisa si el texto sobre el primario no llega a 4,5:1.
+- **Nombres y archivos:** el nombre de la fuente, los archivos, los pesos y los estilos se validan en JS y en Go. Un `brand.json` roto para el build o el arranque con el campo culpable.
+- **Nombre sin comillas:** se escribe así en todo el CSS. Entre comillas, `system-ui` sería una familia llamada así y no la fuente del sistema.
+
+### Verificación
+
+- **Tests:**
+  - La marca por defecto da las 33 variables, el `theme-color`, la precarga y el manifest de antes.
+  - Los archivos de fuente existen.
+  - Las plantillas web y de correo usan la fuente de la marca.
+- **Capturas de antes y después con la marca por defecto:** la app (acceso, bandeja, conversación, informes, administración) y el centro de ayuda, en claro y oscuro.
+  - Variables, fuente, `theme-color` y manifest idénticos.
+  - Los píxeles solo cambian en las horas relativas.
+- **Marca alternativa:** azul, fuente del sistema y grises neutros.
+  - Todo lo que era de marca pasa a azul y a la fuente del sistema.
+  - Solo siguen verdes los estados de éxito (entregado, "En vivo"), que no son de marca.

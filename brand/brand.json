@@ -1,0 +1,16 @@
+{
+  "color": {
+    "primary": "hsl(152 39% 30%)",
+    "primary_dark": "hsl(152 58% 54%)",
+    "ring": "hsl(151 41% 45%)",
+    "ring_dark": "hsl(152 45% 33%)",
+    "dark_neutrals": "tinted"
+  },
+  "font": {
+    "family": "Geist",
+    "files": [
+      { "file": "Geist-Variable.woff2", "weight": "100 900", "style": "normal" },
+      { "file": "Geist-Italic-Variable.woff2", "weight": "100 900", "style": "italic" }
+    ]
+  }
+}

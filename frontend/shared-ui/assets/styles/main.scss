@@ -155,25 +155,27 @@
       font-weight: 500;
     }
   }
+  // Values written theme('brand...') come from brand/brand.json (the brand colour and the
+  // dark neutrals tinted with it). See brand/README.md.
   :root {
     --sidebar-background: 0 0% 99.2%;
     --sidebar-foreground: 0 0% 1%;
-    --sidebar-primary: 152 39% 30%;
-    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-primary: theme('brand.light.sidebar-primary');
+    --sidebar-primary-foreground: theme('brand.light.sidebar-primary-foreground');
     --sidebar-accent: 0 0% 95%;
     --sidebar-accent-foreground: 0 0% 1%;
     --sidebar-border: 0 0% 91%;
-    --sidebar-ring: 151 41% 45%;
+    --sidebar-ring: theme('brand.light.sidebar-ring');
   }
   .dark {
-    --sidebar-background: 120 2.6% 7.6%;
-    --sidebar-foreground: 150 6% 93%;
-    --sidebar-primary: 152 58% 54%;
-    --sidebar-primary-foreground: 120 2.6% 7.6%;
-    --sidebar-accent: 150 3% 15%;
-    --sidebar-accent-foreground: 150 6% 93%;
-    --sidebar-border: 150 2% 16%;
-    --sidebar-ring: 152 45% 33%;
+    --sidebar-background: theme('brand.dark.sidebar-background');
+    --sidebar-foreground: theme('brand.dark.sidebar-foreground');
+    --sidebar-primary: theme('brand.dark.sidebar-primary');
+    --sidebar-primary-foreground: theme('brand.dark.sidebar-primary-foreground');
+    --sidebar-accent: theme('brand.dark.sidebar-accent');
+    --sidebar-accent-foreground: theme('brand.dark.sidebar-accent-foreground');
+    --sidebar-border: theme('brand.dark.sidebar-border');
+    --sidebar-ring: theme('brand.dark.sidebar-ring');
   }
 
   :root {
@@ -200,8 +202,8 @@
     --popover: 0 0% 100%;
     --popover-foreground: 0 0% 1%;
 
-    --primary: 152 39% 30%;
-    --primary-foreground: 0 0% 100%;
+    --primary: theme('brand.light.primary');
+    --primary-foreground: theme('brand.light.primary-foreground');
 
     --secondary: 0 0% 96%;
     --secondary-foreground: 0 0% 1%;
@@ -226,34 +228,34 @@
 
     --border: 0 0% 91%;
     --input: 0 0% 85%;
-    --ring: 151 41% 45%;
+    --ring: theme('brand.light.ring');
     --radius: 0.5rem;
     --private: 35 90% 94%;
     --canvas: 0 0% 82%;
   }
 
   .dark {
-    --background: 120 2.6% 7.6%;
-    --foreground: 150 6% 93%;
-    --foreground-lighter: 150 1% 60%;
+    --background: theme('brand.dark.background');
+    --foreground: theme('brand.dark.foreground');
+    --foreground-lighter: theme('brand.dark.foreground-lighter');
 
-    --card: 120 2% 10%;
-    --card-foreground: 150 6% 93%;
+    --card: theme('brand.dark.card');
+    --card-foreground: theme('brand.dark.card-foreground');
 
-    --popover: 120 2% 12%;
-    --popover-foreground: 150 6% 93%;
+    --popover: theme('brand.dark.popover');
+    --popover-foreground: theme('brand.dark.popover-foreground');
 
-    --primary: 152 58% 54%;
-    --primary-foreground: 120 2.6% 7.6%;
+    --primary: theme('brand.dark.primary');
+    --primary-foreground: theme('brand.dark.primary-foreground');
 
-    --secondary: 150 3% 12%;
-    --secondary-foreground: 150 6% 93%;
+    --secondary: theme('brand.dark.secondary');
+    --secondary-foreground: theme('brand.dark.secondary-foreground');
 
-    --muted: 150 3% 13%;
-    --muted-foreground: 120 1% 74%;
+    --muted: theme('brand.dark.muted');
+    --muted-foreground: theme('brand.dark.muted-foreground');
 
-    --accent: 150 3% 15%;
-    --accent-foreground: 150 6% 93%;
+    --accent: theme('brand.dark.accent');
+    --accent-foreground: theme('brand.dark.accent-foreground');
 
     --destructive: 4 92% 74%;
     --destructive-foreground: 12 38% 3%;
@@ -267,11 +269,11 @@
 
     --link: 210 90% 66%;
 
-    --border: 150 2% 16%;
-    --input: 150 2% 19%;
-    --ring: 152 45% 33%;
+    --border: theme('brand.dark.border');
+    --input: theme('brand.dark.input');
+    --ring: theme('brand.dark.ring');
     --private: 30 35% 18%;
-    --canvas: 120 3% 4%;
+    --canvas: theme('brand.dark.canvas');
   }
 }
 

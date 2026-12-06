@@ -13,6 +13,7 @@ import (
 
 	"html/template"
 
+	"github.com/abhinavxd/libredesk/brand"
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	"github.com/abhinavxd/libredesk/internal/ai"
 	"github.com/abhinavxd/libredesk/internal/aiagent"
@@ -522,6 +523,16 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 		},
 		"SiteName": func() string {
 			return consts.SiteName
+		},
+		// The font of brand/brand.json, for the web pages and the emails.
+		"BrandFont": func() string {
+			return brand.Current().Family
+		},
+		"BrandFontPreload": func() string {
+			return brand.Current().PreloadURL()
+		},
+		"BrandFontPreloadType": func() string {
+			return brand.Current().PreloadType()
 		},
 		"L": func() any {
 			return i18n

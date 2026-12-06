@@ -6,7 +6,7 @@
 	<title>{{ .Data.Title }} - {{ SiteName }}</title>
 	<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1" />
 
-	<link rel="preload" href="/static/public/static/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+	{{ with BrandFontPreload }}<link rel="preload" href="{{ . }}" as="font" type="{{ BrandFontPreloadType }}" crossorigin />{{ end }}
 	<link href="/static/public/static/fonts.css?v={{ AssetVer }}" rel="stylesheet" type="text/css" />
 	<link href="/static/public/static/style.css?v={{ AssetVer }}" rel="stylesheet" type="text/css" />
 

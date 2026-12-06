@@ -53,7 +53,7 @@ Preserve authored colors in rendered email content. Use `.email-light-canvas` fo
 
 ## Typography
 
-Geist is the shared font. Use typography classes for these roles:
+The shared font is set in `brand/brand.json` (Geist by default; see `brand/README.md`). Use typography classes for these roles:
 
 | Role | Class | Size | Weight | Line height |
 | --- | --- | --- | --- | --- |

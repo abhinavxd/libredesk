@@ -2,6 +2,12 @@ const animate = require("tailwindcss-animate")
 const typography = require("@tailwindcss/typography")
 const plugin = require("tailwindcss/plugin")
 const defaultTheme = require("tailwindcss/defaultTheme")
+const { loadBrand, brandTheme } = require("./brand-theme.cjs")
+
+// Colour and font come from brand/brand.json (see brand/README.md). main.scss reads the colours
+// with theme('brand.light.primary'), theme('brand.dark.background')...
+const brand = brandTheme(loadBrand())
+brand.warnings.forEach((w) => console.warn(w))
 
 const canHover = plugin(({ addVariant }) => addVariant("can-hover", "@media (hover: hover) and (pointer: fine)"))
 
@@ -19,6 +25,7 @@ module.exports = {
   ],
 
   theme: {
+    brand: { light: brand.light, dark: brand.dark },
     container: {
       center: true,
       padding: '2rem',
@@ -28,7 +35,7 @@ module.exports = {
     },
     extend: {
       fontFamily: {
-        sans: ['Geist', ...defaultTheme.fontFamily.sans]
+        sans: [brand.fontFamily, ...defaultTheme.fontFamily.sans]
       },
       height: {
         screen: '100dvh'

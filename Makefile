@@ -88,6 +88,11 @@ build-backend: $(STUFFBIN)
 		-ldflags="-X 'main.buildString=${BUILDSTR}' -X 'main.versionString=${VERSION}' -X 'github.com/abhinavxd/libredesk/internal/version.Version=${VERSION}' -s -w" \
 		-o ${BIN} cmd/*.go
 
+# Rebuild favicon.ico, the PWA icons and the email logo from brand/icon.png and brand/logo.png.
+.PHONY: brand-icons
+brand-icons:
+	@go run ./scripts/brand-icons
+
 # Extra flags for go test, e.g. `make test GO_TEST_FLAGS=-race`.
 GO_TEST_FLAGS ?=
 

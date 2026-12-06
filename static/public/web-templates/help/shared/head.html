@@ -35,7 +35,7 @@
     {{ if .Data.OGImage }}<meta name="twitter:image" content="{{ .Data.OGImage }}" />{{ end }}
     <meta name="theme-color" content="{{ .Data.HelpCenter.Color }}" />
     {{ if .Data.HelpCenter.Theme.Favicon }}<link rel="icon" href="{{ .Data.HelpCenter.Theme.Favicon }}" />{{ else if ne FaviconURL "" }}<link rel="icon" href="{{ FaviconURL }}" />{{ end }}
-    <link rel="preload" href="/static/public/static/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+    {{ with BrandFontPreload }}<link rel="preload" href="{{ . }}" as="font" type="{{ BrandFontPreloadType }}" crossorigin />{{ end }}
     <link rel="stylesheet" href="/static/public/static/fonts.css?v={{ AssetVer }}" />
     <link rel="stylesheet" href="/static/public/static/help-center-cards.css?v={{ AssetVer }}" />
     <link rel="stylesheet" href="/static/public/static/help-center-{{ .Data.HelpCenter.Template }}.css?v={{ AssetVer }}" />

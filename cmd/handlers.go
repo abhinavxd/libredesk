@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abhinavxd/libredesk/brand"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/valyala/fasthttp"
@@ -508,6 +509,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/images/{all:*}", serveFrontendStaticFiles)
 	g.GET("/manifest.webmanifest", serveManifest)
 	g.GET("/sw.js", serveServiceWorker)
+	g.GET("/static/public/static/fonts.css", serveBrandFontsCSS)
 	g.GET("/static/public/{all:*}", serveStaticFiles)
 
 	// Public pages.
@@ -602,6 +604,16 @@ func serveStaticFiles(r *fastglue.Request) error {
 	r.RequestCtx.Response.Header.Set("Content-Type", contentType)
 	r.RequestCtx.Response.Header.Set("Cache-Control", "public, max-age=86400")
 	r.RequestCtx.Response.SetBodyRaw(body)
+	return nil
+}
+
+var brandFontsCSS = brand.Current().CSS()
+
+// serveBrandFontsCSS serves fonts.css, generated from the font in brand/brand.json.
+func serveBrandFontsCSS(r *fastglue.Request) error {
+	r.RequestCtx.Response.Header.Set("Content-Type", "text/css; charset=utf-8")
+	r.RequestCtx.Response.Header.Set("Cache-Control", "public, max-age=86400")
+	r.RequestCtx.Response.SetBodyString(brandFontsCSS)
 	return nil
 }
 

@@ -8,6 +8,7 @@ import vue from '@vitejs/plugin-vue'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
+const { brandVitePlugin } = require('./brand-theme.cjs')
 
 export default defineConfig(({ mode, command }) => {
   const isWidget = mode === 'widget'
@@ -119,7 +120,7 @@ export default defineConfig(({ mode, command }) => {
         },
       },
     },
-    plugins: [vue()],
+    plugins: [vue(), brandVitePlugin()],
     // `root` is the app dir, which would hide the tests living in the other app and in shared-ui.
     test: {
       dir: path.resolve(__dirname),
