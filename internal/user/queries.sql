@@ -289,6 +289,9 @@ AND NOT EXISTS (
 )
 RETURNING contact_id;
 
+-- name: delete-channel-identity
+DELETE FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3;
+
 -- name: upsert-contact-with-channel-identity
 -- Atomic: a contact with no email and no ext_id has no uniqueness key, so a separate insert + link would orphan user rows on retry.
 -- $1=email, $2=first_name, $3=last_name, $4=password, $5=avatar_url, $6=channel, $7=identifier
