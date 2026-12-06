@@ -358,6 +358,12 @@ const deleteMessage = (cuuid, uuid) =>
   http.delete(`/api/v1/conversations/${cuuid}/messages/${uuid}`)
 const getConversationMessages = (uuid, params) =>
   http.get(`/api/v1/conversations/${uuid}/messages`, { params, abortOnRoute: true })
+const cancelScheduledMessage = (cuuid, uuid) =>
+  http.delete(`/api/v1/conversations/${cuuid}/messages/${uuid}/schedule`)
+const sendScheduledMessageNow = (cuuid, uuid) =>
+  http.post(`/api/v1/conversations/${cuuid}/messages/${uuid}/send-now`)
+const setMessageReaction = (cuuid, uuid, emoji) =>
+  http.put(`/api/v1/conversations/${cuuid}/messages/${uuid}/reaction`, { emoji })
 const sendMessage = (uuid, data) =>
   http.post(`/api/v1/conversations/${uuid}/messages`, data, {
     headers: {
@@ -831,6 +837,9 @@ export default {
   sendMessage,
   retryMessage,
   deleteMessage,
+  cancelScheduledMessage,
+  sendScheduledMessageNow,
+  setMessageReaction,
   createUser,
   createInbox,
   getAPIInboxCredentials,

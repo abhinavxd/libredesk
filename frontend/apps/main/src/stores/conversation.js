@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { isScheduledMessage } from '@main/features/conversation/messaging/messaging.js'
 import { computed, reactive, ref, watch, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
@@ -954,6 +955,8 @@ export const useConversationStore = defineStore('conversation', () => {
   function updateConversationLastMessage (uuid, message) {
     const conv = conversations.data?.find(c => c.uuid === uuid)
     if (!conv) return
+    // A scheduled reply becomes the preview when it goes out, and the server says so then.
+    if (isScheduledMessage(message)) return
     conv.last_message = message.text_content || message.content || getMediaPreview(message.attachments)
     conv.last_message_at = message.created_at
     conv.last_message_sender = message.sender_type
@@ -1067,7 +1070,9 @@ export const useConversationStore = defineStore('conversation', () => {
 
   function replacePendingMessage (conversationUUID, tempUUID, realMessage) {
     if (messages.data.hasMessage(conversationUUID, realMessage.uuid)) {
+      // The websocket echo already renamed the bubble; still take the server's fields (e.g. scheduled_at).
       messages.data.removeMessage(conversationUUID, tempUUID)
+      messages.data.updateMessage(conversationUUID, realMessage.uuid, realMessage)
     } else {
       messages.data.updateMessage(conversationUUID, tempUUID, realMessage)
     }
@@ -1088,6 +1093,12 @@ export const useConversationStore = defineStore('conversation', () => {
   function mergeMessageUpdate (data) {
     const { conversation_uuid, uuid, ...fields } = data
     if (!messages.data.hasMessage(conversation_uuid, uuid)) return
+    // A cancelled scheduled reply leaves the timeline.
+    if (fields.removed) {
+      messages.data.removeMessage(conversation_uuid, uuid)
+      incrementMessageVersion()
+      return
+    }
     messages.data.updateMessage(conversation_uuid, uuid, fields)
     incrementMessageVersion()
   }

@@ -198,6 +198,7 @@
     />
 
     <!-- Editor menu bar with send button -->
+    <ReplyExtrasChips v-if="messageType !== 'private_note'" :is-whats-app="isWhatsAppReply" class="mt-2" />
     <ReplyBoxMenuBar
       class="mt-2"
       :isFullscreen="isFullscreen"
@@ -210,6 +211,7 @@
       :handleSendAndSetStatus="handleSendAndSetStatus"
       :isGenerating="isGenerating"
       :showGenerateReply="messageType !== 'private_note'"
+      :canSchedule="messageType !== 'private_note'"
       @emojiSelect="handleEmojiSelect"
       @generateReply="$emit('generateReply')"
     />
@@ -241,6 +243,7 @@ import { useEmitter } from '@main/composables/useEmitter'
 import ReplyBoxAttachmentPreview from '@/features/conversation/message/attachment/ReplyBoxAttachmentPreview.vue'
 import MacroActionsPreview from '@/features/conversation/MacroActionsPreview.vue'
 import ReplyBoxMenuBar from '@/features/conversation/ReplyBoxMenuBar.vue'
+import ReplyExtrasChips from '@/features/conversation/messaging/ReplyExtrasChips.vue'
 import { useI18n } from 'vue-i18n'
 import { validateEmail } from '@shared-ui/utils/string'
 import { useMacroStore } from '@main/stores/macro'

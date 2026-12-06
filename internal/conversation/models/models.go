@@ -349,6 +349,8 @@ type Message struct {
 	SendAttempts      int                    `db:"send_attempts" json:"-"`
 	NextSendAt        *time.Time             `db:"next_send_at" json:"-"`
 	SendLockedUntil   *time.Time             `db:"send_locked_until" json:"-"`
+	ScheduledAt       *time.Time             `db:"scheduled_at" json:"scheduled_at"`
+	Reactions         json.RawMessage        `db:"reactions" json:"reactions,omitempty"`
 	ConversationID    int                    `db:"conversation_id" json:"conversation_id"`
 	ConversationUUID  string                 `db:"conversation_uuid" json:"conversation_uuid"`
 	Content           string                 `db:"content" json:"content"`
@@ -371,6 +373,11 @@ type Message struct {
 	ReferenceNumber   string                 `db:"reference_number" json:"-"`
 	Media             []mmodels.Media        `json:"-"`
 	Author            MessageAuthor          `db:"author" json:"author"`
+}
+
+// IsScheduledForLater reports whether the message is a reply waiting for its scheduled time.
+func (m *Message) IsScheduledForLater() bool {
+	return m.ScheduledAt != nil && m.ScheduledAt.After(time.Now())
 }
 
 // IsContinuityMessage returns true if the message is a continuity email.

@@ -99,6 +99,7 @@ type articleReferenceStore interface {
 
 // Manager handles the operations related to conversations
 type Manager struct {
+	typingHook                 func(conversationUUID string)
 	q                          queries
 	inboxStore                 inboxStore
 	userStore                  userStore
@@ -445,6 +446,18 @@ type queries struct {
 	GetReopenableConversationByContact *sqlx.Stmt `query:"get-latest-reopenable-conversation-by-contact-inbox"`
 	DeleteMessage                      *sqlx.Stmt `query:"delete-message"`
 	DeletePrivateMessage               *sqlx.Stmt `query:"delete-private-message"`
+
+	// Scheduled replies and reactions.
+	CancelScheduledMessage      *sqlx.Stmt `query:"cancel-scheduled-message"`
+	SendScheduledMessageNow     *sqlx.Stmt `query:"send-scheduled-message-now"`
+	GetReactionTarget           *sqlx.Stmt `query:"get-reaction-target"`
+	GetReactionTargetBySourceID *sqlx.Stmt `query:"get-reaction-target-by-source-id"`
+	SetAgentReaction            *sqlx.Stmt `query:"set-agent-reaction"`
+	ClearAgentReactions         *sqlx.Stmt `query:"clear-agent-reactions"`
+	SetUserReaction             *sqlx.Stmt `query:"set-user-reaction"`
+	DeleteUserReaction          *sqlx.Stmt `query:"delete-user-reaction"`
+	GetMessageReactions         *sqlx.Stmt `query:"get-message-reactions"`
+	GetLatestIncomingSourceID   *sqlx.Stmt `query:"get-latest-incoming-source-id"`
 
 	// Conversation continuity queries.
 	GetOfflineLiveChatConversations *sqlx.Stmt `query:"get-offline-livechat-conversations"`

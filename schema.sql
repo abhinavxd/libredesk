@@ -371,7 +371,9 @@ CREATE TABLE conversation_messages (
     send_attempts INT NOT NULL DEFAULT 0,
     next_send_at TIMESTAMPTZ NULL,
     -- Until when an instance holds this pending message for sending.
-    send_locked_until TIMESTAMPTZ NULL
+    send_locked_until TIMESTAMPTZ NULL,
+    -- When an agent scheduled the reply to go out. The queue leaves it alone until then.
+    scheduled_at TIMESTAMPTZ NULL
 );
 CREATE INDEX index_trgm_conversation_messages_on_text_content ON conversation_messages USING GIN (text_content gin_trgm_ops);
 CREATE INDEX index_conversation_messages_on_conversation_id ON conversation_messages (conversation_id);
@@ -380,6 +382,19 @@ CREATE INDEX index_conversation_messages_on_source_id ON conversation_messages (
 CREATE INDEX index_conversation_messages_on_status ON conversation_messages (status);
 CREATE INDEX index_conversation_messages_on_conversation_id_and_created_at ON conversation_messages (conversation_id, created_at);
 CREATE INDEX index_conversation_messages_on_sender_id_and_created_at ON conversation_messages (sender_id, created_at);
+CREATE INDEX index_conversation_messages_on_scheduled_at ON conversation_messages (scheduled_at) WHERE status = 'pending' AND scheduled_at IS NOT NULL;
+
+-- One reaction per person per message: the contact's from WhatsApp and the business's, sent by an agent.
+DROP TABLE IF EXISTS message_reactions CASCADE;
+CREATE TABLE message_reactions (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+    message_id BIGINT NOT NULL REFERENCES conversation_messages(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    emoji TEXT NOT NULL,
+    CONSTRAINT constraint_message_reactions_on_emoji CHECK (length(emoji) BETWEEN 1 AND 32),
+    CONSTRAINT constraint_message_reactions_unique UNIQUE (message_id, user_id)
+);
 
 DROP TABLE IF EXISTS automation_rules CASCADE;
 CREATE TABLE automation_rules (

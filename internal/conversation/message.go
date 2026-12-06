@@ -302,6 +302,11 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 	// Update status as sent.
 	m.UpdateMessageStatus(message.UUID, models.MessageStatusSent)
 
+	// A scheduled reply was kept out of the conversation preview until now.
+	if message.ScheduledAt != nil {
+		m.updateLastMessageOnScheduledSend(message)
+	}
+
 	// Skip system user replies since we only update timestamps and SLA for human replies.
 	systemUser, err := m.userStore.GetSystemUser()
 	if err != nil {
@@ -721,6 +726,19 @@ func (m *Manager) CreateContactMessage(media []mmodels.Media, contactID int, con
 
 // QueueReply queues a reply message in a conversation.
 func (m *Manager) QueueReply(media []mmodels.Media, inboxID, senderID, contactID int, conversationUUID, content string, to, cc, bcc []string, sendFrom string, metaMap map[string]interface{}) (models.Message, error) {
+	return m.queueReply(media, inboxID, senderID, contactID, conversationUUID, content, to, cc, bcc, sendFrom, metaMap, nil)
+}
+
+// QueueScheduledReply queues a reply that the outgoing queue sends at scheduledAt.
+func (m *Manager) QueueScheduledReply(media []mmodels.Media, inboxID, senderID, contactID int, conversationUUID, content string, to, cc, bcc []string, sendFrom string, metaMap map[string]interface{}, scheduledAt time.Time) (models.Message, error) {
+	if err := m.validateScheduledAt(scheduledAt); err != nil {
+		return models.Message{}, err
+	}
+	at := scheduledAt.UTC()
+	return m.queueReply(media, inboxID, senderID, contactID, conversationUUID, content, to, cc, bcc, sendFrom, metaMap, &at)
+}
+
+func (m *Manager) queueReply(media []mmodels.Media, inboxID, senderID, contactID int, conversationUUID, content string, to, cc, bcc []string, sendFrom string, metaMap map[string]interface{}, scheduledAt *time.Time) (models.Message, error) {
 	var (
 		message = models.Message{}
 	)
@@ -780,7 +798,11 @@ func (m *Manager) QueueReply(media []mmodels.Media, inboxID, senderID, contactID
 				return models.Message{}, envelope.NewError(envelope.InputError, reason, nil)
 			}
 		}
-		rendered, err := m.prepareWhatsAppOutbound(inboxRecord, conversationUUID, content, len(media) > 0, metaMap)
+		sendAt := time.Now()
+		if scheduledAt != nil {
+			sendAt = *scheduledAt
+		}
+		rendered, err := m.prepareWhatsAppOutbound(inboxRecord, conversationUUID, content, len(media) > 0, metaMap, sendAt)
 		if err != nil {
 			return models.Message{}, err
 		}
@@ -813,6 +835,7 @@ func (m *Manager) QueueReply(media []mmodels.Media, inboxID, senderID, contactID
 		SourceID:          null.NewString(sourceID, sourceID != ""),
 		MessageReceiverID: contactID,
 		Meta:              metaJSON,
+		ScheduledAt:       scheduledAt,
 	}
 	if err := m.InsertMessage(&message); err != nil {
 		return models.Message{}, err
@@ -870,7 +893,7 @@ func (m *Manager) InsertMessageTx(tx *sqlx.Tx, message *models.Message) ([]strin
 	}
 
 	if err := tx.Stmtx(m.q.InsertMessage).Get(message, message.Type, message.Status, message.ConversationID, message.ConversationUUID, message.Content, message.TextContent, message.SenderID, message.SenderType,
-		message.Private, message.ContentType, message.SourceID, message.Meta); err != nil {
+		message.Private, message.ContentType, message.SourceID, message.Meta, message.ScheduledAt); err != nil {
 		m.lo.Error("error inserting message in db", "inbox_id", message.InboxID, "conversation_uuid", message.ConversationUUID, "source_id", message.SourceID.String, "error", err)
 		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -890,6 +913,9 @@ func (m *Manager) AfterMessageInsert(message *models.Message, inlineUUIDs []stri
 
 	// Skip updating last_message and broadcasting for continuity emails.
 	if !message.IsContinuityMessage() {
+		// A reply scheduled for later becomes the last message when it goes out.
+		scheduled := message.IsScheduledForLater()
+
 		// Hide CSAT message content as it contains a public link to the survey.
 		lastMessage := message.TextContent
 		if message.HasCSAT() {
@@ -907,7 +933,9 @@ func (m *Manager) AfterMessageInsert(message *models.Message, inlineUUIDs []stri
 		}
 
 		// Update conversation last message details (also conditionally updates last_interaction if not activity/private).
-		m.UpdateConversationLastMessage(message.ConversationID, message.ConversationUUID, lastMessage, message.SenderType, message.Type, message.Private, message.CreatedAt, message.SenderID)
+		if !scheduled {
+			_ = m.UpdateConversationLastMessage(message.ConversationID, message.ConversationUUID, lastMessage, message.SenderType, message.Type, message.Private, message.CreatedAt, message.SenderID)
+		}
 
 		var convItem *models.ConversationListItem
 		if item, err := m.GetConversationListItem(message.ConversationUUID); err == nil {

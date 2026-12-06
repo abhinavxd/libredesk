@@ -134,6 +134,46 @@ func (c *Client) SendMedia(ctx context.Context, acc Account, toPhone, mediaType,
 	return c.sendMessage(ctx, acc, payload)
 }
 
+// SendInteractive sends a message with reply buttons or a list. Meta only delivers it inside the 24h window.
+func (c *Client) SendInteractive(ctx context.Context, acc Account, toPhone string, interactive map[string]any, replyToID string) (string, error) {
+	payload := map[string]any{
+		"messaging_product": "whatsapp",
+		"recipient_type":    "individual",
+		"to":                toPhone,
+		"type":              "interactive",
+		"interactive":       interactive,
+	}
+	if replyToID != "" {
+		payload["context"] = map[string]string{"message_id": replyToID}
+	}
+	return c.sendMessage(ctx, acc, payload)
+}
+
+// SendReaction puts an emoji on a message of the chat. An empty emoji removes the business's reaction.
+func (c *Client) SendReaction(ctx context.Context, acc Account, toPhone, messageID, emoji string) (string, error) {
+	return c.sendMessage(ctx, acc, map[string]any{
+		"messaging_product": "whatsapp",
+		"recipient_type":    "individual",
+		"to":                toPhone,
+		"type":              "reaction",
+		"reaction":          map[string]string{"message_id": messageID, "emoji": emoji},
+	})
+}
+
+// SendTypingIndicator shows the contact that a reply is being written, for up to 25 seconds or until
+// the reply arrives. Meta also marks the given message as read.
+func (c *Client) SendTypingIndicator(ctx context.Context, acc Account, messageID string) error {
+	payload := map[string]any{
+		"messaging_product": "whatsapp",
+		"status":            "read",
+		"message_id":        messageID,
+		"typing_indicator":  map[string]string{"type": "text"},
+	}
+	endpoint := fmt.Sprintf("%s/%s/%s/messages", c.baseURL, acc.Version(), acc.PhoneNumberID)
+	_, err := c.doRequest(ctx, http.MethodPost, endpoint, payload, acc)
+	return err
+}
+
 func (c *Client) SendTemplate(ctx context.Context, acc Account, toPhone, name, language string, components []map[string]any) (string, error) {
 	tmpl := map[string]any{
 		"name":     name,

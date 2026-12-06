@@ -3,11 +3,13 @@ package main
 import (
 	"slices"
 	"strings"
+	"time"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	authzModels "github.com/abhinavxd/libredesk/internal/authz/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -29,6 +31,11 @@ type messageReq struct {
 	// WhatsApp-only. Set TemplateID to send an approved template. Omit for free-form.
 	WhatsAppTemplateID     int               `json:"whatsapp_template_id,omitempty"`
 	WhatsAppTemplateParams map[string]string `json:"whatsapp_template_params,omitempty"`
+	// WhatsApp-only. Reply buttons or a list sent with the message text.
+	WhatsAppInteractive map[string]any `json:"whatsapp_interactive,omitempty"`
+
+	// ScheduledAt sends the reply later instead of right away. Not for private notes.
+	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 }
 
 // handleGetMessages returns messages for a conversation.
@@ -230,6 +237,14 @@ func handleSendMessage(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
 	}
 
+	// Only replies to the contact can be scheduled.
+	if req.ScheduledAt != nil && (req.Private || req.SenderType != umodels.UserTypeAgent) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("conversation.schedule.error.onlyReplies"), nil, envelope.InputError)
+	}
+	if req.WhatsAppInteractive != nil && (req.Private || req.SenderType != umodels.UserTypeAgent || inbox.Channel != whatsappChannel.ChannelWhatsApp) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("conversation.whatsapp.error.interactiveOnlyWhatsApp"), nil, envelope.InputError)
+	}
+
 	// Check if user has permission to send messages as contact
 	if req.SenderType == umodels.UserTypeContact {
 		parts := strings.Split(authzModels.PermMessagesWriteAsContact, ":")
@@ -289,7 +304,15 @@ func handleSendMessage(r *fastglue.Request) error {
 	if len(req.WhatsAppTemplateParams) > 0 {
 		meta["whatsapp_template_params"] = req.WhatsAppTemplateParams
 	}
-	message, err := app.conversation.QueueReply(media, conv.InboxID, user.ID, conv.ContactID, cuuid, content, req.To, req.CC, req.BCC, req.SendFrom, meta)
+	if req.WhatsAppInteractive != nil && req.WhatsAppTemplateID == 0 {
+		meta["whatsapp_interactive"] = req.WhatsAppInteractive
+	}
+	var message cmodels.Message
+	if req.ScheduledAt != nil {
+		message, err = app.conversation.QueueScheduledReply(media, conv.InboxID, user.ID, conv.ContactID, cuuid, content, req.To, req.CC, req.BCC, req.SendFrom, meta, *req.ScheduledAt)
+	} else {
+		message, err = app.conversation.QueueReply(media, conv.InboxID, user.ID, conv.ContactID, cuuid, content, req.To, req.CC, req.BCC, req.SendFrom, meta)
+	}
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}

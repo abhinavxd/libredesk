@@ -95,6 +95,7 @@ type SendMeta struct {
 	TemplateHeaderContent string                    `json:"template_header_content,omitempty"`
 	TemplateBodyContent   string                    `json:"template_body_content,omitempty"`
 	TemplateButtons       []whatsapp.TemplateButton `json:"template_buttons,omitempty"`
+	Interactive           *whatsapp.Interactive     `json:"interactive,omitempty"`
 }
 
 // SourceIDUpdater persists the Meta message ID for status correlation.
@@ -206,6 +207,9 @@ func (w *WhatsApp) send(message models.OutboundMessage) error {
 			Params:        meta.TemplateParams,
 		})
 		sourceID, err = w.client.SendTemplate(ctx, acc, meta.ToPhone, meta.TemplateName, meta.TemplateLanguage, components)
+
+	case meta.Interactive != nil:
+		sourceID, err = w.client.SendInteractive(ctx, acc, meta.ToPhone, meta.Interactive.Payload(strings.TrimSpace(textBody(message))), meta.ReplyToWAMessageID)
 
 	case len(message.Attachments) > 0:
 		sourceID, err = w.sendAttachment(ctx, acc, meta, message)

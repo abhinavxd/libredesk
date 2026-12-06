@@ -95,6 +95,20 @@
         </TooltipTrigger>
         <TooltipContent>{{ $t('globals.messages.sendTemplate') }}</TooltipContent>
       </Tooltip>
+      <Tooltip v-if="isWhatsApp">
+        <TooltipTrigger as-child>
+          <Toggle
+            :class="ICON_BUTTON_CLASS"
+            variant="outline"
+            :aria-label="$t('conversation.interactive.open')"
+            @click="extras.interactiveDialogOpen = true"
+            :pressed="!!extras.interactive"
+          >
+            <ListChecks class="h-4 w-4" />
+          </Toggle>
+        </TooltipTrigger>
+        <TooltipContent>{{ $t('conversation.interactive.open') }}</TooltipContent>
+      </Tooltip>
       <Tooltip v-if="showGenerateReply">
         <TooltipTrigger as-child>
           <Toggle
@@ -120,7 +134,7 @@
         :isLoading="isSending"
         v-if="showSendButton"
       >
-        {{ $t('globals.messages.send') }}
+        {{ canSchedule && extras.scheduledAt ? $t('conversation.schedule.schedule') : $t('globals.messages.send') }}
       </Button>
       <DropdownMenu v-if="showSendButton">
         <DropdownMenuTrigger as-child>
@@ -132,6 +146,13 @@
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
+          <template v-if="canSchedule">
+            <DropdownMenuItem @click="extras.scheduleDialogOpen = true">
+              <Clock class="mr-2 h-4 w-4" />
+              {{ $t('conversation.schedule.sendLater') }}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </template>
           <DropdownMenuLabel>{{ $t('replyBox.sendAndSetAs') }}</DropdownMenuLabel>
           <DropdownMenuItem
             v-for="status in conversationStore.statusOptionsNoSnooze"
@@ -155,14 +176,16 @@ import { onClickOutside } from '@vueuse/core'
 import { Button } from '@shared-ui/components/ui/button'
 import { Toggle } from '@shared-ui/components/ui/toggle'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
-import { Paperclip, Smile, Zap, ChevronDownIcon, Sparkles, Loader2 } from 'lucide-vue-next'
+import { Paperclip, Smile, Zap, ChevronDownIcon, Sparkles, Loader2, Clock, ListChecks } from 'lucide-vue-next'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuItem,
   DropdownMenuContent,
-  DropdownMenuLabel
+  DropdownMenuLabel,
+  DropdownMenuSeparator
 } from '@shared-ui/components/ui/dropdown-menu'
+import { useReplyExtras } from '@main/features/conversation/messaging/useReplyExtras.js'
 import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -199,6 +222,10 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  canSchedule: {
+    type: Boolean,
+    default: false
+  },
   handleFileUpload: Function,
   handleInlineImageUpload: Function
 })
@@ -226,6 +253,7 @@ const toggleEmojiPicker = (event) => {
 
 const conversationStore = useConversationStore()
 const emitter = useEmitter()
+const { extras } = useReplyExtras()
 const palette = useCommandPalette()
 
 const attachmentAccept = computed(() => (props.isWhatsApp ? WHATSAPP_MEDIA_ACCEPT : undefined))

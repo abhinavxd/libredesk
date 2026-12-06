@@ -414,6 +414,7 @@ func main() {
 
 	conversation.AddIncomingMessageHook(makeConsentKeywordHook(app))
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
+	conversation.SetTypingHook(newWhatsAppTypingNotifier(app).Typing)
 	if err := ensureWhatsAppIngester(app); err != nil {
 		app.lo.Error("error starting whatsapp ingester, inbound whatsapp messages will not be processed", "error", err)
 	}

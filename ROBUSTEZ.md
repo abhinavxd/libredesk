@@ -465,3 +465,63 @@ Campañas → Campañas de WhatsApp. Necesita el permiso `campaigns:manage`.
 - **Meta:** sigue aplicando sus propios límites, como los mensajes de marketing por usuario o los niveles de mensajes diarios del número. Lo que Meta rechaza aparece como fallido con su código.
   - Un ritmo bajo y enviar solo a quien ha aceptado protegen la calificación de calidad del número.
 - **Contenido:** solo se envían plantillas de texto, como en las conversaciones. Las cabeceras con imagen, vídeo o documento no están soportadas todavía.
+
+## Fase 11: mensajería
+
+### Enviar más tarde
+
+- **Dónde:** en la caja de respuesta, la flecha junto a "Enviar" → "Enviar más tarde".
+  - Atajos: dentro de 1 hora, mañana a las 9:00 y el lunes a las 9:00, o cualquier fecha y hora.
+  - Una vez elegida la hora, aparece sobre la caja ("Se envía el…") y el botón pasa a decir "Programar". La × la quita y la respuesta vuelve a salir en el momento.
+- **Límites:**
+  - Entre 30 segundos y 30 días por delante.
+  - Solo respuestas al contacto, no notas privadas.
+  - En WhatsApp, una respuesta libre necesita que la ventana de 24 horas siga abierta a la hora elegida. Si no lo estará, se rechaza al programar, no al enviar. Una plantilla se puede programar sin ventana.
+- **En la conversación:**
+  - La respuesta aparece en el momento en que saldrá, con "Programado para…" y los botones "Enviar ya" y "Cancelar". Puede cancelarla quien la escribió o un administrador.
+  - No cambia la vista previa de la conversación en la lista hasta que sale.
+  - Al salir cuenta como cualquier respuesta: tiempos de primera respuesta, SLA y automatizaciones se calculan entonces, no al programarla.
+- **Cola de salida:**
+  - Una respuesta programada no retiene a las demás: lo que se envía después sale en su orden.
+  - "Enviar ya" la adelanta a ese momento. Cancelar la borra, siempre que no haya llegado su hora; si ya salió, el aviso lo dice.
+  - Usa los mismos reintentos que el resto de mensajes.
+
+### Botones y listas (WhatsApp)
+
+- **Dónde:** botón "Añadir botones o lista" de la caja de respuesta, solo en conversaciones de WhatsApp.
+- **Tipos:**
+  - **Botones de respuesta:** de 1 a 3, de hasta 20 caracteres y con títulos distintos.
+  - **Lista:** un texto de botón de hasta 20 caracteres y de 1 a 10 opciones, con título de hasta 24 caracteres y descripción opcional de hasta 72.
+  - En los dos se puede añadir un pie de hasta 60 caracteres.
+- **Contenido:** el texto de la respuesta es el cuerpo del mensaje, de hasta 1024 caracteres. No admite adjuntos.
+- **Ventana:** como cualquier mensaje libre, solo dentro de la ventana de 24 horas.
+- **Respuesta del contacto:** el botón o la opción que pulsa llega como un mensaje de texto con su título.
+- **En la conversación:** el mensaje muestra las opciones que se ofrecieron.
+- **API:** `whatsapp_interactive` en el envío de mensajes, con `type` (`button` o `list`), `buttons` o `list_button` y `rows`, y `footer`.
+
+### Reacciones
+
+- **Del contacto:** las reacciones que pone en WhatsApp aparecen bajo el mensaje y se actualizan en directo, también cuando la cambia o la quita.
+  - Una reacción no es un mensaje: no crea filas en la conversación, no la reabre y no alarga la ventana de 24 horas.
+- **Del agente:** al pasar el ratón por un mensaje de WhatsApp, el icono de la cara abre seis reacciones rápidas.
+  - Se envían a WhatsApp en el momento y se pueden quitar.
+  - WhatsApp guarda una reacción por mensaje para la empresa, así que la de un agente sustituye a la de otro.
+  - Solo en mensajes que pasaron por WhatsApp y con la ventana de 24 horas abierta.
+- **API:** `PUT /api/v1/conversations/{uuid}/messages/{uuid}/reaction` con `{"emoji": "👍"}`, o con `""` para quitarla. Las reacciones van en el campo `reactions` de cada mensaje.
+
+### Indicador de "escribiendo" (WhatsApp)
+
+- Mientras un agente escribe una respuesta, el contacto ve "escribiendo…" en WhatsApp. Con las notas privadas no.
+- **Ritmo:** se envía como mucho una vez cada 20 segundos por conversación, porque Meta lo muestra hasta 25 segundos o hasta que llega la respuesta.
+- **Efecto secundario:** Meta marca a la vez como leído el último mensaje del contacto. LibreDesk ya lo marca como leído cuando un agente abre la conversación.
+- Funciona también con las respuestas del asistente de IA.
+
+### Ubicación
+
+- Las ubicaciones que envía el contacto ya llegaban como texto con el nombre del sitio y un enlace a Google Maps. Enviar ubicaciones desde LibreDesk no está incluido en esta fase.
+
+### Base de datos
+
+- Migración `v2.10.0-rc.3.10`:
+  - añade `scheduled_at` a `conversation_messages`, con un índice parcial para las respuestas pendientes;
+  - crea la tabla `message_reactions`: una reacción por persona y mensaje.

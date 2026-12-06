@@ -1,5 +1,5 @@
 <template>
-  <div class="flex flex-col text-left" :class="isOutgoing ? 'items-end' : 'items-start'">
+  <div class="group/message flex flex-col text-left" :class="isOutgoing ? 'items-end' : 'items-start'">
     <!-- Sender Name -->
     <div
       v-if="!groupWithPrev"
@@ -168,14 +168,20 @@
               {{ showQuotedText ? t('conversation.hideQuotedText') : t('conversation.showQuotedText') }}
             </div>
 
+            <!-- Reply buttons or list sent with a WhatsApp message -->
+            <InteractiveOptions :interactive="message.meta?.whatsapp_interactive" />
+
             <!-- Attachments -->
             <BubbleAttachmentPreview :attachments="nonInlineAttachments" />
 
             <!-- CSAT Response -->
             <CSATResponseDisplay :message="message" />
 
+            <!-- A reply waiting for its scheduled time -->
+            <MessageScheduleBar v-if="isScheduled" :message="message" />
+
             <!-- Spinner for Pending Messages (outgoing only) -->
-            <Spinner v-if="pendingSpinner" size="sm" />
+            <Spinner v-if="pendingSpinner && !isScheduled" size="sm" />
 
             <!-- Status Icons (outgoing only) -->
             <div v-if="isOutgoing" class="flex items-center space-x-2 mt-2 self-end">
@@ -231,6 +237,14 @@
       </div>
 
     </div>
+
+    <!-- Reactions, and the picker on WhatsApp messages -->
+    <MessageReactions
+      v-if="!isDeleted"
+      :message="message"
+      :channel="convStore.current?.inbox_channel || ''"
+      :is-outgoing="isOutgoing"
+    />
 
     <!-- Timestamp tooltip -->
     <div v-if="!groupWithNext" :class="isOutgoing ? 'lg:pr-10' : 'lg:pl-10'">
@@ -323,6 +337,10 @@ import ImageLightbox from '@/components/ImageLightbox.vue'
 import BubbleAttachmentPreview from '@main/features/conversation/message/attachment/BubbleAttachmentPreview.vue'
 import MessageEnvelope from './MessageEnvelope.vue'
 import CSATResponseDisplay from './CSATResponseDisplay.vue'
+import MessageScheduleBar from '../messaging/MessageScheduleBar.vue'
+import MessageReactions from '../messaging/MessageReactions.vue'
+import InteractiveOptions from '../messaging/InteractiveOptions.vue'
+import { isScheduledMessage } from '../messaging/messaging.js'
 import api from '@main/api'
 import { containsQuoteMarkers } from '@shared-ui/utils/quotedContent.js'
 import { getMessageDeliveryStatus } from './messageDeliveryStatus.js'
@@ -463,6 +481,7 @@ const bubbleClasses = computed(() => ({
 
 const isPrivateMessage = computed(() => isOutgoing.value && props.message.private)
 const isDeleted = computed(() => !!props.message.meta?.deleted_at)
+const isScheduled = computed(() => isScheduledMessage(props.message))
 const isEdited = computed(() => !isDeleted.value && !!props.message.meta?.edited_at)
 const canDeleteNote = computed(
   () =>

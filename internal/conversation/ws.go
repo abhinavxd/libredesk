@@ -144,6 +144,10 @@ func (m *Manager) BroadcastTypingToConversation(conversationUUID string, isTypin
 // BroadcastTypingToWidgetClientsOnly broadcasts typing status only to widget clients.
 func (m *Manager) BroadcastTypingToWidgetClientsOnly(conversationUUID string, isTyping bool) {
 	m.broadcastTypingToWidgetClients(conversationUUID, isTyping)
+	// Channels other than the widget learn of an agent typing through the hook, e.g. WhatsApp's typing indicator.
+	if isTyping && m.typingHook != nil {
+		m.typingHook(conversationUUID)
+	}
 }
 
 // broadcastConvToAuthorized sends conv to the agents, on every instance, authorized under its

@@ -179,6 +179,8 @@
         @generateReply="handleGenerateReply"
       />
     </div>
+    <ScheduleReplyDialog :is-whats-app="conversationStore.current?.inbox_channel === WHATSAPP_CHANNEL" />
+    <InteractiveEditorDialog />
   </div>
 </template>
 
@@ -190,6 +192,10 @@ import { getTextFromHTML } from '@shared-ui/utils/string'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
 import { WHATSAPP_CHANNEL, isWhatsAppWindowOpen } from '@main/features/conversation/whatsappTemplate'
+import ScheduleReplyDialog from '@main/features/conversation/messaging/ScheduleReplyDialog.vue'
+import InteractiveEditorDialog from '@main/features/conversation/messaging/InteractiveEditorDialog.vue'
+import { useReplyExtras } from '@main/features/conversation/messaging/useReplyExtras.js'
+import { interactiveProblem, scheduleProblem } from '@main/features/conversation/messaging/messaging.js'
 import { useUserStore } from '@main/stores/user'
 import { useDraftManager } from '@main/composables/useDraftManager'
 import api from '@main/api'
@@ -307,6 +313,8 @@ const uploadFiles = (files) => {
 
 const messageType = defineModel('messageType', { default: 'reply' })
 const currentConversationUUID = computed(() => conversationStore.current?.uuid || null)
+const { extras: replyExtras, reset: resetReplyExtras } = useReplyExtras()
+watch(currentConversationUUID, () => resetReplyExtras())
 watch(
   currentConversationUUID,
   async (uuid, prevUuid) => {
@@ -541,6 +549,36 @@ const processSend = async (
     }
   }
 
+  // A time to send later and WhatsApp buttons or a list go with replies only.
+  const isWhatsAppConversation = conversationStore.current.inbox_channel === WHATSAPP_CHANNEL
+  const scheduledAt = !isPrivate ? replyExtras.scheduledAt : null
+  const interactive = !isPrivate && isWhatsAppConversation ? replyExtras.interactive : null
+  if (scheduledAt && scheduleProblem(scheduledAt)) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: t('conversation.schedule.problem.' + scheduleProblem(scheduledAt))
+    })
+    replyExtras.scheduleDialogOpen = true
+    return
+  }
+  if (interactive) {
+    if (mediaFiles.value.length) {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        variant: 'destructive',
+        description: t('conversation.interactive.problem.attachment')
+      })
+      return
+    }
+    const problem = interactiveProblem(interactive, textContent.value)
+    if (problem) {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        variant: 'destructive',
+        description: t('conversation.interactive.problem.' + problem)
+      })
+      return
+    }
+  }
+
   if (!isPrivate && conversationStore.current.inbox_channel === 'email') {
     // Require at least one recipient in `to`.
     if (!to.value.trim()) {
@@ -607,6 +645,7 @@ const processSend = async (
     if (parsedCC.length) meta.cc = parsedCC
     if (parsedBCC.length) meta.bcc = parsedBCC
     if (!isPrivate && sendFrom.value) meta.send_from = sendFrom.value
+    if (interactive) meta.whatsapp_interactive = interactive
 
     const isWhatsAppReply =
       !isPrivate && conversationStore.current.inbox_channel === WHATSAPP_CHANNEL
@@ -643,10 +682,13 @@ const processSend = async (
           bcc: parsedBCC,
           to: parsedTo,
           echo_id: isPrivate ? '' : tempUUIDs[i],
-          send_from: isPrivate ? '' : sendFrom.value
+          send_from: isPrivate ? '' : sendFrom.value,
+          ...(scheduledAt ? { scheduled_at: scheduledAt.toISOString() } : {}),
+          ...(interactive && i === 0 ? { whatsapp_interactive: interactive } : {})
         })
 
-        if (isPrivate && response?.data?.data) {
+        // A scheduled reply sits at its send time, so the server copy replaces the bubble at once.
+        if ((isPrivate || scheduledAt) && response?.data?.data) {
           conversationStore.replacePendingMessage(convUUID, tempUUIDs[i], response.data.data)
         }
       } catch (error) {
@@ -691,6 +733,7 @@ const processSend = async (
     clearDraft(convUUID, isPrivate ? 'private_note' : 'reply')
     if (isConversationStillOpen()) {
       conversationStore.resetMacro(MACRO_CONTEXT.REPLY)
+      if (!isPrivate) resetReplyExtras()
       clearMediaFiles()
       emailErrors.value = []
       mentions.value = []

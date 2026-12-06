@@ -139,6 +139,9 @@ type ParsedMessage struct {
 	ContextID     string
 	SystemType    string
 	SystemNewWAID string
+	// A reaction's target message and emoji. An empty emoji removes the contact's reaction.
+	ReactionMessageID string
+	ReactionEmoji     string
 }
 
 type ParsedStatus struct {

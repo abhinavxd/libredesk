@@ -208,16 +208,21 @@ func (m *Manager) csatTemplateLanguage(inboxID int) string {
 
 // whatsAppWindowOpen reports whether the contact is inside Meta's 24h window. Scoped to (contact, inbox), not a single conversation.
 func (m *Manager) whatsAppWindowOpen(contactID, inboxID int) bool {
+	return m.whatsAppWindowOpenAt(contactID, inboxID, time.Now())
+}
+
+// whatsAppWindowOpenAt reports whether the contact's 24h window is still open at the given time.
+func (m *Manager) whatsAppWindowOpenAt(contactID, inboxID int, at time.Time) bool {
 	var ts sql.NullTime
 	if err := m.q.GetContactWindowInboundAt.Get(&ts, contactID, inboxID); err != nil {
 		m.lo.Error("error getting contact whatsapp window", "contact_id", contactID, "inbox_id", inboxID, "error", err)
 		return false
 	}
-	return ts.Valid && time.Since(ts.Time) < WhatsAppWindowDuration
+	return ts.Valid && at.Sub(ts.Time) < WhatsAppWindowDuration
 }
 
 // prepareWhatsAppOutbound writes channel fields into metaMap and returns the rendered template body, or free-form content unchanged.
-func (m *Manager) prepareWhatsAppOutbound(inboxRecord imodels.Inbox, conversationUUID string, content string, hasAttachments bool, metaMap map[string]any) (string, error) {
+func (m *Manager) prepareWhatsAppOutbound(inboxRecord imodels.Inbox, conversationUUID string, content string, hasAttachments bool, metaMap map[string]any, sendAt time.Time) (string, error) {
 	var conv struct {
 		InboxID   int `db:"inbox_id"`
 		ContactID int `db:"contact_id"`
@@ -315,10 +320,20 @@ func (m *Manager) prepareWhatsAppOutbound(inboxRecord imodels.Inbox, conversatio
 		}
 		rendered = renderTemplateBody(t.BodyContent, templateParams)
 	} else {
-		if !m.whatsAppWindowOpen(conv.ContactID, conv.InboxID) {
+		if !m.whatsAppWindowOpenAt(conv.ContactID, conv.InboxID, sendAt) {
+			if sendAt.After(time.Now().Add(time.Minute)) {
+				return content, envelope.NewError(envelope.InputError, m.i18n.T("conversation.whatsapp.error.windowClosedAtSchedule"), nil)
+			}
 			return content, envelope.NewError(envelope.InputError, m.i18n.T("conversation.whatsapp.error.windowClosed"), nil)
 		}
-		if err := m.validateWhatsAppContent(content, hasAttachments); err != nil {
+		if raw, ok := metaMap["whatsapp_interactive"]; ok {
+			interactive, err := m.parseInteractive(raw, content, hasAttachments)
+			if err != nil {
+				return content, err
+			}
+			send.Interactive = interactive
+			metaMap["whatsapp_interactive"] = interactive
+		} else if err := m.validateWhatsAppContent(content, hasAttachments); err != nil {
 			return content, err
 		}
 	}
@@ -442,4 +457,32 @@ func stripCSATUUID(meta json.RawMessage) json.RawMessage {
 	message := models.Message{Meta: meta}
 	message.StripCSATUUID()
 	return message.Meta
+}
+
+// parseInteractive reads reply buttons or a list from the request meta and checks them against Meta's limits.
+func (m *Manager) parseInteractive(raw any, content string, hasAttachments bool) (*whatsapp.Interactive, error) {
+	if hasAttachments {
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("conversation.whatsapp.error.interactiveAttachment"), nil)
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("conversation.whatsapp.error.interactiveType"), nil)
+	}
+	var interactive whatsapp.Interactive
+	if err := json.Unmarshal(encoded, &interactive); err != nil {
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("conversation.whatsapp.error.interactiveType"), nil)
+	}
+	switch interactive.Normalize(stringutil.HTML2WhatsApp(content)) {
+	case whatsapp.InteractiveOK:
+		return &interactive, nil
+	case whatsapp.InteractiveBadBody:
+		return nil, envelope.NewError(envelope.InputError, m.i18n.Ts("conversation.whatsapp.error.interactiveBody", "limit", strconv.Itoa(whatsapp.MaxInteractiveBody)), nil)
+	case whatsapp.InteractiveBadFooter:
+		return nil, envelope.NewError(envelope.InputError, m.i18n.Ts("conversation.whatsapp.error.interactiveFooter", "limit", strconv.Itoa(whatsapp.MaxInteractiveFooter)), nil)
+	case whatsapp.InteractiveBadButtons:
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("conversation.whatsapp.error.interactiveButtons"), nil)
+	case whatsapp.InteractiveBadList:
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("conversation.whatsapp.error.interactiveList"), nil)
+	}
+	return nil, envelope.NewError(envelope.InputError, m.i18n.T("conversation.whatsapp.error.interactiveType"), nil)
 }

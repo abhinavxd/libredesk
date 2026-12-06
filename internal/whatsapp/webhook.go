@@ -117,6 +117,11 @@ type WebhookMessage struct {
 		From string `json:"from"`
 		ID   string `json:"id"`
 	} `json:"context,omitempty"`
+
+	Reaction *struct {
+		MessageID string `json:"message_id"`
+		Emoji     string `json:"emoji"`
+	} `json:"reaction,omitempty"`
 }
 
 type WebhookMedia struct {
@@ -234,6 +239,11 @@ func (p *WebhookPayload) ExtractMessages() []ParsedMessage {
 						lines = append(lines, strings.TrimSpace(strings.TrimSuffix(c.Name.FormattedName+" "+phone, " ")))
 					}
 					pm.Text = strings.Join(lines, "\n")
+				case "reaction":
+					if m.Reaction != nil {
+						pm.ReactionMessageID = m.Reaction.MessageID
+						pm.ReactionEmoji = m.Reaction.Emoji
+					}
 				case "system":
 					if m.System != nil {
 						pm.SystemType = m.System.Type

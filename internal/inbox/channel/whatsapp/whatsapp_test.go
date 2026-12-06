@@ -622,3 +622,33 @@ func textMessage(body string) models.OutboundMessage {
 		Meta:        json.RawMessage(`{"whatsapp":{"to_phone":"919876543210"}}`),
 	}
 }
+
+func TestSendInteractive(t *testing.T) {
+	var body map[string]any
+	updater := &fakeSourceUpdater{}
+	inb := testInbox(t, func(w http.ResponseWriter, r *http.Request) {
+		decodeBody(t, r, &body)
+		writeSendResponse(w, "wamid.INT")
+	}, updater)
+	interactive := whatsapp.Interactive{Type: "button", Buttons: []whatsapp.InteractiveRow{{Title: "Sí"}, {Title: "No"}}}
+	interactive.Normalize("¿Vienes a la cita?")
+	raw, _ := json.Marshal(map[string]any{"whatsapp": SendMeta{ToPhone: "34600", Interactive: &interactive}})
+	if err := inb.Send(models.OutboundMessage{UUID: "u", Content: "<p>¿Vienes <b>a la cita</b>?</p>", ContentType: models.ContentTypeHTML, Meta: raw}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if body["type"] != "interactive" || body["to"] != "34600" {
+		t.Fatalf("expected an interactive send, got %v", body)
+	}
+	in := body["interactive"].(map[string]any)
+	text := in["body"].(map[string]any)["text"].(string)
+	if text != "¿Vienes *a la cita*?" {
+		t.Fatalf("body %q", text)
+	}
+	buttons := in["action"].(map[string]any)["buttons"].([]any)
+	if len(buttons) != 2 || buttons[1].(map[string]any)["reply"].(map[string]any)["id"] != "btn_2" {
+		t.Fatalf("buttons %v", buttons)
+	}
+	if updater.sourceID != "wamid.INT" {
+		t.Fatalf("source id %+v", updater)
+	}
+}
