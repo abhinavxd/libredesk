@@ -16,7 +16,7 @@ COPY i18n/ /src/i18n/
 COPY brand/brand.json /src/brand/brand.json
 # vite.config.js imports the country list from the backend (@countries alias).
 COPY internal/countries/countries.json /src/internal/countries/countries.json
-ARG LIBREDESK_VERSION=v2.10.0-rc.3-telegram
+ARG LIBREDESK_VERSION=v2.10.0-rc.3.13
 ENV VITE_APP_VERSION=${LIBREDESK_VERSION}
 RUN pnpm build:main && pnpm build:widget && pnpm build:widget-loader
 
@@ -30,9 +30,9 @@ RUN go install github.com/knadh/stuffbin/...@latest
 COPY . .
 COPY --from=frontend /src/frontend/dist ./frontend/dist
 COPY --from=frontend /src/static/widget.min.js ./static/widget.min.js
-ARG LIBREDESK_VERSION=v2.10.0-rc.3-telegram
+ARG LIBREDESK_VERSION=v2.10.0-rc.3.13
 RUN go build \
-      -ldflags="-s -w -X 'main.buildString=${LIBREDESK_VERSION} (telegram)' -X 'main.versionString=${LIBREDESK_VERSION}' -X 'github.com/abhinavxd/libredesk/internal/version.Version=${LIBREDESK_VERSION}'" \
+      -ldflags="-s -w -X 'main.buildString=${LIBREDESK_VERSION}' -X 'main.versionString=${LIBREDESK_VERSION}' -X 'github.com/abhinavxd/libredesk/internal/version.Version=${LIBREDESK_VERSION}'" \
       -o libredesk ./cmd/ \
  && stuffbin -a stuff -in libredesk -out libredesk \
       frontend/dist i18n schema.sql static/email-templates static/public static/widget.min.js:static/widget.js

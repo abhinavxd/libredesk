@@ -32,7 +32,7 @@ En este equipo los contenedores de Kiri no pueden descargar nada, así que la co
 
 ```sh
 cd frontend && npx pnpm@11.28.8 install --frozen-lockfile && npx pnpm@11.28.8 build:main && npx pnpm@11.28.8 build:widget && npx pnpm@11.28.8 build:widget-loader && cd ..
-CGO_ENABLED=0 go build -ldflags="-s -w -X 'main.versionString=v2.10.0-rc.3-telegram' -X 'github.com/abhinavxd/libredesk/internal/version.Version=v2.10.0-rc.3-telegram'" -o bin/libredesk ./cmd/
+CGO_ENABLED=0 go build -ldflags="-s -w -X 'main.versionString=v2.10.0-rc.3.13' -X 'github.com/abhinavxd/libredesk/internal/version.Version=v2.10.0-rc.3.13'" -o bin/libredesk ./cmd/
 go install github.com/knadh/stuffbin/...@v1.3.0
 stuffbin -a stuff -in bin/libredesk -out bin/libredesk frontend/dist i18n schema.sql static/email-templates static/public static/widget.min.js:static/widget.js
 docker compose -f docker-compose.prebuilt.yml up -d

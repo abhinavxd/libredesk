@@ -1,8 +1,12 @@
 # Try to get the commit hash from 1) git 2) the VERSION file 3) fallback.
 LAST_COMMIT := $(or $(shell git rev-parse --short HEAD 2> /dev/null),$(shell head -n 1 VERSION | grep -oP -m 1 "^[a-z0-9]+$$"), "")
 
-# Try to get the semver from 1) git 2) the VERSION file 3) fallback.
-VERSION := $(or $(LIBREDESK_VERSION),$(shell git describe --tags --abbrev=0 2> /dev/null),$(shell grep -oP 'tag: \Kv\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?' VERSION),"v0.0.0")
+# Version of this build when there is no git tag. Raise it with each release; Dockerfile.build
+# and TELEGRAM.md repeat it.
+DEFAULT_VERSION := v2.10.0-rc.3.13
+
+# Try to get the semver from 1) LIBREDESK_VERSION 2) git 3) the VERSION file 4) DEFAULT_VERSION.
+VERSION := $(or $(LIBREDESK_VERSION),$(shell git describe --tags --abbrev=0 2> /dev/null),$(shell grep -oP 'tag: \Kv\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?' VERSION),$(DEFAULT_VERSION))
 
 BUILDSTR := ${VERSION} (\#${LAST_COMMIT} $(shell date -u +"%Y-%m-%dT%H:%M:%S%z"))
 

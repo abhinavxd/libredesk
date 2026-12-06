@@ -12,7 +12,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.build
-    image: libredesk-telegram:local
+    image: libredesk:local
     container_name: libredesk_app
     restart: unless-stopped
     ports:

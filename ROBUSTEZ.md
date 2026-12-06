@@ -665,3 +665,12 @@ La guía completa está en [brand/README.md](brand/README.md). Todo se cambia en
 - **Marca alternativa:** azul, fuente del sistema y grises neutros.
   - Todo lo que era de marca pasa a azul y a la fuente del sistema.
   - Solo siguen verdes los estados de éxito (entregado, "En vivo"), que no son de marca.
+
+## Versión
+
+- **Número actual:** `v2.10.0-rc.3.13`.
+  - La base es la versión del proyecto original de la que parte este código (`v2.10.0-rc.3`).
+  - El último número es la fase, igual que las migraciones propias (`v2.10.0-rc.3.1` a `v2.10.0-rc.3.11`).
+  - Queda por debajo de `v2.10.0-rc.4` y de `v2.10.0`, así que la app sigue avisando cuando el proyecto original publica una versión nueva.
+- **Dónde está:** `DEFAULT_VERSION` en el `Makefile`, que `make build` usa cuando no hay etiqueta de git (antes daba `v0.0.0`). `Dockerfile.build` y `TELEGRAM.md` repiten el número.
+- **Etiquetas de git:** crear una `v*` lanza el flujo de publicación, que sube imágenes a Docker Hub y a ghcr.io; no se crea ninguna sin decidirlo.
