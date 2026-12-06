@@ -396,6 +396,39 @@ CREATE TABLE message_reactions (
     CONSTRAINT constraint_message_reactions_unique UNIQUE (message_id, user_id)
 );
 
+-- Responses to API requests sent with an Idempotency-Key header, kept for a day so a retry gets the first answer.
+DROP TABLE IF EXISTS api_idempotency_keys CASCADE;
+CREATE TABLE api_idempotency_keys (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    idempotency_key TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    -- NULL while the first request is still running.
+    status_code INT NULL,
+    content_type TEXT NULL,
+    response BYTEA NULL,
+    CONSTRAINT constraint_api_idempotency_keys_on_key CHECK (length(idempotency_key) BETWEEN 1 AND 255),
+    CONSTRAINT constraint_api_idempotency_keys_unique UNIQUE (user_id, idempotency_key)
+);
+CREATE INDEX index_api_idempotency_keys_on_created_at ON api_idempotency_keys (created_at);
+
+-- What Meta reported it charges for each outgoing WhatsApp message, from the pricing block of its status webhooks.
+DROP TABLE IF EXISTS whatsapp_message_pricing CASCADE;
+CREATE TABLE whatsapp_message_pricing (
+    message_id BIGINT PRIMARY KEY REFERENCES conversation_messages(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+    inbox_id INT NOT NULL REFERENCES inboxes(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    category TEXT NOT NULL,
+    pricing_model TEXT NOT NULL DEFAULT '',
+    pricing_type TEXT NOT NULL DEFAULT '',
+    billable BOOLEAN NOT NULL DEFAULT false,
+    CONSTRAINT constraint_whatsapp_message_pricing_on_category CHECK (length(category) BETWEEN 1 AND 64)
+);
+CREATE INDEX index_whatsapp_message_pricing_on_created_at ON whatsapp_message_pricing (created_at, inbox_id);
+
 DROP TABLE IF EXISTS automation_rules CASCADE;
 CREATE TABLE automation_rules (
     id SERIAL PRIMARY KEY,
@@ -1308,6 +1341,7 @@ VALUES
 	('marketing.opt_in_keywords', '["START", "ALTA", "SUBSCRIBE"]'::jsonb),
 	('marketing.opt_out_reply', '""'::jsonb),
 	('marketing.opt_in_reply', '""'::jsonb),
+	('whatsapp.rates', '{"currency": "USD", "marketing": 0, "utility": 0, "authentication": 0, "service": 0}'::jsonb),
     ('notification.email.username', '"admin@yourcompany.com"'::jsonb),
     ('notification.email.host', '""'::jsonb),
     ('notification.email.port', '587'::jsonb),

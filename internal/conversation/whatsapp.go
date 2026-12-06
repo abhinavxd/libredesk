@@ -117,6 +117,22 @@ func (m *Manager) ApplyWhatsAppStatus(sourceID, metaStatus string, eventAt time.
 	return nil
 }
 
+// RecordWhatsAppPricing stores the category and billing Meta reported for an outgoing message.
+// A message not found is left alone: its status update reports that.
+func (m *Manager) RecordWhatsAppPricing(sourceID, category, pricingModel, pricingType string, billable bool) error {
+	if sourceID == "" || category == "" {
+		return nil
+	}
+	if len(category) > 64 {
+		category = category[:64]
+	}
+	if _, err := m.q.RecordWhatsAppPricing.Exec(sourceID, category, pricingModel, pricingType, billable); err != nil {
+		m.lo.Error("error recording whatsapp pricing", "source_id", sourceID, "error", err)
+		return err
+	}
+	return nil
+}
+
 func (m *Manager) RecordWhatsAppSendFailure(messageUUID, errorMsg string) error {
 	if messageUUID == "" || errorMsg == "" {
 		return nil

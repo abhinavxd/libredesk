@@ -525,3 +525,97 @@ Campañas → Campañas de WhatsApp. Necesita el permiso `campaigns:manage`.
 - Migración `v2.10.0-rc.3.10`:
   - añade `scheduled_at` a `conversation_messages`, con un índice parcial para las respuestas pendientes;
   - crea la tabla `message_reactions`: una reacción por persona y mensaje.
+
+## Fase 12: integraciones
+
+La guía para integradores, con ejemplos de llamadas y de configuración de asistentes, está en [INTEGRACIONES.md](INTEGRACIONES.md).
+
+### Envío directo de WhatsApp por API
+
+- **Endpoint:** `POST /api/v1/whatsapp/messages`, con clave de API (`Authorization: token clave:secreto`) o con sesión. Necesita el permiso `messages:write`, y `contacts:write` si el destinatario se da por teléfono.
+- **Destinatario:** un `contact_id` o un `phone_number` con su país (`phone_number_country_code`). Un número nuevo crea el contacto.
+- **Contenido:** texto libre (`message`), una plantilla aprobada (`whatsapp_template_id` y `whatsapp_template_params`), adjuntos ya subidos, botones o lista (`whatsapp_interactive`) y `scheduled_at` para enviarlo más tarde.
+- **Conversación:**
+  - Usa la conversación abierta del contacto en esa bandeja, o crea una.
+  - Si el envío falla, una conversación recién creada se borra.
+  - La respuesta indica `conversation_uuid`, `conversation_created`, `contact_id` y el mensaje.
+- **Mismas reglas que un agente:**
+  - Ventana de 24 horas para el texto libre y validación de plantillas.
+  - Contactos bloqueados rechazados.
+  - Si la conversación abierta es de un equipo al que el dueño de la clave no tiene acceso, se rechaza.
+
+### Idempotencia
+
+- **Cabecera:** `Idempotency-Key`, de hasta 255 caracteres. Vale en el envío directo, en `POST /api/v1/conversations` y en `POST /api/v1/conversations/{uuid}/messages`.
+- **Reintento con la misma clave y la misma petición:** devuelve la primera respuesta, con la cabecera `Idempotent-Replayed: true`, y no envía nada.
+- **Misma clave con otra petición:** 422.
+- **Mientras la primera sigue en curso:** 409.
+- **Errores:** un 5xx o un 429 libera la clave para que el reintento se ejecute. Cualquier otra respuesta, también un 4xx, queda guardada.
+- **Ámbito y retención:**
+  - Las claves son por usuario y se guardan 24 horas.
+  - Una petición que muere a medias deja de bloquear su clave a los 5 minutos.
+  - Un trabajo horario borra las caducadas.
+
+### Enlace y código QR para chatear
+
+- **Dónde:** al editar una bandeja de WhatsApp, la tarjeta "Enlace y código QR para chatear".
+- **Número:** se pide a Meta (el número visible y el nombre verificado) y se guarda una hora en memoria. Si cambia la configuración de la bandeja, se vuelve a pedir.
+- **Mensaje inicial:** opcional. Va en el enlace `wa.me` como `?text=`.
+- **Acciones:** copiar el enlace, abrirlo y descargar el QR en PNG de 512 px, listo para imprimir.
+- **API:** `GET /api/v1/inboxes/{id}/whatsapp/chat-link` (permiso `inboxes:manage`).
+
+### Informe de costes de Meta
+
+- **Origen de los datos:**
+  - Los avisos de estado de Meta (enviado, entregado) traen el bloque `pricing`: categoría, si se factura, modelo y tipo de precio.
+  - Se guarda uno por mensaje saliente en `whatsapp_message_pricing`, con la fecha del primer aviso.
+  - Un aviso posterior actualiza la categoría, y un mensaje facturable no deja de serlo.
+  - No guardar un precio nunca hace que Meta reenvíe el aviso.
+- **Página:** Informes → "Costes de WhatsApp".
+  - Por bandeja o todas, y por hoy, 7, 30 o 90 días.
+  - Totales de mensajes, facturables y coste estimado.
+  - Desglose por categoría, por día y por bandeja.
+  - Exportación CSV.
+- **Tarifas:**
+  - El botón "Tarifas" fija la moneda y el precio por mensaje facturable de marketing, utilidad, autenticación y servicio, con valores de 0 a 100.
+  - Las variantes (`marketing_lite`, `authentication_international`) usan la tarifa de su categoría base. Las categorías desconocidas cuentan como gratuitas.
+  - Se guardan en el ajuste `whatsapp.rates`.
+- **Límite:** es una estimación con una tarifa por categoría. Meta cobra según el país del destinatario, y la cifra definitiva es la de su factura.
+- **API:**
+  - `GET /api/v1/reports/whatsapp-costs?days=30&inbox_id=0&format=csv`
+  - `GET` y `PUT /api/v1/reports/whatsapp-costs/rates`
+  - Permiso `reports:manage`.
+
+### Servidor MCP
+
+- **Qué es:** un endpoint del Model Context Protocol para que asistentes de IA (Claude, ChatGPT, Cursor…) lean y respondan conversaciones.
+- **Activación:** está desactivado salvo con `[mcp] enabled = true` en `config.toml`. Queda en `POST /api/v1/mcp`.
+- **Transporte:** HTTP "streamable". Cada petición JSON-RPC recibe una respuesta JSON; no hay flujo SSE ni sesiones.
+  - Versiones de protocolo: 2025-06-18, 2025-03-26 y 2024-11-05.
+  - Sin lotes.
+  - Las notificaciones reciben 202.
+- **Seguridad:**
+  - Solo acepta claves de API. Con cookies de sesión responde 401.
+  - Rechaza cualquier cabecera `Origin` que no sea la de la propia instalación, como protección contra DNS rebinding.
+  - Aplica el límite por clave de `[rate_limit.api]`.
+- **Herramientas:**
+  - `list_inboxes`
+  - `search_conversations`: por número de referencia o email del contacto.
+  - `search_messages`: por texto.
+  - `get_conversation`: estado, contacto y los últimos mensajes en orden.
+  - `send_reply`
+  - `add_private_note`
+  - `send_whatsapp_message`: el mismo envío directo.
+- **Permisos:**
+  - Cada herramienta exige el permiso del agente que corresponde, y `tools/list` solo muestra las que el dueño de la clave puede usar.
+  - El acceso a cada conversación se comprueba igual que en la interfaz.
+- **Errores:**
+  - Un error de una herramienta vuelve como resultado con `isError`, con el mensaje que vería un agente, para que el asistente pueda corregirse.
+  - Los argumentos desconocidos se rechazan nombrando el campo.
+- **Probado** con el cliente oficial del SDK de MCP para Python (versión 2.3).
+
+### Base de datos
+
+- Migración `v2.10.0-rc.3.11`:
+  - crea `api_idempotency_keys` (clave única por usuario, con índice por fecha) y `whatsapp_message_pricing`;
+  - añade el ajuste `whatsapp.rates`.

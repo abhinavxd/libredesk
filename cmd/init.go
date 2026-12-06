@@ -32,6 +32,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/csat"
 	customAttribute "github.com/abhinavxd/libredesk/internal/custom_attribute"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
+	"github.com/abhinavxd/libredesk/internal/idempotency"
 	"github.com/abhinavxd/libredesk/internal/importer"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/email"
@@ -341,6 +342,15 @@ func initConversations(
 }
 
 // initTag inits tag manager.
+// initIdempotency initializes the store of API idempotency keys.
+func initIdempotency(db *sqlx.DB) *idempotency.Store {
+	s, err := idempotency.New(db, initLogger("idempotency"))
+	if err != nil {
+		log.Fatalf("error initializing idempotency keys: %v", err)
+	}
+	return s
+}
+
 // initCampaign initializes the WhatsApp campaign manager.
 func initCampaign(db *sqlx.DB, i18n *i18n.I18n, templates *whatsappTemplate.Manager) *campaign.Manager {
 	mgr, err := campaign.New(campaign.Opts{DB: db, Lo: initLogger("campaign"), I18n: i18n, Templates: templates})

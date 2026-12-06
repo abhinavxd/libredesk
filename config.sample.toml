@@ -249,6 +249,11 @@ contact_days = 0
 # Agent activity log (sign-ins, availability changes).
 activity_log_days = 0
 
+# Model Context Protocol server for AI assistants (Claude, ChatGPT, Cursor...), at /api/v1/mcp.
+# It only takes API keys, and its tools run with the key owner's permissions.
+[mcp]
+enabled = false
+
 # Rate limits (requests per minute). Most rules count per client IP on
 # unauthenticated endpoints; `api` counts per API key.
 # Setting enabled = false disables that rule entirely.

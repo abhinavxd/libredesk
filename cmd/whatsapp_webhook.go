@@ -143,6 +143,11 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 				app.lo.Error("error applying whatsapp status update", "wa_message_id", st.MessageID, "status", st.Status, "error", err)
 				errs = append(errs, err)
 			}
+			continue
+		}
+		if p := st.Pricing; p != nil {
+			// Losing a cost record is better than redelivering the status, so this does not fail the delivery.
+			_ = app.conversation.RecordWhatsAppPricing(st.MessageID, p.Category, p.PricingModel, p.Type, p.Billable)
 		}
 	}
 

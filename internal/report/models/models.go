@@ -1,5 +1,7 @@
 package models
 
+import "strings"
+
 type OverviewSLA struct {
 	FirstResponseMetCount          int     `json:"first_response_met_count" db:"first_response_met_count"`
 	FirstResponseBreachedCount     int     `json:"first_response_breached_count" db:"first_response_breached_count"`
@@ -41,4 +43,73 @@ type BreakdownRow struct {
 	AvgResolutionSeconds    int64   `db:"avg_resolution_seconds" json:"avg_resolution_seconds"`
 	CSATAverage             float64 `db:"csat_average" json:"csat_average"`
 	CSATResponses           int     `db:"csat_responses" json:"csat_responses"`
+}
+
+// WhatsAppRates is the price per billed message in each Meta pricing category, set by an admin.
+type WhatsAppRates struct {
+	Currency       string  `json:"currency"`
+	Marketing      float64 `json:"marketing"`
+	Utility        float64 `json:"utility"`
+	Authentication float64 `json:"authentication"`
+	Service        float64 `json:"service"`
+}
+
+// For returns the rate of a Meta pricing category. Variants such as marketing_lite or
+// authentication_international take the rate of their base category; unknown ones are free.
+func (r WhatsAppRates) For(category string) float64 {
+	switch base, _, _ := strings.Cut(category, "_"); base {
+	case "marketing":
+		return r.Marketing
+	case "utility":
+		return r.Utility
+	case "authentication":
+		return r.Authentication
+	case "service":
+		return r.Service
+	}
+	return 0
+}
+
+// WhatsAppCostTotals adds up messages, billed messages and their estimated cost.
+type WhatsAppCostTotals struct {
+	Messages int     `json:"messages"`
+	Billable int     `json:"billable"`
+	Cost     float64 `json:"cost"`
+}
+
+// WhatsAppCostCategory is the total of one pricing category.
+type WhatsAppCostCategory struct {
+	Category string  `json:"category"`
+	Rate     float64 `json:"rate"`
+	Messages int     `json:"messages"`
+	Billable int     `json:"billable"`
+	Cost     float64 `json:"cost"`
+}
+
+// WhatsAppCostInbox is the total of one pricing category in one inbox.
+type WhatsAppCostInbox struct {
+	InboxID   int     `json:"inbox_id"`
+	InboxName string  `json:"inbox_name"`
+	Category  string  `json:"category"`
+	Messages  int     `json:"messages"`
+	Billable  int     `json:"billable"`
+	Cost      float64 `json:"cost"`
+}
+
+// WhatsAppCostDay is the total of one day.
+type WhatsAppCostDay struct {
+	Day      string  `json:"day"`
+	Messages int     `json:"messages"`
+	Billable int     `json:"billable"`
+	Cost     float64 `json:"cost"`
+}
+
+// WhatsAppCostReport estimates what Meta charges for the WhatsApp messages sent in a period.
+type WhatsAppCostReport struct {
+	Currency   string                 `json:"currency"`
+	Rates      WhatsAppRates          `json:"rates"`
+	Total      WhatsAppCostTotals     `json:"total"`
+	Categories []WhatsAppCostCategory `json:"categories"`
+	Inboxes    []WhatsAppCostInbox    `json:"inboxes"`
+	Days       []WhatsAppCostDay      `json:"days"`
 }

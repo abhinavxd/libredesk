@@ -504,3 +504,31 @@ func wrapValue(t *testing.T, valueJSON string) *WebhookPayload {
 	}
 	return p
 }
+
+func TestExtractStatusesPricing(t *testing.T) {
+	body := []byte(`{"entry":[{"changes":[{"field":"messages","value":{"statuses":[
+		{"id":"wamid.A","status":"sent","timestamp":"1716000000","recipient_id":"1",
+		 "pricing":{"billable":true,"pricing_model":"PMP","category":"marketing","type":"regular"}},
+		{"id":"wamid.B","status":"delivered","timestamp":"1716000000","recipient_id":"1",
+		 "conversation":{"id":"c1","origin":{"type":"service"}},
+		 "pricing":{"billable":false,"pricing_model":"PMP","category":"service","type":"free_customer_service"}},
+		{"id":"wamid.C","status":"read","timestamp":"1716000000","recipient_id":"1"}
+	]}}]}]}`)
+	p, err := ParsePayload(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := p.ExtractStatuses()
+	if len(st) != 3 {
+		t.Fatalf("got %d statuses", len(st))
+	}
+	if pr := st[0].Pricing; pr == nil || !pr.Billable || pr.Category != "marketing" || pr.PricingModel != "PMP" || pr.Type != "regular" {
+		t.Fatalf("marketing pricing: %+v", pr)
+	}
+	if pr := st[1].Pricing; pr == nil || pr.Billable || pr.Category != "service" || pr.Type != "free_customer_service" {
+		t.Fatalf("service pricing: %+v", pr)
+	}
+	if st[2].Pricing != nil {
+		t.Fatalf("read status has pricing: %+v", st[2].Pricing)
+	}
+}

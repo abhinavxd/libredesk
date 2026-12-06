@@ -71,6 +71,20 @@ func (c *Client) ValidateCredentials(ctx context.Context, acc Account) error {
 	return c.checkPhoneNumberInWABA(ctx, acc)
 }
 
+// GetPhoneNumber returns the number customers see for the account's phone number ID.
+func (c *Client) GetPhoneNumber(ctx context.Context, acc Account) (PhoneNumber, error) {
+	endpoint := fmt.Sprintf("%s/%s/%s?fields=display_phone_number,verified_name", c.baseURL, acc.Version(), acc.PhoneNumberID)
+	body, err := c.doRequest(ctx, http.MethodGet, endpoint, nil, acc)
+	if err != nil {
+		return PhoneNumber{}, err
+	}
+	var pn PhoneNumber
+	if err := json.Unmarshal(body, &pn); err != nil {
+		return PhoneNumber{}, fmt.Errorf("decoding phone number: %w", err)
+	}
+	return pn, nil
+}
+
 // checkPhoneNumberInWABA rejects a phone-number ID that belongs to a different WABA reachable with the same token.
 func (c *Client) checkPhoneNumberInWABA(ctx context.Context, acc Account) error {
 	endpoint := fmt.Sprintf("%s/%s/%s/phone_numbers?limit=100", c.baseURL, acc.Version(), acc.WABAID)

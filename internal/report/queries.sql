@@ -487,3 +487,25 @@ LEFT JOIN csat ON csat.group_id = g.id
 -- The unassigned row only shows when it has something to show.
 WHERE g.id != 0 OR conv.group_id IS NOT NULL OR csat.group_id IS NOT NULL
 ORDER BY COALESCE(conv.conversations, 0) DESC, COALESCE(conv.open, 0) DESC, g.name, g.id;
+
+-- name: get-whatsapp-costs
+-- Outgoing WhatsApp messages Meta priced over the last $2 days ($2 = 0 is today) in the timezone $1,
+-- per inbox, day and category, for one inbox ($3) or all (0).
+WITH bounds AS (
+    SELECT CASE
+        WHEN $2::int = 0 THEN DATE_TRUNC('day', NOW() AT TIME ZONE $1) AT TIME ZONE $1
+        ELSE NOW() - make_interval(days => $2::int)
+    END AS since
+)
+SELECT p.inbox_id, i.name AS inbox_name,
+    TO_CHAR(p.created_at AT TIME ZONE $1, 'YYYY-MM-DD') AS day,
+    p.category,
+    COUNT(*) AS messages,
+    COUNT(*) FILTER (WHERE p.billable) AS billable
+FROM whatsapp_message_pricing p
+JOIN inboxes i ON i.id = p.inbox_id
+CROSS JOIN bounds b
+WHERE p.created_at >= b.since
+  AND ($3::int = 0 OR p.inbox_id = $3::int)
+GROUP BY p.inbox_id, i.name, day, p.category
+ORDER BY day, i.name, p.category;

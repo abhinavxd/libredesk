@@ -52,6 +52,7 @@ type queries struct {
 	GetOverviewTagDistribution string `query:"get-overview-tag-distribution"`
 	GetOverviewHeatmap         string `query:"get-overview-heatmap"`
 	GetBreakdown               string `query:"get-breakdown"`
+	GetWhatsAppCosts           string `query:"get-whatsapp-costs"`
 }
 
 // New creates and returns a new instance of the Manager.

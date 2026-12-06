@@ -57,6 +57,7 @@
         :isLoading="isLoading"
         v-else-if="inbox.channel === 'messenger' || inbox.channel === 'instagram'"
       />
+      <WhatsAppChatLink v-if="inbox.channel === 'whatsapp' && inbox.id" :inbox-id="inbox.id" class="mt-6" />
     </div>
   </LoadingOverlay>
 </template>
@@ -67,6 +68,7 @@ import api from '@/api'
 import EmailInboxForm from '@/features/admin/inbox/EmailInboxForm.vue'
 import LivechatInboxForm from '@/features/admin/inbox/LivechatInboxForm.vue'
 import WhatsAppInboxForm from '@/features/admin/inbox/WhatsAppInboxForm.vue'
+import WhatsAppChatLink from '@/features/admin/inbox/WhatsAppChatLink.vue'
 import TelegramInboxForm from '@/features/admin/inbox/TelegramInboxForm.vue'
 import ApiInboxForm from '@/features/admin/inbox/ApiInboxForm.vue'
 import MetaInboxForm from '@/features/admin/inbox/MetaInboxForm.vue'

@@ -10,6 +10,12 @@ export const reportsNavItems = [
     href: '/reports/breakdown',
     permission: 'reports:manage',
     icon: 'Table2'
+  },
+  {
+    titleKey: 'report.whatsappCosts.title',
+    href: '/reports/whatsapp-costs',
+    permission: 'reports:manage',
+    icon: 'Coins'
   }
 ]
 

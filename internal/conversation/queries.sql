@@ -1222,6 +1222,20 @@ WHERE m.source_id = $1
   AND c.id = m.conversation_id
 RETURNING m.uuid, c.uuid AS conversation_uuid, m.status, m.meta;
 
+-- name: record-whatsapp-pricing
+-- Keeps the latest pricing Meta sent for an outgoing message. Its first report dates it.
+INSERT INTO whatsapp_message_pricing (message_id, inbox_id, category, pricing_model, pricing_type, billable)
+SELECT m.id, c.inbox_id, $2, $3, $4, $5
+FROM conversation_messages m
+JOIN conversations c ON c.id = m.conversation_id
+WHERE m.source_id = $1 AND m.type = 'outgoing'
+ON CONFLICT (message_id) DO UPDATE
+SET category = EXCLUDED.category,
+    pricing_model = EXCLUDED.pricing_model,
+    pricing_type = EXCLUDED.pricing_type,
+    billable = whatsapp_message_pricing.billable OR EXCLUDED.billable,
+    updated_at = NOW();
+
 -- name: get-whatsapp-read-receipt-target
 SELECT cm.source_id, c.inbox_id
 FROM conversation_messages cm

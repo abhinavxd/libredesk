@@ -429,6 +429,10 @@ const getOverviewMessageVolume = (params) => http.get('/api/v1/reports/overview/
 const getOverviewTagDistribution = (params) => http.get('/api/v1/reports/overview/tags', { params })
 const getOverviewHeatmap = (params) => http.get('/api/v1/reports/overview/heatmap', { params })
 const getReportBreakdown = (params) => http.get('/api/v1/reports/breakdown', { params })
+const getWhatsAppCosts = (params) => http.get('/api/v1/reports/whatsapp-costs', { params })
+const getWhatsAppRates = () => http.get('/api/v1/reports/whatsapp-costs/rates')
+const updateWhatsAppRates = (data) => http.put('/api/v1/reports/whatsapp-costs/rates', data)
+const getWhatsAppChatLink = (inboxId) => http.get(`/api/v1/inboxes/${inboxId}/whatsapp/chat-link`)
 
 // Contact marketing: consent, tags, import and segments.
 const getContactMarketing = (id) => http.get(`/api/v1/contacts/${id}/marketing`)
@@ -779,6 +783,10 @@ export default {
   getOverviewTagDistribution,
   getOverviewHeatmap,
   getReportBreakdown,
+  getWhatsAppCosts,
+  getWhatsAppRates,
+  updateWhatsAppRates,
+  getWhatsAppChatLink,
   getContactMarketing,
   setContactConsent,
   setContactTags,

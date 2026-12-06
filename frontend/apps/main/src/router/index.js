@@ -60,6 +60,12 @@ const routes = [
             name: 'report-breakdown',
             component: () => import('@main/views/reports/BreakdownView.vue'),
             meta: { titleKey: 'report.breakdown.title' }
+          },
+          {
+            path: 'whatsapp-costs',
+            name: 'report-whatsapp-costs',
+            component: () => import('@main/views/reports/WhatsAppCostsView.vue'),
+            meta: { titleKey: 'report.whatsappCosts.title' }
           }
         ]
       },

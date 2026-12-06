@@ -46,6 +46,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/conversation/priority"
 	"github.com/abhinavxd/libredesk/internal/conversation/status"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
+	"github.com/abhinavxd/libredesk/internal/idempotency"
 	"github.com/abhinavxd/libredesk/internal/importer"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/media"
@@ -122,6 +123,7 @@ type App struct {
 	tag                *tag.Manager
 	audience           *audience.Manager
 	campaign           *campaign.Manager
+	idempotency        *idempotency.Store
 	inbox              *inbox.Manager
 	tmpl               *template.Manager
 	macro              *macro.Manager
@@ -354,6 +356,8 @@ func main() {
 		ContactDays:      ko.Int("retention.contact_days"),
 		ActivityLogDays:  ko.Int("retention.activity_log_days"),
 	}).Run)
+	idempotencyStore := initIdempotency(db)
+	node.singleton(ctx, "idempotency_cleaner", idempotencyStore.Run)
 
 	var app = &App{
 		ctx:              ctx,
@@ -388,6 +392,7 @@ func main() {
 		tag:              initTag(db, i18n),
 		audience:         initAudience(db, i18n),
 		campaign:         initCampaign(db, i18n, waTemplates),
+		idempotency:      idempotencyStore,
 		macro:            initMacro(db, i18n),
 		ai:               ai,
 		aiAgent:          aiAgent,

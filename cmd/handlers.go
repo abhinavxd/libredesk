@@ -79,13 +79,17 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/conversations/{cuuid}/messages/{uuid}", perm(handleGetMessage, "messages:read"))
 	g.GET("/api/v1/conversations/{uuid}/messages", perm(handleGetMessages, "messages:read"))
 	g.GET("/api/v1/conversations/{uuid}/transcript", perm(handleDownloadConversationTranscript, "messages:read"))
-	g.POST("/api/v1/conversations/{cuuid}/messages", auth(handleSendMessage))
+	g.POST("/api/v1/conversations/{cuuid}/messages", auth(idempotent(handleSendMessage)))
 	g.PUT("/api/v1/conversations/{cuuid}/messages/{uuid}/retry", perm(handleRetryMessage, "messages:write"))
 	g.DELETE("/api/v1/conversations/{cuuid}/messages/{uuid}/schedule", perm(handleCancelScheduledMessage, "messages:write"))
 	g.POST("/api/v1/conversations/{cuuid}/messages/{uuid}/send-now", perm(handleSendScheduledMessageNow, "messages:write"))
 	g.PUT("/api/v1/conversations/{cuuid}/messages/{uuid}/reaction", perm(handleSetMessageReaction, "messages:write"))
 	g.DELETE("/api/v1/conversations/{cuuid}/messages/{uuid}", perm(handleDeleteMessage, "messages:write_private"))
-	g.POST("/api/v1/conversations", perm(handleCreateConversation, "conversations:write"))
+	g.POST("/api/v1/conversations", perm(idempotent(handleCreateConversation), "conversations:write"))
+	g.POST("/api/v1/whatsapp/messages", perm(idempotent(handleWhatsAppSend), "messages:write"))
+	// Model Context Protocol endpoint for AI assistants, off unless [mcp] enabled = true.
+	g.POST("/api/v1/mcp", auth(idempotent(handleMCP)))
+	g.GET("/api/v1/mcp", auth(handleMCP))
 	g.PUT("/api/v1/conversations/{uuid}/custom-attributes", auth(handleUpdateConversationCustomAttributes))
 	g.PUT("/api/v1/conversations/{uuid}/contacts/custom-attributes", auth(handleUpdateContactCustomAttributes))
 	// Draft endpoints
@@ -233,6 +237,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/inboxes/{id}/campaign-stats", perm(handleCampaignStats, "inboxes:manage"))
 	g.GET("/api/v1/inboxes/{id}", perm(handleGetInbox, "inboxes:manage"))
 	g.GET("/api/v1/inboxes/{id}/api-credentials", perm(handleGetAPIInboxCredentials, "inboxes:manage"))
+	g.GET("/api/v1/inboxes/{id}/whatsapp/chat-link", perm(handleGetWhatsAppChatLink, "inboxes:manage"))
 	g.POST("/api/v1/inboxes", perm(handleCreateInbox, "inboxes:manage"))
 	g.PUT("/api/v1/inboxes/{id}/toggle", perm(handleToggleInbox, "inboxes:manage"))
 	g.PUT("/api/v1/inboxes/{id}", perm(handleUpdateInbox, "inboxes:manage"))
@@ -281,6 +286,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/reports/overview/tags", perm(handleOverviewTagDistribution, "reports:manage"))
 	g.GET("/api/v1/reports/overview/heatmap", perm(handleOverviewHeatmap, "reports:manage"))
 	g.GET("/api/v1/reports/breakdown", perm(handleReportBreakdown, "reports:manage"))
+	g.GET("/api/v1/reports/whatsapp-costs", perm(handleWhatsAppCosts, "reports:manage"))
+	g.GET("/api/v1/reports/whatsapp-costs/rates", perm(handleGetWhatsAppRates, "reports:manage"))
+	g.PUT("/api/v1/reports/whatsapp-costs/rates", perm(handleUpdateWhatsAppRates, "reports:manage"))
 
 	// Templates.
 	g.GET("/api/v1/templates", perm(handleGetTemplates, "templates:manage"))
