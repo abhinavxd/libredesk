@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,7 +20,6 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	nmodels "github.com/abhinavxd/libredesk/internal/notification/models"
 	"github.com/abhinavxd/libredesk/internal/sla/models"
-	"github.com/abhinavxd/libredesk/internal/stringutil"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/template"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -51,10 +51,11 @@ const (
 	deadlineRecomputeBatchSize = 500
 )
 
+// metricLabels holds the i18n key of each metric's name.
 var metricLabels = map[string]string{
-	MetricFirstResponse: "First response",
-	MetricResolution:    "Resolution",
-	MetricNextResponse:  "Next response",
+	MetricFirstResponse: "sla.metric.firstResponse",
+	MetricResolution:    "sla.metric.resolution",
+	MetricNextResponse:  "sla.metric.nextResponse",
 }
 
 var metricNotificationTypes = map[string]struct{ warning, breach nmodels.NotificationType }{
@@ -706,11 +707,7 @@ func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANoti
 		// Set the dueIn and overdueBy values based on the metric.
 		// These are relative to the current time as setting exact time would require agent's timezone.
 		getFriendlyDuration := func(target time.Time) string {
-			d := time.Until(target)
-			if d < 0 {
-				return stringutil.FormatDuration(-d, false)
-			}
-			return stringutil.FormatDuration(d, false)
+			return formatDuration(m.i18n, time.Until(target).Abs())
 		}
 
 		switch scheduledNotification.Metric {
@@ -730,8 +727,8 @@ func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANoti
 
 		// Set the metric label.
 		var metricLabel string
-		if label, ok := metricLabels[scheduledNotification.Metric]; ok {
-			metricLabel = label
+		if key, ok := metricLabels[scheduledNotification.Metric]; ok {
+			metricLabel = m.i18n.T(key)
 		}
 
 		recipient := nmodels.Recipient{UserID: recipientID}
@@ -1053,4 +1050,25 @@ func slaNotificationTemplateData(appliedSLA models.AppliedSLA, recipient umodels
 		"Metric":    metric,
 	}
 	return data
+}
+
+// formatDuration writes d in hours and minutes in the app language, e.g. "2 hours 5 minutes".
+func formatDuration(i *i18n.I18n, d time.Duration) string {
+	d = d.Round(time.Minute)
+	hours, minutes := int(d/time.Hour), int(d%time.Hour/time.Minute)
+	unit := func(key string, n int) string {
+		form := i.P(key) // Zero takes the plural too: "0 minutes".
+		if n == 1 {
+			form = i.S(key)
+		}
+		return strings.ReplaceAll(form, "{n}", strconv.Itoa(n))
+	}
+	var parts []string
+	if hours > 0 {
+		parts = append(parts, unit("sla.duration.hours", hours))
+	}
+	if minutes > 0 || hours == 0 {
+		parts = append(parts, unit("sla.duration.minutes", minutes))
+	}
+	return strings.Join(parts, " ")
 }

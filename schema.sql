@@ -1396,36 +1396,36 @@ VALUES
 INSERT INTO templates
 ("type", body, is_default, "name", subject, is_builtin)
 VALUES('email_notification'::template_type, '
-<p>Hi {{ .Recipient.FirstName }},</p>
+<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
 
-<p>A new conversation has been assigned to you:</p>
+<p>{{ L.T "email.assigned.intro" }}</p>
 
 <div>
-    Reference number: {{ .Conversation.ReferenceNumber }} <br>
-    Subject: {{ .Conversation.Subject }}
+    {{ L.T "email.referenceNumber" }}: {{ .Conversation.ReferenceNumber }} <br>
+    {{ L.T "email.subject" }}: {{ .Conversation.Subject }}
 </div>
 
 <p>
-    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">{{ L.T "email.viewConversation" }}</a>
 </p>
 
 <div>
-    Best regards,<br>
-    Libredesk
+    {{ L.T "email.regards" }}<br>
+    {{ or SiteName "Libredesk" }}
 </div>
 
-', false, 'Conversation assigned', 'New conversation assigned to you', true);
+', false, 'Conversation assigned', '{{ L.T "email.assigned.subject" }}', true);
 
 INSERT INTO templates
 ("type", body, is_default, "name", subject, is_builtin)
 VALUES('email_notification'::template_type, '
-<p>Hi {{ .Recipient.FirstName }},</p>
+<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
 
-<p>{{ .Author.FullName }} replied to a conversation assigned to you:</p>
+<p>{{ L.Ts "email.newReply.intro" "name" .Author.FullName }}</p>
 
 <div>
-    Reference number: {{ .Conversation.ReferenceNumber }} <br>
-    Subject: {{ .Conversation.Subject }}
+    {{ L.T "email.referenceNumber" }}: {{ .Conversation.ReferenceNumber }} <br>
+    {{ L.T "email.subject" }}: {{ .Conversation.Subject }}
 </div>
 
 <blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
@@ -1433,26 +1433,26 @@ VALUES('email_notification'::template_type, '
 </blockquote>
 
 <p>
-    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">{{ L.T "email.viewConversation" }}</a>
 </p>
 
 <div>
-    Best regards,<br>
-    Libredesk
+    {{ L.T "email.regards" }}<br>
+    {{ or SiteName "Libredesk" }}
 </div>
 
-', false, 'New reply from contact', 'New reply on conversation #{{ .Conversation.ReferenceNumber }}', true);
+', false, 'New reply from contact', '{{ L.Ts "email.newReply.subject" "referenceNumber" .Conversation.ReferenceNumber }}', true);
 
 INSERT INTO templates
 ("type", body, is_default, "name", subject, is_builtin)
 VALUES('email_notification'::template_type, '
-<p>Hi {{ .Recipient.FirstName }},</p>
+<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
 
-<p>{{ .Author.FullName }} replied to a conversation you are participating in:</p>
+<p>{{ L.Ts "email.newReplyParticipating.intro" "name" .Author.FullName }}</p>
 
 <div>
-    Reference number: {{ .Conversation.ReferenceNumber }} <br>
-    Subject: {{ .Conversation.Subject }}
+    {{ L.T "email.referenceNumber" }}: {{ .Conversation.ReferenceNumber }} <br>
+    {{ L.T "email.subject" }}: {{ .Conversation.Subject }}
 </div>
 
 <blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
@@ -1460,26 +1460,26 @@ VALUES('email_notification'::template_type, '
 </blockquote>
 
 <p>
-    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">{{ L.T "email.viewConversation" }}</a>
 </p>
 
 <div>
-    Best regards,<br>
-    Libredesk
+    {{ L.T "email.regards" }}<br>
+    {{ or SiteName "Libredesk" }}
 </div>
 
-', false, 'New reply on participating conversation', 'New reply on conversation #{{ .Conversation.ReferenceNumber }}', true);
+', false, 'New reply on participating conversation', '{{ L.Ts "email.newReply.subject" "referenceNumber" .Conversation.ReferenceNumber }}', true);
 
 INSERT INTO templates
 ("type", body, is_default, "name", subject, is_builtin)
 VALUES('email_notification'::template_type, '
-<p>Hi {{ .Recipient.FirstName }},</p>
+<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
 
-<p>{{ .Author.FullName }} replied and reopened a conversation assigned to you:</p>
+<p>{{ L.Ts "email.reopened.intro" "name" .Author.FullName }}</p>
 
 <div>
-    Reference number: {{ .Conversation.ReferenceNumber }} <br>
-    Subject: {{ .Conversation.Subject }}
+    {{ L.T "email.referenceNumber" }}: {{ .Conversation.ReferenceNumber }} <br>
+    {{ L.T "email.subject" }}: {{ .Conversation.Subject }}
 </div>
 
 <blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
@@ -1487,46 +1487,46 @@ VALUES('email_notification'::template_type, '
 </blockquote>
 
 <p>
-    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">{{ L.T "email.viewConversation" }}</a>
 </p>
 
 <div>
-    Best regards,<br>
-    Libredesk
+    {{ L.T "email.regards" }}<br>
+    {{ or SiteName "Libredesk" }}
 </div>
 
-', false, 'Conversation reopened', 'Conversation #{{ .Conversation.ReferenceNumber }} reopened', true);
+', false, 'Conversation reopened', '{{ L.Ts "email.reopened.subject" "referenceNumber" .Conversation.ReferenceNumber }}', true);
 
 INSERT INTO templates
 ("type", body, is_default, "name", subject, is_builtin)
 VALUES (
   'email_notification'::template_type,
   '
-<p>Hi {{ .Recipient.FirstName }},</p>
+<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
 
-<p>This is a notification that the SLA for conversation {{ .Conversation.ReferenceNumber }} is approaching the SLA deadline for {{ .SLA.Metric }}.</p>
+<p>{{ L.Ts "email.sla.warning.intro" "referenceNumber" .Conversation.ReferenceNumber "metric" .SLA.Metric }}</p>
 
 <p>
-  Details:<br>
-  - Conversation reference number: {{ .Conversation.ReferenceNumber }}<br>
-  - Metric: {{ .SLA.Metric }}<br>
-  - Due in: {{ .SLA.DueIn }}
+  {{ L.T "email.sla.details" }}<br>
+  - {{ L.T "email.sla.referenceNumber" }}: {{ .Conversation.ReferenceNumber }}<br>
+  - {{ L.T "email.sla.metric" }}: {{ .SLA.Metric }}<br>
+  - {{ L.T "email.sla.dueIn" }}: {{ .SLA.DueIn }}
 </p>
 
 <p>
-    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">{{ L.T "email.viewConversation" }}</a>
 </p>
 
 
 <p>
-  Best regards,<br>
-  Libredesk
+  {{ L.T "email.regards" }}<br>
+  {{ or SiteName "Libredesk" }}
 </p>
 
 ',
   false,
   'SLA breach warning',
-  'SLA Alert: Conversation {{ .Conversation.ReferenceNumber }} is approaching SLA deadline for {{ .SLA.Metric }}',
+  '{{ L.Ts "email.sla.warning.subject" "referenceNumber" .Conversation.ReferenceNumber "metric" .SLA.Metric }}',
   true
 );
 
@@ -1535,31 +1535,31 @@ INSERT INTO templates
 VALUES (
   'email_notification'::template_type,
   '
-<p>Hi {{ .Recipient.FirstName }},</p>
+<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
 
-<p>This is an urgent alert that the SLA for conversation {{ .Conversation.ReferenceNumber }} has been breached for {{ .SLA.Metric }}. Please take immediate action.</p>
+<p>{{ L.Ts "email.sla.breached.intro" "referenceNumber" .Conversation.ReferenceNumber "metric" .SLA.Metric }}</p>
 
 <p>
-  Details:<br>
-  - Conversation reference number: {{ .Conversation.ReferenceNumber }}<br>
-  - Metric: {{ .SLA.Metric }}<br>
-  - Overdue by: {{ .SLA.OverdueBy }}
+  {{ L.T "email.sla.details" }}<br>
+  - {{ L.T "email.sla.referenceNumber" }}: {{ .Conversation.ReferenceNumber }}<br>
+  - {{ L.T "email.sla.metric" }}: {{ .SLA.Metric }}<br>
+  - {{ L.T "email.sla.overdueBy" }}: {{ .SLA.OverdueBy }}
 </p>
 
 <p>
-    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">{{ L.T "email.viewConversation" }}</a>
 </p>
 
 
 <p>
-  Best regards,<br>
-  Libredesk
+  {{ L.T "email.regards" }}<br>
+  {{ or SiteName "Libredesk" }}
 </p>
 
 ',
   false,
   'SLA breached',
-  'Urgent: SLA Breach for Conversation {{ .Conversation.ReferenceNumber }} for {{ .SLA.Metric }}',
+  '{{ L.Ts "email.sla.breached.subject" "referenceNumber" .Conversation.ReferenceNumber "metric" .SLA.Metric }}',
   true
 );
 
@@ -1568,26 +1568,26 @@ INSERT INTO templates
 VALUES (
   'email_notification'::template_type,
   '
-<p>Hi {{ .Recipient.FirstName }},</p>
+<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
 
-<p>{{ .MentionedBy.FullName }} mentioned you in a private note on conversation #{{ .Conversation.ReferenceNumber }}.</p>
+<p>{{ L.Ts "email.mentioned.intro" "name" .MentionedBy.FullName "referenceNumber" .Conversation.ReferenceNumber }}</p>
 
 <blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
 {{ .Message.Content }}
 </blockquote>
 
 <p>
-<a href="{{ RootURL }}/inboxes/mentioned/conversation/{{ .Conversation.UUID }}?scrollTo={{ .Message.UUID }}">View Conversation</a>
+<a href="{{ RootURL }}/inboxes/mentioned/conversation/{{ .Conversation.UUID }}?scrollTo={{ .Message.UUID }}">{{ L.T "email.viewConversation" }}</a>
 </p>
 
 <p>
-Best regards,<br>
-libredesk
+{{ L.T "email.regards" }}<br>
+{{ or SiteName "Libredesk" }}
 </p>
 ',
   false,
   'Mentioned in conversation',
-  '{{ .MentionedBy.FullName }} mentioned you in conversation #{{ .Conversation.ReferenceNumber }}',
+  '{{ L.Ts "email.mentioned.subject" "name" .MentionedBy.FullName "referenceNumber" .Conversation.ReferenceNumber }}',
   true
 );
 
@@ -1597,44 +1597,44 @@ VALUES (
   'email_notification'::template_type,
   '
 <p style="margin: 0 0 4px; font-size: 15px; color: #374151; text-align: center; line-height: 1.5;">
-  Your conversation <strong style="color: #111827;">#{{ .Conversation.ReferenceNumber }}</strong> has been resolved.
+  {{ L.Ts "email.csat.resolved" "referenceNumber" (printf "<strong style=\"color: #111827;\">#%s</strong>" .Conversation.ReferenceNumber) }}
 </p>
 <p style="margin: 0 0 28px; font-size: 13px; color: #9ca3af; text-align: center;">
-  We would love to hear how it went.
+  {{ L.T "email.csat.feedback" }}
 </p>
 <p style="margin: 0 0 20px; font-size: 14px; font-weight: 600; color: #374151; text-align: center;">
-  How would you rate your experience?
+  {{ L.T "email.csat.question" }}
 </p>
 <!-- Variable CSATUUID is also available -->
 <div style="text-align: center; margin: 0 auto; max-width: 400px; font-size: 0;">
   <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
     <a href="{{ .CSATLink }}?rating=1" style="text-decoration: none; display: block;">
       <span style="font-size: 34px; display: block; line-height: 1.4;">&#128546;</span>
-      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Poor</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">{{ L.T "globals.terms.poor" }}</span>
     </a>
   </div>
   <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
     <a href="{{ .CSATLink }}?rating=2" style="text-decoration: none; display: block;">
       <span style="font-size: 34px; display: block; line-height: 1.4;">&#128533;</span>
-      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Fair</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">{{ L.T "globals.terms.fair" }}</span>
     </a>
   </div>
   <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
     <a href="{{ .CSATLink }}?rating=3" style="text-decoration: none; display: block;">
       <span style="font-size: 34px; display: block; line-height: 1.4;">&#128522;</span>
-      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Good</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">{{ L.T "globals.terms.good" }}</span>
     </a>
   </div>
   <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
     <a href="{{ .CSATLink }}?rating=4" style="text-decoration: none; display: block;">
       <span style="font-size: 34px; display: block; line-height: 1.4;">&#128515;</span>
-      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Great</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">{{ L.T "globals.terms.great" }}</span>
     </a>
   </div>
   <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
     <a href="{{ .CSATLink }}?rating=5" style="text-decoration: none; display: block;">
       <span style="font-size: 34px; display: block; line-height: 1.4;">&#129321;</span>
-      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Excellent</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">{{ L.T "globals.terms.excellent" }}</span>
     </a>
   </div>
 </div>

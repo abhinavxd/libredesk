@@ -516,7 +516,7 @@ func TestSendNotificationKeepsPendingWhenDispatchFails(t *testing.T) {
 		t.Fatalf("pending notifications = %d, want 1", len(pending))
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n)
+	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }, "SiteName": func() string { return "" }, "L": func() any { return m.i18n }}, m.i18n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -545,7 +545,7 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n)
+	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }, "SiteName": func() string { return "" }, "L": func() any { return m.i18n }}, m.i18n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +589,7 @@ func TestSendNotificationSurvivesBrokenEmailTemplate(t *testing.T) {
 				t.Fatalf("pending notifications = %d, want 1", len(pending))
 			}
 			layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-			renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{}, m.i18n)
+			renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }, "SiteName": func() string { return "" }, "L": func() any { return m.i18n }}, m.i18n)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1405,5 +1405,26 @@ func applySLA(t *testing.T, m *Manager, conversationID, policyID int) {
 	t.Helper()
 	if _, err := m.ApplySLA(time.Now(), conversationID, 0, policyID); err != nil {
 		t.Fatalf("ApplySLA: %v", err)
+	}
+}
+
+func TestFormatDuration(t *testing.T) {
+	en, es := testutil.NewI18n(t), testutil.NewI18nLang(t, "es-ES")
+	for _, tc := range []struct {
+		d      time.Duration
+		en, es string
+	}{
+		{0, "0 minutes", "0 minutos"},
+		{40 * time.Second, "1 minute", "1 minuto"},
+		{5 * time.Minute, "5 minutes", "5 minutos"},
+		{time.Hour, "1 hour", "1 hora"},
+		{2*time.Hour + 5*time.Minute, "2 hours 5 minutes", "2 horas 5 minutos"},
+	} {
+		if got := formatDuration(en, tc.d); got != tc.en {
+			t.Errorf("%v in English = %q, want %q", tc.d, got, tc.en)
+		}
+		if got := formatDuration(es, tc.d); got != tc.es {
+			t.Errorf("%v in Spanish = %q, want %q", tc.d, got, tc.es)
+		}
 	}
 }

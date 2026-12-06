@@ -70,6 +70,20 @@ func NewI18n(t *testing.T) *i18n.I18n {
 	return mgr
 }
 
+// NewI18nLang loads a language over en-US, as the app does.
+func NewI18nLang(t *testing.T, lang string) *i18n.I18n {
+	t.Helper()
+	mgr := NewI18n(t)
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "i18n", lang+".json"))
+	if err != nil {
+		t.Fatalf("loading i18n: %v", err)
+	}
+	if err := mgr.Load(b); err != nil {
+		t.Fatalf("loading i18n: %v", err)
+	}
+	return mgr
+}
+
 // JSONKeys returns the set of top-level keys in v's JSON encoding.
 func JSONKeys(t *testing.T, v any) map[string]bool {
 	t.Helper()

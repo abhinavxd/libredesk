@@ -2,28 +2,24 @@
 {{ template "header" . }}
 
 <h1>
-    {{ if ne SiteName "" }}
-    Welcome to {{ SiteName }}
-    {{ else }}
-    Welcome to libredesk
-    {{ end }}
+    {{ L.Ts "email.welcome.title" "name" (or SiteName "Libredesk") }}
 </h1>
 
-<p>A new account has been created for you with <strong>{{ .Email }}</strong>.</p>
+<p>{{ L.T "email.welcome.accountCreated" }} <strong>{{ .Email }}</strong>.</p>
 
-<p>Click the button below to set your password and get started:</p>
+<p>{{ L.T "email.welcome.setPasswordPrompt" }}</p>
 
 <div style="margin: 24px 0;">
     <a href="{{ RootURL }}/set-password?token={{ .ResetToken }}" class="button"
         style="background-color: #18181b; color: #fafafa; display: inline-block; border-radius: 6px; padding: 10px 20px; line-height: 20px; text-decoration: none; font-weight: 500; font-size: 14px;">
-        Set your password
+        {{ L.T "email.welcome.setPassword" }}
     </a>
 </div>
 
-<p class="text-muted" style="color: #71717a; font-size: 14px;">This link will expire in 24 hours.</p>
+<p class="text-muted" style="color: #71717a; font-size: 14px;">{{ L.T "email.welcome.linkExpiry" }}</p>
 
 <p style="margin-top: 24px; padding-top: 20px; border-top: 1px solid #e4e4e7;">
-    After setting your password, you can <a href="{{ RootURL }}">log in here</a>.
+    {{ L.T "email.welcome.login" }} <a href="{{ RootURL }}">{{ L.T "email.welcome.loginLink" }}</a>.
 </p>
 
 {{ template "footer" . }}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/abhinavxd/libredesk/brand"
+	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/knadh/stuffbin"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -33,7 +34,7 @@ func TestTemplatesUseBrandFont(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	funcs := getTmplFuncs(&constants{}, nil, fs)
+	funcs := getTmplFuncs(&constants{}, testutil.NewI18n(t), fs)
 	font := brand.Current()
 
 	web, err := parseWebTemplates(funcs, fs)

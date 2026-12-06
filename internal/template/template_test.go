@@ -463,13 +463,54 @@ func TestBrokenNotificationTemplateDoesNotAffectLaterEmails(t *testing.T) {
 	}
 }
 
-func emailTemplateManager(t *testing.T) *Manager {
+// The system emails follow the app language.
+func TestSystemEmailsInAppLanguage(t *testing.T) {
+	m := emailTemplateManager(t, "es-ES")
+	welcome, err := m.RenderInMemoryTemplate(TmplWelcome, map[string]any{"Email": "ana@example.com", "ResetToken": "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset, err := m.RenderInMemoryTemplate(TmplResetPassword, map[string]any{"ResetToken": "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<html lang="es-ES">`,
+		"Te damos la bienvenida a Support",
+		"Se ha creado una cuenta para ti con <strong>ana@example.com</strong>.",
+		"Crear tu contraseña",
+		"Este enlace caduca en 24 horas.",
+		`Después de crear tu contraseña, puedes <a href="https://support.example.com">iniciar sesión aquí</a>.`,
+		`Con la tecnología de <a href="https://libredesk.io/"`,
+	} {
+		if !strings.Contains(welcome, want) {
+			t.Errorf("welcome email lacks %q", want)
+		}
+	}
+	for _, want := range []string{"Restablece tu contraseña", "Restablecer contraseña", "Si no has pedido este cambio"} {
+		if !strings.Contains(reset, want) {
+			t.Errorf("reset email lacks %q", want)
+		}
+	}
+	for _, english := range []string{"Welcome", "Set your password", "Reset your password", "Powered by", "email."} {
+		if strings.Contains(welcome+reset, english) {
+			t.Errorf("emails still have %q", english)
+		}
+	}
+}
+
+func emailTemplateManager(t *testing.T, lang ...string) *Manager {
 	t.Helper()
+	tr := testutil.NewI18n(t)
+	if len(lang) > 0 {
+		tr = testutil.NewI18nLang(t, lang[0])
+	}
 	funcs := template.FuncMap{
 		"RootURL":   func() string { return "https://support.example.com" },
 		"SiteName":  func() string { return "Support" },
 		"LogoURL":   func() string { return "" },
 		"BrandFont": func() string { return "Geist" },
+		"L":         func() any { return tr },
 	}
 	layout, err := template.New("emails").Option("missingkey=error").Funcs(funcs).ParseFiles(
 		"../../static/email-templates/base.html", "../../static/email-templates/welcome.html", "../../static/email-templates/reset-password.html")

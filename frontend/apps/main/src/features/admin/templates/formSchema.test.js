@@ -77,7 +77,12 @@ describe('built-in template defaults', () => {
             .map(([, body, name]) => [name, body.replaceAll("''", "'").trim()])
     )
     const schemaBodies = readBodies(readFileSync(new URL('schema.sql', repositoryURL), 'utf8'))
-    const upgradeBodies = readBodies(readFileSync(new URL('internal/migrations/v2.9.0-rc.8.go', repositoryURL), 'utf8'))
+    // The upgrade that turns the English built-in templates into translated ones.
+    const upgradeBodies = new Map(
+        [...readFileSync(new URL('internal/migrations/v2.10.0-rc.3.12.go', repositoryURL), 'utf8')
+            .matchAll(/name:\s*"([^"]+)",\s*body:\s*`([^`]*)`/g)]
+            .map(([, name, body]) => [name, body.trim()])
+    )
     const normalize = body => body.replace(/\s+/g, ' ').trim()
 
     test.each(Object.keys(BUILT_IN_TEMPLATE_BODIES))('%s matches the fresh install default', name => {
@@ -85,17 +90,18 @@ describe('built-in template defaults', () => {
         expect(normalize(BUILT_IN_TEMPLATE_BODIES[name])).toBe(normalize(schemaBodies.get(name)))
     })
 
-    test.each([
-        'New reply from contact',
-        'New reply on participating conversation',
-        'Conversation reopened'
-    ])('%s matches the upgrade default', name => {
+    test.each(Object.keys(BUILT_IN_TEMPLATE_BODIES))('%s matches the upgrade default', name => {
         expect(upgradeBodies.get(name)).toBe(BUILT_IN_TEMPLATE_BODIES[name])
+    })
+
+    test.each(Object.keys(BUILT_IN_TEMPLATE_BODIES))('%s takes its text from the i18n files', name => {
+        const text = BUILT_IN_TEMPLATE_BODIES[name].replace(/<[^>]*>|\{\{[^}]*\}\}|&#\d+;/g, '')
+        expect(text).not.toMatch(/\p{L}/u)
     })
 
     test.each(Object.keys(BUILT_IN_TEMPLATE_BODIES).filter(name => name !== 'CSAT request'))(
         '%s greets the receiving agent exactly once', name => {
-            const greeting = '<p>Hi {{ .Recipient.FirstName }},</p>'
+            const greeting = '<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>'
             expect(BUILT_IN_TEMPLATE_BODIES[name].startsWith(greeting)).toBe(true)
             expect(BUILT_IN_TEMPLATE_BODIES[name].split(greeting)).toHaveLength(2)
         }

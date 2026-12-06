@@ -693,3 +693,21 @@ Revisadas a 390×844, táctil, con capturas y con una comprobación automática 
   - Separadores sueltos ocultos en informes.
 
 Las demás tablas anchas se desplazan en horizontal, como las del resto de la aplicación.
+
+## Correos en el idioma de la aplicación
+
+Los correos llegaban en inglés aunque la aplicación estuviera en español ("A new conversation has been assigned to you:"). Ahora sus textos salen de los archivos de idioma (`i18n/*.json`, claves `email.*`) y siguen el idioma configurado en Ajustes.
+
+- **Plantillas de notificación** (asignación, respuestas, reapertura, SLA, menciones, encuesta CSAT): el cuerpo y el asunto usan `{{ L.T "clave" }}` y `{{ L.Ts "clave" "nombre" valor }}` en lugar de texto fijo. La firma usa el nombre del sitio y, si está vacío, "Libredesk".
+- **Instalaciones existentes:** la migración `v2.10.0-rc.3.12` sustituye solo las plantillas que siguen como venían. Las compara, sin espacios, con todas las versiones en inglés que ha traído Libredesk. Un cuerpo o un asunto cambiado por un administrador se queda como está; el botón de restaurar el contenido por defecto lleva a la versión traducida.
+- **Correos de bienvenida y de restablecer contraseña:** textos, asunto, el pie "Powered by" y el atributo `lang` del correo.
+- **SLA:** el nombre de la métrica ("Primera respuesta") y el plazo ("2 horas 5 minutos") se traducen. Estos dos usan el idioma con el que arrancó la aplicación: tras cambiarlo en Ajustes, hace falta reiniciar, igual que con los avisos dentro de la aplicación.
+- **Plantilla de correo saliente de ejemplo** (Administración → Plantillas): el saludo y la despedida también usan las claves de idioma.
+- En español, la valoración más baja de la encuesta pasa de "Pobre" a "Malo".
+
+### Verificación
+
+- En inglés, cada plantilla traducida produce el mismo correo que la original (test).
+- En español no queda texto en inglés en ninguna plantilla (tests en Go y en el frontend).
+- La migración traduce las plantillas sin tocar, respeta las cambiadas y se puede repetir (test con base de datos).
+- Prueba real con la aplicación en español y un servidor SMTP de pruebas: bienvenida ("Te damos la bienvenida…"), asignación ("Hola, Ana: Se te ha asignado una conversación nueva") y restablecer contraseña llegan en español.

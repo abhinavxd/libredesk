@@ -91,6 +91,7 @@ func TestAutomationNotifyUsesSystemLayout(t *testing.T) {
 		"SiteName":  func() string { return "Support" },
 		"LogoURL":   func() string { return "" },
 		"BrandFont": func() string { return "Geist" },
+		"L":         func() any { return testutil.NewI18n(t) },
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Funcs(funcs).Parse(string(body)))
 	templates := &template.Manager{}
@@ -331,7 +332,7 @@ func TestReplyNotificationsAlertForEveryMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	templates, err := template.New(&lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, i18n)
+	templates, err := template.New(&lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }, "SiteName": func() string { return "" }, "L": func() any { return i18n }}, i18n)
 	if err != nil {
 		t.Fatal(err)
 	}
