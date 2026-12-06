@@ -711,3 +711,18 @@ Los correos llegaban en inglés aunque la aplicación estuviera en español ("A 
 - En español no queda texto en inglés en ninguna plantilla (tests en Go y en el frontend).
 - La migración traduce las plantillas sin tocar, respeta las cambiadas y se puede repetir (test con base de datos).
 - Prueba real con la aplicación en español y un servidor SMTP de pruebas: bienvenida ("Te damos la bienvenida…"), asignación ("Hola, Ana: Se te ha asignado una conversación nueva") y restablecer contraseña llegan en español.
+
+## SLA incumplido: avisos que siempre llegan y escalado con automatizaciones
+
+Antes, al incumplirse un SLA, la conversación se marcaba en rojo y se avisaba a los destinatarios configurados, pero nada más. Además, si el destinatario era "usuario asignado" y la conversación no tenía agente, el aviso se descartaba sin que nadie se enterara.
+
+- **Avisos al equipo:** si la conversación no tiene agente, el aviso para el "usuario asignado" va a los miembros del equipo asignado. Hay un destinatario nuevo, "Equipo asignado", para avisar siempre a todo el equipo. Cada agente recibe un solo aviso aunque varias entradas lo incluyan. Si no hay agente ni equipo, queda un aviso en el registro.
+- **Validación:** los destinatarios solo pueden ser "usuario asignado", "equipo asignado" o el ID de un agente.
+- **Eventos de automatización:** "SLA incumplido: primera respuesta", "SLA incumplido: siguiente respuesta" y "SLA incumplido: resolución", en las reglas de tipo "Actualización de conversación". Con ellas se puede escalar: subir la prioridad, asignar a un responsable o a otro equipo, añadir etiquetas, dejar una nota privada o llamar a un webhook. El evento se dispara una vez por incumplimiento y solo si la conversación sigue esperando: una respuesta tardía cuenta como incumplimiento en los informes, pero no dispara el escalado.
+- **Una sola vez:** marcar un incumplimiento solo surte efecto si aún no estaba marcado. Así, una evaluación repetida (o dos instancias a la vez) no programa avisos dobles ni dispara la regla dos veces.
+- Al cambiar una conversación de política de SLA, el incumplimiento que se registra como historial de la política anterior no dispara el evento.
+
+### Verificación
+
+- Tests: destinatarios (agente asignado, equipo cuando no hay agente, nadie, equipo asignado, sin duplicados), validación, evento una sola vez para primera respuesta, resolución y siguiente respuesta, y nada ante una respuesta tardía.
+- Prueba real: política de SLA con aviso de incumplimiento al "usuario asignado", equipo con dos agentes y una regla sobre "SLA incumplido: primera respuesta". En una conversación sin agente con el plazo vencido, los dos miembros del equipo reciben el aviso en la aplicación y por correo (en español). La regla sube la prioridad a Alta y deja la nota privada.

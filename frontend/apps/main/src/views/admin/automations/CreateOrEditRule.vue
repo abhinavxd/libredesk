@@ -235,7 +235,19 @@ const conversationEventOptions = [
   { label: t('admin.automation.event.priority.change'), value: 'conversation.priority.change' },
   { label: t('admin.automation.event.status.change'), value: 'conversation.status.change' },
   { label: t('admin.automation.event.message.outgoing'), value: 'conversation.message.outgoing' },
-  { label: t('admin.automation.event.message.incoming'), value: 'conversation.message.incoming' }
+  { label: t('admin.automation.event.message.incoming'), value: 'conversation.message.incoming' },
+  {
+    label: t('admin.automation.event.sla.breached.firstResponse'),
+    value: 'conversation.sla.breached.first_response'
+  },
+  {
+    label: t('admin.automation.event.sla.breached.nextResponse'),
+    value: 'conversation.sla.breached.next_response'
+  },
+  {
+    label: t('admin.automation.event.sla.breached.resolution'),
+    value: 'conversation.sla.breached.resolution'
+  }
 ]
 
 const props = defineProps({

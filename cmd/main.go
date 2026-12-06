@@ -22,6 +22,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/aiagent"
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	"github.com/abhinavxd/libredesk/internal/authz"
+	amodels "github.com/abhinavxd/libredesk/internal/automation/models"
 	businesshours "github.com/abhinavxd/libredesk/internal/business_hours"
 	"github.com/abhinavxd/libredesk/internal/colorlog"
 	"github.com/abhinavxd/libredesk/internal/csat"
@@ -315,6 +316,12 @@ func main() {
 		log.Fatalf("error fetching system user: %v", err)
 	}
 	automation.SetSystemUserID(systemUser.ID)
+	// Automations can act on an SLA breach. No agent caused it, so the actor is nobody.
+	sla.SetBreachHandler(func(conversationID int, metric string) {
+		if event := amodels.SLABreachEvent(metric); event != "" {
+			automation.EvaluateConversationUpdateRulesByID(conversationID, "", event, umodels.User{})
+		}
+	})
 	conversation.SetAIAgent(aiAgent)
 
 	waClient := initWhatsAppClient()

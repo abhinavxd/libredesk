@@ -156,11 +156,15 @@ JOIN conversations c ON a.conversation_id = c.id and c.sla_policy_id = a.sla_pol
 WHERE a.status = 'pending'::applied_sla_status AND a.conversation_id = $1;
 
 -- name: update-applied-sla-breached-at
+-- Only a metric not yet breached is stamped, so a breach is handled once.
 UPDATE applied_slas SET
    first_response_breached_at = CASE WHEN $2 = 'first_response' THEN NOW() ELSE first_response_breached_at END,
    resolution_breached_at = CASE WHEN $2 = 'resolution' THEN NOW() ELSE resolution_breached_at END,
    updated_at = NOW()
-WHERE id = $1;
+WHERE id = $1
+   AND CASE WHEN $2 = 'first_response' THEN first_response_breached_at IS NULL
+            WHEN $2 = 'resolution' THEN resolution_breached_at IS NULL
+            ELSE false END;
 
 -- name: update-applied-sla-met-at
 UPDATE applied_slas SET
@@ -258,6 +262,7 @@ SELECT a.id,
    COALESCE(ct.last_name, '') as "conversation_contact.last_name",
    ct.email as "conversation_contact.email",
    c.assigned_user_id as conversation_assigned_user_id,
+   c.assigned_team_id as conversation_assigned_team_id,
    s.name as conversation_status,
    s.category as conversation_status_category
 FROM applied_slas a INNER JOIN conversations c on a.conversation_id = c.id
@@ -308,7 +313,7 @@ JOIN applied_slas a ON a.id = u.applied_sla_id;
 UPDATE sla_events
 SET breached_at = NOW(),
     status = 'breached'
-WHERE id = $1;
+WHERE id = $1 AND breached_at IS NULL;
 
 -- name: update-sla-event-as-met
 UPDATE sla_events

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,7 +28,7 @@ import (
 	"github.com/zerodha/logf"
 )
 
-type stubTeamStore struct{}
+type stubTeamStore struct{ members map[int][]int }
 
 type stubUserStore struct{}
 
@@ -54,6 +55,14 @@ type appliedRow struct {
 }
 
 func (stubTeamStore) Get(id int) (tmodels.Team, error) { return tmodels.Team{}, nil }
+
+func (s stubTeamStore) GetMembers(id int) ([]tmodels.TeamMember, error) {
+	var out []tmodels.TeamMember
+	for _, userID := range s.members[id] {
+		out = append(out, tmodels.TeamMember{ID: userID, TeamID: id})
+	}
+	return out, nil
+}
 
 func (stubUserStore) GetAgent(int, string) (umodels.User, error) {
 	return umodels.User{Enabled: true}, nil
@@ -1426,5 +1435,139 @@ func TestFormatDuration(t *testing.T) {
 		if got := formatDuration(es, tc.d); got != tc.es {
 			t.Errorf("%v in Spanish = %q, want %q", tc.d, got, tc.es)
 		}
+	}
+}
+
+// An alert for the assigned agent of an unassigned conversation goes to the assigned team, and
+// every agent gets one alert even when several recipient entries name them.
+func TestSendNotificationRecipients(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		assignee   int
+		team       bool
+		recipients string
+		want       []int
+	}{
+		{"assigned agent", 1, true, "{assigned_user}", []int{1}},
+		{"no agent: the team", 0, true, "{assigned_user}", []int{5, 6}},
+		{"no agent and no team", 0, false, "{assigned_user}", nil},
+		{"assigned team", 1, true, "{assigned_team}", []int{5, 6}},
+		{"each agent once", 0, true, "{assigned_user,assigned_team,5,9}", []int{5, 6, 9}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, db := newTestManager(t)
+			policy := insertPolicy(t, db, "p1", "1h", "2h", "")
+			conv := insertConversation(t, db, "c1")
+			if tt.team {
+				var teamID int
+				if err := db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Soporte', 'Manual') RETURNING id`); err != nil {
+					t.Fatal(err)
+				}
+				db.MustExec(`UPDATE conversations SET assigned_team_id = $1 WHERE id = $2`, teamID, conv)
+				m.teamStore = stubTeamStore{members: map[int][]int{teamID: {5, 6}}}
+			}
+			if tt.assignee != 0 {
+				db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE id = $2`, tt.assignee, conv)
+			}
+			applySLA(t, m, conv, policy)
+			appliedID := fetchApplied(t, db, conv)[0].ID
+			db.MustExec(`INSERT INTO scheduled_sla_notifications (applied_sla_id, metric, notification_type, recipients, send_at) VALUES ($1, 'first_response', 'breach', $2, NOW() - INTERVAL '1 min')`, appliedID, tt.recipients)
+			var pending []models.ScheduledSLANotification
+			if err := m.q.GetScheduledSLANotifications.Select(&pending); err != nil {
+				t.Fatal(err)
+			}
+			layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
+			renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }, "SiteName": func() string { return "" }, "L": func() any { return m.i18n }}, m.i18n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dispatcher := &stubNotificationDispatcher{succeed: 100}
+			m.template = renderer
+			m.dispatcher = dispatcher
+			if err := m.SendNotification(pending[0]); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(dispatcher.sentTo, tt.want) {
+				t.Fatalf("alerted %v, want %v", dispatcher.sentTo, tt.want)
+			}
+		})
+	}
+}
+
+type breachRecorder struct{ got []string }
+
+func (b *breachRecorder) handler(conv int) func(int, string) {
+	return func(conversationID int, metric string) {
+		if conversationID == conv {
+			b.got = append(b.got, metric)
+		}
+	}
+}
+
+// Automations hear of each breach once, and not of a late answer: there is nothing left to do.
+func TestBreachTellsAutomationsOnce(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "2h", "")
+	db.MustExec(`UPDATE sla_policies SET notifications = '[{"type":"breach","time_delay_type":"immediately","time_delay":"","metric":"first_response","recipients":["assigned_user"]}]' WHERE id = $1`, policy)
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	rec := &breachRecorder{}
+	m.SetBreachHandler(rec.handler(conv))
+	db.MustExec(`UPDATE applied_slas SET first_response_deadline_at = NOW() - INTERVAL '2h', resolution_deadline_at = NOW() - INTERVAL '1h' WHERE conversation_id = $1`, conv)
+
+	var stale models.AppliedSLA
+	if err := m.q.GetAppliedSLA.Get(&stale, fetchApplied(t, db, conv)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// A second evaluation of the same, now stale, row must not handle the breaches again.
+	for range 2 {
+		if _, err := m.evaluateSLA(stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(rec.got, []string{MetricFirstResponse, MetricResolution}) {
+		t.Fatalf("breaches told = %v", rec.got)
+	}
+	if n := queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE metric = 'first_response' AND notification_type = 'breach'`); n != 1 {
+		t.Fatalf("breach alerts scheduled = %d, want 1", n)
+	}
+}
+
+func TestLateReplyDoesNotTellAutomations(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "2h", "")
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	rec := &breachRecorder{}
+	m.SetBreachHandler(rec.handler(conv))
+	db.MustExec(`UPDATE applied_slas SET first_response_deadline_at = NOW() - INTERVAL '2h' WHERE conversation_id = $1`, conv)
+	db.MustExec(`UPDATE conversations SET first_reply_at = NOW() WHERE id = $1`, conv)
+	if err := m.EvaluateConversationSLA(conv); err != nil {
+		t.Fatal(err)
+	}
+	if !fetchApplied(t, db, conv)[0].FRBreached.Valid || len(rec.got) != 0 {
+		t.Fatalf("late reply: breached %v, told %v", fetchApplied(t, db, conv)[0].FRBreached.Valid, rec.got)
+	}
+}
+
+func TestNextResponseBreachTellsAutomationsOnce(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "2h", "30m")
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	appliedID := fetchApplied(t, db, conv)[0].ID
+	rec := &breachRecorder{}
+	m.SetBreachHandler(rec.handler(conv))
+	if _, err := m.CreateNextResponseSLAEvent(conv, appliedID, policy, 0); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`UPDATE sla_events SET deadline_at = NOW() - INTERVAL '1h' WHERE applied_sla_id = $1`, appliedID)
+	for range 2 {
+		if err := m.evaluatePendingSLAEvents(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(rec.got, []string{MetricNextResponse}) {
+		t.Fatalf("breaches told = %v", rec.got)
 	}
 }

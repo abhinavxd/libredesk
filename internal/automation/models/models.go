@@ -77,12 +77,31 @@ const (
 	EventConversationMessageOutgoing = "conversation.message.outgoing"
 	EventConversationMessageIncoming = "conversation.message.incoming"
 
+	// An SLA metric of the conversation was breached while it still waited.
+	EventConversationSLABreachedFirstResponse = "conversation.sla.breached.first_response"
+	EventConversationSLABreachedNextResponse  = "conversation.sla.breached.next_response"
+	EventConversationSLABreachedResolution    = "conversation.sla.breached.resolution"
+
 	ExecutionModeAll        = "all"
 	ExecutionModeFirstMatch = "first_match"
 
 	FieldTypeContactCustomAttribute = "contact_custom_attribute"
 	FieldTypeConversationField      = "conversation"
 )
+
+// SLABreachEvent returns the automation event for a breach of an SLA metric (first_response,
+// next_response or resolution), or "" for an unknown metric.
+func SLABreachEvent(metric string) string {
+	switch metric {
+	case "first_response":
+		return EventConversationSLABreachedFirstResponse
+	case "next_response":
+		return EventConversationSLABreachedNextResponse
+	case "resolution":
+		return EventConversationSLABreachedResolution
+	}
+	return ""
+}
 
 // ActionPermissions maps actions to permissions
 var ActionPermissions = map[string]string{

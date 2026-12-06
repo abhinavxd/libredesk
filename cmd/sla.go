@@ -143,6 +143,15 @@ func validateSLA(app *App, sla *smodels.SLAPolicy) error {
 		if len(n.Recipients) == 0 {
 			return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "`recipients`"), nil)
 		}
+		// A recipient is the assigned agent, the assigned team or an agent ID.
+		for _, r := range n.Recipients {
+			if r == "assigned_user" || r == "assigned_team" {
+				continue
+			}
+			if id, err := strconv.Atoi(r); err != nil || id <= 0 {
+				return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidValue")+": `recipients`", nil)
+			}
+		}
 	}
 
 	// Validate first response time duration string if not empty.

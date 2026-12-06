@@ -211,6 +211,9 @@ func TestValidateSLA(t *testing.T) {
 		{"notification time delay below one minute", withNotification(smodels.SlaNotification{Type: "warning", TimeDelayType: "after", Metric: "first_response", TimeDelay: "45s", Recipients: []string{"assigned_user"}}), true},
 		{"notification immediately skips delay", withNotification(smodels.SlaNotification{Type: "warning", TimeDelayType: "immediately", Metric: "first_response", Recipients: []string{"assigned_user"}}), false},
 		{"notification no recipients", withNotification(smodels.SlaNotification{Type: "warning", TimeDelayType: "after", Metric: "first_response", TimeDelay: "30m"}), true},
+		{"notification team and agent recipients", withNotification(smodels.SlaNotification{Type: "breach", TimeDelayType: "immediately", Metric: "first_response", Recipients: []string{"assigned_team", "assigned_user", "12"}}), false},
+		{"notification unknown recipient", withNotification(smodels.SlaNotification{Type: "breach", TimeDelayType: "immediately", Metric: "first_response", Recipients: []string{"everyone"}}), true},
+		{"notification zero agent ID", withNotification(smodels.SlaNotification{Type: "breach", TimeDelayType: "immediately", Metric: "first_response", Recipients: []string{"0"}}), true},
 	}
 
 	for _, tc := range tests {

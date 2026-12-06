@@ -167,13 +167,15 @@
                         multiple
                         exclude-ai-assistants
                         :prepend-items="[
-                          { label: t('admin.sla.assignedUser'), value: 'assigned_user' }
+                          { label: t('admin.sla.assignedUser'), value: 'assigned_user' },
+                          { label: t('admin.sla.assignedTeam'), value: 'assigned_team' }
                         ]"
                         :placeholder="t('globals.messages.startTypingToSearch')"
                         :model-value="componentField.modelValue"
                         @update:model-value="(value) => handleChange(value, meta.validated)"
                       />
                     </FormControl>
+                    <FormDescription>{{ t('admin.sla.recipientsHelp') }}</FormDescription>
                     <FormMessage />
                   </FormItem>
                 </FormField>
@@ -264,6 +266,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import { X, Plus, Timer, CircleAlert, Bell } from 'lucide-vue-next'
 import {
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
