@@ -244,6 +244,10 @@ func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsap
 		conversationID, conversationUUID, err = app.conversation.GetReopenableConversationForContact(contactID, inboxID, inbRec.ReopenWindowHours)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
+		// A reply to a campaign joins the conversation the campaign message went to.
+		conversationID, conversationUUID, err = app.campaign.RecentConversation(contactID, inboxID)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
 		conversationID, conversationUUID, err = app.conversation.CreateConversation(
 			contactID,
 			inboxID,

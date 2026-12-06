@@ -432,6 +432,15 @@ const importContacts = (data) =>
   http.post('/api/v1/contacts/import', data, { headers: { 'Content-Type': 'multipart/form-data' } })
 const getContactImportStatus = () => http.get('/api/v1/contacts/import')
 const getSegments = () => http.get('/api/v1/contact-segments')
+const getCampaigns = () => http.get('/api/v1/campaigns')
+const getCampaign = (id) => http.get(`/api/v1/campaigns/${id}`)
+const createCampaign = (data) => http.post('/api/v1/campaigns', data)
+const updateCampaign = (id, data) => http.put(`/api/v1/campaigns/${id}`, data)
+const deleteCampaign = (id) => http.delete(`/api/v1/campaigns/${id}`)
+const scheduleCampaign = (id, data) => http.post(`/api/v1/campaigns/${id}/schedule`, data || {})
+const campaignAction = (id, action) => http.post(`/api/v1/campaigns/${id}/${action}`, {})
+const getCampaignReach = (data) => http.post('/api/v1/campaigns/reach', data)
+const getCampaignRecipients = (id, params) => http.get(`/api/v1/campaigns/${id}/recipients`, { params })
 const getSegment = (id) => http.get(`/api/v1/contact-segments/${id}`)
 const createSegment = (data) => http.post('/api/v1/contact-segments', data)
 const updateSegment = (id, data) => http.put(`/api/v1/contact-segments/${id}`, data)
@@ -770,6 +779,15 @@ export default {
   importContacts,
   getContactImportStatus,
   getSegments,
+  getCampaigns,
+  getCampaign,
+  createCampaign,
+  updateCampaign,
+  deleteCampaign,
+  scheduleCampaign,
+  campaignAction,
+  getCampaignReach,
+  getCampaignRecipients,
   getSegment,
   createSegment,
   updateSegment,

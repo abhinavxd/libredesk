@@ -15,6 +15,14 @@ export const reportsNavItems = [
 
 export const campaignsNavItems = [
   {
+    titleKey: 'campaign.list.title',
+    href: '/campaigns/list',
+    permission: 'campaigns:manage',
+    // Campaign pages live at /campaigns/new and /campaigns/<id>.
+    activeMatch: '^/campaigns/(list|new|\\d+)',
+    icon: 'Megaphone'
+  },
+  {
     titleKey: 'campaign.segment.title',
     href: '/campaigns/segments',
     permission: 'campaigns:manage',

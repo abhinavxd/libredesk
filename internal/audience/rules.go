@@ -207,3 +207,16 @@ func (b *sqlBuilder) conditionSQL(c models.Condition) string {
 func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
+
+// FilterSQL returns the condition that selects the contacts of rules from "users u", with its
+// arguments numbered after args, and args with those arguments appended. Other packages use it
+// to build queries over a segment.
+func FilterSQL(rules models.Rules, args []any) (string, []any, error) {
+	rules, err := NormalizeRules(rules)
+	if err != nil {
+		return "", nil, err
+	}
+	b := sqlBuilder{args: append([]any(nil), args...)}
+	where := b.whereSQL(rules)
+	return where, b.args, nil
+}

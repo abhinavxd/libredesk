@@ -15,7 +15,7 @@ reference_number AS (
     SELECT generate_reference_number($7) AS reference_number
 )
 INSERT INTO conversations
-(contact_id, status_id, inbox_id, last_message, last_message_at, subject, reference_number, meta, custom_attributes)
+(contact_id, status_id, inbox_id, last_message, last_message_at, subject, reference_number, meta, custom_attributes, last_resolved_at)
 SELECT
    $1,
    (SELECT id FROM status_id),
@@ -28,7 +28,10 @@ SELECT
    END,
    (SELECT reference_number FROM reference_number),
    $9,
-   $10
+   $10,
+   -- A conversation created resolved (a campaign message) counts as just resolved, so the
+   -- inbox's reopen window applies to the contact's reply.
+   CASE WHEN (SELECT category FROM conversation_statuses WHERE name = $2) = 'resolved' THEN NOW() END
 WHERE $12::int = 0 OR (SELECT COUNT(*) FROM conversations WHERE contact_id = $1 AND created_at >= $11) < $12::int
 RETURNING id, uuid;
 

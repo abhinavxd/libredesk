@@ -85,6 +85,9 @@ const isActiveParent = (parentHref) => {
   return route.path.startsWith(parentHref)
 }
 
+const isActiveNavItem = (item) =>
+  item.activeMatch ? new RegExp(item.activeMatch).test(route.path) : isActiveParent(item.href)
+
 const isInboxRoute = (path) => {
   return path.startsWith('/inboxes')
 }
@@ -249,7 +252,7 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
           <SidebarGroup>
             <SidebarMenu>
               <SidebarMenuItem v-for="item in filteredCampaignsNavItems" :key="item.titleKey">
-                <SidebarMenuButton :isActive="isActiveParent(item.href)" asChild>
+                <SidebarMenuButton :isActive="isActiveNavItem(item)" asChild>
                   <router-link :to="item.href">
                     <component :is="navIconMap[item.icon]" v-if="item.icon" />
                     <span>{{ t(item.titleKey) }}</span>

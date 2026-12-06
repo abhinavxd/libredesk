@@ -66,8 +66,32 @@ const routes = [
       {
         path: '/campaigns',
         name: 'campaigns',
-        redirect: '/campaigns/segments',
+        redirect: '/campaigns/list',
         children: [
+          {
+            path: 'list',
+            name: 'campaign-list',
+            component: () => import('@main/views/campaigns/CampaignsView.vue'),
+            meta: { titleKey: 'campaign.list.title' }
+          },
+          {
+            path: 'new',
+            name: 'campaign-new',
+            component: () => import('@main/views/campaigns/CampaignFormView.vue'),
+            meta: { titleKey: 'campaign.form.new' }
+          },
+          {
+            path: ':id(\\d+)',
+            name: 'campaign-detail',
+            component: () => import('@main/views/campaigns/CampaignDetailView.vue'),
+            meta: { titleKey: 'campaign.list.title' }
+          },
+          {
+            path: ':id(\\d+)/edit',
+            name: 'campaign-edit',
+            component: () => import('@main/views/campaigns/CampaignFormView.vue'),
+            meta: { titleKey: 'campaign.form.edit' }
+          },
           {
             path: 'segments',
             name: 'campaign-segments',

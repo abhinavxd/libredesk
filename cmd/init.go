@@ -23,6 +23,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/autoassigner"
 	"github.com/abhinavxd/libredesk/internal/automation"
 	businesshours "github.com/abhinavxd/libredesk/internal/business_hours"
+	"github.com/abhinavxd/libredesk/internal/campaign"
 	"github.com/abhinavxd/libredesk/internal/colorlog"
 	contextlink "github.com/abhinavxd/libredesk/internal/context_link"
 	"github.com/abhinavxd/libredesk/internal/conversation"
@@ -340,6 +341,15 @@ func initConversations(
 }
 
 // initTag inits tag manager.
+// initCampaign initializes the WhatsApp campaign manager.
+func initCampaign(db *sqlx.DB, i18n *i18n.I18n, templates *whatsappTemplate.Manager) *campaign.Manager {
+	mgr, err := campaign.New(campaign.Opts{DB: db, Lo: initLogger("campaign"), I18n: i18n, Templates: templates})
+	if err != nil {
+		log.Fatalf("error initializing campaigns: %v", err)
+	}
+	return mgr
+}
+
 func initAudience(db *sqlx.DB, i18n *i18n.I18n) *audience.Manager {
 	mgr, err := audience.New(audience.Opts{DB: db, Lo: initLogger("audience"), I18n: i18n})
 	if err != nil {

@@ -405,3 +405,63 @@ Esta fase prepara los contactos para las campañas de WhatsApp de la fase 10. To
   - Deja una nota privada en la conversación y, si está configurada, envía una respuesta automática ("Te hemos dado de baja. Escribe ALTA para volver.").
   - Las palabras y las respuestas se configuran en Campañas → Palabras de baja.
 - **Uso en la fase 10:** las campañas solo se enviarán a contactos que no estén dados de baja.
+
+## Fase 10: campañas de WhatsApp
+
+Campañas → Campañas de WhatsApp. Necesita el permiso `campaigns:manage`.
+
+### Qué es una campaña
+
+- **Contenido:** una plantilla de WhatsApp aprobada de un buzón, enviada a los contactos de un segmento (Fase 9).
+- **Variables de la plantilla:** cada una se rellena con texto fijo, con datos del contacto o con ambos.
+  - Datos disponibles: `{{first_name}}`, `{{last_name}}`, `{{full_name}}`, `{{email}}`, `{{phone}}`, `{{country}}` y `{{attr.<clave>}}` para los atributos de contacto.
+  - **Valor de reserva:** `{{first_name|cliente}}` se usa con los contactos que no tienen el dato.
+  - Un contacto que llegó sin nombre tiene su número como nombre; ese nombre se trata como vacío, así que el saludo usa el valor de reserva y no dice "Hola +34…".
+  - Si una variable queda vacía para un contacto y no tiene valor de reserva, ese contacto se marca como fallido, porque Meta rechaza los parámetros vacíos.
+  - Los saltos de línea y las series de espacios se limpian, porque Meta también los rechaza en los parámetros.
+- **Quién la recibe:** "solo quien ha aceptado" (por defecto) o "todos menos los dados de baja". Los contactos dados de baja nunca la reciben.
+- **Ritmo:** de 1 a 600 mensajes por minuto, 60 por defecto.
+- **Formulario:**
+  - muestra una vista previa del mensaje con un contacto de ejemplo;
+  - muestra cuántos contactos del segmento tienen WhatsApp y cuántos la recibirán;
+  - calcula cuánto tardará el envío.
+
+### Envío
+
+- **Estados:** borrador → programada → enviando → completada. Mientras se envía se puede pausar, reanudar o cancelar. Una campaña programada puede volver a borrador.
+- **Audiencia:**
+  - **Momento:** se toma cuando la campaña empieza, no cuando se guarda ni cuando se programa. Un contacto que entra en el segmento después no la recibe.
+  - **Excluidos:** los contactos sin WhatsApp o sin consentimiento quedan como excluidos, con el motivo, para que el informe cuadre con el segmento.
+  - **Comprobación antes de cada mensaje:** se vuelve a mirar el consentimiento, por si el contacto ha escrito BAJA durante el envío.
+- **Dónde queda cada mensaje:**
+  - si el contacto tiene una conversación abierta en el buzón, el mensaje se añade a ella;
+  - si no, se crea una conversación ya resuelta, para no llenar la bandeja con miles de conversaciones abiertas.
+- **Conversaciones resueltas que crea una campaña:**
+  - No envían encuesta CSAT ni cuentan en los informes de resolución.
+  - La respuesta del contacto la reabre aunque el buzón no reabra conversaciones resueltas: durante 7 días, la respuesta va a la conversación del mensaje de la campaña.
+- **Pausa automática:** la campaña se pausa sola, con el motivo a la vista, si la plantilla deja de estar aprobada (Meta la pausa o la rechaza) o si el buzón se desactiva. Al reanudar se vuelve a comprobar la plantilla.
+- **Varias instancias:** el envío corre en una sola instancia del clúster.
+  - Los turnos de envío y los destinatarios se reservan en la base de datos, así que dos procesos tampoco enviarían el mismo mensaje.
+  - Si una instancia se para con destinatarios a medio enviar, a los 10 minutos esos destinatarios se marcan como fallidos ("interrumpido"). No se reintentan, para no mandar un mensaje dos veces.
+- **Fin de la campaña:**
+  - "Completada" significa que todos los mensajes están en la cola de salida.
+  - La entrega la confirma después WhatsApp. Por eso el detalle se sigue actualizando durante una hora.
+
+### Informe
+
+- **Embudo:** destinatarios, enviados, entregados, leídos, respondieron, fallidos y excluidos, con su porcentaje.
+  - Los porcentajes de envío se calculan sobre los mensajes que salieron.
+  - Leído y entregado se cuentan aunque los avisos de WhatsApp lleguen desordenados.
+  - "Respondieron" es cualquier mensaje del contacto en la conversación después del envío.
+- **Destinatarios:**
+  - filtro por estado;
+  - enlace a la conversación;
+  - motivo de cada fallo: el error de Meta (por ejemplo `(#131026) Message undeliverable`) o el motivo de la exclusión.
+- **CSV:** un destinatario por fila, con estado, motivo, fechas de envío, entrega y lectura, si respondió y la conversación.
+- **Segmentos:** un segmento usado por una campaña no se puede borrar.
+
+### Límites
+
+- **Meta:** sigue aplicando sus propios límites, como los mensajes de marketing por usuario o los niveles de mensajes diarios del número. Lo que Meta rechaza aparece como fallido con su código.
+  - Un ritmo bajo y enviar solo a quien ha aceptado protegen la calificación de calidad del número.
+- **Contenido:** solo se envían plantillas de texto, como en las conversaciones. Las cabeceras con imagen, vídeo o documento no están soportadas todavía.

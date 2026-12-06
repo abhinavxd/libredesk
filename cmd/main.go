@@ -40,6 +40,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/audience"
 	"github.com/abhinavxd/libredesk/internal/automation"
+	"github.com/abhinavxd/libredesk/internal/campaign"
 	contextlink "github.com/abhinavxd/libredesk/internal/context_link"
 	"github.com/abhinavxd/libredesk/internal/conversation"
 	"github.com/abhinavxd/libredesk/internal/conversation/priority"
@@ -120,6 +121,7 @@ type App struct {
 	priority           *priority.Manager
 	tag                *tag.Manager
 	audience           *audience.Manager
+	campaign           *campaign.Manager
 	inbox              *inbox.Manager
 	tmpl               *template.Manager
 	macro              *macro.Manager
@@ -385,6 +387,7 @@ func main() {
 		role:             initRole(db, i18n),
 		tag:              initTag(db, i18n),
 		audience:         initAudience(db, i18n),
+		campaign:         initCampaign(db, i18n, waTemplates),
 		macro:            initMacro(db, i18n),
 		ai:               ai,
 		aiAgent:          aiAgent,
@@ -430,6 +433,7 @@ func main() {
 	go conversation.Run(ctx, messageIncomingQWorkers, messageOutgoingQWorkers, messageOutgoingScanInterval)
 
 	node.singleton(ctx, "whatsapp_template_sync", func(ctx context.Context) { whatsappTemplateSyncWorker(ctx, app) })
+	node.singleton(ctx, "campaigns", func(ctx context.Context) { campaignWorker(ctx, app) })
 
 	g := fastglue.NewGlue()
 	g.SetContext(app)

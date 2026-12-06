@@ -30,7 +30,7 @@ func TestV2_10_0_RC3_8MatchesSchema(t *testing.T) {
 	if len(want) != 18 || len(wantSettings) != 4 {
 		t.Fatalf("schema.sql has %d columns and %d settings: %v", len(want), len(wantSettings), want)
 	}
-	db.MustExec(`DROP TABLE contact_consent_events, contact_tags, contact_segments`)
+	db.MustExec(`DROP TABLE campaign_recipients, campaigns, contact_consent_events, contact_tags, contact_segments`)
 	db.MustExec(`ALTER TABLE users DROP COLUMN marketing_consent, DROP COLUMN marketing_consent_at`)
 	db.MustExec(`DROP TYPE marketing_consent`)
 	db.MustExec(`DELETE FROM settings WHERE key LIKE 'marketing.%'`)
