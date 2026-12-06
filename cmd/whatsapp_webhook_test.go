@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,33 +28,7 @@ import (
 )
 
 func TestIngestWhatsAppMessageBlockedContact(t *testing.T) {
-	app, db := newInboxApp(t)
-	var err error
-	app.user, err = user.New(app.i18n, user.Opts{DB: db, Lo: app.lo})
-	if err != nil {
-		t.Fatal(err)
-	}
-	app.conversation, err = conversation.New(
-		nil, /** wsHub **/
-		app.i18n,
-		nil, /** slaStore **/
-		nil, /** statusStore **/
-		nil, /** priorityStore **/
-		app.inbox,
-		app.user,
-		nil, /** teamStore **/
-		nil, /** mediaStore **/
-		nil, /** settingsStore **/
-		nil, /** csatStore **/
-		nil, /** automation **/
-		nil, /** template **/
-		nil, /** webhook **/
-		nil, /** dispatcher **/
-		conversation.Opts{DB: db, Lo: app.lo},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	app, db := newWhatsAppIngestApp(t)
 
 	var downloads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +121,189 @@ func TestIngestWhatsAppMessageBlockedContact(t *testing.T) {
 				t.Fatalf("unblocked contact did not resume ingestion: %v", err)
 			}
 		})
+	}
+}
+
+// Users who don't share their phone number arrive with only a business-scoped user ID (BSUID). A phone number shared later must land on the same contact.
+func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+
+	var inboxID int
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (channel, name, "from", config)
+		VALUES ('whatsapp', 'BSUID test', '', '{"phone_number_id":"PN-BSUID"}') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+
+	// A cancelled context stops ingestion right after the contact is resolved.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ingest := func(id, from, fromUserID string) {
+		t.Helper()
+		msg := whatsapp.ParsedMessage{ID: id, From: from, FromUserID: fromUserID, Type: "text", Text: "Hello", ContactName: "Jane Doe", Timestamp: time.Now()}
+		if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); !errors.Is(err, context.Canceled) {
+			t.Fatalf("ingesting %s: %v", id, err)
+		}
+	}
+	contactFor := func(identifier string) int {
+		t.Helper()
+		id, err := app.user.GetContactIDByChannelIdentity("whatsapp", identifier)
+		if err != nil {
+			t.Fatalf("no contact for %s: %v", identifier, err)
+		}
+		return id
+	}
+	phoneOf := func(contactID int) string {
+		t.Helper()
+		var phone string
+		if err := db.Get(&phone, `SELECT COALESCE(phone_number, '') FROM users WHERE id = $1`, contactID); err != nil {
+			t.Fatal(err)
+		}
+		return phone
+	}
+
+	ingest("wamid.bsuid.1", "", "CO.100")
+	contactID := contactFor("CO.100")
+	if phone := phoneOf(contactID); phone != "" {
+		t.Fatalf("a BSUID must not be stored as a phone number, got %q", phone)
+	}
+
+	ingest("wamid.bsuid.2", "573001112233", "CO.100")
+	if got := contactFor("573001112233"); got != contactID {
+		t.Fatalf("phone linked to contact %d, want %d", got, contactID)
+	}
+	if phone := phoneOf(contactID); phone != "573001112233" {
+		t.Fatalf("expected the shared phone number to be stored, got %q", phone)
+	}
+
+	// Older payloads carry only the phone number.
+	ingest("wamid.bsuid.3", "573001112233", "")
+	ingest("wamid.bsuid.4", "", "CO.100")
+	var contacts int
+	if err := db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE type = 'contact'`); err != nil {
+		t.Fatal(err)
+	}
+	if contacts != 1 {
+		t.Fatalf("expected one contact, got %d", contacts)
+	}
+
+	sys := whatsapp.ParsedMessage{ID: "wamid.bsuid.sys", Type: "system", SystemType: "user_changed_user_id", SystemPreviousUserID: "CO.100", SystemNewUserID: "CO.200"}
+	if err := ingestWhatsAppMessage(t.Context(), app, inboxID, sys); err != nil {
+		t.Fatalf("applying user id change: %v", err)
+	}
+	if got := contactFor("CO.200"); got != contactID {
+		t.Fatalf("new user id linked to contact %d, want %d", got, contactID)
+	}
+
+	// Replies go to the phone number, which works from any business portfolio, even though the BSUID was linked first.
+	if to, err := app.user.GetChannelIdentity(contactID, "whatsapp"); err != nil || to != "573001112233" {
+		t.Fatalf("outbound identity = %q, %v; want the phone number", to, err)
+	}
+
+	// A number change regenerates the BSUID too. Applying it twice (a redelivery) must leave both transitions done.
+	numChange := whatsapp.ParsedMessage{ID: "wamid.bsuid.num", Type: "system", SystemType: "user_changed_number",
+		From: "573001112233", SystemNewWAID: "573009998877", SystemPreviousUserID: "CO.200", SystemNewUserID: "CO.300"}
+	for range 2 {
+		if err := ingestWhatsAppMessage(t.Context(), app, inboxID, numChange); err != nil {
+			t.Fatalf("applying number change: %v", err)
+		}
+	}
+	for _, identifier := range []string{"573009998877", "CO.300"} {
+		if got := contactFor(identifier); got != contactID {
+			t.Fatalf("%s linked to contact %d, want %d", identifier, got, contactID)
+		}
+	}
+	for _, retired := range []string{"573001112233", "CO.200"} {
+		if _, err := app.user.GetContactIDByChannelIdentity("whatsapp", retired); err == nil {
+			t.Fatalf("%s still resolves after the number change", retired)
+		}
+	}
+
+	// A contact stored under only one of the old identifiers still picks up both new ones.
+	for _, tc := range []struct{ name, from, fromUserID, newWAID, oldUserID, newUserID string }{
+		{"phone only", "573004440000", "", "573004440001", "CO.400", "CO.500"},
+		{"bsuid only", "", "CO.600", "573006660001", "CO.600", "CO.700"},
+	} {
+		ingest("wamid.legacy."+tc.name, tc.from, tc.fromUserID)
+		legacyID := contactFor(firstNonEmpty(tc.from, tc.fromUserID))
+		ev := whatsapp.ParsedMessage{ID: "wamid.legacy.sys." + tc.name, Type: "system", SystemType: "user_changed_number",
+			From: firstNonEmpty(tc.from, "573006660000"), SystemNewWAID: tc.newWAID, SystemPreviousUserID: tc.oldUserID, SystemNewUserID: tc.newUserID}
+		if err := ingestWhatsAppMessage(t.Context(), app, inboxID, ev); err != nil {
+			t.Fatalf("%s: applying number change: %v", tc.name, err)
+		}
+		for _, identifier := range []string{tc.newWAID, tc.newUserID} {
+			if got := contactFor(identifier); got != legacyID {
+				t.Fatalf("%s: %s linked to contact %d, want %d", tc.name, identifier, got, legacyID)
+			}
+		}
+	}
+
+	applyChange := func(name, from, newWAID, oldUserID, newUserID string) {
+		t.Helper()
+		ev := whatsapp.ParsedMessage{ID: "wamid.change." + name, Type: "system", SystemType: "user_changed_number",
+			From: from, SystemNewWAID: newWAID, SystemPreviousUserID: oldUserID, SystemNewUserID: newUserID}
+		if err := ingestWhatsAppMessage(t.Context(), app, inboxID, ev); err != nil {
+			t.Fatalf("%s: applying number change: %v", name, err)
+		}
+	}
+
+	// The new number already belongs to another contact. The event still belongs to the contact holding the old number.
+	ingest("wamid.taken.1", "573007770000", "")
+	ingest("wamid.taken.2", "573007770001", "")
+	ownerID, otherID := contactFor("573007770000"), contactFor("573007770001")
+	applyChange("taken", "573007770000", "573007770001", "CO.800", "CO.801")
+	if got := contactFor("CO.801"); got != ownerID {
+		t.Fatalf("new user id linked to contact %d, want the old number's contact %d", got, ownerID)
+	}
+	if contactFor("573007770000") != ownerID || contactFor("573007770001") != otherID {
+		t.Fatal("a conflicting number change must leave both numbers where they were")
+	}
+
+	// A message from the new number (same BSUID) arrived before the event, so the contact already holds both numbers. The retired one must go.
+	ingest("wamid.early.1", "573008880000", "CO.900")
+	earlyID := contactFor("CO.900")
+	ingest("wamid.early.2", "573008880001", "CO.900")
+	applyChange("early", "573008880000", "573008880001", "", "")
+	if _, err := app.user.GetContactIDByChannelIdentity("whatsapp", "573008880000"); err == nil {
+		t.Fatal("the retired number still resolves")
+	}
+	if to, err := app.user.GetChannelIdentity(earlyID, "whatsapp"); err != nil || to != "573008880001" {
+		t.Fatalf("outbound identity = %q, %v; want the new number", to, err)
+	}
+}
+
+// Redelivering a message without an id or sender cannot fix it, so it must not keep the stream entry pending.
+func TestIngestWhatsAppMessageDropsMalformed(t *testing.T) {
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	app := &App{lo: &lo}
+	for name, msg := range map[string]whatsapp.ParsedMessage{
+		"no id":     {From: "919876543210", Type: "text"},
+		"no sender": {ID: "wamid.X", Type: "text"},
+	} {
+		if err := ingestWhatsAppMessage(t.Context(), app, 1, msg); err != nil {
+			t.Fatalf("%s: expected the message to be dropped, got %v", name, err)
+		}
+	}
+}
+
+func TestWhatsAppSenderIdentities(t *testing.T) {
+	cases := []struct {
+		from, fromUserID string
+		want             []string
+		lockKey          string
+	}{
+		{"919876543210", "", []string{"919876543210"}, "919876543210"},
+		{"", "CO.100", []string{"CO.100"}, "CO.100"},
+		{"919876543210", "IN.100", []string{"919876543210", "IN.100"}, "IN.100"},
+		{"", "", nil, ""},
+	}
+	for _, c := range cases {
+		m := whatsapp.ParsedMessage{From: c.from, FromUserID: c.fromUserID}
+		if got := whatsAppSenderIdentities(m); !slices.Equal(got, c.want) {
+			t.Errorf("whatsAppSenderIdentities(%q, %q) = %v, want %v", c.from, c.fromUserID, got, c.want)
+		}
+		if got := whatsAppSenderLockKey(m); got != c.lockKey {
+			t.Errorf("whatsAppSenderLockKey(%q, %q) = %q, want %q", c.from, c.fromUserID, got, c.lockKey)
+		}
 	}
 }
 
@@ -389,6 +547,39 @@ func testInboxAppWithRedis(t *testing.T, addr string) (*App, *sqlx.DB, *miniredi
 	app.redis = redis.NewClient(&redis.Options{Addr: addr})
 	t.Cleanup(func() { app.redis.Close() })
 	return app, db, mr
+}
+
+// newWhatsAppIngestApp wires the user and conversation managers ingestWhatsAppMessage needs.
+func newWhatsAppIngestApp(t *testing.T) (*App, *sqlx.DB) {
+	t.Helper()
+	app, db := newInboxApp(t)
+	var err error
+	app.user, err = user.New(app.i18n, user.Opts{DB: db, Lo: app.lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.conversation, err = conversation.New(
+		nil, /** wsHub **/
+		app.i18n,
+		nil, /** slaStore **/
+		nil, /** statusStore **/
+		nil, /** priorityStore **/
+		app.inbox,
+		app.user,
+		nil, /** teamStore **/
+		nil, /** mediaStore **/
+		nil, /** settingsStore **/
+		nil, /** csatStore **/
+		nil, /** automation **/
+		nil, /** template **/
+		nil, /** webhook **/
+		nil, /** dispatcher **/
+		conversation.Opts{DB: db, Lo: app.lo},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, db
 }
 
 func newInboxApp(t *testing.T) (*App, *sqlx.DB) {

@@ -270,7 +270,9 @@ SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels A
 SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 ORDER BY id;
 
 -- name: get-channel-identity
-SELECT identifier FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels ORDER BY id LIMIT 1;
+-- A WhatsApp contact can hold a phone number (wa_id) and business-scoped user IDs ("CO.123..."). The phone number wins: it works from any business portfolio, a BSUID only from the portfolio that issued it.
+SELECT identifier FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels
+ORDER BY ($2::channels = 'whatsapp' AND identifier ~ '^[A-Z]{2}\.'), id LIMIT 1;
 
 -- name: insert-channel-identity
 INSERT INTO contact_channel_identities (contact_id, channel, identifier)
@@ -286,6 +288,9 @@ AND NOT EXISTS (
     SELECT 1 FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $3
 )
 RETURNING contact_id;
+
+-- name: delete-channel-identity
+DELETE FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3;
 
 -- name: upsert-contact-with-channel-identity
 -- Atomic: a contact with no email and no ext_id has no uniqueness key, so a separate insert + link would orphan user rows on retry.

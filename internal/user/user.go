@@ -121,6 +121,7 @@ type queries struct {
 	GetChannelIdentity               *sqlx.Stmt `query:"get-channel-identity"`
 	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
 	UpdateChannelIdentity            *sqlx.Stmt `query:"update-channel-identity"`
+	DeleteChannelIdentity            *sqlx.Stmt `query:"delete-channel-identity"`
 	UpsertContactWithChannelIdentity *sqlx.Stmt `query:"upsert-contact-with-channel-identity"`
 	DeleteOrphanedContact            *sqlx.Stmt `query:"delete-orphaned-contact"`
 	InsertNote                       *sqlx.Stmt `query:"insert-note"`

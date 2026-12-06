@@ -267,6 +267,15 @@ func (u *Manager) UpdateChannelIdentity(channel, oldIdentifier, newIdentifier st
 	return contactID, nil
 }
 
+// DeleteChannelIdentity removes one of the contact's identifiers on a channel.
+func (u *Manager) DeleteChannelIdentity(contactID int, channel, identifier string) error {
+	if _, err := u.q.DeleteChannelIdentity.Exec(contactID, channel, identifier); err != nil {
+		u.lo.Error("error deleting channel identity", "contact_id", contactID, "channel", channel, "error", err)
+		return fmt.Errorf("deleting channel identity: %w", err)
+	}
+	return nil
+}
+
 func (u *Manager) UpsertContactByChannelIdentity(channel, identifier string, contact *models.User) (int, error) {
 	id, err := u.GetContactIDByChannelIdentity(channel, identifier)
 	if err == nil {

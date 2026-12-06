@@ -177,8 +177,10 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 }
 
 func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsapp.ParsedMessage) error {
-	if m.ID == "" || m.From == "" {
-		return fmt.Errorf("missing message id or sender")
+	// A redelivery carries the same payload, so retrying a malformed message can never succeed.
+	if m.ID == "" {
+		app.lo.Warn("dropping whatsapp message without an id", "inbox_id", inboxID, "type", m.Type)
+		return nil
 	}
 
 	// Reactions and sync/welcome events would otherwise land as placeholder rows and reset the 24h window.
@@ -189,8 +191,14 @@ func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsap
 		return applyWhatsAppSystemEvent(app, m)
 	}
 
+	identities := whatsAppSenderIdentities(m)
+	if len(identities) == 0 {
+		app.lo.Warn("dropping whatsapp message without a sender", "inbox_id", inboxID, "wa_message_id", m.ID, "type", m.Type)
+		return nil
+	}
+
 	if ing := app.ingester(); ing != nil {
-		unlock := ing.lockSender(m.From)
+		unlock := ing.lockSender(whatsAppSenderLockKey(m))
 		defer unlock()
 	}
 
@@ -208,7 +216,7 @@ func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsap
 
 	app.lo.Debug("ingesting whatsapp message", "wa_message_id", m.ID, "type", m.Type, "media_id", m.MediaID, "mime", m.MediaMimeType, "context_id", m.ContextID)
 
-	contactID, err := upsertWhatsAppContact(app, m)
+	contactID, err := upsertWhatsAppContact(app, m, identities)
 	if err != nil {
 		return fmt.Errorf("resolving contact: %w", err)
 	}
@@ -293,21 +301,110 @@ func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsap
 	return nil
 }
 
-// applyWhatsAppSystemEvent repoints a contact's wa_id when the customer moves to a new number, so their replies keep threading to the same contact.
+// whatsAppIdentityChangeLock serializes identity-change events. Successive changes for one customer come from different sender identifiers, so the per-sender lock cannot order them.
+const whatsAppIdentityChangeLock = "whatsapp:identity-change"
+
+// applyWhatsAppSystemEvent repoints a contact's wa_id or BSUID when the customer moves to a new number or user ID, so their replies keep threading to the same contact.
+// Meta regenerates the BSUID on a number change too, so user_changed_number can carry both changes. Each old identifier is renamed in place on whichever contact holds it. A new identifier whose old one is not stored (a contact known by only its phone number or only its BSUID) is linked to the contact the event resolves to. Every step is a no-op once done, so a redelivery finishes what is left.
 func applyWhatsAppSystemEvent(app *App, m whatsapp.ParsedMessage) error {
-	if m.SystemType != "user_changed_number" || m.SystemNewWAID == "" || m.SystemNewWAID == m.From {
+	var changes [][2]string
+	switch m.SystemType {
+	case "user_changed_number":
+		changes = [][2]string{{m.From, m.SystemNewWAID}, {m.SystemPreviousUserID, m.SystemNewUserID}}
+	case "user_changed_user_id":
+		changes = [][2]string{{m.SystemPreviousUserID, m.SystemNewUserID}}
+	default:
 		return nil
 	}
-	contactID, err := app.user.UpdateChannelIdentity(whatsappChannel.ChannelWhatsApp, m.From, m.SystemNewWAID)
+
+	if ing := app.ingester(); ing != nil {
+		unlock := ing.lockSender(whatsAppIdentityChangeLock)
+		defer unlock()
+	}
+
+	// The contact is whoever holds an old identifier. Only when none is left (a redelivery) do the new ones decide: while an old one exists, a new one may belong to someone else.
+	contactID, err := whatsAppContactByIdentities(app, changes, 0)
 	if err != nil {
-		return fmt.Errorf("repointing whatsapp identity: %w", err)
+		return err
 	}
 	if contactID == 0 {
-		app.lo.Warn("whatsapp number change not applied, new number already belongs to a contact", "old_wa_id", m.From, "new_wa_id", m.SystemNewWAID)
+		if contactID, err = whatsAppContactByIdentities(app, changes, 1); err != nil {
+			return err
+		}
+	}
+	if contactID == 0 {
+		app.lo.Warn("whatsapp identity change for an unknown contact", "type", m.SystemType)
 		return nil
 	}
-	app.lo.Info("whatsapp contact changed number", "contact_id", contactID, "old_wa_id", m.From, "new_wa_id", m.SystemNewWAID)
+
+	for _, c := range changes {
+		oldID, newID := c[0], c[1]
+		if newID == "" || oldID == newID {
+			continue
+		}
+		oldOwner, err := whatsAppContactByIdentity(app, oldID)
+		if err != nil {
+			return err
+		}
+		if oldOwner == 0 {
+			linkedID, err := app.user.LinkChannelIdentity(contactID, whatsappChannel.ChannelWhatsApp, newID)
+			if err != nil {
+				return err
+			}
+			if linkedID != contactID {
+				app.lo.Warn("whatsapp identity change not applied, new identity already belongs to another contact", "user_id", contactID, "other_user_id", linkedID)
+			}
+			continue
+		}
+		renamedID, err := app.user.UpdateChannelIdentity(whatsappChannel.ChannelWhatsApp, oldID, newID)
+		if err != nil {
+			return fmt.Errorf("repointing whatsapp identity: %w", err)
+		}
+		if renamedID != 0 {
+			app.lo.Info("whatsapp contact identity changed", "contact_id", renamedID, "old", oldID, "new", newID)
+			continue
+		}
+		newOwner, err := whatsAppContactByIdentity(app, newID)
+		if err != nil {
+			return err
+		}
+		if newOwner != oldOwner {
+			app.lo.Warn("whatsapp identity change not applied, new identity already belongs to another contact", "user_id", oldOwner, "other_user_id", newOwner)
+			continue
+		}
+		// A message from the new identifier arrived before this event and linked it already. Drop the retired one so replies stop going to it.
+		if err := app.user.DeleteChannelIdentity(oldOwner, whatsappChannel.ChannelWhatsApp, oldID); err != nil {
+			return err
+		}
+		app.lo.Info("whatsapp contact identity changed", "contact_id", oldOwner, "old", oldID, "new", newID)
+	}
 	return nil
+}
+
+// whatsAppContactByIdentities returns the contact of the first identifier at index i of the changes that resolves, phone number first, or 0.
+func whatsAppContactByIdentities(app *App, changes [][2]string, i int) (int, error) {
+	for _, c := range changes {
+		id, err := whatsAppContactByIdentity(app, c[i])
+		if err != nil || id != 0 {
+			return id, err
+		}
+	}
+	return 0, nil
+}
+
+// whatsAppContactByIdentity returns 0 when no contact has the identifier.
+func whatsAppContactByIdentity(app *App, identifier string) (int, error) {
+	if identifier == "" {
+		return 0, nil
+	}
+	id, err := app.user.GetContactIDByChannelIdentity(whatsappChannel.ChannelWhatsApp, identifier)
+	if err != nil {
+		if envErr, ok := err.(envelope.Error); ok && envErr.ErrorType == envelope.NotFoundError {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return id, nil
 }
 
 // buildInboundMeta returns nil when there's nothing to record.
@@ -447,17 +544,74 @@ func defaultMediaFilename(messageType, mime string) string {
 	return "attachment." + ext
 }
 
-func upsertWhatsAppContact(app *App, m whatsapp.ParsedMessage) (int, error) {
+// whatsAppSenderIdentities returns the sender's channel identifiers, phone number (wa_id) first, then the business-scoped user ID.
+func whatsAppSenderIdentities(m whatsapp.ParsedMessage) []string {
+	var out []string
+	if m.From != "" {
+		out = append(out, m.From)
+	}
+	if m.FromUserID != "" && m.FromUserID != m.From {
+		out = append(out, m.FromUserID)
+	}
+	return out
+}
+
+// whatsAppSenderLockKey prefers the BSUID, which Meta sends on every message, so a sender's messages with and without a phone number share one lock.
+func whatsAppSenderLockKey(m whatsapp.ParsedMessage) string {
+	if m.FromUserID != "" {
+		return m.FromUserID
+	}
+	return m.From
+}
+
+// upsertWhatsAppContact resolves the contact by any of its identities and links the ones it lacks, so a phone number that arrives after a BSUID-only message (or the reverse) lands on the same contact.
+func upsertWhatsAppContact(app *App, m whatsapp.ParsedMessage, identities []string) (int, error) {
 	first, last := splitName(m.ContactName)
 	contact := umodels.User{
 		Type:      umodels.UserTypeContact,
 		FirstName: first,
 		LastName:  last,
 	}
-	id, err := app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, m.From, &contact)
-	if err != nil {
-		return 0, err
+
+	var (
+		id      int
+		missing []string
+	)
+	for _, identifier := range identities {
+		contactID, err := app.user.GetContactIDByChannelIdentity(whatsappChannel.ChannelWhatsApp, identifier)
+		if err != nil {
+			if envErr, ok := err.(envelope.Error); !ok || envErr.ErrorType != envelope.NotFoundError {
+				return 0, err
+			}
+			missing = append(missing, identifier)
+			continue
+		}
+		if id == 0 {
+			id = contactID
+		} else if contactID != id {
+			// The phone and the BSUID already belong to different contacts. Merging contacts is left to an agent; the message goes to the phone's contact.
+			app.lo.Warn("whatsapp identities belong to different contacts", "user_id", id, "other_user_id", contactID)
+		}
 	}
+	if id == 0 {
+		var err error
+		id, err = app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, missing[0], &contact)
+		if err != nil {
+			return 0, err
+		}
+		missing = missing[1:]
+	}
+	for _, identifier := range missing {
+		linkedID, err := app.user.LinkChannelIdentity(id, whatsappChannel.ChannelWhatsApp, identifier)
+		if err != nil {
+			return 0, err
+		}
+		if linkedID != id {
+			app.lo.Warn("whatsapp identity already belongs to another contact", "user_id", id, "other_user_id", linkedID)
+		}
+	}
+
+	// m.From is empty when Meta does not share the phone number. A BSUID is never stored as a phone.
 	if err := app.user.SetContactPhoneIfMissing(id, m.From, ""); err != nil {
 		app.lo.Error("error setting whatsapp contact phone", "user_id", id, "error", err)
 	}

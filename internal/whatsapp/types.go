@@ -123,7 +123,10 @@ type templateListResponse struct {
 }
 
 type ParsedMessage struct {
-	From          string
+	// From is the sender's phone number (wa_id). Meta omits it for users who don't share their number, leaving only FromUserID.
+	From string
+	// FromUserID is the sender's business-scoped user ID (BSUID).
+	FromUserID    string
 	ID            string
 	Timestamp     time.Time
 	Type          string
@@ -139,6 +142,9 @@ type ParsedMessage struct {
 	ContextID     string
 	SystemType    string
 	SystemNewWAID string
+
+	SystemNewUserID      string
+	SystemPreviousUserID string
 }
 
 type ParsedStatus struct {
