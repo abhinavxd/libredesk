@@ -236,6 +236,39 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 			}
 		}
 	}
+
+	applyChange := func(name, from, newWAID, oldUserID, newUserID string) {
+		t.Helper()
+		ev := whatsapp.ParsedMessage{ID: "wamid.change." + name, Type: "system", SystemType: "user_changed_number",
+			From: from, SystemNewWAID: newWAID, SystemPreviousUserID: oldUserID, SystemNewUserID: newUserID}
+		if err := ingestWhatsAppMessage(t.Context(), app, inboxID, ev); err != nil {
+			t.Fatalf("%s: applying number change: %v", name, err)
+		}
+	}
+
+	// The new number already belongs to another contact. The event still belongs to the contact holding the old number.
+	ingest("wamid.taken.1", "573007770000", "")
+	ingest("wamid.taken.2", "573007770001", "")
+	ownerID, otherID := contactFor("573007770000"), contactFor("573007770001")
+	applyChange("taken", "573007770000", "573007770001", "CO.800", "CO.801")
+	if got := contactFor("CO.801"); got != ownerID {
+		t.Fatalf("new user id linked to contact %d, want the old number's contact %d", got, ownerID)
+	}
+	if contactFor("573007770000") != ownerID || contactFor("573007770001") != otherID {
+		t.Fatal("a conflicting number change must leave both numbers where they were")
+	}
+
+	// A message from the new number (same BSUID) arrived before the event, so the contact already holds both numbers. The retired one must go.
+	ingest("wamid.early.1", "573008880000", "CO.900")
+	earlyID := contactFor("CO.900")
+	ingest("wamid.early.2", "573008880001", "CO.900")
+	applyChange("early", "573008880000", "573008880001", "", "")
+	if _, err := app.user.GetContactIDByChannelIdentity("whatsapp", "573008880000"); err == nil {
+		t.Fatal("the retired number still resolves")
+	}
+	if to, err := app.user.GetChannelIdentity(earlyID, "whatsapp"); err != nil || to != "573008880001" {
+		t.Fatalf("outbound identity = %q, %v; want the new number", to, err)
+	}
 }
 
 // Redelivering a message without an id or sender cannot fix it, so it must not keep the stream entry pending.
