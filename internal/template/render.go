@@ -2,11 +2,13 @@ package template
 
 import (
 	"bytes"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
 	"text/template"
 	"text/template/parse"
+	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -189,6 +191,7 @@ func (m *Manager) RenderNotificationEmail(content string, data any) (string, err
 	return rendered.String(), nil
 }
 
+// BuildConversationData exposes display fields and decoded custom attributes to conversation templates.
 func BuildConversationData(conversation cmodels.Conversation, recipient, author umodels.User) map[string]any {
 	isAIComposed := author.Type == umodels.UserTypeAIAssistant
 	authorData := personData(author)
@@ -196,22 +199,118 @@ func BuildConversationData(conversation cmodels.Conversation, recipient, author 
 		authorData = personData(umodels.User{})
 		authorData["FullName"] = ""
 	}
+	var assignee umodels.UserCompact
+	_ = json.Unmarshal(conversation.Assignee, &assignee)
+	tags := []string{}
+	if err := json.Unmarshal(conversation.Tags.JSON, &tags); err != nil || tags == nil {
+		tags = []string{}
+	}
+	inboxEmail, inboxReplyTo := "", ""
+	aliases := []string{}
+	if conversation.InboxChannel == "email" {
+		inboxEmail, inboxReplyTo = conversation.InboxMail, conversation.InboxReplyTo
+		for _, alias := range conversation.InboxAliases {
+			aliases = append(aliases, alias.Email)
+		}
+	}
 	return map[string]any{
 		"Conversation": map[string]any{
-			"ReferenceNumber": conversation.ReferenceNumber,
-			"Subject":         conversation.Subject.String,
-			"Priority":        conversation.Priority.String,
-			"UUID":            conversation.UUID,
+			"ID":                      conversation.ID,
+			"ReferenceNumber":         conversation.ReferenceNumber,
+			"Subject":                 conversation.Subject.String,
+			"Priority":                conversation.Priority.String,
+			"PriorityID":              conversation.PriorityID.Int,
+			"UUID":                    conversation.UUID,
+			"Status":                  conversation.Status.String,
+			"StatusID":                conversation.StatusID.Int,
+			"StatusCategory":          conversation.StatusCategory.String,
+			"ContactID":               conversation.ContactID,
+			"InboxID":                 conversation.InboxID,
+			"AssignedUserID":          conversation.AssignedUserID.Int,
+			"AssignedTeamID":          conversation.AssignedTeamID.Int,
+			"Tags":                    tags,
+			"CustomAttributes":        templateAttributes(conversation.CustomAttributes),
+			"CreatedAt":               templateTime(&conversation.CreatedAt),
+			"UpdatedAt":               templateTime(&conversation.UpdatedAt),
+			"ClosedAt":                templateTime(conversation.ClosedAt.Ptr()),
+			"ResolvedAt":              templateTime(conversation.ResolvedAt.Ptr()),
+			"LastResolvedAt":          templateTime(conversation.LastResolvedAt.Ptr()),
+			"ContactLastSeenAt":       templateTime(conversation.ContactLastSeenAt.Ptr()),
+			"FirstReplyAt":            templateTime(conversation.FirstReplyAt.Ptr()),
+			"LastReplyAt":             templateTime(conversation.LastReplyAt.Ptr()),
+			"WaitingSince":            templateTime(conversation.WaitingSince.Ptr()),
+			"SnoozedUntil":            templateTime(conversation.SnoozedUntil.Ptr()),
+			"LastMessage":             conversation.LastMessage.String,
+			"LastMessageAt":           templateTime(conversation.LastMessageAt.Ptr()),
+			"LastMessageSender":       conversation.LastMessageSender.String,
+			"LastInteraction":         conversation.LastInteraction.String,
+			"LastInteractionAt":       templateTime(conversation.LastInteractionAt.Ptr()),
+			"LastInteractionSender":   conversation.LastInteractionSender.String,
+			"LastInboundAt":           templateTime(conversation.LastInboundAt.Ptr()),
+			"ContactLastInboundAt":    templateTime(conversation.ContactLastInboundAt.Ptr()),
+			"SLAPolicyID":             conversation.SLAPolicyID.Int,
+			"SLAPolicyName":           conversation.SlaPolicyName.String,
+			"AppliedSLAID":            conversation.AppliedSLAID.Int,
+			"AppliedSLAStatus":        conversation.AppliedSLAStatus.String,
+			"SLAFirstResponseTime":    conversation.SLAFirstResponseTime.String,
+			"SLAResolutionTime":       conversation.SLAResolutionTime.String,
+			"SLANextResponseTime":     conversation.SLANextResponseTime.String,
+			"NextSLADeadlineAt":       templateTime(conversation.NextSLADeadlineAt.Ptr()),
+			"FirstResponseDueAt":      templateTime(conversation.FirstResponseDueAt.Ptr()),
+			"FirstResponseMetAt":      templateTime(conversation.FirstResponseMetAt.Ptr()),
+			"FirstResponseBreachedAt": templateTime(conversation.FirstResponseBreachedAt.Ptr()),
+			"ResolutionDueAt":         templateTime(conversation.ResolutionDueAt.Ptr()),
+			"ResolutionMetAt":         templateTime(conversation.ResolutionMetAt.Ptr()),
+			"ResolutionBreachedAt":    templateTime(conversation.ResolutionBreachedAt.Ptr()),
+			"NextResponseDueAt":       templateTime(conversation.NextResponseDueAt.Ptr()),
+			"NextResponseMetAt":       templateTime(conversation.NextResponseMetAt.Ptr()),
+			"NextResponseBreachedAt":  templateTime(conversation.NextResponseBreachedAt.Ptr()),
+			"CSATRating":              conversation.CSATRating.Int,
+			"CSATFeedback":            conversation.CSATFeedback.String,
+			"CSATRespondedAt":         templateTime(conversation.CSATRespondedAt.Ptr()),
 		},
 		"Inbox": map[string]any{
+			"ID":      conversation.InboxID,
 			"Name":    conversation.InboxName,
 			"Channel": conversation.InboxChannel,
+			"Email":   inboxEmail,
+			"ReplyTo": inboxReplyTo,
+			"Aliases": aliases,
 		},
 		"Contact": map[string]any{
-			"FirstName": conversation.Contact.FirstName,
-			"LastName":  conversation.Contact.LastName,
-			"FullName":  conversation.Contact.FullName(),
-			"Email":     conversation.Contact.Email.String,
+			"ID":                     conversation.Contact.ID,
+			"FirstName":              conversation.Contact.FirstName,
+			"LastName":               conversation.Contact.LastName,
+			"FullName":               conversation.Contact.FullName(),
+			"Email":                  conversation.Contact.Email.String,
+			"Type":                   conversation.Contact.Type,
+			"PhoneNumber":            conversation.Contact.PhoneNumber.String,
+			"PhoneNumberCountryCode": conversation.Contact.PhoneNumberCountryCode.String,
+			"Country":                conversation.Contact.Country.String,
+			"ExternalUserID":         conversation.Contact.ExternalUserID.String,
+			"AvatarURL":              conversation.Contact.AvatarURL.String,
+			"AvailabilityStatus":     conversation.Contact.AvailabilityStatus,
+			"CreatedAt":              templateTime(&conversation.Contact.CreatedAt),
+			"UpdatedAt":              templateTime(&conversation.Contact.UpdatedAt),
+			"LastActiveAt":           templateTime(conversation.Contact.LastActiveAt.Ptr()),
+			"CustomAttributes":       templateAttributes(conversation.Contact.CustomAttributes),
+			"ChannelIdentities":      conversation.Contact.ChannelIdentities,
+		},
+		"Assignee": map[string]any{
+			"ID":                 assignee.ID,
+			"FirstName":          assignee.FirstName,
+			"LastName":           assignee.LastName,
+			"FullName":           strings.TrimSpace(assignee.FirstName + " " + assignee.LastName),
+			"Email":              assignee.Email.String,
+			"Type":               assignee.Type,
+			"AvatarURL":          assignee.AvatarURL.String,
+			"AvailabilityStatus": assignee.AvailabilityStatus,
+		},
+		"Team": map[string]any{
+			"ID":       conversation.AssignedTeamID.Int,
+			"Name":     conversation.AssignedTeamName.String,
+			"Emoji":    conversation.AssignedTeamEmoji.String,
+			"Timezone": conversation.AssignedTeamTimezone.String,
 		},
 		"Recipient":    personData(recipient),
 		"Author":       authorData,
@@ -221,11 +320,39 @@ func BuildConversationData(conversation cmodels.Conversation, recipient, author 
 
 func personData(person umodels.User) map[string]any {
 	return map[string]any{
-		"FirstName": person.FirstName,
-		"LastName":  person.LastName,
-		"FullName":  person.FullName(),
-		"Email":     person.Email.String,
+		"ID":                     person.ID,
+		"FirstName":              person.FirstName,
+		"LastName":               person.LastName,
+		"FullName":               person.FullName(),
+		"Email":                  person.Email.String,
+		"Type":                   person.Type,
+		"PhoneNumber":            person.PhoneNumber.String,
+		"PhoneNumberCountryCode": person.PhoneNumberCountryCode.String,
+		"Country":                person.Country.String,
+		"ExternalUserID":         person.ExternalUserID.String,
+		"AvatarURL":              person.AvatarURL.String,
+		"AvailabilityStatus":     person.AvailabilityStatus,
+		"CreatedAt":              templateTime(&person.CreatedAt),
+		"UpdatedAt":              templateTime(&person.UpdatedAt),
+		"LastActiveAt":           templateTime(person.LastActiveAt.Ptr()),
+		"CustomAttributes":       templateAttributes(person.CustomAttributes),
+		"ChannelIdentities":      person.ChannelIdentities,
 	}
+}
+
+func templateAttributes(raw []byte) map[string]any {
+	var attributes map[string]any
+	if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
+		return map[string]any{}
+	}
+	return attributes
+}
+
+func templateTime(value *time.Time) string {
+	if value == nil || value.IsZero() {
+		return ""
+	}
+	return value.UTC().Format(time.RFC3339Nano)
 }
 
 // parseOutgoingTemplate checks syntax and requires a reply placeholder. Rendering checks that the reply actually appears.

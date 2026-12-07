@@ -1,6 +1,7 @@
 package template
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -8,9 +9,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/template/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -363,6 +366,75 @@ func TestBuildConversationData(t *testing.T) {
 				t.Fatalf("rendered = %q, want %q", rendered.String(), want)
 			}
 		})
+	}
+}
+
+func TestExtendedConversationTemplateData(t *testing.T) {
+	at := time.Date(2026, time.December, 7, 10, 30, 0, 123000000, time.FixedZone("IST", 19800))
+	conversation := cmodels.Conversation{
+		ID: 42, UUID: "conversation-a", ContactID: 10, InboxID: 20,
+		Status: null.StringFrom("Open"), StatusCategory: null.StringFrom("open"),
+		AssignedUserID: null.IntFrom(7), AssignedTeamID: null.IntFrom(3),
+		AssignedTeamName: null.StringFrom("Billing"), AssignedTeamEmoji: null.StringFrom("💳"), AssignedTeamTimezone: null.StringFrom("Asia/Kolkata"),
+		Assignee: json.RawMessage(`{"id":7,"first_name":"Agent","last_name":"B","email":"agent@example.com","type":"agent","availability_status":"online"}`),
+		Tags:     null.JSONFrom([]byte(`["billing","日本語"]`)), CustomAttributes: json.RawMessage(`{"client_type":"premium","order":{"id":123},"paid":true,"items":["book","pen"]}`),
+		CreatedAt: at, UpdatedAt: at, FirstReplyAt: null.TimeFrom(at), WaitingSince: null.TimeFrom(at),
+		SLAPolicyID: null.IntFrom(5), SlaPolicyName: null.StringFrom("Standard"), AppliedSLAID: null.IntFrom(8),
+		NextSLADeadlineAt: null.TimeFrom(at), FirstResponseDueAt: null.TimeFrom(at), ResolutionDueAt: null.TimeFrom(at), NextResponseDueAt: null.TimeFrom(at), NextResponseMetAt: null.TimeFrom(at),
+		CSATRating: null.IntFrom(0), CSATFeedback: null.StringFrom("Needs work"), CSATRespondedAt: null.TimeFrom(at),
+		InboxName: "Support", InboxChannel: "email", InboxMail: "support@example.com", InboxReplyTo: "replies@example.com",
+		InboxAliases: imodels.EmailAliases{{Email: "billing@example.com"}},
+		Contact: cmodels.ConversationContact{
+			ID: 10, Type: "contact", PhoneNumber: null.StringFrom("9876543210"), PhoneNumberCountryCode: null.StringFrom("+91"),
+			Country: null.StringFrom("IN"), ExternalUserID: null.StringFrom("external-10"), CreatedAt: at,
+			CustomAttributes:  json.RawMessage(`{"language":"日本語","enabled":false,"credit":0,"profile":{"tier":"gold"}}`),
+			ChannelIdentities: umodels.ChannelIdentities{{Channel: "whatsapp", Identifier: "CO.example"}},
+		},
+	}
+	author := umodels.User{ID: 7, Type: "agent", FirstName: "Agent", Email: null.StringFrom("agent@example.com"),
+		Password: null.StringFrom("private"), APIKey: null.StringFrom("private"), APISecret: null.StringFrom("private"),
+		CustomAttributes: json.RawMessage(`{"signature":"Regards"}`)}
+	data := BuildConversationData(conversation, author, author)
+	m := &Manager{}
+	for _, tc := range []struct{ body, want string }{
+		{`{{ .Conversation.ID }}|{{ .Conversation.ContactID }}|{{ .Conversation.InboxID }}|{{ .Conversation.Status }}|{{ .Conversation.StatusCategory }}`, "42|10|20|Open|open"},
+		{`{{ .Conversation.AssignedUserID }}|{{ .Assignee.ID }}|{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Assignee.Type }}|{{ .Assignee.AvailabilityStatus }}`, "7|7|Agent B|agent@example.com|agent|online"},
+		{`{{ .Conversation.AssignedTeamID }}|{{ .Team.ID }}|{{ .Team.Name }}|{{ .Team.Emoji }}|{{ .Team.Timezone }}`, "3|3|Billing|💳|Asia/Kolkata"},
+		{`{{ range .Conversation.Tags }}{{ . }}|{{ end }}`, "billing|日本語|"},
+		{`{{ if .Conversation.CustomAttributes.paid }}Paid{{ end }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order.id }}|{{ range .Conversation.CustomAttributes.items }}{{ . }}|{{ end }}`, "Paid|premium|123|book|pen|"},
+		{`{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.CustomAttributes.credit }}|{{ .Contact.CustomAttributes.profile.tier }}`, "日本語|false|0|gold"},
+		{`{{ .Contact.ID }}|{{ .Contact.Type }}|{{ .Contact.PhoneNumberCountryCode }}|{{ .Contact.PhoneNumber }}|{{ .Contact.Country }}|{{ .Contact.ExternalUserID }}`, "10|contact|+91|9876543210|IN|external-10"},
+		{`{{ range .Contact.ChannelIdentities }}{{ .Channel }}:{{ .Identifier }}{{ end }}`, "whatsapp:CO.example"},
+		{`{{ .Inbox.ID }}|{{ .Inbox.Email }}|{{ .Inbox.ReplyTo }}|{{ range .Inbox.Aliases }}{{ . }}{{ end }}`, "20|support@example.com|replies@example.com|billing@example.com"},
+		{`{{ .Conversation.SLAPolicyID }}|{{ .Conversation.SLAPolicyName }}|{{ .Conversation.AppliedSLAID }}`, "5|Standard|8"},
+		{`{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}|{{ .Conversation.NextResponseMetAt }}`, strings.Repeat("2026-12-07T05:00:00.123Z|", 4) + "2026-12-07T05:00:00.123Z"},
+		{`{{ .Conversation.CSATRating }}|{{ .Conversation.CSATFeedback }}|{{ .Conversation.CSATRespondedAt }}`, "0|Needs work|2026-12-07T05:00:00.123Z"},
+		{`{{ .Conversation.CreatedAt }}|{{ .Conversation.UpdatedAt }}|{{ .Contact.CreatedAt }}|{{ .Conversation.FirstReplyAt }}|{{ .Conversation.WaitingSince }}`, strings.Repeat("2026-12-07T05:00:00.123Z|", 4) + "2026-12-07T05:00:00.123Z"},
+		{`{{ .Conversation.ClosedAt }}|{{ .Conversation.ResolvedAt }}|{{ .Contact.LastActiveAt }}`, "||"},
+		{`{{ .Author.ID }}|{{ .Recipient.ID }}|{{ .Author.CustomAttributes.signature }}|{{ .Recipient.CustomAttributes.signature }}`, "7|7|Regards|Regards"},
+		{`{{ with .Contact.CustomAttributes.missing }}unexpected{{ end }}{{ with .Conversation.CustomAttributes.missing }}unexpected{{ end }}`, ""},
+	} {
+		if got := m.RenderString(data, tc.body); got != tc.want {
+			t.Errorf("rendering %s: got %q, want %q", tc.body, got, tc.want)
+		}
+	}
+	for _, group := range []string{"Author", "Recipient", "Contact", "Assignee"} {
+		for _, key := range []string{"Password", "APIKey", "APISecret", "Meta", "Roles", "Permissions"} {
+			if _, ok := data[group].(map[string]any)[key]; ok {
+				t.Errorf("%s exposes %s", group, key)
+			}
+		}
+	}
+}
+
+func TestEmptyConversationTemplateData(t *testing.T) {
+	for _, raw := range []json.RawMessage{nil, json.RawMessage(`null`), json.RawMessage(`{}`), json.RawMessage(`[]`), json.RawMessage(`broken`)} {
+		conversation := cmodels.Conversation{CustomAttributes: raw, Contact: cmodels.ConversationContact{CustomAttributes: raw}, Assignee: raw, Tags: null.JSONFrom(raw), InboxChannel: "livechat", InboxMail: "Live chat"}
+		data := BuildConversationData(conversation, umodels.User{}, umodels.User{})
+		body := `{{ with .Conversation.CustomAttributes.language }}unexpected{{ end }}{{ with .Contact.CustomAttributes.language }}unexpected{{ end }}{{ range .Conversation.Tags }}unexpected{{ end }}{{ .Assignee.ID }}|{{ .Assignee.Email }}|{{ .Team.ID }}|{{ .Team.Name }}|{{ .Inbox.Email }}|{{ .Conversation.CreatedAt }}|{{ .Conversation.NextSLADeadlineAt }}`
+		if got := (&Manager{}).RenderString(data, body); got != "0||0||||" {
+			t.Errorf("empty data %s rendered %q", raw, got)
+		}
 	}
 }
 

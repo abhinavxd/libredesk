@@ -202,6 +202,9 @@ type Conversation struct {
 	LastReplyAt               null.Time              `db:"last_reply_at" json:"last_reply_at"`
 	AssignedUserID            null.Int               `db:"assigned_user_id" json:"assigned_user_id"`
 	AssignedTeamID            null.Int               `db:"assigned_team_id" json:"assigned_team_id"`
+	AssignedTeamName          null.String            `db:"assigned_team_name" json:"-"`
+	AssignedTeamEmoji         null.String            `db:"assigned_team_emoji" json:"-"`
+	AssignedTeamTimezone      null.String            `db:"assigned_team_timezone" json:"-"`
 	Assignee                  json.RawMessage        `db:"assignee" json:"assignee"`
 	WaitingSince              null.Time              `db:"waiting_since" json:"waiting_since"`
 	SnoozedUntil              null.Time              `db:"snoozed_until" json:"snoozed_until"`
@@ -224,6 +227,15 @@ type Conversation struct {
 	SLAPolicyID               null.Int               `db:"sla_policy_id" json:"sla_policy_id"`
 	SlaPolicyName             null.String            `db:"sla_policy_name" json:"sla_policy_name"`
 	AppliedSLAID              null.Int               `db:"applied_sla_id" json:"applied_sla_id"`
+	AppliedSLAStatus          null.String            `db:"applied_sla_status" json:"-"`
+	SLAFirstResponseTime      null.String            `db:"sla_first_response_time" json:"-"`
+	SLAResolutionTime         null.String            `db:"sla_resolution_time" json:"-"`
+	SLANextResponseTime       null.String            `db:"sla_next_response_time" json:"-"`
+	FirstResponseMetAt        null.Time              `db:"first_response_met_at" json:"-"`
+	FirstResponseBreachedAt   null.Time              `db:"first_response_breached_at" json:"-"`
+	ResolutionMetAt           null.Time              `db:"resolution_met_at" json:"-"`
+	ResolutionBreachedAt      null.Time              `db:"resolution_breached_at" json:"-"`
+	NextResponseBreachedAt    null.Time              `db:"next_response_breached_at" json:"-"`
 	NextSLADeadlineAt         null.Time              `db:"next_sla_deadline_at" json:"next_sla_deadline_at"`
 	FirstResponseDueAt        null.Time              `db:"first_response_deadline_at" json:"first_response_deadline_at"`
 	ResolutionDueAt           null.Time              `db:"resolution_deadline_at" json:"resolution_deadline_at"`

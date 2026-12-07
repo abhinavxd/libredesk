@@ -243,10 +243,14 @@ SELECT
    c.snoozed_until,
    c.assigned_user_id,
    c.assigned_team_id,
+   at.name AS assigned_team_name,
+   at.emoji AS assigned_team_emoji,
+   at.timezone AS assigned_team_timezone,
    CASE WHEN assignee.id IS NULL THEN 'null'::json ELSE json_build_object(
        'id', assignee.id,
        'first_name', assignee.first_name,
        'last_name', assignee.last_name,
+       'email', assignee.email,
        'avatar_url', assignee.avatar_url,
        'type', assignee.type,
        'availability_status', assignee.availability_status
@@ -257,6 +261,9 @@ SELECT
    c.next_sla_deadline_at,
    c.meta,
    sla.name as sla_policy_name,
+   sla.first_response_time AS sla_first_response_time,
+   sla.resolution_time AS sla_resolution_time,
+   sla.next_response_time AS sla_next_response_time,
    c.last_message_at,
    c.last_message_sender,
    c.last_message,
@@ -293,8 +300,14 @@ SELECT
    as_latest.first_response_deadline_at,
    as_latest.resolution_deadline_at,
    as_latest.id as applied_sla_id,
+   as_latest.status AS applied_sla_status,
+   as_latest.first_response_met_at,
+   as_latest.first_response_breached_at,
+   as_latest.resolution_met_at,
+   as_latest.resolution_breached_at,
    nxt_resp_event.deadline_at AS next_response_deadline_at,
    nxt_resp_event.met_at as next_response_met_at,
+   nxt_resp_event.breached_at AS next_response_breached_at,
    c.last_continuity_email_sent_at,
    c.last_inbound_at,
    (SELECT MAX(c2.last_inbound_at) FROM conversations c2 WHERE c2.contact_id = c.contact_id AND c2.inbox_id = c.inbox_id) AS contact_last_inbound_at,
@@ -318,13 +331,14 @@ LEFT JOIN teams at ON at.id = c.assigned_team_id
 LEFT JOIN conversation_statuses s ON c.status_id = s.id
 LEFT JOIN conversation_priorities p ON c.priority_id = p.id
 LEFT JOIN LATERAL (
-    SELECT id, first_response_deadline_at, resolution_deadline_at
+    SELECT id, status, first_response_deadline_at, resolution_deadline_at,
+           first_response_met_at, first_response_breached_at, resolution_met_at, resolution_breached_at
     FROM applied_slas
     WHERE conversation_id = c.id 
     ORDER BY created_at DESC LIMIT 1
 ) as_latest ON true
 LEFT JOIN LATERAL (
-  SELECT se.deadline_at, se.met_at
+    SELECT se.deadline_at, se.met_at, se.breached_at
   FROM sla_events se
   WHERE se.applied_sla_id = as_latest.id
   AND se.type = 'next_response'

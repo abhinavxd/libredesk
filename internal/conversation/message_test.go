@@ -15,7 +15,9 @@ import (
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	"github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -57,6 +59,66 @@ func (s citationSettingsStore) GetAppRootURL() (string, error) {
 		(*s.lookups)++
 	}
 	return s.rootURL, nil
+}
+
+func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
+	db := testutil.NewDB(t, "template_conversation_data")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var contactID, agentID, inboxID, teamID, policyID, appliedID int
+	for _, row := range []struct {
+		id    *int
+		query string
+	}{
+		{&contactID, `INSERT INTO users (type, email, first_name, last_name, phone_number, phone_number_country_code, country, external_user_id, custom_attributes)
+			VALUES ('contact', 'template-customer@example.com', 'Customer', '', '9876543210', '+91', 'IN', 'customer-10', '{"language":"ja","enabled":false}') RETURNING id`},
+		{&agentID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'template-agent@example.com', 'Agent', 'B') RETURNING id`},
+		{&inboxID, `INSERT INTO inboxes (name, channel, "from") VALUES ('Support', 'email', 'support@example.com') RETURNING id`},
+		{&teamID, `INSERT INTO teams (name, emoji, timezone, conversation_assignment_type) VALUES ('Billing', '💳', 'Asia/Kolkata', 'Manual') RETURNING id`},
+		{&policyID, `INSERT INTO sla_policies (name, first_response_time, resolution_time) VALUES ('Standard', '1h', '8h') RETURNING id`},
+	} {
+		if err := db.Get(row.id, row.query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Date(2026, time.December, 7, 5, 0, 0, 0, time.UTC)
+	var conversation models.Conversation
+	if err := db.Get(&conversation, `INSERT INTO conversations (contact_id, inbox_id, assigned_user_id, assigned_team_id, status_id, sla_policy_id, next_sla_deadline_at, custom_attributes)
+		VALUES ($1, $2, $3, $4, (SELECT id FROM conversation_statuses WHERE name = 'Open'), $5, $6, '{"client_type":"premium","order":123}') RETURNING id, uuid`,
+		contactID, inboxID, agentID, teamID, policyID, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&appliedID, `INSERT INTO applied_slas (conversation_id, sla_policy_id, first_response_deadline_at, resolution_deadline_at)
+		VALUES ($1, $2, $3, $3) RETURNING id`, conversation.ID, policyID, at); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`UPDATE applied_slas SET first_response_met_at = $2, resolution_breached_at = $2 WHERE id = $1`, appliedID, at)
+	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at, breached_at) VALUES ($1, $2, 'next_response', $3, $3)`, appliedID, policyID, at)
+	db.MustExec(`INSERT INTO csat_responses (conversation_id, rating, feedback, response_timestamp) VALUES ($1, 4, 'Helpful', $2)`, conversation.ID, at)
+	m.userStore = replyUserStore{agent: umodels.User{ID: agentID, FirstName: "Agent", LastName: "B", Email: null.StringFrom("template-agent@example.com")}}
+	data, err := m.BuildTemplateData(conversation.UUID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{{ .Conversation.Status }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Recipient.PhoneNumber }}|{{ .Recipient.ExternalUserID }}|{{ .Assignee.Email }}|{{ .Team.Name }}|{{ .Team.Emoji }}|{{ .Team.Timezone }}|{{ .Conversation.SLAPolicyName }}|{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}|{{ .Conversation.CSATRating }}|{{ .Conversation.CSATFeedback }}`
+	want := "Open|premium|123|ja|false|9876543210|customer-10|template-agent@example.com|Billing|💳|Asia/Kolkata|Standard|" + strings.Repeat("2026-12-07T05:00:00Z|", 4) + "4|Helpful"
+	if got := (&template.Manager{}).RenderString(data, body); got != want {
+		t.Fatalf("loaded template data rendered %q, want %q", got, want)
+	}
+	if got := (&template.Manager{}).RenderString(data, `{{ .Conversation.AppliedSLAStatus }}|{{ .Conversation.SLAFirstResponseTime }}|{{ .Conversation.SLAResolutionTime }}|{{ .Conversation.FirstResponseMetAt }}|{{ .Conversation.ResolutionBreachedAt }}|{{ .Conversation.NextResponseBreachedAt }}`); got != "pending|1h|8h|2026-12-07T05:00:00Z|2026-12-07T05:00:00Z|2026-12-07T05:00:00Z" {
+		t.Fatalf("SLA state rendered %q", got)
+	}
+	db.MustExec(`UPDATE conversations SET assigned_user_id = NULL, assigned_team_id = NULL WHERE id = $1`, conversation.ID)
+	data, err = m.BuildTemplateData(conversation.UUID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (&template.Manager{}).RenderString(data, `{{ .Assignee.ID }}|{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.ID }}|{{ .Team.Name }}`); got != "0|||0|" {
+		t.Fatalf("unassigned template data rendered %q", got)
+	}
 }
 
 func TestAIConversationMessagesFilterBeforePagination(t *testing.T) {
