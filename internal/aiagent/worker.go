@@ -918,6 +918,7 @@ func isAIReply(msg cmodels.Message) bool {
 	return json.Unmarshal(msg.Meta, &meta) == nil && meta.AssistantID > 0
 }
 
+// hasUnattachedInlineImage finds HTML images without matching attachment URLs or content IDs. These images have no attachment data for the agent.
 func hasUnattachedInlineImage(msg cmodels.Message) bool {
 	if msg.ContentType != cmodels.ContentTypeHTML {
 		return false
