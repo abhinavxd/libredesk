@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { computed, createApp, h, nextTick, ref } from 'vue'
+import { useConversationRead } from '@main/composables/useConversationRead'
 import { useConversationStore } from './conversation'
 import { useUsersStore } from '@main/stores/users'
 import { useNotificationStore } from '@main/stores/notification'
@@ -31,6 +33,8 @@ const activity = { id: 3, uuid: 'activity', created_at: '2026-01-01T00:00:02Z', 
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  api.getConversationMessage.mockReset()
+  api.getConversationMessages.mockReset()
   route.value = { params: { uuid: 'conversation-a' } }
   api.getSidebarCounts.mockResolvedValue({ data: { data: {} } })
 })
@@ -220,6 +224,82 @@ describe('message recovery after reconnect', () => {
     expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid])
   })
 
+  it('recovers an abandoned reply after history refresh fails', async () => {
+    const store = setup()
+    const original = Promise.withResolvers()
+    const replacement = Promise.withResolvers()
+    api.getConversationMessage.mockReturnValueOnce(original.promise).mockReturnValueOnce(replacement.promise)
+    const pending = store.updateConversationMessage(reply)
+    api.getConversationMessages.mockRejectedValueOnce(new Error('Disconnected'))
+
+    const recovery = store.refreshMessagesAfterReconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    original.resolve({ data: { data: { ...reply, content: 'Stale reply' } } })
+    await pending
+    expect(store.hasPendingMessages).toBe(true)
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid])
+    expect(api.getConversationMessage).toHaveBeenCalledTimes(2)
+
+    replacement.resolve({ data: { data: { ...reply, content: 'Fresh reply' } } })
+    await recovery
+    expect(store.conversationMessages.find(message => message.uuid === reply.uuid).content).toBe('Fresh reply')
+    expect(store.hasPendingMessages).toBe(false)
+  })
+
+  it('keeps a later activity unread until the abandoned reply is recovered', async () => {
+    const store = setup()
+    const original = Promise.withResolvers()
+    const replacement = Promise.withResolvers()
+    api.getConversationMessage.mockReturnValueOnce(original.promise).mockReturnValueOnce(replacement.promise)
+    const pending = store.updateConversationMessage(reply)
+    await store.updateConversationMessage(activity)
+    api.getConversationMessages.mockRejectedValueOnce(new Error('Disconnected'))
+    const acknowledge = vi.fn().mockResolvedValue()
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    vi.stubGlobal('IntersectionObserver', class {
+      observe () {}
+      disconnect () {}
+    })
+    const app = createApp({
+      setup () {
+        const root = ref(document.createElement('div'))
+        const marker = ref(document.createElement('div'))
+        root.value.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500 })
+        marker.value.getBoundingClientRect = () => ({ top: 489, bottom: 490, height: 1 })
+        useConversationRead({
+          root, marker,
+          conversationUUID: computed(() => store.current?.uuid),
+          message: computed(() => store.conversationMessages.findLast(message => message.id > 0)),
+          loading: computed(() => store.messages.loading || store.messages.fetching || store.messages.fetchingLatest || store.hasPendingMessages),
+          acknowledge
+        })
+        return () => h('div')
+      }
+    })
+    const host = document.createElement('div')
+    app.mount(host)
+    try {
+      const recovery = store.refreshMessagesAfterReconnect()
+      await vi.advanceTimersByTimeAsync(0)
+      original.resolve({ data: { data: reply } })
+      await pending
+      await nextTick()
+      expect(store.conversationMessages.some(message => message.uuid === reply.uuid)).toBe(false)
+      expect(acknowledge).not.toHaveBeenCalled()
+
+      replacement.resolve({ data: { data: reply } })
+      await recovery
+      await nextTick()
+      expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid, activity.uuid])
+      expect(acknowledge).toHaveBeenCalledExactlyOnceWith('conversation-a', activity.uuid)
+    } finally {
+      app.unmount()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     ['before', false], ['before', true], ['after', true]
   ])('keeps a pending reply confirmed %s recovery (reply in fetched page: %s)', async (confirmation, inPage) => {
@@ -287,10 +367,11 @@ describe('message recovery after reconnect', () => {
     await pending
 
     expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid])
-    expect(store.hasPendingMessages).toBe(false)
+    expect(store.hasPendingMessages).toBe(timing === 'before')
     expect(api.getConversationMessages).toHaveBeenCalledTimes(1)
     if (timing === 'before') await finishRecovery()
     expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid])
+    expect(store.hasPendingMessages).toBe(false)
   })
 
   it('keeps a newer single message request pending when an older request finishes', async () => {

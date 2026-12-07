@@ -618,9 +618,10 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  // Keeps abandoned reply requests blocking reads until history recovery or replacement requests resolve them.
   async function refreshMessagesAfterReconnect () {
-    messageCacheGeneration++
-    messages.pending.clear()
+    const generation = ++messageCacheGeneration
+    const abandoned = [...messages.pending]
     for (const guard of messageLoadingGuards) guard.cancel()
     messageLoadingGuards.clear()
     messages.loading = false
@@ -631,6 +632,17 @@ export const useConversationStore = defineStore('conversation', () => {
     incrementMessageVersion()
     const uuid = router.currentRoute.value.params.uuid || conversation.data?.uuid
     if (uuid) await fetchMessages(uuid)
+    if (generation !== messageCacheGeneration) return
+    const failed = uuid && messages.data.getLastFetchedPage(uuid) === 0
+    const retries = []
+    for (const [messageUUID, conversationUUID] of abandoned) {
+      if (failed && conversationUUID === uuid && !messages.data.hasMessage(uuid, messageUUID)) {
+        retries.push(fetchMessage(uuid, messageUUID))
+      } else {
+        messages.pending.delete(messageUUID)
+      }
+    }
+    await Promise.all(retries)
   }
 
   async function fetchNextMessages () {
