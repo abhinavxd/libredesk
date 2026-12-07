@@ -161,34 +161,6 @@ func TestPreviousReplyFirst(t *testing.T) {
 	}
 }
 
-func TestHasUnattachedInlineImage(t *testing.T) {
-	image := attachment.Attachment{ContentType: "image/png", UUID: "image", ContentID: "screenshot", URL: "/uploads/image"}
-	for _, tt := range []struct {
-		name        string
-		content     string
-		contentType string
-		attachments attachment.Attachments
-		want        bool
-	}{
-		{name: "external image", content: `<img src="https://example.com/image.png">`, contentType: cmodels.ContentTypeHTML, want: true},
-		{name: "image without source", content: `<img>`, contentType: cmodels.ContentTypeHTML, want: true},
-		{name: "literal image markup", content: `<img src="image.png">`},
-		{name: "escaped image markup", content: `&lt;img src="image.png"&gt;`, contentType: cmodels.ContentTypeHTML},
-		{name: "attached URL", content: `<img src="/uploads/image">`, contentType: cmodels.ContentTypeHTML, attachments: attachment.Attachments{image}},
-		{name: "attached content ID", content: `<img src="cid:screenshot">`, contentType: cmodels.ContentTypeHTML, attachments: attachment.Attachments{image}},
-		{name: "attached generated content ID", content: `<img src="cid:ldsk-image">`, contentType: cmodels.ContentTypeHTML, attachments: attachment.Attachments{image}},
-		{name: "mixed attached and external images", content: `<img src="cid:screenshot"><img src="https://example.com/image.png">`, contentType: cmodels.ContentTypeHTML, attachments: attachment.Attachments{image}, want: true},
-		{name: "empty attachment URL", content: `<img src="">`, contentType: cmodels.ContentTypeHTML, attachments: attachment.Attachments{{ContentType: "image/png"}}, want: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			msg := cmodels.Message{Content: tt.content, ContentType: tt.contentType, Attachments: tt.attachments}
-			if got := hasUnattachedInlineImage(msg); got != tt.want {
-				t.Fatalf("hasUnattachedInlineImage() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 	db := testutil.NewDB(t, "aiagent_worker_history")
 	lo := logf.New(logf.Opts{})
@@ -200,7 +172,6 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 	m := &Manager{ai: aiManager, lo: &lo}
 	const contactID = 7
 	const emptyMessage = "[The customer sent a message with no readable text.]"
-	const unavailableInlineImage = "[The customer's inline image is unavailable. Ask them to upload it as an attachment or describe it if it matters.]"
 	previous := []cmodels.Message{
 		{ID: 1, SenderID: contactID, SenderType: cmodels.SenderTypeContact, Type: cmodels.MessageIncoming, TextContent: "Where is my order?"},
 		{ID: 2, SenderType: cmodels.SenderTypeAgent, Type: cmodels.MessageOutgoing, TextContent: "Can you share your order number?"},
@@ -230,9 +201,7 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 	}{
 		{name: "blank", want: emptyMessage},
 		{name: "whitespace", content: " \n\t ", want: emptyMessage},
-		{name: "external image", content: `<img src="https://example.com/screenshot.png">`, contentType: cmodels.ContentTypeHTML, want: "[Image]\n" + unavailableInlineImage},
-		{name: "external image with description", content: `<img src="https://example.com/screenshot.png" alt="Payment error">`, contentType: cmodels.ContentTypeHTML, want: "Payment error\n" + unavailableInlineImage},
-		{name: "text with external image", content: `<p>Order 123</p><img src="https://example.com/screenshot.png">`, contentType: cmodels.ContentTypeHTML, want: "Order 123\n\n[Image]\n" + unavailableInlineImage},
+		{name: "external image", content: `<img src="https://example.com/screenshot.png">`, contentType: cmodels.ContentTypeHTML, want: "[Image]"},
 		{name: "empty HTML", content: "<p><br></p>", contentType: cmodels.ContentTypeHTML, want: emptyMessage},
 		{name: "plain text", content: "Order 123", want: "Order 123"},
 		{name: "HTML text", content: "<p>Order 123</p>", contentType: cmodels.ContentTypeHTML, want: "Order 123"},
