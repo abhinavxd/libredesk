@@ -251,6 +251,35 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	}
 }
 
+func TestOutgoingTemplateMissingAttributes(t *testing.T) {
+	db := testutil.NewDB(t, "outgoing_template_attributes")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `<p>{{ .Contact.CustomAttributes.missing }}|{{ .Conversation.CustomAttributes.missing }}|{{ .Contact.CustomAttributes.nested.missing }}|{{ .Contact.CustomAttributes.empty }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.CustomAttributes.count }}|{{ .Contact.FirstName }}</p>{{ template "content" . }}{{ range .PreviousMessages }}<p>{{ .SenderName }}|{{ .SenderEmail }}|{{ .Content }}</p>{{ end }}`
+	if _, err := m.Create(models.Template{Name: "Optional attributes", Type: TypeEmailOutgoing, IsDefault: true, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	data := BuildConversationData(cmodels.Conversation{Contact: cmodels.ConversationContact{
+		FirstName:        "Customer <one> & two",
+		CustomAttributes: json.RawMessage(`{"nested":{},"empty":null,"enabled":false,"count":0}`),
+	}}, umodels.User{}, umodels.User{})
+	data["PreviousMessages"] = []map[string]any{{
+		"SenderName": "Agent & B", "SenderEmail": "a&b@example.com", "Content": template.HTML("Old &lt;text&gt;<br>Second"),
+	}}
+	reply := `<p>Original <b>reply</b> {{ .Author.FirstName }}</p>`
+	got, err := m.RenderEmailWithTemplate(data, reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<p>||||false|0|Customer &lt;one&gt; &amp; two</p>` + reply + `<p>Agent &amp; B|a&amp;b@example.com|Old &lt;text&gt;<br>Second</p>`
+	if got != want {
+		t.Fatalf("rendered email = %q, want %q", got, want)
+	}
+}
+
 func TestRenderNotificationEmailUsesSystemLayout(t *testing.T) {
 	m := emailTemplateManager(t)
 	var header strings.Builder

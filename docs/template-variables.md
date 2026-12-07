@@ -99,7 +99,9 @@ Product: {{ . }}
 {{ end }}
 ```
 
-Use `with` or `if` for optional attributes. Go templates print `<no value>` when a missing map key is printed directly. `with` treats false, zero, null, and empty collections as empty. Print a known boolean or numeric attribute directly when those values need to appear.
+Outgoing email layouts render missing attributes as empty text and escape variable values for their HTML context. Reply HTML and formatted message history retain their markup.
+
+Use `with` or `if` for optional blocks. Staff message interpolation uses Go text templates, which print `<no value>` for a missing map key referenced directly. `with` treats false, zero, null, and empty collections as empty. Print a known boolean or numeric attribute directly when those values need to appear.
 
 For keys containing punctuation, use `index`:
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	htmltemplate "html/template"
 	"strings"
 	"text/template"
 	"text/template/parse"
@@ -70,22 +71,22 @@ func (m *Manager) RenderEmailWithTemplate(data any, content string) (string, err
 		defaultTmpl.Body = `{{ template "content" . }}`
 	}
 
-	baseTemplate, err := template.New(TmplBase).Funcs(m.funcMap).Parse(defaultTmpl.Body)
+	baseTemplate, err := htmltemplate.New(TmplBase).Funcs(m.funcMap).Parse(defaultTmpl.Body)
 	if err != nil {
 		return "", fmt.Errorf("parsing base template: %w", err)
 	}
 
 	// The reply is already rendered and can hold contact-supplied text, so it is inserted as a value and never parsed as a template.
 	contentCount := 0
-	contentFuncs := template.FuncMap{
+	contentFuncs := htmltemplate.FuncMap{
 		"_libredeskTrackContent": func() string {
 			contentCount++
 			return ""
 		},
-		"_libredeskReplyContent": func() string { return content },
+		"_libredeskReplyContent": func() htmltemplate.HTML { return htmltemplate.HTML(content) },
 	}
 	baseTemplate.Funcs(contentFuncs)
-	contentTemplate, err := template.New(TmplContent).Funcs(m.funcMap).Funcs(contentFuncs).Parse(`{{_libredeskTrackContent}}{{_libredeskReplyContent}}`)
+	contentTemplate, err := htmltemplate.New(TmplContent).Funcs(m.funcMap).Funcs(contentFuncs).Parse(`{{_libredeskTrackContent}}{{_libredeskReplyContent}}`)
 	if err != nil {
 		return "", fmt.Errorf("parsing content template: %w", err)
 	}

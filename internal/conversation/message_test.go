@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	htmltemplate "html/template"
 	"reflect"
 	"strings"
 	"testing"
@@ -118,6 +119,16 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 	}
 	if got := (&template.Manager{}).RenderString(data, `{{ .Assignee.ID }}|{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.ID }}|{{ .Team.Name }}`); got != "0|||0|" {
 		t.Fatalf("unassigned template data rendered %q", got)
+	}
+	db.MustExec(`UPDATE users SET first_name = 'Customer & <One>', email = 'customer&alias@example.com' WHERE id = $1`, contactID)
+	var messageID int
+	if err := db.Get(&messageID, `INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content, text_content, content_type)
+		VALUES ($1, $2, 'contact', 'incoming', 'received', $3, $3, 'text') RETURNING id`, conversation.ID, contactID, "First <text>\nSecond"); err != nil {
+		t.Fatal(err)
+	}
+	history := m.previousMessagesData(conversation.ID, messageID+1)
+	if len(history) != 1 || history[0].SenderName != "Customer & <One>" || history[0].SenderEmail != "customer&alias@example.com" || history[0].Content != htmltemplate.HTML("First &lt;text&gt;<br>Second") {
+		t.Fatalf("incorrect history escaping: %+v", history)
 	}
 }
 
