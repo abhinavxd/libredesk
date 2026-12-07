@@ -586,9 +586,34 @@ func TestHTML2TextMarkdownLinks(t *testing.T) {
 			want: "Mail [billing](mailto:billing@example.com).",
 		},
 		{
-			name: "linked image becomes bare url",
+			name: "linked image keeps its description and url",
 			html: `<a href="https://x.io"><img src="cid:1" alt="Banner"></a>`,
-			want: "https://x.io",
+			want: "[Banner](https://x.io)",
+		},
+		{
+			name: "image description",
+			html: `<p><img src="cid:1" alt="Screenshot of the error"></p>`,
+			want: "Screenshot of the error",
+		},
+		{
+			name: "image without description",
+			html: `<img src="cid:1">`,
+			want: "[Image]",
+		},
+		{
+			name: "blank image description",
+			html: `<img src="cid:1" alt="   ">`,
+			want: "[Image]",
+		},
+		{
+			name: "image description entities stay literal",
+			html: `<img src="cid:1" alt="Error &amp; &lt;details&gt;">`,
+			want: "Error & <details>",
+		},
+		{
+			name: "text and multiple images",
+			html: `<p>Screenshot:</p><p><img src="cid:1" alt="First error"></p><p><img src="cid:2"></p>`,
+			want: "Screenshot:\n\nFirst error\n\n[Image]",
 		},
 		{
 			name: "bold kept as markdown",
