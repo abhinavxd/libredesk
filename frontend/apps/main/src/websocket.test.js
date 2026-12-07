@@ -60,6 +60,38 @@ afterEach(() => {
 })
 
 describe('websocket reconnect timers', () => {
+  it('restores subscriptions and history when focus arrives during the retry delay', () => {
+    const client = new WebSocketClient()
+    client.init()
+    client.reconnect()
+    listeners.focus()
+    vi.advanceTimersByTime(1000)
+    const current = sockets[1]
+    current.emit('open')
+
+    expect(current.sent).toEqual([
+      { type: WS_EVENT.LIST_SUBSCRIBE_REPLACE, data: { uuids: ['conversation-a'] } },
+      { type: WS_EVENT.CONVERSATION_SUBSCRIBE, data: { conversation_uuid: 'conversation-a' } }
+    ])
+    expect(conversationStore.refreshMessagesAfterReconnect).toHaveBeenCalledOnce()
+  })
+
+  it('lets focus restart retries after reaching the attempt limit', () => {
+    const client = new WebSocketClient()
+    client.init()
+    client.reconnectAttempts = client.maxReconnectAttempts
+    client.reconnect()
+    expect(connectionStore.setConnectionFailed).toHaveBeenLastCalledWith(true)
+
+    listeners.focus()
+    vi.advanceTimersByTime(1000)
+    sockets[1].emit('open')
+
+    expect(sockets).toHaveLength(2)
+    expect(connectionStore.setConnectionFailed).toHaveBeenLastCalledWith(false)
+    expect(conversationStore.refreshMessagesAfterReconnect).toHaveBeenCalledOnce()
+  })
+
   it('keeps a successful connection and its subscriptions after focus schedules another retry', () => {
     const client = new WebSocketClient()
     client.init()

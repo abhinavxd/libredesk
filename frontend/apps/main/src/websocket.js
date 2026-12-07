@@ -215,6 +215,7 @@ export class WebSocketClient {
     })
 
     window.addEventListener('focus', () => {
+      if (this.isReconnecting) return
       if (this.socket?.readyState !== WebSocket.OPEN) {
         this.reconnectAttempts = 0
         this.reconnectInterval = 1000
