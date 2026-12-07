@@ -127,7 +127,15 @@ export default class MessageCache {
     _updateMessageBy (convId, msgId, mutate) {
         const conv = this.cache.get(convId)
         if (!conv) return
-        for (const msgs of [conv.snapshot, ...conv.pages.values()]) {
+        const snapshotIndex = conv.snapshot.findIndex(message => message.uuid === msgId)
+        if (snapshotIndex !== -1) {
+            // Updates received during a refresh must survive replacement of the snapshot.
+            const [message] = conv.snapshot.splice(snapshotIndex, 1)
+            mutate(message)
+            this.addMessage(convId, message)
+            return
+        }
+        for (const msgs of conv.pages.values()) {
             const msg = msgs.find(m => m.uuid === msgId)
             if (msg) mutate(msg)
         }

@@ -9,7 +9,7 @@ import { WebSocketClient } from '@main/websocket'
 const { api, route } = vi.hoisted(() => ({ route: { value: { params: { uuid: 'conversation-a' } } }, api: {
   getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), updateAssigneeLastSeen: vi.fn(),
   markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getAllConversations: vi.fn(), getUsersCompact: vi.fn(),
-  updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(), getSidebarCounts: vi.fn()
+  updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(), getSidebarCounts: vi.fn(), deleteMessage: vi.fn()
 } }))
 vi.mock('@main/api', () => ({ default: api }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: route }) }))
@@ -242,6 +242,38 @@ describe('message recovery after reconnect', () => {
     api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [oldMessage], page: 1, total_pages: 1 } } })
     await store.refreshMessagesAfterReconnect()
     expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, pendingUUID])
+  })
+
+  it('keeps a deleted private note deleted when an older recovery response arrives', async () => {
+    const store = setup()
+    const note = { ...reply, uuid: 'private-note', private: true, type: 'outgoing', content: 'Original note', text_content: 'Original note' }
+    const oldHistory = [oldMessage, { ...note }]
+    store.messages.data.addMessage('conversation-a', note)
+    const freshPage = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(freshPage.promise)
+    api.deleteMessage.mockResolvedValueOnce({ data: { data: { content: 'This note was deleted' } } })
+    const recovery = store.refreshMessagesAfterReconnect()
+    await store.deleteMessage('conversation-a', note.uuid)
+    freshPage.resolve({ data: { data: { results: oldHistory, page: 1, total_pages: 1 } } })
+    await recovery
+    const messages = store.conversationMessages.filter(message => message.uuid === note.uuid)
+    expect(messages).toHaveLength(1)
+    expect(messages[0].content).toBe('This note was deleted')
+    expect(messages[0].meta.deleted_at).toBeTruthy()
+  })
+
+  it('keeps send status updates received while history is refreshing', async () => {
+    const store = setup()
+    const sent = { ...reply, uuid: 'sent-reply', type: 'outgoing', sender_type: 'agent', status: 'pending' }
+    const oldHistory = [oldMessage, { ...sent }]
+    store.messages.data.addMessage('conversation-a', sent)
+    const freshPage = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(freshPage.promise)
+    const recovery = store.refreshMessagesAfterReconnect()
+    store.mergeMessageUpdate({ conversation_uuid: 'conversation-a', uuid: sent.uuid, status: 'sent' })
+    freshPage.resolve({ data: { data: { results: oldHistory, page: 1, total_pages: 1 } } })
+    await recovery
+    expect(store.conversationMessages.find(message => message.uuid === sent.uuid).status).toBe('sent')
   })
 })
 
