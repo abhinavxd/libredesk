@@ -261,6 +261,8 @@ export const useConversationStore = defineStore('conversation', () => {
 
   // Convos whose message cache is stale; drained lazily by fetchMessages on next open.
   let staleConversationUUIDs = new Set()
+  let messageCacheGeneration = 0
+  const messageLoadingGuards = new Set()
   const CONVERSATION_CACHE_MAX = 50
   const conversationDataCache = new Map()
 
@@ -553,12 +555,12 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   async function fetchMessages (uuid, fetchNextPage = false) {
-    const cache = messages.data
-    if (staleConversationUUIDs.has(uuid) && messages.data.hasConversation(uuid)) {
+    const generation = messageCacheGeneration
+    if (staleConversationUUIDs.has(uuid) && messages.data.getLastFetchedPage(uuid) > 0) {
       messages.fetchingLatest = true
       try {
         const response = await api.getConversationMessages(uuid, { page: 1, page_size: MESSAGE_LIST_PAGE_SIZE })
-        if (messages.data !== cache) return
+        if (generation !== messageCacheGeneration) return
         const newMessages = response.data?.data?.results || []
         let lastAdded = null
         for (const m of newMessages) {
@@ -576,12 +578,13 @@ export const useConversationStore = defineStore('conversation', () => {
           }, 100)
         }
       } catch (error) {
+        if (generation !== messageCacheGeneration) return
         emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
           variant: 'destructive',
           description: handleHTTPError(error).message
         })
       } finally {
-        messages.fetchingLatest = false
+        if (generation === messageCacheGeneration) messages.fetchingLatest = false
       }
     }
 
@@ -589,32 +592,43 @@ export const useConversationStore = defineStore('conversation', () => {
       return
     }
 
-    const guard = fetchNextPage ? null : delayedLoading(messages, 'loading')
+    const guard = fetchNextPage || messages.data.hasConversation(uuid) ? null : delayedLoading(messages, 'loading')
+    if (guard) messageLoadingGuards.add(guard)
     messages.fetching = true
     const page = messages.data.getLastFetchedPage(uuid) + 1
     try {
       const response = await api.getConversationMessages(uuid, { page, page_size: MESSAGE_LIST_PAGE_SIZE })
-      if (messages.data !== cache) return
+      if (generation !== messageCacheGeneration) return
       const result = response.data?.data || {}
       messages.data.addMessages(uuid, result.results || [], result.page, result.total_pages)
       clearPendingMessages(uuid)
       incrementMessageVersion()
     } catch (error) {
+      if (generation !== messageCacheGeneration) return
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
         description: handleHTTPError(error).message
       })
     } finally {
-      if (guard) guard.release()
-      messages.fetching = false
+      if (guard) messageLoadingGuards.delete(guard)
+      if (generation === messageCacheGeneration) {
+        if (guard) guard.release()
+        messages.fetching = false
+      }
     }
   }
 
   async function refreshMessagesAfterReconnect () {
-    messages.data = new MessageCache()
+    messageCacheGeneration++
+    for (const guard of messageLoadingGuards) guard.cancel()
+    messageLoadingGuards.clear()
+    messages.loading = false
+    messages.fetching = false
+    messages.fetchingLatest = false
+    messages.data.invalidate()
     staleConversationUUIDs.clear()
     incrementMessageVersion()
-    const uuid = conversation.data?.uuid
+    const uuid = router.currentRoute.value.params.uuid || conversation.data?.uuid
     if (uuid) await fetchMessages(uuid)
   }
 

@@ -8,12 +8,24 @@ export default class MessageCache {
 
     addMessages (convId, messages, page, totalPages) {
         const conv = this._getOrCreateConversation(convId)
+        if (page === 1) conv.snapshot = []
         const uniqueMsgs = messages.filter(m => !this.hasMessage(convId, m.uuid))
 
         conv.lastFetchedPage = Math.max(page, conv.lastFetchedPage)
         conv.hasMore = totalPages > conv.lastFetchedPage
         conv.totalPages = totalPages
         conv.pages.set(page, [...(conv.pages.get(page) || []), ...uniqueMsgs])
+    }
+
+    // Invalidated histories stay visible until a fresh first page succeeds.
+    invalidate () {
+        for (const [convId, conv] of this.cache) {
+            conv.snapshot = this._allMessages(convId)
+            conv.pages.clear()
+            conv.lastFetchedPage = 0
+            conv.totalPages = 1
+            conv.hasMore = true
+        }
     }
 
     purgeConversation (convId) {
@@ -61,12 +73,12 @@ export default class MessageCache {
     removeMessage (convId, msgId) {
         const conv = this.cache.get(convId)
         if (!conv) return
-        conv.pages.forEach(msgs => {
+        for (const msgs of [conv.snapshot, ...conv.pages.values()]) {
             const msgIndex = msgs.findIndex(m => m.uuid === msgId)
             if (msgIndex !== -1) {
                 msgs.splice(msgIndex, 1)
             }
-        })
+        }
     }
 
     hasMore (convId) {
@@ -93,6 +105,7 @@ export default class MessageCache {
         if (!this.cache.has(convId)) {
             this.cache.set(convId, {
                 pages: new Map(),
+                snapshot: [],
                 totalPages: 0,
                 lastFetchedPage: 0,
                 hasMore: false,
@@ -105,15 +118,15 @@ export default class MessageCache {
     _allMessages (convId) {
         const conv = this.cache.get(convId)
         if (!conv) return []
-        return Array.from(conv.pages.values()).flat()
+        return [...conv.snapshot, ...Array.from(conv.pages.values()).flat()]
     }
 
     _updateMessageBy (convId, msgId, mutate) {
         const conv = this.cache.get(convId)
         if (!conv) return
-        conv.pages.forEach(msgs => {
+        for (const msgs of [conv.snapshot, ...conv.pages.values()]) {
             const msg = msgs.find(m => m.uuid === msgId)
             if (msg) mutate(msg)
-        })
+        }
     }
 }

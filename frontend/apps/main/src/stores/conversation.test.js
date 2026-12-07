@@ -1,19 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { ref } from 'vue'
 import { useConversationStore } from './conversation'
 import { useUsersStore } from '@main/stores/users'
 import { useNotificationStore } from '@main/stores/notification'
 import { WebSocketClient } from '@main/websocket'
 
-const { api } = vi.hoisted(() => ({ api: {
+const { api, route } = vi.hoisted(() => ({ route: { value: { params: { uuid: 'conversation-a' } } }, api: {
   getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), updateAssigneeLastSeen: vi.fn(),
   markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getAllConversations: vi.fn(), getUsersCompact: vi.fn(),
   updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(), getSidebarCounts: vi.fn()
 } }))
 vi.mock('@main/api', () => ({ default: api }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: ref({ params: { uuid: 'conversation-a' } }) }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: route }) }))
 vi.mock('@main/stores/user', () => ({ useUserStore: () => ({ userID: 7, user: {}, can: () => true }) }))
 vi.mock('@main/composables/useEmitter', () => ({ useEmitter: () => ({ emit: vi.fn() }) }))
 vi.mock('@main/websocket', async importOriginal => ({
@@ -32,6 +31,7 @@ const activity = { id: 3, uuid: 'activity', created_at: '2026-01-01T00:00:02Z', 
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  route.value = { params: { uuid: 'conversation-a' } }
   api.getSidebarCounts.mockResolvedValue({ data: { data: {} } })
 })
 
@@ -67,6 +67,7 @@ describe('message recovery after reconnect', () => {
     const store = setup()
     store.messages.data.addMessages('conversation-b', [{ ...oldMessage, uuid: 'b-old' }], 1, 1)
     store.conversation.data = { uuid: 'conversation-b' }
+    route.value.params.uuid = 'conversation-b'
     const missedReply = { ...reply, uuid: 'b-missed', conversation_uuid: 'conversation-b' }
     api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [missedReply], page: 1, total_pages: 1 } } })
     const client = openSocket()
@@ -74,7 +75,7 @@ describe('message recovery after reconnect', () => {
 
     expect(client.subscribeToConversation).toHaveBeenCalledWith('conversation-b')
     expect(store.conversationMessages.map(message => message.uuid)).toEqual(['b-missed'])
-    expect(store.messages.data.hasConversation('conversation-a')).toBe(false)
+    expect(store.messages.data.getLastFetchedPage('conversation-a')).toBe(0)
 
     api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [oldMessage, reply], page: 1, total_pages: 1 } } })
     store.conversation.data = { uuid: 'conversation-a' }
@@ -123,9 +124,100 @@ describe('message recovery after reconnect', () => {
   it('invalidates histories without fetching when no conversation is open', async () => {
     const store = setup()
     store.conversation.data = null
+    route.value.params = {}
     await store.refreshMessagesAfterReconnect()
     expect(api.getConversationMessages).not.toHaveBeenCalled()
-    expect(store.messages.data.hasConversation('conversation-a')).toBe(false)
+    expect(store.messages.data.getLastFetchedPage('conversation-a')).toBe(0)
+    expect(store.messages.data.getAllPagesMessages('conversation-a')).toEqual([oldMessage])
+  })
+
+  it('retains visible history after a failed refresh and retries page one when loading more', async () => {
+    const store = setup()
+    api.getConversationMessages.mockRejectedValueOnce(new Error('Disconnected'))
+      .mockResolvedValueOnce({ data: { data: { results: [oldMessage, reply], page: 1, total_pages: 1 } } })
+    await store.refreshMessagesAfterReconnect()
+    expect(store.conversationMessages).toEqual([oldMessage])
+    expect(store.currentConversationHasMoreMessages).toBe(true)
+
+    await store.fetchNextMessages()
+    expect(api.getConversationMessages).toHaveBeenLastCalledWith('conversation-a', { page: 1, page_size: 30 })
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid])
+  })
+
+  it('refreshes the navigation target while its metadata is still loading', async () => {
+    const store = setup()
+    route.value.params.uuid = 'conversation-b'
+    const metadata = Promise.withResolvers()
+    const oldPage = Promise.withResolvers()
+    const message = { ...reply, uuid: 'b-missed', conversation_uuid: 'conversation-b' }
+    api.getConversation.mockReturnValueOnce(metadata.promise)
+    api.getConversationMessages.mockReturnValueOnce(oldPage.promise)
+      .mockResolvedValueOnce({ data: { data: { results: [message], page: 1, total_pages: 1 } } })
+    const pendingMetadata = store.fetchConversation('conversation-b')
+    const pendingMessages = store.fetchMessages('conversation-b')
+
+    await store.refreshMessagesAfterReconnect()
+    metadata.resolve({ data: { data: { uuid: 'conversation-b' } } })
+    oldPage.resolve({ data: { data: { results: [], page: 1, total_pages: 1 } } })
+    await Promise.all([pendingMetadata, pendingMessages])
+    expect(store.conversation.data.uuid).toBe('conversation-b')
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual(['b-missed'])
+    expect(api.getConversationMessages).toHaveBeenLastCalledWith('conversation-b', { page: 1, page_size: 30 })
+  })
+
+  it('keeps the recovery request loading when a discarded request finishes', async () => {
+    const store = setup()
+    store.messages.data.purgeConversation('conversation-a')
+    const oldPage = Promise.withResolvers()
+    const freshPage = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(oldPage.promise).mockReturnValueOnce(freshPage.promise)
+    const pending = store.fetchMessages('conversation-a')
+    await vi.advanceTimersByTimeAsync(350)
+    expect(store.messages.loading).toBe(true)
+
+    const recovery = store.refreshMessagesAfterReconnect()
+    await vi.advanceTimersByTimeAsync(350)
+    oldPage.resolve({ data: { data: { results: [oldMessage], page: 1, total_pages: 1 } } })
+    await pending
+    await vi.advanceTimersByTimeAsync(600)
+    expect(store.messages.fetching).toBe(true)
+    expect(store.messages.loading).toBe(true)
+
+    freshPage.resolve({ data: { data: { results: [reply], page: 1, total_pages: 1 } } })
+    await recovery
+    await vi.advanceTimersByTimeAsync(600)
+    expect(store.messages.fetching).toBe(false)
+    expect(store.messages.loading).toBe(false)
+  })
+
+  it('cancels pending loading timers when reconnecting without an open conversation', async () => {
+    const store = setup()
+    store.messages.data.purgeConversation('conversation-a')
+    const oldPage = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(oldPage.promise)
+    const pending = store.fetchMessages('conversation-a')
+    store.conversation.data = null
+    route.value.params = {}
+    await store.refreshMessagesAfterReconnect()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(store.messages.loading).toBe(false)
+    expect(store.messages.fetching).toBe(false)
+    oldPage.resolve({ data: { data: { results: [oldMessage], page: 1, total_pages: 1 } } })
+    await pending
+    expect(store.messages.fetching).toBe(false)
+  })
+
+  it('retains live messages arriving while invalidated history reloads', async () => {
+    const store = setup()
+    const freshPage = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(freshPage.promise)
+    const recovery = store.refreshMessagesAfterReconnect()
+    await vi.advanceTimersByTimeAsync(350)
+    expect(store.messages.loading).toBe(false)
+    store.messages.data.addMessage('conversation-a', reply)
+    freshPage.resolve({ data: { data: { results: [oldMessage], page: 1, total_pages: 1 } } })
+    await recovery
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid])
   })
 })
 
