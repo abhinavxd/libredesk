@@ -43,6 +43,92 @@ const setup = () => {
   return store
 }
 
+describe('message recovery after reconnect', () => {
+  beforeEach(() => vi.useFakeTimers())
+
+  afterEach(() => {
+    vi.clearAllTimers()
+    vi.useRealTimers()
+  })
+
+  const openSocket = (reconnect = true) => {
+    const client = new WebSocketClient()
+    client.socket = {}
+    client.reconnectAttempts = reconnect ? 1 : 0
+    vi.spyOn(client, 'setupPing').mockImplementation(() => {})
+    vi.spyOn(client, 'flushMessageQueue').mockImplementation(() => {})
+    vi.spyOn(client, 'subscribeListReplace').mockImplementation(() => {})
+    vi.spyOn(client, 'subscribeToConversation').mockImplementation(() => {})
+    client.handleOpen({ target: client.socket })
+    return client
+  }
+
+  it('refreshes the open conversation and refetches other cached conversations when opened', async () => {
+    const store = setup()
+    store.messages.data.addMessages('conversation-b', [{ ...oldMessage, uuid: 'b-old' }], 1, 1)
+    store.conversation.data = { uuid: 'conversation-b' }
+    const missedReply = { ...reply, uuid: 'b-missed', conversation_uuid: 'conversation-b' }
+    api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [missedReply], page: 1, total_pages: 1 } } })
+    const client = openSocket()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(client.subscribeToConversation).toHaveBeenCalledWith('conversation-b')
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual(['b-missed'])
+    expect(store.messages.data.hasConversation('conversation-a')).toBe(false)
+
+    api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [oldMessage, reply], page: 1, total_pages: 1 } } })
+    store.conversation.data = { uuid: 'conversation-a' }
+    await store.fetchMessages('conversation-a')
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid])
+  })
+
+  it('resets pagination when more than one page arrived during the outage', async () => {
+    const store = setup()
+    store.messages.data.addMessages('conversation-a', [{ ...oldMessage, uuid: 'older-message' }], 2, 2)
+    const missed = Array.from({ length: 45 }, (_, i) => ({ ...reply, id: i + 10, uuid: `missed-${i}` }))
+    api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: missed.slice(15), page: 1, total_pages: 3 } } })
+      .mockResolvedValueOnce({ data: { data: { results: [oldMessage, ...missed.slice(0, 15)], page: 2, total_pages: 3 } } })
+
+    await store.refreshMessagesAfterReconnect()
+    expect(store.messages.data.getLastFetchedPage('conversation-a')).toBe(1)
+    expect(store.currentConversationHasMoreMessages).toBe(true)
+    await store.fetchNextMessages()
+    expect(api.getConversationMessages).toHaveBeenLastCalledWith('conversation-a', { page: 2, page_size: 30 })
+    expect(store.conversationMessages).toHaveLength(46)
+  })
+
+  it('ignores a page response started before reconnection', async () => {
+    const store = setup()
+    store.messages.data.purgeConversation('conversation-a')
+    const { promise, resolve } = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(promise)
+      .mockResolvedValueOnce({ data: { data: { results: [reply], page: 1, total_pages: 2 } } })
+    const pending = store.fetchMessages('conversation-a')
+    await store.refreshMessagesAfterReconnect()
+    resolve({ data: { data: { results: [oldMessage], page: 1, total_pages: 1 } } })
+    await pending
+
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([reply.uuid])
+    expect(store.currentConversationHasMoreMessages).toBe(true)
+  })
+
+  it('keeps the initial connection from clearing messages', async () => {
+    const store = setup()
+    openSocket(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.getConversationMessages).not.toHaveBeenCalled()
+    expect(store.conversationMessages).toEqual([oldMessage])
+  })
+
+  it('invalidates histories without fetching when no conversation is open', async () => {
+    const store = setup()
+    store.conversation.data = null
+    await store.refreshMessagesAfterReconnect()
+    expect(api.getConversationMessages).not.toHaveBeenCalled()
+    expect(store.messages.data.hasConversation('conversation-a')).toBe(false)
+  })
+})
+
 describe('sidebar count refreshes', () => {
   beforeEach(() => {
     vi.useFakeTimers()

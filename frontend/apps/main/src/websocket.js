@@ -68,6 +68,7 @@ export class WebSocketClient {
       this.subscribeListReplace(uuids)
       const openUUID = this.convStore.conversation.data?.uuid
       if (openUUID) this.subscribeToConversation(openUUID)
+      this.convStore.refreshMessagesAfterReconnect()
     }
   }
 

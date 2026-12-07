@@ -553,10 +553,12 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   async function fetchMessages (uuid, fetchNextPage = false) {
+    const cache = messages.data
     if (staleConversationUUIDs.has(uuid) && messages.data.hasConversation(uuid)) {
       messages.fetchingLatest = true
       try {
         const response = await api.getConversationMessages(uuid, { page: 1, page_size: MESSAGE_LIST_PAGE_SIZE })
+        if (messages.data !== cache) return
         const newMessages = response.data?.data?.results || []
         let lastAdded = null
         for (const m of newMessages) {
@@ -592,6 +594,7 @@ export const useConversationStore = defineStore('conversation', () => {
     const page = messages.data.getLastFetchedPage(uuid) + 1
     try {
       const response = await api.getConversationMessages(uuid, { page, page_size: MESSAGE_LIST_PAGE_SIZE })
+      if (messages.data !== cache) return
       const result = response.data?.data || {}
       messages.data.addMessages(uuid, result.results || [], result.page, result.total_pages)
       clearPendingMessages(uuid)
@@ -605,6 +608,14 @@ export const useConversationStore = defineStore('conversation', () => {
       if (guard) guard.release()
       messages.fetching = false
     }
+  }
+
+  async function refreshMessagesAfterReconnect () {
+    messages.data = new MessageCache()
+    staleConversationUUIDs.clear()
+    incrementMessageVersion()
+    const uuid = conversation.data?.uuid
+    if (uuid) await fetchMessages(uuid)
   }
 
   async function fetchNextMessages () {
@@ -1341,6 +1352,7 @@ export const useConversationStore = defineStore('conversation', () => {
     fetchConversation,
     fetchConversationsList,
     fetchMessages,
+    refreshMessagesAfterReconnect,
     updateConversationTags,
     updateAssignee,
     updatePriority,
