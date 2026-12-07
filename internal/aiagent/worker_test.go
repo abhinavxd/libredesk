@@ -201,7 +201,7 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 	}{
 		{name: "blank", want: emptyMessage},
 		{name: "whitespace", content: " \n\t ", want: emptyMessage},
-		{name: "external image", content: `<img src="https://example.com/screenshot.png">`, contentType: cmodels.ContentTypeHTML, want: emptyMessage},
+		{name: "external image", content: `<img src="https://example.com/screenshot.png">`, contentType: cmodels.ContentTypeHTML, want: "[Image]"},
 		{name: "empty HTML", content: "<p><br></p>", contentType: cmodels.ContentTypeHTML, want: emptyMessage},
 		{name: "plain text", content: "Order 123", want: "Order 123"},
 		{name: "HTML text", content: "<p>Order 123</p>", contentType: cmodels.ContentTypeHTML, want: "Order 123"},
