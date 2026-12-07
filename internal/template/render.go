@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
+	"io"
 	"strings"
 	"text/template"
 	"text/template/parse"
@@ -356,9 +357,9 @@ func templateTime(value *time.Time) string {
 	return value.UTC().Format(time.RFC3339Nano)
 }
 
-// parseOutgoingTemplate checks syntax and requires a reply placeholder. Rendering checks that the reply actually appears.
-func parseOutgoingTemplate(body string, funcs template.FuncMap) (*template.Template, error) {
-	tmpl, err := template.New(TmplBase).Funcs(funcs).Parse(body)
+// parseOutgoingTemplate checks HTML contexts and requires a reply placeholder.
+func parseOutgoingTemplate(body string, funcs template.FuncMap) (*htmltemplate.Template, error) {
+	tmpl, err := htmltemplate.New(TmplBase).Funcs(htmltemplate.FuncMap(funcs)).Parse(body)
 	if err != nil {
 		return nil, err
 	}
@@ -368,6 +369,17 @@ func parseOutgoingTemplate(body string, funcs template.FuncMap) (*template.Templ
 	}
 	if count == 0 {
 		return nil, fmt.Errorf("outgoing template contains no reply template")
+	}
+	if _, err := tmpl.New(TmplContent).Parse(`{{ "" }}`); err != nil {
+		return nil, err
+	}
+	// A false branch checks HTML contexts without running user functions or data expressions.
+	validation, err := tmpl.New("_libredeskValidateOutgoing").Parse(`{{ if false }}{{ template "base" . }}{{ end }}`)
+	if err != nil {
+		return nil, err
+	}
+	if err := validation.Execute(io.Discard, nil /** data **/); err != nil {
+		return nil, err
 	}
 	return tmpl, nil
 }

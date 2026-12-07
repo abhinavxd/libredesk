@@ -118,6 +118,10 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 		{"comment only", `{{/* template "content" . */}}`, false},
 		{"comment and single", `{{/* template "content" . */}}{{ template "content" . }}`, true},
 		{"malformed", `{{ template "content" .`, false},
+		{"ambiguous URL", `{{ if .Contact.Email }}<a href="mailto:{{ else }}<a href="https://example.com/?q={{ end }}{{ .Contact.Email }}">Contact</a>{{ template "content" . }}`, false},
+		{"unfinished HTML context", `<a href="{{ .Contact.Email }}{{ template "content" . }}`, false},
+		{"different branch contexts", `{{ if .Show }}<a href="{{ else }}<p>{{ end }}{{ template "content" . }}`, false},
+		{"complete conditional URLs", `{{ if .Contact.Email }}<a href="mailto:{{ .Contact.Email }}">Contact</a>{{ else }}<a href="https://example.com/">Contact</a>{{ end }}{{ template "content" . }}`, true},
 		{"wrong name", `{{ template "contents" . }}`, false},
 		{"literal template text", `{{ printf "%s" "{{ template \"content\" . }}" }}`, false},
 		{"nested wrappers", `{{ define "inner" }}{{ template "content" . }}{{ end }}{{ define "outer" }}{{ template "inner" . }}{{ end }}{{ template "outer" . }}`, true},
@@ -145,6 +149,19 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 	}
 }
 
+func TestValidateOutgoingTemplateDoesNotExecuteFunctions(t *testing.T) {
+	m := &Manager{i18n: testutil.NewI18n(t), funcMap: template.FuncMap{
+		"mustNotRun": func() string {
+			t.Fatal("validation executed a template function")
+			return ""
+		},
+	}}
+	err := m.validateOutgoingTemplate(models.Template{Type: TypeEmailOutgoing, Body: `{{ mustNotRun }}{{ template "content" . }}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	db := testutil.NewDB(t, "outgoing_template_content")
 	lo := logf.New(logf.Opts{})
@@ -162,6 +179,8 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		"<p>Support header</p>",
 		`{{/* template "content" . */}}`,
 		`{{ template "content" .`,
+		`{{ if .Contact.Email }}<a href="mailto:{{ else }}<a href="https://example.com/?q={{ end }}{{ .Contact.Email }}">Contact</a>{{ template "content" . }}`,
+		`<a href="{{ .Contact.Email }}{{ template "content" . }}`,
 	} {
 		t.Run("reject "+body, func(t *testing.T) {
 			candidate := valid
