@@ -52,6 +52,10 @@ export class WebSocketClient {
 
   handleOpen (event) {
     if (event.target !== this.socket) return
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
     console.log('WebSocket connected')
     const wasReconnect = this.reconnectAttempts > 0
     this.reconnectInterval = 1000
