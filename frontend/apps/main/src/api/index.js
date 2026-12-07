@@ -718,6 +718,7 @@ const getNotificationPreferences = () => http.get('/api/v1/notifications/prefere
 const updateNotificationPreferences = (data) => http.put('/api/v1/notifications/preferences', data)
 const createPushSubscription = (data) => http.post('/api/v1/notifications/push-subscriptions', data)
 const deletePushSubscription = (endpoint) => http.delete('/api/v1/notifications/push-subscriptions', { data: { endpoint } })
+const testPushNotification = (endpoint) => http.post('/api/v1/notifications/push-subscriptions/test', { endpoint })
 
 const getCampaignStats = (id, params) => http.get(`/api/v1/inboxes/${id}/campaign-stats`, { params })
 
@@ -1021,5 +1022,6 @@ export default {
   updateNotificationPreferences,
   createPushSubscription,
   deletePushSubscription,
+  testPushNotification,
   getContactPageVisits
 }

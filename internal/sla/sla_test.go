@@ -611,6 +611,9 @@ func TestSendNotificationSurvivesBrokenEmailTemplate(t *testing.T) {
 			if len(dispatcher.notifications) != 1 {
 				t.Fatalf("dispatched alerts = %d, want 1", len(dispatcher.notifications))
 			}
+			if title := dispatcher.notifications[0].Title; !strings.HasPrefix(title, "SLA warning: First response for #") {
+				t.Fatalf("alert title = %q", title)
+			}
 			if recipient := dispatcher.notifications[0].Recipients[0]; recipient.UserID != 1 || recipient.Email != nil {
 				t.Fatalf("unexpected recipient after email failure: %+v", recipient)
 			}

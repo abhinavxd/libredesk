@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -216,6 +217,81 @@ func (m *PushManager) deliver(ctx context.Context, delivery pushDelivery) error 
 		}
 	}
 	return nil
+}
+
+// PushTestResult is the outcome of a test notification on one of the agent's subscribed devices.
+type PushTestResult struct {
+	// Service is the host of the browser's push service, e.g. fcm.googleapis.com.
+	Service string `json:"service"`
+	// Current marks the device that asked for the test.
+	Current bool   `json:"current"`
+	Sent    bool   `json:"sent"`
+	Status  int    `json:"status,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// SendTest sends a test notification right away to every device the agent subscribed, skipping
+// preferences and delays, and reports what each push service answered.
+func (m *PushManager) SendTest(ctx context.Context, userID int, currentEndpoint string) ([]PushTestResult, error) {
+	if m.publicKey == "" || m.privateKey == "" {
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("notification.browserPush.unavailable"), nil)
+	}
+	subscriptions, err := m.store.List(userID)
+	if err != nil {
+		m.lo.Error("error fetching push subscriptions", "user_id", userID, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if len(subscriptions) == 0 {
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("notification.browserPush.noDevices"), nil)
+	}
+	payload, err := json.Marshal(nmodels.PushPayload{
+		Title: m.i18n.T("notification.browserPush.testTitle"),
+		Body:  m.i18n.T("notification.browserPush.testBody"),
+		Tag:   "push_test",
+		URL:   "/account/notifications",
+	})
+	if err != nil {
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	results := make([]PushTestResult, 0, len(subscriptions))
+	for _, subscription := range subscriptions {
+		result := PushTestResult{Current: subscription.Endpoint == currentEndpoint}
+		if endpoint, err := url.Parse(subscription.Endpoint); err == nil {
+			result.Service = endpoint.Hostname()
+		}
+		resp, err := m.sender(ctx, payload, subscription, m.subject, m.publicKey, m.privateKey)
+		if err == nil && resp == nil {
+			err = errors.New("no response")
+		}
+		if err != nil {
+			m.lo.Error("test push notification failed", "subscription_id", subscription.ID, "error", err)
+			result.Error = m.i18n.Ts("notification.browserPush.unreachable", "error", err.Error())
+			results = append(results, result)
+			continue
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		result.Status = resp.StatusCode
+		switch {
+		case resp.StatusCode >= 200 && resp.StatusCode < 300:
+			result.Sent = true
+		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+			if err := m.store.DeleteByID(subscription.ID); err != nil {
+				m.lo.Error("error deleting expired push subscription", "subscription_id", subscription.ID, "error", err)
+			}
+			result.Error = m.i18n.T("notification.browserPush.expired")
+		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+			result.Error = m.i18n.Ts("notification.browserPush.keysRejected", "status", strconv.Itoa(resp.StatusCode))
+		default:
+			result.Error = m.i18n.Ts("notification.browserPush.rejected", "status", strconv.Itoa(resp.StatusCode))
+		}
+		if !result.Sent {
+			m.lo.Warn("test push notification not delivered", "subscription_id", subscription.ID, "status", resp.StatusCode)
+		}
+		results = append(results, result)
+	}
+	return results, nil
 }
 
 func loadVAPIDKeys(settings pushSettingStore) (string, string, error) {

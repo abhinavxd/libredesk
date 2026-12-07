@@ -834,7 +834,6 @@
   "navigation.reassignReplies": "Reatribuir respostas",
   "notification.conversationAssigned": "Conversa atribuída a você #{referenceNumber}",
   "notification.mentionedInConversation": "{author} mencionou você em #{referenceNumber}",
-  "notification.slaAlert": "SLA {type}: {metric} para #{referenceNumber}",
   "notification.slaDueIn": "Vencimento em {duration}",
   "notification.slaOverdue": "Vencido por {duration}",
   "oidc.edit": "Editar SSO",

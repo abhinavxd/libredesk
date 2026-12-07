@@ -20,6 +20,7 @@ const (
 	NotificationTypeNewReply               NotificationType = "new_reply"
 	NotificationTypeNewReplyParticipating  NotificationType = "new_reply_participating"
 	NotificationTypeConversationReopened   NotificationType = "conversation_reopened"
+	NotificationTypeUnassignedMessage      NotificationType = "unassigned_message"
 	NotificationTypeAutomation             NotificationType = "automation"
 	NotificationTypeSLAFirstResponseWarn   NotificationType = "sla_first_response_warning"
 	NotificationTypeSLAFirstResponseBreach NotificationType = "sla_first_response_breach"
@@ -43,6 +44,7 @@ var AgentNotificationTypes = []NotificationType{
 	NotificationTypeConversationReopened,
 	NotificationTypeNewReply,
 	NotificationTypeNewReplyParticipating,
+	NotificationTypeUnassignedMessage,
 	NotificationTypeSLAFirstResponseWarn,
 	NotificationTypeSLAFirstResponseBreach,
 	NotificationTypeSLANextResponseWarn,
@@ -62,12 +64,15 @@ var ReplyTypes = []NotificationType{
 	NotificationTypeNewReply,
 	NotificationTypeNewReplyParticipating,
 	NotificationTypeConversationReopened,
+	NotificationTypeUnassignedMessage,
 }
 
-// defaultDisabledTypes are off until an agent opts in. Every other type defaults to on.
-var defaultDisabledTypes = []NotificationType{
-	NotificationTypeNewReply,
-	NotificationTypeNewReplyParticipating,
+// defaultEnabledChannels lists, for the types that are not on everywhere by default, the
+// channels that are on until an agent changes them. Every other type defaults to on.
+var defaultEnabledChannels = map[NotificationType][]NotificationChannel{
+	NotificationTypeNewReply:              {NotificationChannelPush},
+	NotificationTypeNewReplyParticipating: {NotificationChannelPush},
+	NotificationTypeUnassignedMessage:     {NotificationChannelInApp, NotificationChannelPush},
 }
 
 // NotificationPreference is a per-channel toggle for a notification type.
@@ -134,9 +139,10 @@ type DeliveryResult struct {
 	Channels    []NotificationChannel
 }
 
-// DefaultEnabled reports the preference for a type when the agent has no stored row for it.
-func DefaultEnabled(nType NotificationType) bool {
-	return !slices.Contains(defaultDisabledTypes, nType)
+// DefaultEnabled reports the preference for a type and channel when the agent has no stored row for it.
+func DefaultEnabled(nType NotificationType, channel NotificationChannel) bool {
+	channels, ok := defaultEnabledChannels[nType]
+	return !ok || slices.Contains(channels, channel)
 }
 
 // UserNotification represents an in-app notification for a user.

@@ -769,8 +769,11 @@ func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANoti
 			notifType = metricNotificationTypes[scheduledNotification.Metric].breach
 		}
 
-		notificationTitle := m.i18n.Ts("notification.slaAlert",
-			"type", scheduledNotification.NotificationType,
+		titleKey := "notification.slaWarningAlert"
+		if scheduledNotification.NotificationType == NotificationTypeBreach {
+			titleKey = "notification.slaBreachAlert"
+		}
+		notificationTitle := m.i18n.Ts(titleKey,
 			"metric", metricLabel,
 			"referenceNumber", appliedSLA.ConversationReferenceNumber)
 

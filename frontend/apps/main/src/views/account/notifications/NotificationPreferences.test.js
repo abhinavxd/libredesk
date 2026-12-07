@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 
-const { getPreferences, savePreferences, refresh, enable, disable, emit } = vi.hoisted(() => ({
+const { getPreferences, savePreferences, refresh, enable, disable, sendTest, emit, push } = vi.hoisted(() => ({
   getPreferences: vi.fn(),
+  sendTest: vi.fn(),
+  push: {},
   savePreferences: vi.fn().mockResolvedValue({}),
   refresh: vi.fn(),
   enable: vi.fn().mockResolvedValue(true),
@@ -20,14 +22,19 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('@/composables/useEmitter', () => ({ useEmitter: () => ({ emit }) }))
 vi.mock('@shared-ui/utils/http.js', () => ({ handleHTTPError: (error) => error }))
 vi.mock('@/composables/usePushNotifications', () => ({
-  usePushNotifications: () => ({
-    supported: ref(true),
-    enabled: ref(false),
-    permission: ref('granted'),
-    refresh,
-    enable,
-    disable
-  })
+  usePushNotifications: () => {
+    Object.assign(push, {
+      secure: ref(true),
+      supported: ref(true),
+      enabled: ref(false),
+      permission: ref('granted'),
+      refresh,
+      enable,
+      disable,
+      sendTest
+    })
+    return push
+  }
 }))
 vi.mock('@shared-ui/components/ui/switch', () => ({
   Switch: {
@@ -109,12 +116,13 @@ describe('notification preferences', () => {
     await settle()
 
     expect(root.querySelector('[role="status"]')).toBeNull()
-    expect(root.querySelectorAll('button')).toHaveLength(1)
+    // The browser switch and the test button.
+    expect(root.querySelectorAll('button')).toHaveLength(2)
   })
 
   it('saves a channel toggle', async () => {
     await mount()
-    const email = root.querySelectorAll('button')[2]
+    const email = root.querySelectorAll('button')[3]
     expect(email).toBeDefined()
     email.click()
     await settle()
@@ -133,8 +141,8 @@ describe('notification preferences', () => {
     )
     await mount()
     const switches = root.querySelectorAll('button')
-    const inApp = switches[1]
-    const email = switches[2]
+    const inApp = switches[2]
+    const email = switches[3]
 
     email.click()
     email.click()
@@ -181,5 +189,60 @@ describe('notification preferences', () => {
     finishEnable(true)
     await settle()
     expect(root.querySelector('.animate-dot-flashing')).toBeNull()
+  })
+
+  describe('test notification', () => {
+    const testButton = () => root.querySelectorAll('button')[1]
+
+    it('explains a missing permission without calling the server', async () => {
+      await mount()
+      push.permission.value = 'default'
+      testButton().click()
+      await settle()
+      expect(sendTest).not.toHaveBeenCalled()
+      expect(root.textContent).toContain('notification.browserPush.notAllowed')
+    })
+
+    it('asks to subscribe this device first', async () => {
+      await mount()
+      testButton().click()
+      await settle()
+      expect(sendTest).not.toHaveBeenCalled()
+      expect(root.textContent).toContain('notification.browserPush.notSubscribed')
+    })
+
+    it('explains that push needs https', async () => {
+      await mount()
+      push.secure.value = false
+      await settle()
+      testButton().click()
+      await settle()
+      expect(sendTest).not.toHaveBeenCalled()
+      expect(root.textContent).toContain('notification.browserPush.insecure')
+    })
+
+    it('shows what every push service answered', async () => {
+      sendTest.mockResolvedValueOnce([
+        { service: 'fcm.googleapis.com', current: true, sent: true },
+        { service: 'web.push.apple.com', current: false, sent: false, error: 'keys rejected (HTTP 403)' }
+      ])
+      await mount()
+      push.enabled.value = true
+      testButton().click()
+      await settle()
+      expect(sendTest).toHaveBeenCalledTimes(1)
+      expect(root.textContent).toContain('notification.browserPush.testSent')
+      expect(root.textContent).toContain('web.push.apple.com')
+      expect(root.textContent).toContain('keys rejected (HTTP 403)')
+    })
+
+    it('shows the server error', async () => {
+      sendTest.mockRejectedValueOnce({ message: 'no devices' })
+      await mount()
+      push.enabled.value = true
+      testButton().click()
+      await settle()
+      expect(root.textContent).toContain('no devices')
+    })
   })
 })

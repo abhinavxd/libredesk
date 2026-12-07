@@ -63,8 +63,15 @@ func CanReceiveReply(agent umodels.User, nType models.NotificationType, assigned
 	if !agent.Enabled || !authz.CanReadAssignment(agent, assignedUserID, assignedTeamID) {
 		return false
 	}
-	if nType == models.NotificationTypeNewReplyParticipating {
+	switch nType {
+	case models.NotificationTypeNewReplyParticipating:
 		return participating && assignedUserID.Int != agent.ID
+	case models.NotificationTypeUnassignedMessage:
+		// Only while nobody has taken the conversation; a team conversation goes to its members alone.
+		if assignedUserID.Valid || participating {
+			return false
+		}
+		return !assignedTeamID.Valid || slices.Contains(agent.Teams.IDs(), assignedTeamID.Int)
 	}
 	return assignedUserID.Valid && assignedUserID.Int == agent.ID
 }

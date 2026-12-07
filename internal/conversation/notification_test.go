@@ -16,6 +16,7 @@ import (
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	nchannels "github.com/abhinavxd/libredesk/internal/notification/channels"
 	nmodels "github.com/abhinavxd/libredesk/internal/notification/models"
+	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -583,5 +584,80 @@ func TestMarkAsUnreadKeepsReplyNotificationsRead(t *testing.T) {
 	unread(0)
 	if now, err := m.UpdateUserLastSeen(conv.UUID, userID, "" /** messageUUID **/); err != nil || !now.LastSeenAt.After(latest.LastSeenAt) || now.ReadVersion <= markedUnread.ReadVersion {
 		t.Fatalf("empty message uuid did not mark read up to now: %v err=%v", now, err)
+	}
+}
+
+type agentMapStore struct {
+	userStore
+	agents map[int]umodels.User
+}
+
+func (s agentMapStore) GetAgentCachedOrLoad(id int) (umodels.User, error) {
+	agent, ok := s.agents[id]
+	if !ok {
+		return umodels.User{}, errors.New("not found")
+	}
+	return agent, nil
+}
+
+func TestReplyNotificationUnassignedRecipients(t *testing.T) {
+	db := testutil.NewDB(t, "reply_unassigned_recipients")
+	newUser := func(userType, email string, enabled bool) int {
+		t.Helper()
+		var id int
+		if err := db.Get(&id, `INSERT INTO users (type, email, first_name, last_name, enabled) VALUES ($1, $2, 'User', '', $3) RETURNING id`, userType, email, enabled); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	member := newUser("agent", "member@example.com", true)
+	other := newUser("agent", "other@example.com", true)
+	sender := newUser("agent", "sender@example.com", true)
+	participant := newUser("agent", "participant@example.com", true)
+	limited := newUser("agent", "limited@example.com", true)
+	newUser("agent", "disabled@example.com", false)
+	newUser("ai_assistant", "bot@example.com", true)
+	var teamID int
+	if err := db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type, timezone) VALUES ('Support', 'Manual', 'UTC') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO team_members (team_id, user_id) VALUES ($1, $2), ($1, $3)`, teamID, member, limited)
+
+	var q struct {
+		Agents *sqlx.Stmt `query:"get-unassigned-notification-agent-ids"`
+	}
+	if err := dbutil.ScanSQLFile("queries.sql", &q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	readAll := []string{authzmodels.PermConversationsRead, authzmodels.PermConversationsReadAll}
+	agents := map[int]umodels.User{
+		member:      {ID: member, Enabled: true, Permissions: readAll, Teams: tmodels.TeamsCompact{{ID: teamID}}},
+		other:       {ID: other, Enabled: true, Permissions: readAll},
+		sender:      {ID: sender, Enabled: true, Permissions: readAll},
+		participant: {ID: participant, Enabled: true, Permissions: readAll},
+		limited:     {ID: limited, Enabled: true, Permissions: []string{authzmodels.PermConversationsRead, authzmodels.PermConversationsReadAssigned}, Teams: tmodels.TeamsCompact{{ID: teamID}}},
+	}
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo, userStore: agentMapStore{agents: agents}}
+	m.q.GetUnassignedNotificationAgentIDs = q.Agents
+	ids := func(users []umodels.User) []int {
+		out := make([]int, len(users))
+		for i, u := range users {
+			out[i] = u.ID
+		}
+		return out
+	}
+	participants := []umodels.User{{ID: participant}}
+
+	got := ids(m.replyNotificationUnassigned(models.Conversation{}, sender, participants))
+	if want := []int{member, other}; !slices.Equal(got, want) {
+		t.Fatalf("no team: recipients = %v, want %v", got, want)
+	}
+	got = ids(m.replyNotificationUnassigned(models.Conversation{AssignedTeamID: null.IntFrom(teamID)}, sender, nil))
+	if want := []int{member}; !slices.Equal(got, want) {
+		t.Fatalf("team: recipients = %v, want %v", got, want)
+	}
+	if got := m.replyNotificationUnassigned(models.Conversation{AssignedUserID: null.IntFrom(member)}, sender, nil); len(got) != 0 {
+		t.Fatalf("assigned conversation notified %v", ids(got))
 	}
 }

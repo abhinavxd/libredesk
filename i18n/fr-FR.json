@@ -1743,7 +1743,6 @@
   "notification.mentionedInConversation": "{author} vous a mentionné dans #{referenceNumber}",
   "notification.newReply": "Nouvelle réponse sur #{referenceNumber}",
   "notification.settings": "Paramètres de notification",
-  "notification.slaAlert": "SLA {type} : {metric} pour #{referenceNumber}",
   "notification.slaDueIn": "Échéance dans {duration}",
   "notification.slaOverdue": "En retard de {duration}",
   "notification.type.assignment": "Une conversation m'a été assignée",

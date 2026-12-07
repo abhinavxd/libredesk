@@ -22,7 +22,7 @@ DROP TYPE IF EXISTS "sla_metric" CASCADE; CREATE TYPE "sla_metric" AS ENUM ('fir
 DROP TYPE IF EXISTS "sla_notification_type" CASCADE; CREATE TYPE "sla_notification_type" AS ENUM ('warning', 'breach');
 DROP TYPE IF EXISTS "activity_log_type" CASCADE; CREATE TYPE "activity_log_type" AS ENUM ('agent_login', 'agent_logout', 'agent_away', 'agent_away_reassigned', 'agent_online', 'agent_password_set', 'agent_role_permissions_changed', 'contact_deleted', 'contact_data_exported');
 DROP TYPE IF EXISTS "macro_visible_when" CASCADE; CREATE TYPE "macro_visible_when" AS ENUM ('replying', 'starting_conversation', 'adding_private_note');
-DROP TYPE IF EXISTS "user_notification_type" CASCADE; CREATE TYPE "user_notification_type" AS ENUM ('mention', 'assignment', 'sla_warning', 'sla_breach', 'new_reply', 'new_reply_participating', 'sla_first_response_warning', 'sla_first_response_breach', 'sla_next_response_warning', 'sla_next_response_breach', 'sla_resolution_warning', 'sla_resolution_breach', 'conversation_reopened', 'automation');
+DROP TYPE IF EXISTS "user_notification_type" CASCADE; CREATE TYPE "user_notification_type" AS ENUM ('mention', 'assignment', 'sla_warning', 'sla_breach', 'new_reply', 'new_reply_participating', 'sla_first_response_warning', 'sla_first_response_breach', 'sla_next_response_warning', 'sla_next_response_breach', 'sla_resolution_warning', 'sla_resolution_breach', 'conversation_reopened', 'automation', 'unassigned_message');
 DROP TYPE IF EXISTS "notification_channel" CASCADE; CREATE TYPE "notification_channel" AS ENUM ('in_app', 'email', 'push');
 DROP TYPE IF EXISTS "conversation_status_category" CASCADE; CREATE TYPE "conversation_status_category" AS ENUM ('open', 'waiting', 'resolved');
 DROP TYPE IF EXISTS "ai_knowledge_type" CASCADE; CREATE TYPE "ai_knowledge_type" AS ENUM ('snippet');
@@ -1496,6 +1496,33 @@ VALUES('email_notification'::template_type, '
 </div>
 
 ', false, 'Conversation reopened', '{{ L.Ts "email.reopened.subject" "referenceNumber" .Conversation.ReferenceNumber }}', true);
+
+INSERT INTO templates
+("type", body, is_default, "name", subject, is_builtin)
+VALUES('email_notification'::template_type, '
+<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
+
+<p>{{ L.Ts "email.unassignedMessage.intro" "name" .Author.FullName }}</p>
+
+<div>
+    {{ L.T "email.referenceNumber" }}: {{ .Conversation.ReferenceNumber }} <br>
+    {{ L.T "email.subject" }}: {{ .Conversation.Subject }}
+</div>
+
+<blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
+{{ .Message.Content }}
+</blockquote>
+
+<p>
+    <a href="{{ RootURL }}/inboxes/unassigned/conversation/{{ .Conversation.UUID }}">{{ L.T "email.viewConversation" }}</a>
+</p>
+
+<div>
+    {{ L.T "email.regards" }}<br>
+    {{ or SiteName "Libredesk" }}
+</div>
+
+', false, 'New message on unassigned conversation', '{{ L.Ts "email.unassignedMessage.subject" "referenceNumber" .Conversation.ReferenceNumber }}', true);
 
 INSERT INTO templates
 ("type", body, is_default, "name", subject, is_builtin)

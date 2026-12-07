@@ -149,7 +149,8 @@ import {
   MessageSquare,
   RotateCcw,
   AlertTriangle,
-  AlertCircle
+  AlertCircle,
+  Inbox
 } from 'lucide-vue-next'
 import { Button, buttonVariants } from '@shared-ui/components/ui/button'
 import { Skeleton } from '@shared-ui/components/ui/skeleton'
@@ -168,7 +169,14 @@ const notificationStyles = {
   assignment: { icon: UserPlus, class: 'text-accent-foreground' },
   new_reply: { icon: MessageSquare, class: 'text-primary' },
   new_reply_participating: { icon: MessageSquare, class: 'text-primary' },
-  conversation_reopened: { icon: RotateCcw, class: 'text-accent-foreground' }
+  conversation_reopened: { icon: RotateCcw, class: 'text-accent-foreground' },
+  unassigned_message: { icon: Inbox, class: 'text-primary' }
+}
+
+const notificationList = (type) => {
+  if (type === 'mention') return 'mentioned'
+  if (type === 'unassigned_message') return 'unassigned'
+  return 'assigned'
 }
 
 const getNotificationStyle = (type) => {
@@ -193,7 +201,7 @@ const handleNotificationClick = async (notification) => {
     router.push({
       name: 'inbox-conversation',
       params: {
-        type: notification.notification_type === 'mention' ? 'mentioned' : 'assigned',
+        type: notificationList(notification.notification_type),
         uuid: notification.conversation_uuid
       },
       query: notification.message_uuid ? { scrollTo: notification.message_uuid } : {}

@@ -833,7 +833,6 @@
   "navigation.reassignReplies": "प्रतिसाद पुन्हा नियुक्त करा",
   "notification.conversationAssigned": "संभाषण तुम्हाला नियुक्त केले #{referenceNumber}",
   "notification.mentionedInConversation": "{author} ने #{referenceNumber} मध्ये तुम्हाला उल्लेख केला",
-  "notification.slaAlert": "SLA {type}: {metric} #{referenceNumber} साठी",
   "notification.slaDueIn": "{duration} मध्ये देय",
   "notification.slaOverdue": "{duration} ने विलंबित",
   "oidc.edit": "SSO संपादित करा",

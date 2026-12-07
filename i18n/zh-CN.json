@@ -904,7 +904,6 @@
   "navigation.reassignReplies": "重新分配回复",
   "notification.conversationAssigned": "会话已分配给您 #{referenceNumber}",
   "notification.mentionedInConversation": "{author} 在 #{referenceNumber} 中提及了您",
-  "notification.slaAlert": "SLA {type}：{metric} - #{referenceNumber}",
   "notification.slaDueIn": "在 {duration} 内到期",
   "notification.slaOverdue": "逾期 {duration}",
   "oidc.edit": "编辑 SSO",

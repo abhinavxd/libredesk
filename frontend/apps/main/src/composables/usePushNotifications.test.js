@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createPushNotifications } from './usePushNotifications'
+import { createPushNotifications, subscriptionMatchesKey } from './usePushNotifications'
 
 const makeBrowser = ({ permission = 'default', subscription = null } = {}) => {
   const pushManager = {
@@ -147,5 +147,52 @@ describe('createPushNotifications', () => {
     await expect(state.disable()).rejects.toThrow('offline')
 
     expect(subscription.unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('subscribes again when the server keys changed', async () => {
+    const stale = {
+      endpoint: 'https://push.example/stale',
+      options: { applicationServerKey: new Uint8Array([1, 2, 3]).buffer },
+      toJSON: () => ({ endpoint: 'https://push.example/stale', keys: { p256dh: 'old', auth: 'old' } }),
+      unsubscribe: vi.fn().mockResolvedValue(true)
+    }
+    const { browser, pushManager } = makeBrowser({ permission: 'granted', subscription: stale })
+    pushManager.subscribe.mockResolvedValue(subscription)
+    const api = {
+      createPushSubscription: vi.fn().mockResolvedValue({}),
+      deletePushSubscription: vi.fn().mockResolvedValue({})
+    }
+    const state = createPushNotifications(api, browser)
+
+    await state.refresh('AQID', [stale.endpoint])
+    expect(stale.unsubscribe).not.toHaveBeenCalled()
+
+    await state.refresh('BAUG', [stale.endpoint])
+    expect(stale.unsubscribe).toHaveBeenCalled()
+    expect(api.deletePushSubscription).toHaveBeenCalledWith(stale.endpoint)
+    expect(api.createPushSubscription).toHaveBeenLastCalledWith(expect.objectContaining({ endpoint: subscription.endpoint }))
+    expect(state.enabled.value).toBe(true)
+  })
+
+  it('compares the subscription key with the server key', () => {
+    expect(subscriptionMatchesKey({ options: { applicationServerKey: new Uint8Array([1, 2, 3]).buffer } }, 'AQID')).toBe(true)
+    expect(subscriptionMatchesKey({ options: { applicationServerKey: new Uint8Array([4, 5, 6]).buffer } }, 'AQID')).toBe(false)
+    expect(subscriptionMatchesKey({}, 'AQID')).toBe(true)
+  })
+
+  it('sends a test notification naming this device', async () => {
+    const { browser } = makeBrowser({ permission: 'granted', subscription })
+    const api = { testPushNotification: vi.fn().mockResolvedValue({ data: { data: [{ current: true, sent: true }] } }) }
+    const state = createPushNotifications(api, browser)
+
+    const results = await state.sendTest()
+    expect(api.testPushNotification).toHaveBeenCalledWith(subscription.endpoint)
+    expect(results).toEqual([{ current: true, sent: true }])
+  })
+
+  it('reports pages outside a secure context', () => {
+    const { browser } = makeBrowser()
+    browser.isSecureContext = false
+    expect(createPushNotifications({}, browser).secure.value).toBe(false)
   })
 })

@@ -726,3 +726,38 @@ Antes, al incumplirse un SLA, la conversación se marcaba en rojo y se avisaba a
 
 - Tests: destinatarios (agente asignado, equipo cuando no hay agente, nadie, equipo asignado, sin duplicados), validación, evento una sola vez para primera respuesta, resolución y siguiente respuesta, y nada ante una respuesta tardía.
 - Prueba real: política de SLA con aviso de incumplimiento al "usuario asignado", equipo con dos agentes y una regla sobre "SLA incumplido: primera respuesta". En una conversación sin agente con el plazo vencido, los dos miembros del equipo reciben el aviso en la aplicación y por correo (en español). La regla sube la prioridad a Alta y deja la nota privada.
+
+## Notificaciones: conversaciones sin asignar, respuestas en el navegador y prueba de envío
+
+Un mensaje en una conversación sin agente no avisaba a nadie, y el primer mensaje de una conversación nueva tampoco llegaba a los avisos de respuesta. Además, "Nueva respuesta" estaba desactivada en todos los canales por defecto, y no había forma de saber por qué un navegador no recibía notificaciones.
+
+- **Nuevo tipo "Nuevo mensaje en una conversación sin asignar":** cuando un contacto escribe en una conversación que nadie ha tomado, se avisa a los miembros de su equipo o, si no tiene equipo, a todos los agentes que pueden verla. Se excluyen los agentes desactivados, los asistentes de IA y quien ya participa en la conversación, que recibe su propio aviso. Por defecto está activado en la aplicación y en el navegador, y desactivado por correo (hay plantilla traducida, "New message on unassigned conversation", por si se activa).
+  - Para una conversación nueva, el aviso espera 3 segundos y vuelve a leer la conversación, para que las reglas de conversación nueva puedan asignarla antes. Como las demás respuestas, el aviso push espera 5 segundos y se descarta si la conversación ya tiene agente o el agente ya la ha visto.
+  - Al pulsar el aviso se abre la conversación en "No asignado".
+  - La migración `v2.10.0-rc.3.13` añade el tipo y la plantilla.
+- **"Nueva respuesta" en el navegador por defecto:** las respuestas en conversaciones asignadas a mí, o en las que participo, están activadas por defecto en la columna Navegador. Siguen desactivadas en la aplicación y por correo. Las preferencias guardadas por cada agente no cambian.
+- **Botón "Enviar notificación de prueba"** (Cuenta → Notificaciones):
+  - Primero comprueba el navegador: conexión https, soporte de push (en iPhone/iPad explica que hay que instalar la app en la pantalla de inicio), permiso y suscripción de este dispositivo.
+  - Después el servidor envía la prueba al momento a todos los dispositivos del agente, sin preferencias ni esperas. Devuelve lo que respondió cada servicio push: aceptada, suscripción caducada (se borra), claves rechazadas (HTTP 401/403, típico tras cambiar las claves VAPID), otro rechazo con su código HTTP, o que el servidor no pudo conectar, con el error.
+  - Si el servicio push acepta la notificación pero no se ve, el mensaje lleva a los ajustes de notificaciones del sistema y a los modos de concentración.
+- **Claves VAPID cambiadas:** si el navegador tiene una suscripción hecha con otras claves, al abrir la aplicación se vuelve a suscribir con las actuales y se borra la antigua del servidor.
+- Los títulos de los avisos de SLA salen traducidos ("Aviso de SLA: …" / "SLA incumplido: …"); antes quedaba "breach" o "warning" en inglés.
+
+### Verificación
+
+- Tests:
+  - valores por defecto por canal;
+  - destinatarios sin asignar: sin equipo, con equipo, sin el remitente ni los participantes, nada si ya hay agente;
+  - comprobación al entregar: asignada, equipo, participante, ya vista;
+  - envío de prueba: aceptada, caducada, claves rechazadas, sin conexión y saturado;
+  - migración repetible;
+  - plantilla en español;
+  - ruta del aviso;
+  - resuscripción con claves nuevas;
+  - mensajes del botón.
+- Prueba real, con la aplicación en español y la base E2E:
+  - Un cliente escribe por el canal API: 6 agentes reciben "Nuevo mensaje sin asignar en #373". No lo reciben System ni el agente con un rol sin permiso de lectura.
+  - Tras asignarla a Ana, el siguiente mensaje no genera más avisos de "sin asignar".
+  - La matriz de Ana muestra los nuevos valores por defecto.
+  - El botón de prueba avisa primero de que el dispositivo no está suscrito. Tras activarlo, muestra el error real de cada dispositivo.
+- Hallazgo de la prueba: si el servidor sale a internet por un proxy (`HTTPS_PROXY`) con una IP privada, la protección SSRF bloquea la conexión al proxy y ningún push sale. El botón lo muestra ("ssrf: connection to reserved address … is blocked").

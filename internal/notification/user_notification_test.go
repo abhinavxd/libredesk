@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/abhinavxd/libredesk/internal/notification/models"
+	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/jmoiron/sqlx"
@@ -87,7 +88,7 @@ func TestReplyReadFollowsLastSeen(t *testing.T) {
 		t.Fatalf("reply created after it was read: %+v err=%v", late, err)
 	}
 	stats, err := f.manager.GetStats(f.userID)
-	if err != nil || stats.UnreadCount != 3 || stats.TotalCount != 7 {
+	if err != nil || stats.UnreadCount != 3 || stats.TotalCount != len(models.ReplyTypes)+4 {
 		t.Fatalf("stats=%+v err=%v", stats, err)
 	}
 	notifications, err := f.manager.GetAll(f.userID, 30, 0)
@@ -174,5 +175,62 @@ func TestReplyDeliveryRechecksEligibility(t *testing.T) {
 	ref.MessageID = null.IntFrom(f.messageIDs[1])
 	if _, err := f.checker.ShouldDeliver(f.userID, ref, models.NotificationChannelEmail); err == nil {
 		t.Fatal("database error was ignored")
+	}
+}
+
+func TestUnassignedMessageDelivery(t *testing.T) {
+	f := newReplyFixture(t, "reply_delivery_unassigned")
+	ref := models.NotificationReference{Type: models.NotificationTypeUnassignedMessage, ConversationID: null.IntFrom(f.convID), MessageID: null.IntFrom(f.messageIDs[1])}
+	check := func(want bool) {
+		t.Helper()
+		for _, channel := range []models.NotificationChannel{models.NotificationChannelEmail, models.NotificationChannelPush} {
+			got, err := f.checker.ShouldDeliver(f.userID, ref, channel)
+			if err != nil || got != want {
+				t.Fatalf("channel=%s deliver=%v want=%v err=%v", channel, got, want, err)
+			}
+		}
+	}
+	// Assigned to an agent: the assignee gets the reply notification instead.
+	check(false)
+	f.db.MustExec(`UPDATE conversations SET assigned_user_id = NULL WHERE id = $1`, f.convID)
+	check(true)
+
+	var teamID int
+	if err := f.db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type, timezone) VALUES ('Support', 'Manual', 'UTC') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	f.db.MustExec(`UPDATE conversations SET assigned_team_id = $1 WHERE id = $2`, teamID, f.convID)
+	// Only the team's members hear about a team conversation, even agents who can read every conversation.
+	check(false)
+	f.agents.agent.Teams = tmodels.TeamsCompact{{ID: teamID}}
+	check(true)
+
+	// Agents who replied get the participating notification instead.
+	f.db.MustExec(`INSERT INTO conversation_participants (conversation_id, user_id) VALUES ($1, $2)`, f.convID, f.userID)
+	f.db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, private) VALUES ($1, $2, 'agent', 'outgoing', 'sent', false)`, f.convID, f.userID)
+	check(false)
+	f.db.MustExec(`DELETE FROM conversation_participants WHERE conversation_id = $1`, f.convID)
+	check(true)
+
+	f.markSeen(t, 1)
+	check(false)
+}
+
+func TestCanReceiveUnassignedMessage(t *testing.T) {
+	agent := umodels.User{ID: 4, Enabled: true, Permissions: []string{"conversations:read", "conversations:read_unassigned"}}
+	if !CanReceiveReply(agent, models.NotificationTypeUnassignedMessage, null.Int{}, null.Int{}, false) {
+		t.Fatal("an agent who can see unassigned conversations should be told about them")
+	}
+	agent.Permissions = []string{"conversations:read", "conversations:read_assigned"}
+	if CanReceiveReply(agent, models.NotificationTypeUnassignedMessage, null.Int{}, null.Int{}, false) {
+		t.Fatal("an agent who cannot see unassigned conversations was notified")
+	}
+	agent.Permissions = []string{"conversations:read", "conversations:read_team_inbox"}
+	agent.Teams = tmodels.TeamsCompact{{ID: 9}}
+	if !CanReceiveReply(agent, models.NotificationTypeUnassignedMessage, null.Int{}, null.IntFrom(9), false) {
+		t.Fatal("a team member who can see the team inbox should be told")
+	}
+	if CanReceiveReply(agent, models.NotificationTypeUnassignedMessage, null.IntFrom(5), null.IntFrom(9), false) {
+		t.Fatal("a conversation taken by another agent is no longer unassigned")
 	}
 }

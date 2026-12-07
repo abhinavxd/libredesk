@@ -830,7 +830,6 @@
   "navigation.reassignReplies": "تخصیص مجدد پاسخ‌ها",
   "notification.conversationAssigned": "مکالمه به شما واگذار شد #{referenceNumber}",
   "notification.mentionedInConversation": "{author} شما را در #{referenceNumber} ذکر کرد",
-  "notification.slaAlert": "SLA {type}: {metric} برای #{referenceNumber}",
   "notification.slaDueIn": "سررسید در {duration}",
   "notification.slaOverdue": "{duration} تأخیر دارد",
   "oidc.edit": "ویرایش SSO",

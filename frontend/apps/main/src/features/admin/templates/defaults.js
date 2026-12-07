@@ -121,6 +121,27 @@ export const BUILT_IN_TEMPLATE_BODIES = {
     {{ L.T "email.regards" }}<br>
     {{ or SiteName "Libredesk" }}
 </div>`,
+  'New message on unassigned conversation': `<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
+
+<p>{{ L.Ts "email.unassignedMessage.intro" "name" .Author.FullName }}</p>
+
+<div>
+    {{ L.T "email.referenceNumber" }}: {{ .Conversation.ReferenceNumber }} <br>
+    {{ L.T "email.subject" }}: {{ .Conversation.Subject }}
+</div>
+
+<blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
+{{ .Message.Content }}
+</blockquote>
+
+<p>
+    <a href="{{ RootURL }}/inboxes/unassigned/conversation/{{ .Conversation.UUID }}">{{ L.T "email.viewConversation" }}</a>
+</p>
+
+<div>
+    {{ L.T "email.regards" }}<br>
+    {{ or SiteName "Libredesk" }}
+</div>`,
   'SLA breach warning': `<p>{{ L.Ts "email.greeting" "name" .Recipient.FirstName }}</p>
 
 <p>{{ L.Ts "email.sla.warning.intro" "referenceNumber" .Conversation.ReferenceNumber "metric" .SLA.Metric }}</p>

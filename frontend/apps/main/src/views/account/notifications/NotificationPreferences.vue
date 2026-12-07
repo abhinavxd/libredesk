@@ -32,6 +32,7 @@
             v-else
             :checked="pushNotifications.enabled.value"
             :disabled="
+              !pushNotifications.secure.value ||
               !pushNotifications.supported.value ||
               pushNotifications.permission.value === 'denied' ||
               !vapidPublicKey
@@ -39,6 +40,40 @@
             :aria-label="$t('globals.terms.browserNotification', 2)"
             @update:checked="updateBrowserPush"
           />
+        </div>
+
+        <div class="space-y-2">
+          <Button
+            variant="outline"
+            size="sm"
+            :disabled="isTestingPush"
+            @click="sendTestPush"
+          >
+            <DotLoader v-if="isTestingPush" class="mr-2" />
+            {{ $t('notification.browserPush.test') }}
+          </Button>
+          <div v-if="testMessage || testResults" role="status" class="space-y-1 text-xs">
+            <p v-if="testMessage" class="text-destructive">{{ testMessage }}</p>
+            <template v-if="currentResult">
+              <p v-if="currentResult.sent" class="text-muted-foreground">
+                {{ $t('notification.browserPush.testSent') }}
+              </p>
+              <p v-else class="text-destructive">{{ currentResult.error }}</p>
+            </template>
+            <template v-if="otherResults.length">
+              <p class="text-muted-foreground font-medium pt-1">
+                {{ $t('notification.browserPush.testOtherDevices') }}
+              </p>
+              <p
+                v-for="(result, index) in otherResults"
+                :key="index"
+                :class="result.sent ? 'text-muted-foreground' : 'text-destructive'"
+              >
+                {{ result.service }}:
+                {{ result.sent ? $t('notification.browserPush.testDelivered') : result.error }}
+              </p>
+            </template>
+          </div>
         </div>
 
         <div class="border border-border rounded-md divide-y divide-border">
@@ -86,6 +121,7 @@
 import { computed, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Switch } from '@shared-ui/components/ui/switch'
+import { Button } from '@shared-ui/components/ui/button'
 import { DotLoader } from '@shared-ui/components/ui/loader'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { useEmitter } from '@/composables/useEmitter'
@@ -102,6 +138,9 @@ const emailEnabled = ref(true)
 const vapidPublicKey = ref('')
 const pendingUpdates = ref(new Set())
 const isUpdatingBrowserPush = ref(false)
+const isTestingPush = ref(false)
+const testMessage = ref('')
+const testResults = ref(null)
 const pushNotifications = usePushNotifications()
 
 const channels = [
@@ -116,6 +155,7 @@ const typeLabels = {
   conversation_reopened: 'notification.type.conversationReopened',
   new_reply: 'notification.type.newReply',
   new_reply_participating: 'notification.type.newReplyParticipating',
+  unassigned_message: 'notification.type.unassignedMessage',
   sla_first_response_warning: 'notification.type.slaFirstResponseWarning',
   sla_first_response_breach: 'notification.type.slaFirstResponseBreach',
   sla_next_response_warning: 'notification.type.slaNextResponseWarning',
@@ -149,12 +189,50 @@ const fetchPreferences = async () => {
   }
 }
 
+const isAppleMobile = () =>
+  typeof navigator !== 'undefined' && /iPhone|iPad|iPod/.test(navigator.userAgent || '')
+
 const browserPushDescription = computed(() => {
-  if (!pushNotifications.supported.value) return t('notification.browserPush.unsupported')
+  if (!pushNotifications.secure.value) return t('notification.browserPush.insecure')
+  if (!pushNotifications.supported.value) {
+    return isAppleMobile()
+      ? t('notification.browserPush.iosHint')
+      : t('notification.browserPush.unsupported')
+  }
   if (pushNotifications.permission.value === 'denied') return t('notification.browserPush.blocked')
   if (!vapidPublicKey.value) return t('notification.browserPush.unavailable')
   return ''
 })
+
+const currentResult = computed(() => testResults.value?.find((result) => result.current))
+const otherResults = computed(() => testResults.value?.filter((result) => !result.current) || [])
+
+// Checks this browser first, then asks the server to send a notification to every subscribed device.
+const sendTestPush = async () => {
+  if (isTestingPush.value) return
+  testMessage.value = ''
+  testResults.value = null
+  if (browserPushDescription.value) {
+    testMessage.value = browserPushDescription.value
+    return
+  }
+  if (pushNotifications.permission.value !== 'granted') {
+    testMessage.value = t('notification.browserPush.notAllowed')
+    return
+  }
+  if (!pushNotifications.enabled.value) {
+    testMessage.value = t('notification.browserPush.notSubscribed')
+    return
+  }
+  try {
+    isTestingPush.value = true
+    testResults.value = await pushNotifications.sendTest()
+  } catch (error) {
+    testMessage.value = handleHTTPError(error).message
+  } finally {
+    isTestingPush.value = false
+  }
+}
 
 const updateBrowserPush = async (value) => {
   if (isUpdatingBrowserPush.value) return

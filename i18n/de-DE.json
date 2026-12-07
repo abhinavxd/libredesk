@@ -834,7 +834,6 @@
   "navigation.logout": "Abmelden",
   "navigation.reassignReplies": "Antworten neu zuweisen",
   "notification.conversationAssigned": "Gespräch Ihnen zugewiesen #{referenceNumber}",
-  "notification.slaAlert": "SLA {type}: {metric} für #{referenceNumber}",
   "notification.slaDueIn": "Fällig in {duration}",
   "notification.slaOverdue": "Überfällig um {duration}",
   "oidc.edit": "SSO bearbeiten",

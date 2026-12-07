@@ -427,6 +427,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.PUT("/api/v1/notifications/preferences", auth(handleUpdateNotificationPreferences))
 	g.POST("/api/v1/notifications/push-subscriptions", auth(handleCreatePushSubscription))
 	g.DELETE("/api/v1/notifications/push-subscriptions", auth(handleDeletePushSubscription))
+	g.POST("/api/v1/notifications/push-subscriptions/test", auth(handleTestPushNotification))
 
 	// WebSocket.
 	g.GET("/ws", auth(func(r *fastglue.Request) error {

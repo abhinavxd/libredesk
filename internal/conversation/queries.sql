@@ -692,6 +692,16 @@ WHERE conversation_id =
     SELECT id FROM conversations WHERE uuid = $1
 );
 
+-- name: get-unassigned-notification-agent-ids
+-- Human agents told about messages in a conversation nobody has taken: the members of its team, or every agent when it has no team.
+SELECT users.id
+FROM users
+WHERE users.type = 'agent' AND users.enabled AND users.deleted_at IS NULL AND users.email != 'System'
+  AND ($1::INT IS NULL OR EXISTS (
+      SELECT 1 FROM team_members WHERE team_members.team_id = $1 AND team_members.user_id = users.id
+  ))
+ORDER BY users.id;
+
 -- name: get-conversation-participant-agents
 SELECT users.id, users.first_name, users.last_name, users.email
 FROM conversation_participants

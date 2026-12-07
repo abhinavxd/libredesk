@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	nmodels "github.com/abhinavxd/libredesk/internal/notification/models"
+	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/jmoiron/sqlx/types"
 	"github.com/zerodha/logf"
 )
@@ -288,4 +289,66 @@ func TestReplyPushWaitsAndRechecksWithoutDelayingMentions(t *testing.T) {
 			t.Fatal("unread reply was not pushed after delay")
 		}
 	})
+}
+
+func TestPushManagerSendTestReportsEveryDevice(t *testing.T) {
+	store := &fakePushStore{subscriptions: []PushSubscription{
+		{ID: 1, Endpoint: "https://fcm.googleapis.com/fcm/send/ok"},
+		{ID: 2, Endpoint: "https://updates.push.services.mozilla.com/wpush/v2/gone"},
+		{ID: 3, Endpoint: "https://web.push.apple.com/keys"},
+		{ID: 4, Endpoint: "https://push.example/down"},
+		{ID: 5, Endpoint: "https://push.example/busy"},
+	}}
+	lo := logf.New(logf.Opts{Writer: io.Discard})
+	m := &PushManager{
+		store:      store,
+		lo:         &lo,
+		i18n:       testutil.NewI18n(t),
+		publicKey:  "public",
+		privateKey: "private",
+		sender: func(_ context.Context, payload []byte, subscription PushSubscription, _, _, _ string) (*http.Response, error) {
+			if !strings.Contains(string(payload), `"tag":"push_test"`) {
+				t.Fatalf("unexpected payload: %s", payload)
+			}
+			status := map[int]int{1: http.StatusCreated, 2: http.StatusGone, 3: http.StatusForbidden, 5: http.StatusTooManyRequests}[subscription.ID]
+			if status == 0 {
+				return nil, errors.New("dial tcp: i/o timeout")
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
+		},
+	}
+
+	results, err := m.SendTest(context.Background(), 7, "https://fcm.googleapis.com/fcm/send/ok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 5 {
+		t.Fatalf("got %d results, want 5", len(results))
+	}
+	if r := results[0]; !r.Sent || !r.Current || r.Service != "fcm.googleapis.com" || r.Error != "" {
+		t.Fatalf("delivered device = %#v", r)
+	}
+	for i, r := range results[1:] {
+		if r.Sent || r.Current || r.Error == "" {
+			t.Fatalf("result %d = %#v, want a failure with a reason", i+1, r)
+		}
+	}
+	if !strings.Contains(results[2].Error, "403") || !strings.Contains(results[3].Error, "i/o timeout") || !strings.Contains(results[4].Error, "429") {
+		t.Fatalf("errors do not name the cause: %#v", results[1:])
+	}
+	if store.deletedID != 2 {
+		t.Fatalf("expired subscription not removed, deleted %d", store.deletedID)
+	}
+}
+
+func TestPushManagerSendTestNeedsKeysAndDevices(t *testing.T) {
+	i18n := testutil.NewI18n(t)
+	lo := logf.New(logf.Opts{Writer: io.Discard})
+	if _, err := (&PushManager{store: &fakePushStore{}, i18n: i18n, lo: &lo}).SendTest(context.Background(), 7, ""); err == nil {
+		t.Fatal("expected an error without VAPID keys")
+	}
+	m := &PushManager{store: &fakePushStore{}, i18n: i18n, lo: &lo, publicKey: "public", privateKey: "private"}
+	if _, err := m.SendTest(context.Background(), 7, ""); err == nil {
+		t.Fatal("expected an error without subscribed devices")
+	}
 }

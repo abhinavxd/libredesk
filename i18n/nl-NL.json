@@ -884,7 +884,6 @@
   "navigation.reassignReplies": "Antwoorden opnieuw toewijzen",
   "notification.conversationAssigned": "Gesprek aan jou toegewezen #{referenceNumber}",
   "notification.mentionedInConversation": "{author} heeft je vermeld in #{referenceNumber}",
-  "notification.slaAlert": "SLA {type}: {metric} voor #{referenceNumber}",
   "notification.slaDueIn": "Verloopt over {duration}",
   "notification.slaOverdue": "{duration} te laat",
   "oidc.edit": "SSO bewerken",

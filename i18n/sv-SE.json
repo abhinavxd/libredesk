@@ -1743,7 +1743,6 @@
   "notification.mentionedInConversation": "{author} nämnde dig i #{referenceNumber}",
   "notification.newReply": "Nytt svar i #{referenceNumber}",
   "notification.settings": "Aviseringsinställningar",
-  "notification.slaAlert": "SLA {type}: {metric} för #{referenceNumber}",
   "notification.slaDueIn": "Förfaller om {duration}",
   "notification.slaOverdue": "Försenad med {duration}",
   "notification.type.assignment": "Konversation tilldelad mig",

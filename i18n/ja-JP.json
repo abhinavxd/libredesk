@@ -857,7 +857,6 @@
   "notification.conversationReopened": "#{referenceNumber}の会話を再開しました",
   "notification.invalidPushSubscription": "このブラウザのサブスクリプションは無効です。無効にしてプッシュ通知を有効にし、再度お試し下さい。",
   "notification.mentionedInConversation": "{author} さんが #{referenceNumber} であなたをメンションしました",
-  "notification.slaAlert": "SLA {type}: {metric} (#{referenceNumber})",
   "notification.slaDueIn": "{duration} 後に期限",
   "notification.slaOverdue": "{duration} 超過",
   "notification.type.conversationReopened": "自分に割り当てられた会話は返信によって再開されます",

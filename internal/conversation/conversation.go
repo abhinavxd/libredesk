@@ -382,6 +382,7 @@ type queries struct {
 	GetConversationsByContactEmailForAI *sqlx.Stmt `query:"get-conversations-by-contact-email-for-ai"`
 	GetConversationParticipants         *sqlx.Stmt `query:"get-conversation-participants"`
 	GetConversationParticipantAgents    *sqlx.Stmt `query:"get-conversation-participant-agents"`
+	GetUnassignedNotificationAgentIDs   *sqlx.Stmt `query:"get-unassigned-notification-agent-ids"`
 	GetUserActiveConversationsCount     *sqlx.Stmt `query:"get-user-active-conversations-count"`
 	GetSidebarStandardCounts            *sqlx.Stmt `query:"get-sidebar-standard-counts"`
 	GetConversationsCountBase           string     `query:"get-conversations-count-base"`
@@ -1446,6 +1447,7 @@ func (m *Manager) NotifyNewReply(conversation models.Conversation, message model
 		assigneeType, assigneeTmpl, assigneeTitleKey = nmodels.NotificationTypeConversationReopened, template.TmplConversationReopened, "notification.conversationReopened"
 	}
 
+	participants := m.replyNotificationParticipants(conversation, message.SenderID)
 	groups := []replyNotificationGroup{
 		{
 			nType:      assigneeType,
@@ -1457,9 +1459,41 @@ func (m *Manager) NotifyNewReply(conversation models.Conversation, message model
 			nType:      nmodels.NotificationTypeNewReplyParticipating,
 			tmpl:       template.TmplNewReplyParticipating,
 			title:      m.i18n.Ts("notification.newReply", "referenceNumber", conversation.ReferenceNumber),
-			recipients: m.replyNotificationParticipants(conversation, message.SenderID),
+			recipients: participants,
 		},
+		m.unassignedNotificationGroup(conversation, message.SenderID, participants),
 	}
+	m.sendReplyNotificationGroups(conversation, message, groups)
+}
+
+// newConversationNotifyDelay gives new conversation rules, which run in the background, time to
+// assign a conversation before agents are told that nobody has it.
+var newConversationNotifyDelay = 3 * time.Second
+
+// NotifyNewConversation tells the agents who could take a new conversation about its first
+// message, if it is still unassigned once new conversation rules have run.
+func (m *Manager) NotifyNewConversation(conversationUUID string, message models.Message) {
+	time.Sleep(newConversationNotifyDelay)
+	conversation, err := m.GetConversation(0, conversationUUID, "")
+	if err != nil {
+		m.lo.Error("error fetching conversation for new conversation notification", "conversation_uuid", conversationUUID, "error", err)
+		return
+	}
+	m.sendReplyNotificationGroups(conversation, message, []replyNotificationGroup{
+		m.unassignedNotificationGroup(conversation, message.SenderID, nil),
+	})
+}
+
+func (m *Manager) unassignedNotificationGroup(conversation models.Conversation, senderID int, participants []umodels.User) replyNotificationGroup {
+	return replyNotificationGroup{
+		nType:      nmodels.NotificationTypeUnassignedMessage,
+		tmpl:       template.TmplUnassignedMessage,
+		title:      m.i18n.Ts("notification.unassignedMessage", "referenceNumber", conversation.ReferenceNumber),
+		recipients: m.replyNotificationUnassigned(conversation, senderID, participants),
+	}
+}
+
+func (m *Manager) sendReplyNotificationGroups(conversation models.Conversation, message models.Message, groups []replyNotificationGroup) {
 	if !slices.ContainsFunc(groups, func(g replyNotificationGroup) bool { return len(g.recipients) > 0 }) {
 		return
 	}
@@ -1499,6 +1533,30 @@ func (m *Manager) replyNotificationParticipants(conversation models.Conversation
 			continue
 		}
 		if agent, ok := m.notifiableAgent(participant.ID, conversation, nmodels.NotificationTypeNewReplyParticipating, true /** participating **/); ok {
+			agents = append(agents, agent)
+		}
+	}
+	return agents
+}
+
+// replyNotificationUnassigned returns the agents to tell about a message in a conversation no agent
+// has taken yet: the members of its team, or every agent when it has no team. Participants are left
+// out because they already get the participating notification.
+func (m *Manager) replyNotificationUnassigned(conversation models.Conversation, senderID int, participants []umodels.User) []umodels.User {
+	if conversation.AssignedUserID.Valid {
+		return nil
+	}
+	var ids []int
+	if err := m.q.GetUnassignedNotificationAgentIDs.Select(&ids, conversation.AssignedTeamID); err != nil {
+		m.lo.Error("error fetching agents for unassigned message notification", "conversation_uuid", conversation.UUID, "error", err)
+		return nil
+	}
+	agents := make([]umodels.User, 0, len(ids))
+	for _, id := range ids {
+		if id == senderID || slices.ContainsFunc(participants, func(p umodels.User) bool { return p.ID == id }) {
+			continue
+		}
+		if agent, ok := m.notifiableAgent(id, conversation, nmodels.NotificationTypeUnassignedMessage, false /** participating **/); ok {
 			agents = append(agents, agent)
 		}
 	}

@@ -83,6 +83,10 @@ describe('built-in template defaults', () => {
             .matchAll(/name:\s*"([^"]+)",\s*body:\s*`([^`]*)`/g)]
             .map(([, name, body]) => [name, body.trim()])
     )
+    // Templates added after that upgrade.
+    const addedTemplate = readFileSync(new URL('internal/migrations/v2.10.0-rc.3.13.go', repositoryURL), 'utf8')
+        .match(/const unassignedMessageTemplateBody = `([^`]*)`/)
+    upgradeBodies.set('New message on unassigned conversation', addedTemplate[1].trim())
     const normalize = body => body.replace(/\s+/g, ' ').trim()
 
     test.each(Object.keys(BUILT_IN_TEMPLATE_BODIES))('%s matches the fresh install default', name => {

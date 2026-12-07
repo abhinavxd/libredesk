@@ -23,6 +23,7 @@ const (
 	TmplNewReply              = "New reply from contact"
 	TmplNewReplyParticipating = "New reply on participating conversation"
 	TmplConversationReopened  = "Conversation reopened"
+	TmplUnassignedMessage     = "New message on unassigned conversation"
 
 	// Built-in templates fetched from memory stored in `static` directory.
 	TmplResetPassword = "reset-password"

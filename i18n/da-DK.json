@@ -814,7 +814,6 @@
   "navigation.reassignReplies": "Gentildel svar",
   "notification.conversationAssigned": "Samtale tildelt til dig #{referenceNumber}",
   "notification.mentionedInConversation": "{author} nævnte dig i #{referenceNumber}",
-  "notification.slaAlert": "SLA-advarsel {type}: {metric} for #{referenceNumber}",
   "notification.slaDueIn": "Forfalder om {duration}",
   "notification.slaOverdue": "Overskredet med {duration}",
   "oidc.edit": "Rediger SSO",

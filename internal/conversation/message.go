@@ -1820,6 +1820,7 @@ func (m *Manager) ProcessIncomingMessageHooks(message models.Message, isNewConve
 			m.webhookStore.TriggerEvent(wmodels.EventConversationCreated, conversation)
 			m.automation.EvaluateNewConversationRules(conversation)
 		}
+		go m.NotifyNewConversation(conversationUUID, message)
 		return nil
 	}
 
