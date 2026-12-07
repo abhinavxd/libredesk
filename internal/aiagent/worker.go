@@ -22,6 +22,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	htmlparser "golang.org/x/net/html"
 )
 
 const (
@@ -712,6 +713,9 @@ func (m *Manager) buildHistory(msgs []cmodels.Message, contactID int, loc *time.
 		var markers []string
 		// Only the customer's own attachments are worth showing the assistant.
 		if role == aimodels.RoleUser {
+			if hasUnattachedInlineImage(msg) {
+				markers = append(markers, "[The customer's inline image is unavailable. Ask them to upload it as an attachment or describe it if it matters.]")
+			}
 			for _, att := range msg.Attachments {
 				if !strings.HasPrefix(att.ContentType, "image/") {
 					m.lo.Debug("ai agent attachment not an image", "uuid", att.UUID, "content_type", att.ContentType)
@@ -912,4 +916,38 @@ func isAIReply(msg cmodels.Message) bool {
 		AssistantID int `json:"ai_assistant_id"`
 	}
 	return json.Unmarshal(msg.Meta, &meta) == nil && meta.AssistantID > 0
+}
+
+func hasUnattachedInlineImage(msg cmodels.Message) bool {
+	if msg.ContentType != cmodels.ContentTypeHTML {
+		return false
+	}
+	tokens := htmlparser.NewTokenizer(strings.NewReader(msg.Content))
+	for {
+		switch tokens.Next() {
+		case htmlparser.ErrorToken:
+			return false
+		case htmlparser.StartTagToken, htmlparser.SelfClosingTagToken:
+			token := tokens.Token()
+			if token.Data != "img" {
+				continue
+			}
+			var src string
+			for _, attr := range token.Attr {
+				if attr.Key == "src" {
+					src = strings.TrimSpace(attr.Val)
+					break
+				}
+			}
+			attached := slices.ContainsFunc(msg.Attachments, func(att attachment.Attachment) bool {
+				return strings.HasPrefix(att.ContentType, "image/") &&
+					((att.URL != "" && src == att.URL) ||
+						(att.ContentID != "" && src == "cid:"+att.ContentID) ||
+						(att.UUID != "" && src == "cid:ldsk-"+att.UUID))
+			})
+			if !attached {
+				return true
+			}
+		}
+	}
 }
