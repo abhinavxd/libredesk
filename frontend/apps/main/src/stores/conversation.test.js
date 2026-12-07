@@ -219,6 +219,30 @@ describe('message recovery after reconnect', () => {
     await recovery
     expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid])
   })
+
+  it.each(['before', 'after'])('keeps a pending reply confirmed %s the recovery response', async confirmation => {
+    const store = setup()
+    const pendingUUID = store.addPendingMessage('conversation-a', '<p>My reply</p>', false /* isPrivate */, { id: 7 })
+    const freshPage = Promise.withResolvers()
+    const sent = { ...reply, uuid: 'sent-reply', type: 'outgoing', sender_type: 'agent', sender_id: 7, echo_id: pendingUUID }
+    api.getConversationMessages.mockReturnValueOnce(freshPage.promise)
+    const recovery = store.refreshMessagesAfterReconnect()
+    if (confirmation === 'before') await store.updateConversationMessage(sent)
+    freshPage.resolve({ data: { data: { results: confirmation === 'after' ? [oldMessage, sent] : [oldMessage], page: 1, total_pages: 1 } } })
+    await recovery
+    if (confirmation === 'after') await store.updateConversationMessage(sent)
+
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, sent.uuid])
+    expect(api.getConversationMessage).not.toHaveBeenCalled()
+  })
+
+  it('keeps an unconfirmed pending reply visible after recovery', async () => {
+    const store = setup()
+    const pendingUUID = store.addPendingMessage('conversation-a', '<p>My reply</p>', false /* isPrivate */, { id: 7 })
+    api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [oldMessage], page: 1, total_pages: 1 } } })
+    await store.refreshMessagesAfterReconnect()
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, pendingUUID])
+  })
 })
 
 describe('sidebar count refreshes', () => {

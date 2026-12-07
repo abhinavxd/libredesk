@@ -991,18 +991,17 @@ export const useConversationStore = defineStore('conversation', () => {
       return
     }
 
-    if (!messages.data.hasMessage(message.conversation_uuid, message.uuid)) {
-      const echoId = message.echo_id
-      if (echoId && messages.data.hasMessage(message.conversation_uuid, echoId)) {
-        messages.data.updateMessage(message.conversation_uuid, echoId, {
-          uuid: message.uuid,
-          id: message.id,
-          created_at: message.created_at
-        })
-        incrementMessageVersion()
-        return
-      }
+    const echoId = message.echo_id
+    if (echoId && messages.data.hasMessage(message.conversation_uuid, echoId)) {
+      replacePendingMessage(message.conversation_uuid, echoId, {
+        uuid: message.uuid,
+        id: message.id,
+        created_at: message.created_at
+      })
+      return
+    }
 
+    if (!messages.data.hasMessage(message.conversation_uuid, message.uuid)) {
       if (message.type === 'activity') {
         const activityMessage = {
           uuid: message.uuid,

@@ -17,11 +17,14 @@ export default class MessageCache {
         conv.pages.set(page, [...(conv.pages.get(page) || []), ...uniqueMsgs])
     }
 
-    // Invalidated histories stay visible until a fresh first page succeeds.
+    // Pending sends stay live while cached history waits for a fresh first page.
     invalidate () {
         for (const [convId, conv] of this.cache) {
-            conv.snapshot = this._allMessages(convId)
+            const messages = this._allMessages(convId)
+            const pending = messages.filter(message => message.uuid.startsWith('pending-'))
+            conv.snapshot = messages.filter(message => !message.uuid.startsWith('pending-'))
             conv.pages.clear()
+            if (pending.length) conv.pages.set(1, pending)
             conv.lastFetchedPage = 0
             conv.totalPages = 1
             conv.hasMore = true
