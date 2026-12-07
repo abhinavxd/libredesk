@@ -275,6 +275,56 @@ describe('message recovery after reconnect', () => {
     await recovery
     expect(store.conversationMessages.find(message => message.uuid === sent.uuid).status).toBe('sent')
   })
+
+  it('combines fresh server fields with live patches during recovery', async () => {
+    const store = setup()
+    const csat = { ...reply, uuid: 'csat', status: 'pending', meta: { is_csat: true } }
+    store.messages.data.addMessage('conversation-a', csat)
+    const freshPage = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(freshPage.promise)
+    const recovery = store.refreshMessagesAfterReconnect()
+    store.mergeMessageUpdate({ conversation_uuid: 'conversation-a', uuid: csat.uuid, meta: { is_csat: true, rating: 0 } })
+    store.messages.data.updateMessageField('conversation-a', csat.uuid, 'content', '')
+    store.mergeMessageUpdate({ conversation_uuid: 'conversation-a', uuid: csat.uuid, private: false })
+    freshPage.resolve({ data: { data: { results: [oldMessage, { ...csat, status: 'sent', content: 'Stale content', meta: { is_csat: true }, private: true }], page: 1, total_pages: 1 } } })
+    await recovery
+    const messages = store.conversationMessages.filter(message => message.uuid === csat.uuid)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ status: 'sent', content: '', private: false, meta: { is_csat: true, rating: 0 } })
+  })
+
+  it('retains live patches for messages returned on a later page', async () => {
+    const store = setup()
+    const csat = { ...oldMessage, uuid: 'older-csat', status: 'pending', meta: { is_csat: true } }
+    store.messages.data.addMessages('conversation-a', [csat], 2, 2)
+    const freshPage = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(freshPage.promise)
+      .mockResolvedValueOnce({ data: { data: { results: [{ ...csat, status: 'sent', meta: { is_csat: true } }], page: 2, total_pages: 2 } } })
+    const recovery = store.refreshMessagesAfterReconnect()
+    store.mergeMessageUpdate({ conversation_uuid: 'conversation-a', uuid: csat.uuid, meta: { is_csat: true, rating: 5 } })
+    freshPage.resolve({ data: { data: { results: [reply], page: 1, total_pages: 2 } } })
+    await recovery
+    expect(store.conversationMessages.find(message => message.uuid === csat.uuid).meta.rating).toBe(5)
+    await store.fetchNextMessages()
+    const messages = store.conversationMessages.filter(message => message.uuid === csat.uuid)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ status: 'sent', meta: { rating: 5 } })
+  })
+
+  it('accepts fresh fields for pending replies confirmed during recovery', async () => {
+    const store = setup()
+    const pendingUUID = store.addPendingMessage('conversation-a', '<p>My reply</p>', false /* isPrivate */, { id: 7 })
+    const freshPage = Promise.withResolvers()
+    const sent = { ...reply, uuid: 'sent-reply', status: 'sent', type: 'outgoing', sender_type: 'agent', sender_id: 7, echo_id: pendingUUID }
+    api.getConversationMessages.mockReturnValueOnce(freshPage.promise)
+    const recovery = store.refreshMessagesAfterReconnect()
+    await store.updateConversationMessage(sent)
+    freshPage.resolve({ data: { data: { results: [oldMessage, sent], page: 1, total_pages: 1 } } })
+    await recovery
+    const messages = store.conversationMessages.filter(message => message.uuid === sent.uuid)
+    expect(messages).toHaveLength(1)
+    expect(messages[0].status).toBe('sent')
+  })
 })
 
 describe('sidebar count refreshes', () => {

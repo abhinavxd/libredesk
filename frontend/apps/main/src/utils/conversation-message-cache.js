@@ -9,6 +9,13 @@ export default class MessageCache {
     addMessages (convId, messages, page, totalPages) {
         const conv = this._getOrCreateConversation(convId)
         if (page === 1) conv.snapshot = []
+        for (const message of messages) {
+            const updates = conv.recoveryUpdates.get(message.uuid)
+            if (!updates) continue
+            const cached = this._allMessages(convId).find(item => item.uuid === message.uuid)
+            if (cached) Object.assign(cached, message, updates)
+            conv.recoveryUpdates.delete(message.uuid)
+        }
         const uniqueMsgs = messages.filter(m => !this.hasMessage(convId, m.uuid))
 
         conv.lastFetchedPage = Math.max(page, conv.lastFetchedPage)
@@ -24,6 +31,7 @@ export default class MessageCache {
             const pending = messages.filter(message => message.uuid.startsWith('pending-'))
             conv.snapshot = messages.filter(message => !message.uuid.startsWith('pending-'))
             conv.pages.clear()
+            conv.recoveryUpdates.clear()
             if (pending.length) conv.pages.set(1, pending)
             conv.lastFetchedPage = 0
             conv.totalPages = 1
@@ -66,16 +74,17 @@ export default class MessageCache {
     }
 
     updateMessage (convId, msgId, updates) {
-        this._updateMessageBy(convId, msgId, msg => Object.assign(msg, updates))
+        this._updateMessageBy(convId, msgId, updates)
     }
 
     updateMessageField (convId, msgId, field, value) {
-        this._updateMessageBy(convId, msgId, msg => { msg[field] = value })
+        this._updateMessageBy(convId, msgId, { [field]: value })
     }
 
     removeMessage (convId, msgId) {
         const conv = this.cache.get(convId)
         if (!conv) return
+        conv.recoveryUpdates.delete(msgId)
         for (const msgs of [conv.snapshot, ...conv.pages.values()]) {
             const msgIndex = msgs.findIndex(m => m.uuid === msgId)
             if (msgIndex !== -1) {
@@ -109,6 +118,7 @@ export default class MessageCache {
             this.cache.set(convId, {
                 pages: new Map(),
                 snapshot: [],
+                recoveryUpdates: new Map(),
                 totalPages: 0,
                 lastFetchedPage: 0,
                 hasMore: false,
@@ -124,20 +134,25 @@ export default class MessageCache {
         return [...conv.snapshot, ...Array.from(conv.pages.values()).flat()]
     }
 
-    _updateMessageBy (convId, msgId, mutate) {
+    _updateMessageBy (convId, msgId, updates) {
         const conv = this.cache.get(convId)
         if (!conv) return
         const snapshotIndex = conv.snapshot.findIndex(message => message.uuid === msgId)
         if (snapshotIndex !== -1) {
             // Updates received during a refresh must survive replacement of the snapshot.
             const [message] = conv.snapshot.splice(snapshotIndex, 1)
-            mutate(message)
             this.addMessage(convId, message)
-            return
         }
         for (const msgs of conv.pages.values()) {
             const msg = msgs.find(m => m.uuid === msgId)
-            if (msg) mutate(msg)
+            if (!msg) continue
+            Object.assign(msg, updates)
+            const previous = conv.recoveryUpdates.get(msgId)
+            if (conv.lastFetchedPage === 0 || previous) {
+                conv.recoveryUpdates.delete(msgId)
+                conv.recoveryUpdates.set(msg.uuid, { ...previous, ...updates })
+            }
+            return
         }
     }
 }
