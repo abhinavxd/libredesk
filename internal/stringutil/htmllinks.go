@@ -7,10 +7,10 @@ import (
 	"golang.org/x/net/html"
 )
 
-// HTML2TextMarkdownLinks converts HTML to text keeping links as markdown "[text](url)", the form a
-// model copies back into its reply and that Markdown2HTML turns into an anchor again.
+// HTML2TextMarkdownLinks preserves link destinations and image descriptions in plain text.
 func HTML2TextMarkdownLinks(htmlContent string) string {
 	if doc, err := html.Parse(strings.NewReader(htmlContent)); err == nil {
+		inlineImageDescriptions(doc)
 		inlineAnchorMarkdown(doc)
 		var b strings.Builder
 		if err := html.Render(&b, doc); err == nil {
@@ -18,6 +18,23 @@ func HTML2TextMarkdownLinks(htmlContent string) string {
 		}
 	}
 	return htmlToText(htmlContent, html2text.Options{})
+}
+
+func inlineImageDescriptions(n *html.Node) {
+	var next *html.Node
+	for child := n.FirstChild; child != nil; child = next {
+		next = child.NextSibling
+		if child.Type == html.ElementNode && child.Data == "img" {
+			text := strings.TrimSpace(attrValue(child, "alt"))
+			if text == "" {
+				text = "[Image]"
+			}
+			n.InsertBefore(&html.Node{Type: html.TextNode, Data: text}, child)
+			n.RemoveChild(child)
+			continue
+		}
+		inlineImageDescriptions(child)
+	}
 }
 
 func inlineAnchorMarkdown(n *html.Node) {

@@ -217,9 +217,7 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 			return
 		}
 		outbound.From = m.emailFromAddress(inb, message, selected)
-		if len(messageArticleIDs(message.Meta)) > 0 {
-			outbound.AltContent = stringutil.HTML2TextMarkdownLinks(message.Content)
-		}
+		outbound.AltContent = stringutil.HTML2TextMarkdownLinks(message.Content)
 
 		// Emails with no subject (e.g. arrived via IMAP with an empty Subject header) are
 		// rejected by some SMTP servers. Fall back to the reference number so replies go through.
