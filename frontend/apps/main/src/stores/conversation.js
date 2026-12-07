@@ -620,6 +620,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   async function refreshMessagesAfterReconnect () {
     messageCacheGeneration++
+    messages.pending.clear()
     for (const guard of messageLoadingGuards) guard.cancel()
     messageLoadingGuards.clear()
     messages.loading = false
@@ -637,9 +638,11 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   async function fetchMessage (conversationUUID, messageUUID) {
+    const generation = messageCacheGeneration
     messages.pending.set(messageUUID, conversationUUID)
     try {
       const response = await api.getConversationMessage(conversationUUID, messageUUID)
+      if (generation !== messageCacheGeneration) return
       if (response?.data?.data) {
         const newMsg = response.data.data
         messages.data.addMessage(conversationUUID, newMsg)
@@ -648,6 +651,7 @@ export const useConversationStore = defineStore('conversation', () => {
         return newMsg
       }
     } catch (error) {
+      if (generation !== messageCacheGeneration) return
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
         description: handleHTTPError(error).message
@@ -656,6 +660,7 @@ export const useConversationStore = defineStore('conversation', () => {
     staleConversationUUIDs.add(conversationUUID)
     const isCurrent = conversation.data?.uuid === conversationUUID
     if (isCurrent) await fetchMessages(conversationUUID)
+    if (generation !== messageCacheGeneration) return
     if (!isCurrent || !staleConversationUUIDs.has(conversationUUID)) messages.pending.delete(messageUUID)
     return messages.data.getAllPagesMessages(conversationUUID).find(message => message.uuid === messageUUID)
   }

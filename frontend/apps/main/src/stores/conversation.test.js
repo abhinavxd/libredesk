@@ -262,6 +262,55 @@ describe('message recovery after reconnect', () => {
     expect(messages[0].meta.deleted_at).toBeTruthy()
   })
 
+  it.each([
+    ['success', 'before'], ['empty', 'before'], ['failure', 'before'],
+    ['success', 'after'], ['empty', 'after'], ['failure', 'after']
+  ])('ignores a single message request completing with %s %s recovery finishes', async (outcome, timing) => {
+    const store = setup()
+    const singleMessage = Promise.withResolvers()
+    api.getConversationMessage.mockReturnValueOnce(singleMessage.promise)
+    const pending = store.updateConversationMessage(reply)
+    const recoveryPage = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(recoveryPage.promise)
+    const recovery = store.refreshMessagesAfterReconnect()
+    const finishRecovery = async () => {
+      recoveryPage.resolve({ data: { data: { results: [oldMessage], page: 1, total_pages: 1 } } })
+      await recovery
+    }
+    if (timing === 'after') await finishRecovery()
+
+    if (outcome === 'failure') singleMessage.reject(new Error('Disconnected'))
+    else singleMessage.resolve({ data: { data: outcome === 'success' ? reply : null } })
+    await pending
+
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid])
+    expect(store.hasPendingMessages).toBe(false)
+    expect(api.getConversationMessages).toHaveBeenCalledTimes(1)
+    if (timing === 'before') await finishRecovery()
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid])
+  })
+
+  it('keeps a newer single message request pending when an older request finishes', async () => {
+    const store = setup()
+    const oldRequest = Promise.withResolvers()
+    const newRequest = Promise.withResolvers()
+    api.getConversationMessage.mockReturnValueOnce(oldRequest.promise).mockReturnValueOnce(newRequest.promise)
+    const oldPending = store.updateConversationMessage(reply)
+    api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [oldMessage], page: 1, total_pages: 1 } } })
+    await store.refreshMessagesAfterReconnect()
+    const newPending = store.updateConversationMessage(reply)
+
+    oldRequest.resolve({ data: { data: reply } })
+    await oldPending
+    expect(store.hasPendingMessages).toBe(true)
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid])
+
+    newRequest.resolve({ data: { data: reply } })
+    await newPending
+    expect(store.hasPendingMessages).toBe(false)
+    expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid])
+  })
+
   it('keeps send status updates received while history is refreshing', async () => {
     const store = setup()
     const sent = { ...reply, uuid: 'sent-reply', type: 'outgoing', sender_type: 'agent', status: 'pending' }
