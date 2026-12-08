@@ -1015,6 +1015,23 @@ describe('reply status updates', () => {
     expect(findReply(store).meta).toEqual({ error: 'x' })
   })
 
+  it('ignores a server read that a retry overtook', async () => {
+    const store = setup()
+    const tempUUID = sendReply(store)
+    api.getConversationMessage.mockImplementationOnce(async () => {
+      store.mergeMessageUpdate(statusUpdate('failed'))
+      store.mergeMessageUpdate(statusUpdate('pending'))
+      return { data: { data: { uuid: 'server-reply', status: 'failed', meta: { error: 'old' } } } }
+    })
+    api.getConversationMessage.mockResolvedValue({ data: { data: { uuid: 'server-reply', status: 'sent' } } })
+    await store.updateConversationMessage(echo(tempUUID))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(findReply(store).status).toBe('pending')
+    expect(findReply(store).meta?.error).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(findReply(store).status).toBe('sent')
+  })
+
   it('reads the status from the server while the reply still shows pending', async () => {
     const store = setup()
     const tempUUID = sendReply(store)

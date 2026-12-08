@@ -1132,6 +1132,8 @@ export const useConversationStore = defineStore('conversation', () => {
   const HELD_UPDATE_MAX = 100
   const PENDING_RECHECK_MS = 5000
   const PENDING_RECHECK_ATTEMPTS = 3
+  // Messages with a status read in flight, and whether a live update arrived during it.
+  const statusReadsInFlight = new Map()
 
   function holdMessageUpdate (uuid, fields) {
     const now = Date.now()
@@ -1159,11 +1161,14 @@ export const useConversationStore = defineStore('conversation', () => {
     setTimeout(async () => {
       const current = messages.data.getAllPagesMessages(conversationUUID).find(m => m.uuid === messageUUID)
       if (current?.status !== 'pending') return
+      statusReadsInFlight.set(messageUUID, false)
       const response = await api.getConversationMessage(conversationUUID, messageUUID).catch(() => null)
+      const updatedDuringRead = statusReadsInFlight.get(messageUUID)
+      statusReadsInFlight.delete(messageUUID)
       const fresh = response?.data?.data
       const latest = messages.data.getAllPagesMessages(conversationUUID).find(m => m.uuid === messageUUID)
       if (latest?.status !== 'pending') return
-      if (fresh && fresh.status !== 'pending') {
+      if (!updatedDuringRead && fresh && fresh.status !== 'pending') {
         messages.data.updateMessage(conversationUUID, messageUUID, { status: fresh.status, ...(fresh.meta ? { meta: fresh.meta } : {}) })
         incrementMessageVersion()
         return
@@ -1174,6 +1179,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   function mergeMessageUpdate (data) {
     const { conversation_uuid, uuid, ...fields } = data
+    if (statusReadsInFlight.has(uuid)) statusReadsInFlight.set(uuid, true)
     if (!messages.data.hasMessage(conversation_uuid, uuid)) {
       if (conversation.data?.uuid === conversation_uuid) holdMessageUpdate(uuid, fields)
       return
