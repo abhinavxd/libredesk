@@ -2,11 +2,15 @@ package template
 
 import (
 	"bytes"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	htmltemplate "html/template"
+	"io"
 	"strings"
 	"text/template"
 	"text/template/parse"
+	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -68,22 +72,22 @@ func (m *Manager) RenderEmailWithTemplate(data any, content string) (string, err
 		defaultTmpl.Body = `{{ template "content" . }}`
 	}
 
-	baseTemplate, err := template.New(TmplBase).Funcs(m.funcMap).Parse(defaultTmpl.Body)
+	baseTemplate, err := htmltemplate.New(TmplBase).Funcs(m.funcMap).Parse(defaultTmpl.Body)
 	if err != nil {
 		return "", fmt.Errorf("parsing base template: %w", err)
 	}
 
 	// The reply is already rendered and can hold contact-supplied text, so it is inserted as a value and never parsed as a template.
 	contentCount := 0
-	contentFuncs := template.FuncMap{
+	contentFuncs := htmltemplate.FuncMap{
 		"_libredeskTrackContent": func() string {
 			contentCount++
 			return ""
 		},
-		"_libredeskReplyContent": func() string { return content },
+		"_libredeskReplyContent": func() htmltemplate.HTML { return htmltemplate.HTML(content) },
 	}
 	baseTemplate.Funcs(contentFuncs)
-	contentTemplate, err := template.New(TmplContent).Funcs(m.funcMap).Funcs(contentFuncs).Parse(`{{_libredeskTrackContent}}{{_libredeskReplyContent}}`)
+	contentTemplate, err := htmltemplate.New(TmplContent).Funcs(m.funcMap).Funcs(contentFuncs).Parse(`{{_libredeskTrackContent}}{{_libredeskReplyContent}}`)
 	if err != nil {
 		return "", fmt.Errorf("parsing content template: %w", err)
 	}
@@ -189,6 +193,7 @@ func (m *Manager) RenderNotificationEmail(content string, data any) (string, err
 	return rendered.String(), nil
 }
 
+// BuildConversationData exposes display fields and decoded custom attributes to conversation templates.
 func BuildConversationData(conversation cmodels.Conversation, recipient, author umodels.User) map[string]any {
 	isAIComposed := author.Type == umodels.UserTypeAIAssistant
 	authorData := personData(author)
@@ -196,22 +201,59 @@ func BuildConversationData(conversation cmodels.Conversation, recipient, author 
 		authorData = personData(umodels.User{})
 		authorData["FullName"] = ""
 	}
+	var assignee umodels.UserCompact
+	_ = json.Unmarshal(conversation.Assignee, &assignee)
+	tags := []string{}
+	if err := json.Unmarshal(conversation.Tags.JSON, &tags); err != nil || tags == nil {
+		tags = []string{}
+	}
+	inboxEmail, inboxReplyTo := "", ""
+	if conversation.InboxChannel == "email" {
+		inboxEmail, inboxReplyTo = conversation.InboxMail, conversation.InboxReplyTo
+	}
 	return map[string]any{
 		"Conversation": map[string]any{
-			"ReferenceNumber": conversation.ReferenceNumber,
-			"Subject":         conversation.Subject.String,
-			"Priority":        conversation.Priority.String,
-			"UUID":            conversation.UUID,
+			"ReferenceNumber":    conversation.ReferenceNumber,
+			"Subject":            conversation.Subject.String,
+			"Priority":           conversation.Priority.String,
+			"UUID":               conversation.UUID,
+			"Status":             conversation.Status.String,
+			"Tags":               tags,
+			"CustomAttributes":   templateAttributes(conversation.CustomAttributes),
+			"CreatedAt":          templateTime(&conversation.CreatedAt),
+			"ClosedAt":           templateTime(conversation.ClosedAt.Ptr()),
+			"ResolvedAt":         templateTime(conversation.ResolvedAt.Ptr()),
+			"SLAPolicyName":      conversation.SlaPolicyName.String,
+			"NextSLADeadlineAt":  templateTime(conversation.NextSLADeadlineAt.Ptr()),
+			"FirstResponseDueAt": templateTime(conversation.FirstResponseDueAt.Ptr()),
+			"ResolutionDueAt":    templateTime(conversation.ResolutionDueAt.Ptr()),
+			"NextResponseDueAt":  templateTime(conversation.NextResponseDueAt.Ptr()),
 		},
 		"Inbox": map[string]any{
 			"Name":    conversation.InboxName,
 			"Channel": conversation.InboxChannel,
+			"Email":   inboxEmail,
+			"ReplyTo": inboxReplyTo,
 		},
 		"Contact": map[string]any{
-			"FirstName": conversation.Contact.FirstName,
-			"LastName":  conversation.Contact.LastName,
-			"FullName":  conversation.Contact.FullName(),
-			"Email":     conversation.Contact.Email.String,
+			"FirstName":              conversation.Contact.FirstName,
+			"LastName":               conversation.Contact.LastName,
+			"FullName":               conversation.Contact.FullName(),
+			"Email":                  conversation.Contact.Email.String,
+			"PhoneNumber":            conversation.Contact.PhoneNumber.String,
+			"PhoneNumberCountryCode": conversation.Contact.PhoneNumberCountryCode.String,
+			"Country":                conversation.Contact.Country.String,
+			"ExternalUserID":         conversation.Contact.ExternalUserID.String,
+			"CustomAttributes":       templateAttributes(conversation.Contact.CustomAttributes),
+		},
+		"Assignee": map[string]any{
+			"FirstName": assignee.FirstName,
+			"LastName":  assignee.LastName,
+			"FullName":  strings.TrimSpace(assignee.FirstName + " " + assignee.LastName),
+			"Email":     assignee.Email.String,
+		},
+		"Team": map[string]any{
+			"Name": conversation.AssignedTeamName.String,
 		},
 		"Recipient":    personData(recipient),
 		"Author":       authorData,
@@ -228,9 +270,26 @@ func personData(person umodels.User) map[string]any {
 	}
 }
 
-// parseOutgoingTemplate checks syntax and requires a reply placeholder. Rendering checks that the reply actually appears.
-func parseOutgoingTemplate(body string, funcs template.FuncMap) (*template.Template, error) {
-	tmpl, err := template.New(TmplBase).Funcs(funcs).Parse(body)
+// templateAttributes decodes attribute objects and treats missing or invalid data as empty.
+func templateAttributes(raw []byte) map[string]any {
+	var attributes map[string]any
+	if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
+		return map[string]any{}
+	}
+	return attributes
+}
+
+// templateTime formats timestamps in UTC and leaves unset values empty.
+func templateTime(value *time.Time) string {
+	if value == nil || value.IsZero() {
+		return ""
+	}
+	return value.UTC().Format(time.RFC3339Nano)
+}
+
+// parseOutgoingTemplate checks HTML contexts and requires a reply placeholder.
+func parseOutgoingTemplate(body string, funcs template.FuncMap) (*htmltemplate.Template, error) {
+	tmpl, err := htmltemplate.New(TmplBase).Funcs(htmltemplate.FuncMap(funcs)).Parse(body)
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +299,17 @@ func parseOutgoingTemplate(body string, funcs template.FuncMap) (*template.Templ
 	}
 	if count == 0 {
 		return nil, fmt.Errorf("outgoing template contains no reply template")
+	}
+	if _, err := tmpl.New(TmplContent).Parse(`{{ "" }}`); err != nil {
+		return nil, err
+	}
+	// A false branch checks HTML contexts without running user functions or data expressions.
+	validation, err := tmpl.New("_libredeskValidateOutgoing").Parse(`{{ if false }}{{ template "base" . }}{{ end }}`)
+	if err != nil {
+		return nil, err
+	}
+	if err := validation.Execute(io.Discard, nil /** data **/); err != nil {
+		return nil, err
 	}
 	return tmpl, nil
 }

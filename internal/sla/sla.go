@@ -67,18 +67,23 @@ type notificationDispatcher interface {
 	Send(nmodels.Notification) ([]nmodels.DeliveryResult, error)
 }
 
+type conversationStore interface {
+	GetConversation(id int, uuid, refNum string) (cmodels.Conversation, error)
+}
+
 type Manager struct {
-	q                queries
-	lo               *logf.Logger
-	i18n             *i18n.I18n
-	teamStore        teamStore
-	userStore        userStore
-	appSettingsStore appSettingsStore
-	businessHrsStore businessHrsStore
-	template         *template.Manager
-	dispatcher       notificationDispatcher
-	wg               sync.WaitGroup
-	opts             Opts
+	q                 queries
+	lo                *logf.Logger
+	i18n              *i18n.I18n
+	teamStore         teamStore
+	userStore         userStore
+	appSettingsStore  appSettingsStore
+	businessHrsStore  businessHrsStore
+	template          *template.Manager
+	dispatcher        notificationDispatcher
+	conversationStore conversationStore
+	wg                sync.WaitGroup
+	opts              Opts
 }
 
 // Opts defines the options for creating SLA manager.
@@ -177,6 +182,10 @@ func New(
 		dispatcher:       dispatcher,
 		opts:             opts,
 	}, nil
+}
+
+func (m *Manager) SetConversationStore(store conversationStore) {
+	m.conversationStore = store
 }
 
 // Get retrieves an SLA by ID.
@@ -628,6 +637,11 @@ func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANoti
 		return nil
 	}
 
+	conversation, err := m.conversationStore.GetConversation(appliedSLA.ConversationID, "" /* uuid */, "" /* refNum */)
+	if err != nil {
+		return fmt.Errorf("fetching conversation for SLA notification: %w", err)
+	}
+
 	// Send to all recipients (agents).
 	for i, recipientS := range scheduledNotification.Recipients {
 		// Check if SLA is already met, if met mark notification as processed and return.
@@ -735,7 +749,7 @@ func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANoti
 		}
 
 		recipient := nmodels.Recipient{UserID: recipientID}
-		data := slaNotificationTemplateData(appliedSLA, agent, metricLabel, dueIn, overdueBy)
+		data := slaNotificationTemplateData(conversation, agent, metricLabel, dueIn, overdueBy)
 		content, subject, err := m.template.RenderStoredEmailTemplate(tmpl, data)
 
 		if err != nil {
@@ -1034,16 +1048,7 @@ func (m *Manager) recomputeDeadlinesInBatches(conversationIDs []int) {
 	}
 }
 
-func slaNotificationTemplateData(appliedSLA models.AppliedSLA, recipient umodels.User, metric, dueIn, overdueBy string) map[string]any {
-	conversation := cmodels.Conversation{
-		ReferenceNumber: appliedSLA.ConversationReferenceNumber,
-		Subject:         null.StringFrom(appliedSLA.ConversationSubject),
-		Priority:        appliedSLA.ConversationPriority,
-		UUID:            appliedSLA.ConversationUUID,
-		InboxName:       appliedSLA.ConversationInboxName,
-		InboxChannel:    appliedSLA.ConversationInboxChannel,
-		Contact:         appliedSLA.ConversationContact,
-	}
+func slaNotificationTemplateData(conversation cmodels.Conversation, recipient umodels.User, metric, dueIn, overdueBy string) map[string]any {
 	data := template.BuildConversationData(conversation, recipient, umodels.User{} /** author **/)
 	data["Recipient"].(map[string]any)["Email"] = recipient.Email
 	data["Author"].(map[string]any)["FullName"] = ""

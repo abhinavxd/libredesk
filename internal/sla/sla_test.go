@@ -3,6 +3,7 @@ package sla
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
@@ -33,6 +34,11 @@ type stubUserStore struct{}
 
 type stubAppSettingsStore struct{}
 
+type stubConversationStore struct {
+	conversation cmodels.Conversation
+	err          error
+}
+
 type stubBusinessHrsStore struct{ bh bmodels.BusinessHours }
 
 type stubNotificationDispatcher struct {
@@ -57,6 +63,10 @@ func (stubTeamStore) Get(id int) (tmodels.Team, error) { return tmodels.Team{}, 
 
 func (stubUserStore) GetAgent(int, string) (umodels.User, error) {
 	return umodels.User{Enabled: true}, nil
+}
+
+func (s stubConversationStore) GetConversation(int, string, string) (cmodels.Conversation, error) {
+	return s.conversation, s.err
 }
 
 func (stubAppSettingsStore) GetByPrefix(prefix string) (types.JSONText, error) {
@@ -544,6 +554,13 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 	if err := m.q.GetScheduledSLANotifications.Select(&pending); err != nil {
 		t.Fatal(err)
 	}
+	m.SetConversationStore(stubConversationStore{conversation: cmodels.Conversation{
+		CustomAttributes:  json.RawMessage(`{"order":123}`),
+		NextResponseDueAt: null.TimeFrom(time.Date(2026, time.December, 7, 5, 0, 0, 0, time.UTC)),
+		AssignedTeamName:  null.StringFrom("Billing"),
+		Contact:           cmodels.ConversationContact{CustomAttributes: json.RawMessage(`{"language":"ja"}`)},
+	}})
+	db.MustExec(`UPDATE templates SET body = '{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Team.Name }}|{{ .Conversation.NextResponseDueAt }}|{{ .SLA.Metric }}' WHERE name = $1`, template.TmplSLABreachWarning)
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
 	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n)
 	if err != nil {
@@ -555,6 +572,10 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 
 	if err := m.SendNotification(pending[0]); !errors.Is(err, dispatchErr) {
 		t.Fatalf("error = %v, want %v", err, dispatchErr)
+	}
+	deliveries := m.dispatcher.(*stubNotificationDispatcher).notifications
+	if len(deliveries) != 1 || deliveries[0].Recipients[0].Email == nil || !strings.Contains(deliveries[0].Recipients[0].Email.Content, "123|ja|Billing|2026-12-07T05:00:00Z|First response") {
+		t.Fatalf("notification did not render the full conversation context: %+v", deliveries)
 	}
 	if got := queryStr(t, db, `SELECT array_to_string(recipients, ',') FROM scheduled_sla_notifications WHERE id = $1`, pending[0].ID); got != "2,3" {
 		t.Fatalf("recipients = %q, want \"2,3\"", got)
@@ -1269,21 +1290,21 @@ func TestSLANotificationTemplateData(t *testing.T) {
 	content := htmltemplate.Must(htmltemplate.New("content").Option("missingkey=error").Parse(
 		`{{ .Conversation.ReferenceNumber }}|{{ .Conversation.Subject }}|{{ .Conversation.UUID }}|{{ .Conversation.Priority }}|{{ .Inbox.Name }}|{{ .Inbox.Channel }}|{{ .Contact.FullName }}|{{ .Contact.Email }}|{{ .Recipient.FullName }}|{{ if .Recipient.Email.Valid }}{{ .Recipient.Email.String }}{{ end }}|{{ .Author.FirstName }}|{{ .Author.LastName }}|{{ .Author.FullName }}|{{ .Author.Email }}|{{ .IsAIComposed }}|{{ .SLA.Metric }}|{{ .SLA.DueIn }}|{{ .SLA.OverdueBy }}`))
 	for _, tt := range []struct {
-		name      string
-		applied   models.AppliedSLA
-		recipient umodels.User
-		want      string
+		name         string
+		conversation cmodels.Conversation
+		recipient    umodels.User
+		want         string
 	}{
 		{
 			name: "conversation context and legacy email access",
-			applied: models.AppliedSLA{
-				ConversationReferenceNumber: "C-42",
-				ConversationSubject:         "Account <question>",
-				ConversationUUID:            "conversation-a",
-				ConversationPriority:        null.StringFrom("High"),
-				ConversationInboxName:       "Support",
-				ConversationInboxChannel:    "email",
-				ConversationContact: cmodels.ConversationContact{
+			conversation: cmodels.Conversation{
+				ReferenceNumber: "C-42",
+				Subject:         null.StringFrom("Account <question>"),
+				UUID:            "conversation-a",
+				Priority:        null.StringFrom("High"),
+				InboxName:       "Support",
+				InboxChannel:    "email",
+				Contact: cmodels.ConversationContact{
 					FirstName: "Customer", LastName: "A", Email: null.StringFrom("customer@example.com"),
 				},
 			},
@@ -1297,7 +1318,7 @@ func TestSLANotificationTemplateData(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			data := slaNotificationTemplateData(tt.applied, tt.recipient, "First response", "5 minutes", "2 minutes")
+			data := slaNotificationTemplateData(tt.conversation, tt.recipient, "First response", "5 minutes", "2 minutes")
 			var rendered strings.Builder
 			if err := content.Execute(&rendered, data); err != nil {
 				t.Fatal(err)
@@ -1330,6 +1351,7 @@ func newTestManagerBH(t *testing.T, bh bmodels.BusinessHours) (*Manager, *sqlx.D
 	if err != nil {
 		t.Fatalf("creating sla manager: %v", err)
 	}
+	mgr.SetConversationStore(stubConversationStore{})
 	return mgr, db
 }
 
