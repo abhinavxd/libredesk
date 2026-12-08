@@ -1161,7 +1161,9 @@ export const useConversationStore = defineStore('conversation', () => {
       if (current?.status !== 'pending') return
       const response = await api.getConversationMessage(conversationUUID, messageUUID).catch(() => null)
       const fresh = response?.data?.data
-      if (fresh && fresh.status !== 'pending' && messages.data.hasMessage(conversationUUID, messageUUID)) {
+      const latest = messages.data.getAllPagesMessages(conversationUUID).find(m => m.uuid === messageUUID)
+      if (latest?.status !== 'pending') return
+      if (fresh && fresh.status !== 'pending') {
         messages.data.updateMessage(conversationUUID, messageUUID, { status: fresh.status, ...(fresh.meta ? { meta: fresh.meta } : {}) })
         incrementMessageVersion()
         return

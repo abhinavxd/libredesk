@@ -985,15 +985,34 @@ describe('reply status updates', () => {
     expect(findReply(store).status).toBe('sent')
   })
 
-  it('drops held updates after thirty seconds and for other conversations', async () => {
+  it('drops held updates after thirty seconds', async () => {
+    const store = setup()
+    const tempUUID = sendReply(store)
+    store.mergeMessageUpdate(statusUpdate('failed'))
+    vi.setSystemTime(Date.now() + 30_001)
+    await store.updateConversationMessage(echo(tempUUID))
+    expect(findReply(store).status).toBe('pending')
+  })
+
+  it('does not hold updates for other conversations', async () => {
     const store = setup()
     const tempUUID = sendReply(store)
     store.mergeMessageUpdate({ ...statusUpdate(), conversation_uuid: 'conversation-b' })
-    store.mergeMessageUpdate(statusUpdate('failed'))
-    vi.advanceTimersByTime(30_001)
-    api.getConversationMessage.mockResolvedValue({ data: { data: { uuid: 'server-reply', status: 'pending' } } })
     await store.updateConversationMessage(echo(tempUUID))
     expect(findReply(store).status).toBe('pending')
+  })
+
+  it('keeps a status update that arrives during the server read', async () => {
+    const store = setup()
+    const tempUUID = sendReply(store)
+    api.getConversationMessage.mockImplementation(async () => {
+      store.mergeMessageUpdate({ ...statusUpdate('failed'), meta: { error: 'x' } })
+      return { data: { data: { uuid: 'server-reply', status: 'sent', meta: {} } } }
+    })
+    await store.updateConversationMessage(echo(tempUUID))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(findReply(store).status).toBe('failed')
+    expect(findReply(store).meta).toEqual({ error: 'x' })
   })
 
   it('reads the status from the server while the reply still shows pending', async () => {
