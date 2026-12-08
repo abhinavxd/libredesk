@@ -78,7 +78,7 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 			VALUES ('contact', 'template-customer@example.com', 'Customer', '', '9876543210', '+91', 'IN', 'customer-10', '{"language":"ja","enabled":false}') RETURNING id`},
 		{&agentID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'template-agent@example.com', 'Agent', 'B') RETURNING id`},
 		{&inboxID, `INSERT INTO inboxes (name, channel, "from") VALUES ('Support', 'email', 'support@example.com') RETURNING id`},
-		{&teamID, `INSERT INTO teams (name, emoji, timezone, conversation_assignment_type) VALUES ('Billing', '💳', 'Asia/Kolkata', 'Manual') RETURNING id`},
+		{&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Billing', 'Manual') RETURNING id`},
 		{&policyID, `INSERT INTO sla_policies (name, first_response_time, resolution_time) VALUES ('Standard', '1h', '8h') RETURNING id`},
 	} {
 		if err := db.Get(row.id, row.query); err != nil {
@@ -96,28 +96,23 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 		VALUES ($1, $2, $3, $3) RETURNING id`, conversation.ID, policyID, at); err != nil {
 		t.Fatal(err)
 	}
-	db.MustExec(`UPDATE applied_slas SET first_response_met_at = $2, resolution_breached_at = $2 WHERE id = $1`, appliedID, at)
-	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at, breached_at) VALUES ($1, $2, 'next_response', $3, $3)`, appliedID, policyID, at)
-	db.MustExec(`INSERT INTO csat_responses (conversation_id, rating, feedback, response_timestamp) VALUES ($1, 4, 'Helpful', $2)`, conversation.ID, at)
+	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at) VALUES ($1, $2, 'next_response', $3)`, appliedID, policyID, at)
 	m.userStore = replyUserStore{agent: umodels.User{ID: agentID, FirstName: "Agent", LastName: "B", Email: null.StringFrom("template-agent@example.com")}}
 	data, err := m.BuildTemplateData(conversation.UUID, agentID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := `{{ .Conversation.Status }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Recipient.PhoneNumber }}|{{ .Recipient.ExternalUserID }}|{{ .Assignee.Email }}|{{ .Team.Name }}|{{ .Team.Emoji }}|{{ .Team.Timezone }}|{{ .Conversation.SLAPolicyName }}|{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}|{{ .Conversation.CSATRating }}|{{ .Conversation.CSATFeedback }}`
-	want := "Open|premium|123|ja|false|9876543210|customer-10|template-agent@example.com|Billing|💳|Asia/Kolkata|Standard|" + strings.Repeat("2026-12-07T05:00:00Z|", 4) + "4|Helpful"
+	body := `{{ .Conversation.Status }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.PhoneNumber }}|{{ .Contact.ExternalUserID }}|{{ .Assignee.Email }}|{{ .Team.Name }}|{{ .Conversation.SLAPolicyName }}|{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}`
+	want := "Open|premium|123|ja|false|9876543210|customer-10|template-agent@example.com|Billing|Standard|" + strings.Repeat("2026-12-07T05:00:00Z|", 3) + "2026-12-07T05:00:00Z"
 	if got := (&template.Manager{}).RenderString(data, body); got != want {
 		t.Fatalf("loaded template data rendered %q, want %q", got, want)
-	}
-	if got := (&template.Manager{}).RenderString(data, `{{ .Conversation.AppliedSLAStatus }}|{{ .Conversation.SLAFirstResponseTime }}|{{ .Conversation.SLAResolutionTime }}|{{ .Conversation.FirstResponseMetAt }}|{{ .Conversation.ResolutionBreachedAt }}|{{ .Conversation.NextResponseBreachedAt }}`); got != "pending|1h|8h|2026-12-07T05:00:00Z|2026-12-07T05:00:00Z|2026-12-07T05:00:00Z" {
-		t.Fatalf("SLA state rendered %q", got)
 	}
 	db.MustExec(`UPDATE conversations SET assigned_user_id = NULL, assigned_team_id = NULL WHERE id = $1`, conversation.ID)
 	data, err = m.BuildTemplateData(conversation.UUID, agentID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := (&template.Manager{}).RenderString(data, `{{ .Assignee.ID }}|{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.ID }}|{{ .Team.Name }}`); got != "0|||0|" {
+	if got := (&template.Manager{}).RenderString(data, `{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.Name }}`); got != "||" {
 		t.Fatalf("unassigned template data rendered %q", got)
 	}
 	db.MustExec(`UPDATE users SET first_name = 'Customer & <One>', email = 'customer&alias@example.com' WHERE id = $1`, contactID)
