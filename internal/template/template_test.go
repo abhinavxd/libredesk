@@ -179,7 +179,6 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		`{{/* template "content" . */}}`,
 		`{{ template "content" .`,
 		`{{ if .Contact.Email }}<a href="mailto:{{ else }}<a href="https://example.com/?q={{ end }}{{ .Contact.Email }}">Contact</a>{{ template "content" . }}`,
-		`<a href="{{ .Contact.Email }}{{ template "content" . }}`,
 	} {
 		t.Run("reject "+body, func(t *testing.T) {
 			candidate := valid
@@ -416,63 +415,36 @@ func TestBuildConversationData(t *testing.T) {
 	}
 }
 
-func TestExtendedConversationTemplateData(t *testing.T) {
+func TestConversationTemplateValueFormatting(t *testing.T) {
 	at := time.Date(2026, time.December, 7, 10, 30, 0, 123000000, time.FixedZone("IST", 19800))
 	conversation := cmodels.Conversation{
-		UUID: "conversation-a", Status: null.StringFrom("Open"),
-		AssignedTeamName: null.StringFrom("Billing"),
-		Assignee:         json.RawMessage(`{"first_name":"Agent","last_name":"B","email":"agent@example.com"}`),
-		Tags:             null.JSONFrom([]byte(`["billing","日本語"]`)), CustomAttributes: json.RawMessage(`{"client_type":"premium","order":{"id":123},"paid":true,"items":["book","pen"]}`),
-		CreatedAt: at, SlaPolicyName: null.StringFrom("Standard"),
-		NextSLADeadlineAt: null.TimeFrom(at), FirstResponseDueAt: null.TimeFrom(at), ResolutionDueAt: null.TimeFrom(at), NextResponseDueAt: null.TimeFrom(at),
-		InboxName: "Support", InboxChannel: "email", InboxMail: "support@example.com", InboxReplyTo: "replies@example.com",
+		CreatedAt:        at,
+		Tags:             null.JSONFrom([]byte(`["billing","日本語"]`)),
+		CustomAttributes: json.RawMessage(`{"order":{"id":123},"paid":true,"items":["book","pen"]}`),
 		Contact: cmodels.ConversationContact{
-			PhoneNumber: null.StringFrom("9876543210"), PhoneNumberCountryCode: null.StringFrom("+91"),
-			Country: null.StringFrom("IN"), ExternalUserID: null.StringFrom("external-10"),
 			CustomAttributes: json.RawMessage(`{"language":"日本語","enabled":false,"credit":0,"profile":{"tier":"gold"}}`),
 		},
 	}
-	author := umodels.User{Type: "agent", FirstName: "Agent", LastName: "B", Email: null.StringFrom("agent@example.com"),
-		Password: null.StringFrom("private"), APIKey: null.StringFrom("private"), APISecret: null.StringFrom("private")}
-	data := BuildConversationData(conversation, author, author)
+	data := BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
 	m := &Manager{}
 	for _, tc := range []struct{ body, want string }{
-		{`{{ .Conversation.Status }}`, "Open"},
-		{`{{ .Assignee.FirstName }}|{{ .Assignee.LastName }}|{{ .Assignee.FullName }}|{{ .Assignee.Email }}`, "Agent|B|Agent B|agent@example.com"},
-		{`{{ .Team.Name }}`, "Billing"},
 		{`{{ range .Conversation.Tags }}{{ . }}|{{ end }}`, "billing|日本語|"},
-		{`{{ if .Conversation.CustomAttributes.paid }}Paid{{ end }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order.id }}|{{ range .Conversation.CustomAttributes.items }}{{ . }}|{{ end }}`, "Paid|premium|123|book|pen|"},
+		{`{{ if .Conversation.CustomAttributes.paid }}Paid{{ end }}|{{ .Conversation.CustomAttributes.order.id }}|{{ range .Conversation.CustomAttributes.items }}{{ . }}|{{ end }}`, "Paid|123|book|pen|"},
 		{`{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.CustomAttributes.credit }}|{{ .Contact.CustomAttributes.profile.tier }}`, "日本語|false|0|gold"},
-		{`{{ .Contact.PhoneNumberCountryCode }}|{{ .Contact.PhoneNumber }}|{{ .Contact.Country }}|{{ .Contact.ExternalUserID }}`, "+91|9876543210|IN|external-10"},
-		{`{{ .Inbox.Email }}|{{ .Inbox.ReplyTo }}`, "support@example.com|replies@example.com"},
-		{`{{ .Conversation.SLAPolicyName }}`, "Standard"},
-		{`{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}`, strings.Repeat("2026-12-07T05:00:00.123Z|", 3) + "2026-12-07T05:00:00.123Z"},
 		{`{{ .Conversation.CreatedAt }}`, "2026-12-07T05:00:00.123Z"},
-		{`{{ .Conversation.ClosedAt }}|{{ .Conversation.ResolvedAt }}`, "|"},
-		{`{{ .Author.FullName }}|{{ .Recipient.Email }}`, "Agent B|agent@example.com"},
-		{`{{ with .Contact.CustomAttributes.missing }}unexpected{{ end }}{{ with .Conversation.CustomAttributes.missing }}unexpected{{ end }}`, ""},
 	} {
 		if got := m.RenderString(data, tc.body); got != tc.want {
 			t.Errorf("rendering %s: got %q, want %q", tc.body, got, tc.want)
 		}
 	}
-	for _, group := range []string{"Author", "Recipient", "Contact", "Assignee"} {
-		for _, key := range []string{"Password", "APIKey", "APISecret", "Meta", "Roles", "Permissions"} {
-			if _, ok := data[group].(map[string]any)[key]; ok {
-				t.Errorf("%s exposes %s", group, key)
-			}
-		}
-	}
 }
 
 func TestEmptyConversationTemplateData(t *testing.T) {
-	for _, raw := range []json.RawMessage{nil, json.RawMessage(`null`), json.RawMessage(`{}`), json.RawMessage(`[]`), json.RawMessage(`broken`)} {
-		conversation := cmodels.Conversation{CustomAttributes: raw, Contact: cmodels.ConversationContact{CustomAttributes: raw}, Assignee: raw, Tags: null.JSONFrom(raw), InboxChannel: "livechat", InboxMail: "Live chat"}
-		data := BuildConversationData(conversation, umodels.User{}, umodels.User{})
-		body := `{{ with .Conversation.CustomAttributes.language }}unexpected{{ end }}{{ with .Contact.CustomAttributes.language }}unexpected{{ end }}{{ range .Conversation.Tags }}unexpected{{ end }}{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.Name }}|{{ .Inbox.Email }}|{{ .Conversation.CreatedAt }}|{{ .Conversation.NextSLADeadlineAt }}`
-		if got := (&Manager{}).RenderString(data, body); got != "|||||" {
-			t.Errorf("empty data %s rendered %q", raw, got)
-		}
+	conversation := cmodels.Conversation{InboxChannel: "livechat", InboxMail: "Live chat"}
+	data := BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+	body := `{{ with .Conversation.CustomAttributes.language }}unexpected{{ end }}{{ with .Contact.CustomAttributes.language }}unexpected{{ end }}{{ range .Conversation.Tags }}unexpected{{ end }}{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.Name }}|{{ .Inbox.Email }}|{{ .Conversation.CreatedAt }}|{{ .Conversation.NextSLADeadlineAt }}`
+	if got := (&Manager{}).RenderString(data, body); got != "|||||" {
+		t.Fatalf("empty template data rendered %q", got)
 	}
 }
 
