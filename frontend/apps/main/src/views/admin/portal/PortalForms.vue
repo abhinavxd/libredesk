@@ -3,7 +3,7 @@
     <div class="flex justify-end mb-4">
       <Dialog v-model:open="dialogOpen">
         <DialogTrigger as-child @click="newForm">
-          <Button>{{ $t('admin.portalForm.new') }}</Button>
+          <Button type="button">{{ $t('admin.portalForm.new') }}</Button>
         </DialogTrigger>
         <DialogContent class="sm:max-w-[700px] max-h-[85vh] overflow-y-auto">
           <DialogHeader>
@@ -12,12 +12,14 @@
             </DialogTitle>
             <DialogDescription />
           </DialogHeader>
-          <TicketFormEditor v-model="current" />
-          <DialogFooter class="mt-6">
-            <Button :isLoading="isSaving" @click="save">
-              {{ current.id ? $t('globals.messages.save') : $t('globals.messages.create') }}
-            </Button>
-          </DialogFooter>
+          <form @submit.prevent="save">
+            <TicketFormEditor v-model="current" />
+            <DialogFooter class="mt-6">
+              <Button type="submit" :isLoading="isSaving">
+                {{ current.id ? $t('globals.messages.save') : $t('globals.messages.create') }}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

@@ -24,6 +24,10 @@ import (
 	"github.com/zerodha/logf"
 
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user"
+	"github.com/jmoiron/sqlx"
+	"github.com/valyala/fasthttp"
+	"github.com/zerodha/fastglue"
 )
 
 type portalTestSettings struct{ rootURL string }
@@ -239,7 +243,97 @@ func TestPortalOIDCLoginRedirectsToCallbackOrigin(t *testing.T) {
 }
 
 func TestPortalOIDCRejectsUnverifiedEmail(t *testing.T) {
-	db := testutil.NewDB(t, "portal_oidc_email")
+	f := newPortalOIDCFixture(t, "portal_oidc_email")
+	for _, code := range []string{"unverified", "missing"} {
+		t.Run(code, func(t *testing.T) {
+			r := f.callback(t, code, "")
+			if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=oidc") {
+				t.Fatalf("unverified email accepted: %s", got)
+			}
+			if keys := f.mr.Keys(); len(keys) != 0 {
+				t.Fatalf("unexpected session state: %v", keys)
+			}
+		})
+	}
+}
+
+func TestPortalOIDCVerifiedLogin(t *testing.T) {
+	f := newPortalOIDCFixture(t, "portal_oidc_login")
+	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email) VALUES ('agent', 'Agent', '', 'agent@example.com')`)
+	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email, enabled) VALUES ('contact', 'Off', '', 'disabled@example.com', false)`)
+
+	t.Run("verified email signs in and returns to the page", func(t *testing.T) {
+		r := f.callback(t, "verified", "/portal/tickets/new?article=refunds")
+		if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/tickets/new?article=refunds") {
+			t.Fatalf("redirect = %q", got)
+		}
+		token := ""
+		r.RequestCtx.Response.Header.VisitAllCookie(func(key, value []byte) {
+			c := fasthttp.AcquireCookie()
+			defer fasthttp.ReleaseCookie(c)
+			if c.ParseBytes(value) == nil && string(key) == portalSessionCookie && string(c.Path()) == "/" && len(c.Value()) > 0 {
+				token = string(c.Value())
+			}
+		})
+		contactID, _, err := loadPortalSession(f.app, token)
+		if err != nil {
+			t.Fatalf("no usable session cookie: %v", err)
+		}
+		var email, userType string
+		if err := f.db.QueryRow(`SELECT email, type FROM users WHERE id = $1`, contactID).Scan(&email, &userType); err != nil || email != "customer@example.com" || userType != "contact" {
+			t.Fatalf("session user = %q %q, %v", email, userType, err)
+		}
+		if via := f.mr.HGet(portalSessionPrefix+token, "via"); via != portalViaOIDC {
+			t.Fatalf("session via = %q", via)
+		}
+
+		again := f.callback(t, "verified", "")
+		if got := string(again.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal") {
+			t.Fatalf("second login redirect = %q", got)
+		}
+		var contacts int
+		if err := f.db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE email = 'customer@example.com'`); err != nil || contacts != 1 {
+			t.Fatalf("second login created %d contacts: %v", contacts, err)
+		}
+	})
+
+	for code, wantErr := range map[string]string{"agent": "agent_email", "disabled": "disabled"} {
+		t.Run(code, func(t *testing.T) {
+			before := len(f.mr.Keys())
+			r := f.callback(t, code, "")
+			if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error="+wantErr) {
+				t.Fatalf("redirect = %q, want error %s", got, wantErr)
+			}
+			if after := len(f.mr.Keys()); after != before {
+				t.Fatalf("refused login left %d new redis keys", after-before)
+			}
+		})
+	}
+}
+
+// portalOIDCFixture is a fake OIDC provider whose token endpoint signs an ID token for the email the auth code names.
+type portalOIDCFixture struct {
+	app *App
+	db  *sqlx.DB
+	mr  *miniredis.Miniredis
+	rd  *redis.Client
+}
+
+// portalOIDCEmails maps each fake auth code to the email claim and email_verified flag it returns.
+var portalOIDCEmails = map[string]struct {
+	email    string
+	verified any
+}{
+	"unverified": {"customer@example.com", false},
+	"missing":    {"customer@example.com", nil},
+	"verified":   {"customer@example.com", true},
+	"agent":      {"Agent@Example.com", true},
+	"disabled":   {"disabled@example.com", true},
+}
+
+func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
+	t.Helper()
+	db := testutil.NewDB(t, dbName)
 	lo := logf.New(logf.Opts{})
 	lcl := testutil.NewI18n(t)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -255,9 +349,10 @@ func TestPortalOIDCRejectsUnverifiedEmail(t *testing.T) {
 		case "/keys":
 			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test", Algorithm: "RS256", Use: "sig"}}})
 		case "/token":
-			claims := jwt.MapClaims{"iss": issuer, "aud": "portal-test", "sub": "customer", "exp": time.Now().Add(time.Minute).Unix(), "nonce": "test-nonce", "email": "customer@example.com"}
-			if r.FormValue("code") == "unverified" {
-				claims["email_verified"] = false
+			who := portalOIDCEmails[r.FormValue("code")]
+			claims := jwt.MapClaims{"iss": issuer, "aud": "portal-test", "sub": "customer", "exp": time.Now().Add(time.Minute).Unix(), "nonce": "test-nonce", "email": who.email}
+			if who.verified != nil {
+				claims["email_verified"] = who.verified
 			}
 			token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 			token.Header["kid"] = "test"
@@ -272,7 +367,7 @@ func TestPortalOIDCRejectsUnverifiedEmail(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	issuer = server.URL
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -285,33 +380,431 @@ func TestPortalOIDCRejectsUnverifiedEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
 	db.MustExec(`INSERT INTO oidc (id, name, provider, provider_url, client_id, client_secret, enabled_for_portal) VALUES (1, 'Provider', 'custom', $1, '', '', true)`, issuer)
-	app := &App{oidc: providers, auth: auth, redis: rd, lo: &lo}
+	app := &App{oidc: providers, auth: auth, user: users, redis: rd, lo: &lo}
 	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: "https://app.example.com"})
-	for _, code := range []string{"unverified", "missing"} {
-		t.Run(code, func(t *testing.T) {
-			_, claims, err := auth.ExchangeOIDCToken(t.Context(), 1, code, "test-verifier", "test-nonce")
-			if err != nil || claims.Email != "customer@example.com" {
-				t.Fatalf("test token did not validate: %+v, %v", claims, err)
+	return portalOIDCFixture{app: app, db: db, mr: mr, rd: rd}
+}
+
+// callback runs the portal OIDC callback for a fake auth code, with the flow state a login would have stored.
+func (f portalOIDCFixture) callback(t *testing.T, code, returnTo string) *fastglue.Request {
+	t.Helper()
+	state := portalOIDCStatePrefix + code
+	if err := f.rd.HSet(t.Context(), portalOIDCFlowPrefix+state, map[string]any{"nonce": "test-nonce", "provider_id": "1", "code_verifier": "test-verifier", "return_to": returnTo}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	r := request("https://app.example.com/api/v1/oidc/1/finish?code="+code+"&state="+state, "" /** ifNoneMatch **/)
+	r.RequestCtx.Init2(nil, nil, false)
+	r.Context = f.app
+	r.RequestCtx.SetUserValue("id", "1")
+	r.RequestCtx.Request.Header.SetCookie(portalOIDCStateCookie, state)
+	if err := handlePortalOIDCCallback(r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestPortalOTPCheckScript(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	const key = portalOTPPrefix + "jane@example.com"
+	pending := func(t *testing.T, raw string) {
+		t.Helper()
+		if err := rd.Set(t.Context(), key, raw, portalOTPTTL).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(t *testing.T, code string) int {
+		t.Helper()
+		res, err := checkPortalOTPScript.Run(t.Context(), rd, []string{key}, code, portalOTPMaxAttempts).Int()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	t.Run("correct code works once", func(t *testing.T) {
+		pending(t, `{"code":"123456"}`)
+		if check(t, "123456") != 1 {
+			t.Fatal("correct code rejected")
+		}
+		if check(t, "123456") != 0 {
+			t.Fatal("code accepted a second time")
+		}
+	})
+
+	t.Run("wrong guesses keep ttl and hit the attempt cap", func(t *testing.T) {
+		pending(t, `{"code":"123456"}`)
+		mr.FastForward(time.Minute)
+		for i := 1; i < portalOTPMaxAttempts; i++ {
+			if check(t, "000000") != 0 {
+				t.Fatal("wrong code accepted")
 			}
-			state := portalOIDCStatePrefix + code
-			if err := rd.HSet(t.Context(), portalOIDCFlowPrefix+state, map[string]any{"nonce": "test-nonce", "provider_id": "1", "code_verifier": "test-verifier"}).Err(); err != nil {
-				t.Fatal(err)
+			if ttl := mr.TTL(key); ttl <= 0 || ttl > portalOTPTTL-time.Minute {
+				t.Fatalf("wrong guess %d reset or dropped the expiry: %v", i, ttl)
 			}
-			r := request("https://app.example.com/api/v1/oidc/1/finish?code="+code+"&state="+state, "")
-			r.RequestCtx.Init2(nil, nil, false)
-			r.Context = app
-			r.RequestCtx.SetUserValue("id", "1")
-			r.RequestCtx.Request.Header.SetCookie(portalOIDCStateCookie, state)
-			if err := handlePortalOIDCCallback(r); err != nil {
-				t.Fatal(err)
+		}
+		if check(t, "000000") != 0 || mr.Exists(key) {
+			t.Fatal("code survived the last allowed wrong guess")
+		}
+		if check(t, "123456") != 0 {
+			t.Fatal("correct code accepted after the attempt cap")
+		}
+	})
+
+	t.Run("expired code", func(t *testing.T) {
+		pending(t, `{"code":"123456"}`)
+		mr.FastForward(portalOTPTTL + time.Second)
+		if check(t, "123456") != 0 {
+			t.Fatal("expired code accepted")
+		}
+	})
+
+	for _, raw := range []string{"not json", `{"code":""}`, `{"code":123456}`, `[]`} {
+		t.Run("malformed "+raw, func(t *testing.T) {
+			pending(t, raw)
+			if check(t, "") != 0 || check(t, "123456") != 0 {
+				t.Fatal("malformed pending code matched")
 			}
-			if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=oidc") {
-				t.Fatalf("unverified email accepted: %s", got)
-			}
-			if keys := mr.Keys(); len(keys) != 0 {
-				t.Fatalf("unexpected session state: %v", keys)
+			if mr.Exists(key) {
+				t.Fatal("malformed pending code was kept")
 			}
 		})
+	}
+}
+
+func TestPortalOTPSendWindowDoesNotSlide(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	const key = portalOTPSendsPrefix + "jane@example.com"
+	send := func(t *testing.T) int {
+		t.Helper()
+		n, err := incrPortalOTPSendsScript.Run(t.Context(), rd, []string{key}, int(portalOTPSendsTTL.Seconds())).Int()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for want := 1; want <= portalOTPMaxSends+1; want++ {
+		if got := send(t); got != want {
+			t.Fatalf("send count = %d, want %d", got, want)
+		}
+		mr.FastForward(5 * time.Minute)
+	}
+	if ttl := mr.TTL(key); ttl != portalOTPSendsTTL-time.Duration(portalOTPMaxSends+1)*5*time.Minute {
+		t.Fatalf("later sends moved the window: ttl %v", ttl)
+	}
+	mr.FastForward(portalOTPSendsTTL)
+	if got := send(t); got != 1 {
+		t.Fatalf("count after the window = %d, want 1", got)
+	}
+}
+
+func TestPortalSessionLifecycle(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	app := &App{redis: rd}
+
+	token, err := createPortalSession(app, 42, portalViaCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := createPortalSession(app, 42, portalViaOIDC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contactID, csrf, err := loadPortalSession(app, token)
+	if err != nil || contactID != 42 || len(csrf) != 32 {
+		t.Fatalf("loadPortalSession = (%d, %q, %v)", contactID, csrf, err)
+	}
+	_, otherCSRF, _ := loadPortalSession(app, other)
+	if token == other || csrf == otherCSRF {
+		t.Fatal("two logins share a session token or csrf token")
+	}
+
+	// Each load restarts the 30 day expiry, so an active customer stays signed in.
+	mr.FastForward(portalSessionTTL - time.Hour)
+	if _, _, err := loadPortalSession(app, token); err != nil {
+		t.Fatalf("active session expired: %v", err)
+	}
+	mr.FastForward(2 * time.Hour)
+	if _, _, err := loadPortalSession(app, token); err != nil {
+		t.Fatalf("session did not slide: %v", err)
+	}
+	if _, _, err := loadPortalSession(app, other); err == nil {
+		t.Fatal("idle session outlived its expiry")
+	}
+
+	deletePortalSession(app, token)
+	if _, _, err := loadPortalSession(app, token); err == nil {
+		t.Fatal("deleted session still loads")
+	}
+	if _, _, err := loadPortalSession(app, ""); err == nil {
+		t.Fatal("empty token loads a session")
+	}
+	mr.HSet(portalSessionPrefix+"broken", "csrf", "x")
+	if _, _, err := loadPortalSession(app, "broken"); err == nil {
+		t.Fatal("session without a contact loads")
+	}
+}
+
+func TestPortalPageAuth(t *testing.T) {
+	db := testutil.NewDB(t, "portal_page_auth")
+	lo := logf.New(logf.Opts{})
+	lcl := testutil.NewI18n(t)
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	app := &App{user: users, redis: rd, lo: &lo}
+	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: "https://support.example.com"})
+
+	var contactID, disabledID, agentID int
+	for _, u := range []struct {
+		id       *int
+		userType string
+		enabled  bool
+	}{{&contactID, "contact", true}, {&disabledID, "contact", false}, {&agentID, "agent", true}} {
+		if err := db.Get(u.id, `INSERT INTO users (type, first_name, last_name, enabled) VALUES ($1, 'Jane', '', $2) RETURNING id`, u.userType, u.enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := func(t *testing.T, userID int) (string, string) {
+		t.Helper()
+		token, err := createPortalSession(app, userID, portalViaCode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, csrf, err := loadPortalSession(app, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token, csrf
+	}
+	serve := func(t *testing.T, method, uri, token string, csrf *string) (*fastglue.Request, bool) {
+		t.Helper()
+		r := request("https://support.example.com"+uri, "" /** ifNoneMatch **/)
+		r.Context = app
+		r.RequestCtx.Request.Header.SetMethod(method)
+		if token != "" {
+			r.RequestCtx.Request.Header.SetCookie(portalSessionCookie, token)
+		}
+		if csrf != nil {
+			r.RequestCtx.Request.PostArgs().Set("csrf", *csrf)
+		}
+		called := false
+		if err := portalPage(func(r *fastglue.Request) error {
+			called = true
+			if got := r.RequestCtx.UserValue(ctxPortalContactID); got != contactID {
+				t.Fatalf("handler got contact %v, want %d", got, contactID)
+			}
+			return nil
+		})(r); err != nil {
+			t.Fatal(err)
+		}
+		return r, called
+	}
+	location := func(r *fastglue.Request) string {
+		return string(r.RequestCtx.Response.Header.Peek("Location"))
+	}
+
+	token, csrf := session(t, contactID)
+	wrong, empty := "wrong", ""
+
+	t.Run("valid session", func(t *testing.T) {
+		if _, called := serve(t, "GET", "/portal", token, nil); !called {
+			t.Fatal("GET with a valid session was refused")
+		}
+		if _, called := serve(t, "POST", "/portal/tickets", token, &csrf); !called {
+			t.Fatal("POST with the session csrf was refused")
+		}
+	})
+
+	for name, value := range map[string]*string{"missing csrf": nil, "empty csrf": &empty, "wrong csrf": &wrong} {
+		t.Run(name, func(t *testing.T) {
+			r, called := serve(t, "POST", "/portal/tickets", token, value)
+			if called || !strings.HasSuffix(location(r), "/portal/login") {
+				t.Fatalf("POST ran or did not redirect to login: called=%v location=%q", called, location(r))
+			}
+		})
+	}
+
+	t.Run("no session keeps the requested page", func(t *testing.T) {
+		r, called := serve(t, "GET", "/portal/tickets/42", "", nil)
+		if called || !strings.HasSuffix(location(r), "/portal/login?return=%2Fportal%2Ftickets%2F42") {
+			t.Fatalf("called=%v location=%q", called, location(r))
+		}
+		r, _ = serve(t, "POST", "/portal/tickets/42/reply", "unknown-token", &csrf)
+		if !strings.HasSuffix(location(r), "/portal/login") {
+			t.Fatalf("POST without a session redirected to %q", location(r))
+		}
+	})
+
+	for name, userID := range map[string]int{"disabled contact": disabledID, "agent user": agentID} {
+		t.Run(name, func(t *testing.T) {
+			stale, _ := session(t, userID)
+			r, called := serve(t, "GET", "/portal", stale, nil)
+			if called || !strings.HasSuffix(location(r), "/portal/login") {
+				t.Fatalf("called=%v location=%q", called, location(r))
+			}
+			if mr.Exists(portalSessionPrefix + stale) {
+				t.Fatal("session kept after its user was refused")
+			}
+			var cleared int
+			r.RequestCtx.Response.Header.VisitAllCookie(func(key, value []byte) {
+				if string(key) == portalSessionCookie && strings.HasPrefix(string(value), portalSessionCookie+"=;") {
+					cleared++
+				}
+			})
+			if cleared != 2 {
+				t.Fatalf("session cookie not cleared: %s", r.RequestCtx.Response.Header.String())
+			}
+		})
+	}
+
+	t.Run("portal disabled", func(t *testing.T) {
+		app.consts.Store(&constants{PortalEnabled: false})
+		r, called := serve(t, "GET", "/portal", token, nil)
+		if called || r.RequestCtx.Response.StatusCode() != 404 {
+			t.Fatalf("called=%v status=%d", called, r.RequestCtx.Response.StatusCode())
+		}
+	})
+}
+
+func TestPortalGuestPageCSRF(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	lo := logf.New(logf.Opts{})
+	app := &App{redis: rd, lo: &lo}
+	app.consts.Store(&constants{PortalEnabled: true})
+	live, err := createPortalSession(app, 7, portalViaCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serve := func(t *testing.T, method, guest, session string, csrf *string) (*fastglue.Request, string, bool) {
+		t.Helper()
+		r := request("https://support.example.com/portal/login", "" /** ifNoneMatch **/)
+		r.Context = app
+		r.RequestCtx.Request.Header.SetMethod(method)
+		if guest != "" {
+			r.RequestCtx.Request.Header.SetCookie(portalGuestCookie, guest)
+		}
+		if session != "" {
+			r.RequestCtx.Request.Header.SetCookie(portalSessionCookie, session)
+		}
+		if csrf != nil {
+			r.RequestCtx.Request.PostArgs().Set("csrf", *csrf)
+		}
+		var token string
+		called := false
+		if err := portalGuestPage(func(r *fastglue.Request) error {
+			called = true
+			token, _ = r.RequestCtx.UserValue(ctxPortalCSRF).(string)
+			return nil
+		})(r); err != nil {
+			t.Fatal(err)
+		}
+		return r, token, called
+	}
+	refused := func(t *testing.T, r *fastglue.Request, called bool) {
+		t.Helper()
+		if called || !strings.HasSuffix(string(r.RequestCtx.Response.Header.Peek("Location")), "/portal/login") {
+			t.Fatalf("POST was not refused: called=%v location=%q", called, r.RequestCtx.Response.Header.Peek("Location"))
+		}
+	}
+
+	t.Run("first visit mints a token and its cookie", func(t *testing.T) {
+		r, token, called := serve(t, "GET", "", "", nil)
+		if !called || len(token) != 32 {
+			t.Fatalf("called=%v token=%q", called, token)
+		}
+		if cookie := string(r.RequestCtx.Response.Header.PeekCookie(portalGuestCookie)); !strings.Contains(cookie, "="+token+";") || !strings.Contains(cookie, "path=/portal") {
+			t.Fatalf("guest cookie = %q", cookie)
+		}
+		if _, again, _ := serve(t, "GET", token, "", nil); again != token {
+			t.Fatalf("returning visit minted %q, want the existing %q", again, token)
+		}
+	})
+
+	guest, wrong, empty := "guest-token", "other-token", ""
+	t.Run("matching token", func(t *testing.T) {
+		if _, _, called := serve(t, "POST", guest, "", &guest); !called {
+			t.Fatal("POST with the matching guest token was refused")
+		}
+	})
+	t.Run("wrong token", func(t *testing.T) {
+		r, _, called := serve(t, "POST", guest, "", &wrong)
+		refused(t, r, called)
+	})
+	t.Run("missing token", func(t *testing.T) {
+		r, _, called := serve(t, "POST", guest, "", nil)
+		refused(t, r, called)
+	})
+	t.Run("no guest cookie and empty token", func(t *testing.T) {
+		r, _, called := serve(t, "POST", "", "", &empty)
+		refused(t, r, called)
+	})
+
+	t.Run("signed-in GET goes to tickets", func(t *testing.T) {
+		r, _, called := serve(t, "GET", "", live, nil)
+		if called || !strings.HasSuffix(string(r.RequestCtx.Response.Header.Peek("Location")), "example.com/portal") {
+			t.Fatalf("called=%v location=%q", called, r.RequestCtx.Response.Header.Peek("Location"))
+		}
+	})
+	t.Run("signed-in POST still needs the guest token", func(t *testing.T) {
+		r, _, called := serve(t, "POST", guest, live, &wrong)
+		refused(t, r, called)
+		if _, _, called := serve(t, "POST", guest, live, &guest); !called {
+			t.Fatal("signed-in POST with the guest token was refused")
+		}
+	})
+
+	t.Run("portal disabled", func(t *testing.T) {
+		app.consts.Store(&constants{PortalEnabled: false})
+		r, _, called := serve(t, "GET", "", "", nil)
+		if called || r.RequestCtx.Response.StatusCode() != 404 {
+			t.Fatalf("called=%v status=%d", called, r.RequestCtx.Response.StatusCode())
+		}
+	})
+}
+
+func TestPortalFormSavedOptionsMatchAnswers(t *testing.T) {
+	db := testutil.NewDB(t, "portal_form_roundtrip")
+	lo := logf.New(logf.Opts{})
+	forms, err := portalform.New(portalform.Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := forms.Create(pfmodels.Form{Name: "Support", Fields: []pfmodels.Field{{
+		Key: "category", Label: "Category", Type: pfmodels.FieldTypeSelect, Target: pfmodels.TargetMessage, Required: true,
+		Options: []string{"Billing ", " Account access", "Billing"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	form, err := forms.Get(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"Billing", "Account access", " Billing "} {
+		r := request("/portal/tickets", "" /** ifNoneMatch **/)
+		r.RequestCtx.Request.Header.SetMethod("POST")
+		r.RequestCtx.Request.PostArgs().Set("field_category", answer)
+		_, lines, errKey, _ := portalFormAnswers(r, form)
+		if errKey != "" || len(lines) != 1 || lines[0][1] != strings.TrimSpace(answer) {
+			t.Fatalf("answer %q rejected against saved options %q: %s %v", answer, form.Fields[0].Options, errKey, lines)
+		}
 	}
 }

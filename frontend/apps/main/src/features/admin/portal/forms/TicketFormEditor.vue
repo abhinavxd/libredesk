@@ -1,15 +1,23 @@
 <template>
   <div class="space-y-6">
     <div>
-      <label for="pt-form-name" class="text-sm font-medium">{{ $t('globals.terms.name') }}</label>
-      <Input id="pt-form-name" type="text" v-model="ticketForm.name" class="mt-1" maxlength="140" />
+      <Label :for="`${formId}-name`">{{ $t('globals.terms.name') }}</Label>
+      <Input
+        :id="`${formId}-name`"
+        type="text"
+        :model-value="ticketForm.name"
+        @update:model-value="ticketForm = { ...ticketForm, name: $event }"
+        class="mt-1"
+        maxlength="140"
+        required
+      />
     </div>
 
     <SwitchField
       :title="$t('admin.portalForm.askSubject')"
       :description="$t('admin.portalForm.askSubject.description')"
       :checked="ticketForm.ask_subject"
-      @update:checked="ticketForm.ask_subject = $event"
+      @update:checked="ticketForm = { ...ticketForm, ask_subject: $event }"
     />
 
     <div class="space-y-4">
@@ -35,24 +43,66 @@
                   </div>
                 </div>
               </div>
-              <Button type="button" variant="ghost" size="sm" @click="removeField(index)">
-                <X class="w-4 h-4" />
-              </Button>
+              <div class="flex items-center">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  :aria-label="$t('globals.messages.moveUp')"
+                  :disabled="index === 0"
+                  @click="moveField(index, -1)"
+                >
+                  <ArrowUp class="w-4 h-4" aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  :aria-label="$t('globals.messages.moveDown')"
+                  :disabled="index === fields.length - 1"
+                  @click="moveField(index, 1)"
+                >
+                  <ArrowDown class="w-4 h-4" aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  :aria-label="$t('globals.messages.delete')"
+                  @click="removeField(index)"
+                >
+                  <X class="w-4 h-4" aria-hidden="true" />
+                </Button>
+              </div>
             </div>
 
             <div class="grid grid-cols-2 gap-4">
               <div>
-                <label class="text-sm font-medium">{{ $t('globals.terms.label') }}</label>
-                <Input v-model="field.label" class="mt-1" maxlength="140" />
+                <Label :for="`${formId}-${field.key}-label`">{{ $t('globals.terms.label') }}</Label>
+                <Input
+                  :id="`${formId}-${field.key}-label`"
+                  :model-value="field.label"
+                  @update:model-value="updateField(index, { label: $event })"
+                  class="mt-1"
+                  maxlength="140"
+                  required
+                />
               </div>
               <div v-if="field.type !== 'checkbox'">
-                <label class="text-sm font-medium">{{ $t('globals.terms.placeholder') }}</label>
-                <Input v-model="field.placeholder" class="mt-1" />
+                <Label :for="`${formId}-${field.key}-placeholder`">{{
+                  $t('globals.terms.placeholder')
+                }}</Label>
+                <Input
+                  :id="`${formId}-${field.key}-placeholder`"
+                  :model-value="field.placeholder"
+                  @update:model-value="updateField(index, { placeholder: $event })"
+                  class="mt-1"
+                />
               </div>
               <div v-if="field.target === 'message'">
-                <label class="text-sm font-medium">{{ $t('globals.terms.type') }}</label>
-                <Select :model-value="field.type" @update:model-value="setFieldType(field, $event)">
-                  <SelectTrigger class="mt-1">
+                <Label :for="`${formId}-${field.key}-type`">{{ $t('globals.terms.type') }}</Label>
+                <Select :model-value="field.type" @update:model-value="setFieldType(index, $event)">
+                  <SelectTrigger :id="`${formId}-${field.key}-type`" class="mt-1">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -65,22 +115,39 @@
                 </Select>
               </div>
               <div v-if="field.type === 'select'" class="col-span-2">
-                <label class="text-sm font-medium">{{ $t('globals.messages.options') }}</label>
-                <Textarea
-                  :model-value="(field.options || []).join('\n')"
-                  @update:model-value="field.options = String($event).split('\n').map((o) => o.trim()).filter(Boolean)"
-                  rows="4"
+                <Label :for="`${formId}-${field.key}-options`">{{
+                  $t('globals.messages.options')
+                }}</Label>
+                <TagsInput
+                  :model-value="field.options || []"
+                  add-on-blur
+                  @update:model-value="updateField(index, { options: $event })"
                   class="mt-1"
-                />
-                <p class="text-xs text-muted-foreground mt-1">
-                  {{ $t('globals.messages.oneOptionPerLine') }}
-                </p>
+                >
+                  <TagsInputItem v-for="option in field.options" :key="option" :value="option">
+                    <TagsInputItemText />
+                    <TagsInputItemDelete
+                      type="button"
+                      :aria-label="$t('globals.messages.delete')"
+                    />
+                  </TagsInputItem>
+                  <TagsInputInput
+                    :id="`${formId}-${field.key}-options`"
+                    @keydown.enter="!$event.target.value && $event.preventDefault()"
+                  />
+                </TagsInput>
               </div>
             </div>
 
             <div v-if="field.type !== 'checkbox'" class="flex items-center space-x-2">
-              <Checkbox v-model:checked="field.required" />
-              <label class="text-sm">{{ $t('globals.terms.required') }}</label>
+              <Checkbox
+                :id="`${formId}-${field.key}-required`"
+                :checked="field.required"
+                @update:checked="updateField(index, { required: $event })"
+              />
+              <Label :for="`${formId}-${field.key}-required`">{{
+                $t('globals.terms.required')
+              }}</Label>
             </div>
           </div>
         </template>
@@ -98,11 +165,12 @@
       <div v-if="availableAttributes.length > 0" class="space-y-3">
         <h5 class="font-medium text-sm">{{ $t('globals.terms.conversationAttributes') }}</h5>
         <div class="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
-          <button
+          <Button
             v-for="attr in availableAttributes"
             type="button"
             :key="attr.id"
-            class="flex items-center space-x-2 p-2 border rounded-md text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            variant="outline"
+            class="h-auto justify-start gap-2 p-2 text-left"
             @click="addAttributeField(attr)"
           >
             <span class="flex-1">
@@ -110,7 +178,7 @@
               <span class="block text-xs text-muted-foreground">{{ attr.data_type }}</span>
             </span>
             <Plus class="w-4 h-4 text-muted-foreground" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -118,7 +186,16 @@
 </template>
 
 <script>
-export const FIELD_TYPES = ['text', 'textarea', 'select', 'checkbox', 'number', 'date', 'email', 'link']
+export const FIELD_TYPES = [
+  'text',
+  'textarea',
+  'select',
+  'checkbox',
+  'number',
+  'date',
+  'email',
+  'link'
+]
 
 const ATTRIBUTE_FIELD_TYPES = {
   text: 'text',
@@ -128,15 +205,21 @@ const ATTRIBUTE_FIELD_TYPES = {
   link: 'link',
   list: 'select'
 }
-
 </script>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, useId } from 'vue'
 import { Input } from '@shared-ui/components/ui/input'
-import { Textarea } from '@shared-ui/components/ui/textarea'
+import { Label } from '@shared-ui/components/ui/label'
 import { Button } from '@shared-ui/components/ui/button'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
+import {
+  TagsInput,
+  TagsInputInput,
+  TagsInputItem,
+  TagsInputItemDelete,
+  TagsInputItemText
+} from '@shared-ui/components/ui/tags-input'
 import {
   Select,
   SelectContent,
@@ -146,7 +229,7 @@ import {
   SelectValue
 } from '@shared-ui/components/ui/select'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
-import { Plus, X, GripVertical } from 'lucide-vue-next'
+import { Plus, X, GripVertical, ArrowUp, ArrowDown } from 'lucide-vue-next'
 import Draggable from 'vuedraggable'
 import api from '@/api'
 
@@ -155,6 +238,7 @@ const ticketForm = defineModel({
 })
 
 const attributes = ref([])
+const formId = useId()
 
 const fields = computed(() => ticketForm.value.fields || [])
 
@@ -168,7 +252,7 @@ const draggableFields = computed({
     return ticketForm.value.fields || []
   },
   set(value) {
-    ticketForm.value.fields = value
+    ticketForm.value = { ...ticketForm.value, fields: value }
   }
 })
 
@@ -180,18 +264,41 @@ const nextFieldKey = () => {
   return `field_${n}`
 }
 
-const setFieldType = (field, type) => {
-  field.type = type
-  if (type === 'checkbox') field.required = false
-  if (type === 'select' && !field.options) field.options = []
+const updateField = (index, values) => {
+  if (values.options) {
+    values = {
+      ...values,
+      options: [...new Set(values.options.map((option) => option.trim()).filter(Boolean))]
+    }
+  }
+  draggableFields.value = fields.value.map((field, i) =>
+    i === index ? { ...field, ...values } : field
+  )
+}
+
+const setFieldType = (index, type) => {
+  const field = fields.value[index]
+  updateField(index, {
+    type,
+    required: type === 'checkbox' ? false : field.required,
+    options: field.options || []
+  })
+}
+
+const moveField = (index, direction) => {
+  const reordered = [...fields.value]
+  const target = index + direction
+  if (target < 0 || target >= reordered.length) return
+  ;[reordered[index], reordered[target]] = [reordered[target], reordered[index]]
+  draggableFields.value = reordered
 }
 
 const removeField = (index) => {
-  ticketForm.value.fields = fields.value.filter((_, i) => i !== index)
+  draggableFields.value = fields.value.filter((_, i) => i !== index)
 }
 
 const addMessageField = () => {
-  ticketForm.value.fields = [
+  draggableFields.value = [
     ...fields.value,
     {
       key: nextFieldKey(),
@@ -207,7 +314,7 @@ const addMessageField = () => {
 }
 
 const addAttributeField = (attr) => {
-  ticketForm.value.fields = [
+  draggableFields.value = [
     ...fields.value,
     {
       key: attr.key,

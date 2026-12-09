@@ -120,9 +120,9 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 		r.RequestCtx.SetUserValue(ctxWidgetContactID, session.UserID)
 		r.RequestCtx.SetUserValue(ctxWidgetIsVisitor, session.IsVisitor)
 
-		// Merge visitor to contact if visitor token is provided.
+		// Verified email and JWT contacts can claim a visitor session from the same inbox.
 		visitorToken := string(r.RequestCtx.Request.Header.Peek(hdrWidgetVisitorToken))
-		if visitorToken != "" && session.ExternalUserID != "" && session.UserID > 0 {
+		if visitorToken != "" && !session.IsVisitor && session.UserID > 0 {
 			visitorSession, vErr := loadSession(app, visitorToken, config)
 			if vErr == nil && visitorSession.IsVisitor && visitorSession.UserID > 0 && visitorSession.UserID != session.UserID && visitorSession.InboxID == inbox.ID {
 				if err := app.user.MergeVisitorToContact(visitorSession.UserID, session.UserID); err != nil {

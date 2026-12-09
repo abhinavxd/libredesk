@@ -1,6 +1,9 @@
 package portalform
 
 import (
+	"encoding/json"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/portalform/models"
@@ -79,4 +82,53 @@ func TestValidateFieldCap(t *testing.T) {
 	if _, err := m.validate(models.Form{Name: "Form", Fields: fields}); err == nil {
 		t.Fatal("want error over the field cap")
 	}
+}
+
+func TestValidateNormalizesSelectOptions(t *testing.T) {
+	m := &Manager{i18n: testutil.NewI18n(t)}
+	for _, tc := range []struct {
+		name    string
+		options []string
+		want    []string
+	}{
+		{"surrounding spaces", []string{" Billing ", "Refund\t"}, []string{"Billing", "Refund"}},
+		{"spaces inside a label", []string{"Account access"}, []string{"Account access"}},
+		{"repeat after trimming", []string{"Billing", "Billing ", " Billing"}, []string{"Billing"}},
+		{"case differs", []string{"billing", "Billing"}, []string{"billing", "Billing"}},
+		{"blank choice", []string{"Billing", "  "}, nil},
+		{"empty choice", []string{""}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			form := models.Form{Name: "Form", Fields: []models.Field{{Key: "category", Label: "Category", Type: models.FieldTypeSelect, Target: models.TargetMessage, Options: tc.options}}}
+			b, err := m.validate(form)
+			if tc.want == nil {
+				if err == nil {
+					t.Fatalf("blank choice accepted: %s", b)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var saved []models.Field
+			if err := json.Unmarshal(b, &saved); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(saved[0].Options, tc.want) {
+				t.Fatalf("saved options = %q, want %q", saved[0].Options, tc.want)
+			}
+		})
+	}
+
+	t.Run("limit counts saved choices", func(t *testing.T) {
+		options := make([]string, 0, maxOptions+1)
+		for i := range maxOptions {
+			options = append(options, fmt.Sprintf("Choice %d", i))
+		}
+		options = append(options, "Choice 0 ")
+		form := models.Form{Name: "Form", Fields: []models.Field{{Key: "category", Label: "Category", Type: models.FieldTypeSelect, Target: models.TargetMessage, Options: options}}}
+		if _, err := m.validate(form); err != nil {
+			t.Fatalf("%d distinct choices rejected: %v", maxOptions, err)
+		}
+	})
 }

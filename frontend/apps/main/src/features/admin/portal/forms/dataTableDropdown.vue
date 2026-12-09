@@ -1,9 +1,9 @@
 <template>
   <DropdownMenu>
     <DropdownMenuTrigger as-child>
-      <Button variant="ghost" class="w-8 h-8 p-0">
-        <span class="sr-only"></span>
-        <MoreVertical class="w-4 h-4" />
+      <Button type="button" variant="ghost" size="icon" class="w-8 h-8">
+        <span class="sr-only">{{ $t('globals.terms.action', 2) }}</span>
+        <MoreVertical class="w-4 h-4" aria-hidden="true" />
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent>

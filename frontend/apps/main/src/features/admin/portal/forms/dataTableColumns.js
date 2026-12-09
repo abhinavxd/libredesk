@@ -1,5 +1,6 @@
 import { h } from 'vue'
 import dataTableDropdown from '@main/features/admin/portal/forms/dataTableDropdown.vue'
+import { Button } from '@shared-ui/components/ui/button'
 import { format } from 'date-fns'
 
 export const createColumns = (t, { onEdit } = {}) => [
@@ -14,9 +15,11 @@ export const createColumns = (t, { onEdit } = {}) => [
         { class: 'text-center' },
         onEdit
           ? h(
-              'span',
+              Button,
               {
-                class: 'text-foreground font-medium hover:underline cursor-pointer',
+                type: 'button',
+                variant: 'link',
+                class: 'text-foreground',
                 onClick: () => onEdit(row.original)
               },
               row.getValue('name')

@@ -895,7 +895,6 @@
   "globals.messages.noSubject": "(no subject)",
   "globals.messages.notAllowed": "Not allowed",
   "globals.messages.notFound": "Not found",
-  "globals.messages.oneOptionPerLine": "One option per line.",
   "globals.messages.options": "Options",
   "globals.messages.pageNofTotal": "Page {page} of {total}",
   "globals.messages.pageNotFound": "Page not found",

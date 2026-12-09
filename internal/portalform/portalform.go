@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
@@ -167,8 +168,12 @@ func (m *Manager) validate(form models.Form) ([]byte, error) {
 		if _, ok := fieldTypes[f.Type]; !ok {
 			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.invalidFieldType"), nil)
 		}
-		if f.Type == models.FieldTypeSelect && (len(f.Options) == 0 || len(f.Options) > maxOptions) {
-			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.invalidFieldOptions"), nil)
+		if f.Type == models.FieldTypeSelect {
+			options, ok := normalizeOptions(f.Options)
+			if !ok || len(options) == 0 || len(options) > maxOptions {
+				return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.invalidFieldOptions"), nil)
+			}
+			form.Fields[i].Options = options
 		}
 		switch f.Target {
 		case models.TargetMessage:
@@ -209,4 +214,19 @@ func RenderHeaderBlock(lines [][2]string) string {
 		fmt.Fprintf(&b, "%s: %s\n", l[0], l[1])
 	}
 	return b.String()
+}
+
+// normalizeOptions trims each choice and drops repeats, reporting false when a choice is blank, since submitted answers are trimmed before matching.
+func normalizeOptions(options []string) ([]string, bool) {
+	out := make([]string, 0, len(options))
+	for _, o := range options {
+		o = strings.TrimSpace(o)
+		if o == "" {
+			return nil, false
+		}
+		if !slices.Contains(out, o) {
+			out = append(out, o)
+		}
+	}
+	return out, true
 }
