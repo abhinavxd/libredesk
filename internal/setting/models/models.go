@@ -32,11 +32,16 @@ type EmailNotification struct {
 }
 
 type Portal struct {
-	Enabled                bool `json:"portal.enabled"`
-	InboxID                int  `json:"portal.inbox_id"`
-	HelpCenterID           int  `json:"portal.help_center_id"`
-	TicketsFromArticleOnly bool `json:"portal.tickets_from_article_only"`
-	FormID                 int  `json:"portal.form_id"`
+	Enabled                bool   `json:"portal.enabled"`
+	InboxID                int    `json:"portal.inbox_id"`
+	HelpCenterID           int    `json:"portal.help_center_id"`
+	TicketsFromArticleOnly bool   `json:"portal.tickets_from_article_only"`
+	FormID                 int    `json:"portal.form_id"`
+	MaxAttachments         int    `json:"portal.max_attachments"`
+	MaxAttachmentSizeMB    int    `json:"portal.max_attachment_size_mb"`
+	StatusInProgress       string `json:"portal.status_in_progress"`
+	StatusAwaitingReply    string `json:"portal.status_awaiting_reply"`
+	StatusResolved         string `json:"portal.status_resolved"`
 }
 
 type Settings struct {

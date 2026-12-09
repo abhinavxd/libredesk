@@ -1907,7 +1907,7 @@ func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCente
 	portalPath, newTicketPath, widgetSessionPath := "", "", ""
 	if consts := app.consts.Load().(*constants); consts.PortalEnabled && consts.PortalHelpCenterID == hc.ID {
 		portalPath = "/portal"
-		if consts.PortalInboxID > 0 {
+		if portalTicketInboxReady(app) {
 			newTicketPath = "/portal/tickets/new"
 		}
 		if widgetInboxUUID != "" {

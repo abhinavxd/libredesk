@@ -375,7 +375,20 @@ func (m *Manager) emailTemplateContent(message *models.Message, data map[string]
 	if isContinuity {
 		return content
 	}
-	return content + m.emailArticleReferences(message)
+	return content + m.emailArticleReferences(message) + m.emailPortalLink(meta, data)
+}
+
+// emailPortalLink skips surveys and templates that already contain PortalURL.
+func (m *Manager) emailPortalLink(meta, data map[string]any) string {
+	if isCSAT, _ := meta["is_csat"].(bool); isCSAT {
+		return ""
+	}
+	conversation, _ := data["Conversation"].(map[string]any)
+	portalURL, _ := conversation["PortalURL"].(string)
+	if portalURL == "" || m.template.DefaultOutgoingEmailTemplateContains("PortalURL") {
+		return ""
+	}
+	return fmt.Sprintf(`<p><a href="%s">%s</a><br>%s</p>`, html.EscapeString(portalURL), html.EscapeString(m.i18n.T("globals.messages.viewTicketOnline")), html.EscapeString(m.i18n.T("portal.ticketRequesterOnly")))
 }
 
 // previousMessagesData returns the conversation's earlier messages exchanged with the contact, newest first, with incoming reply chains removed.

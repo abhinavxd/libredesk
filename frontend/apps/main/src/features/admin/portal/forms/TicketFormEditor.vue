@@ -14,36 +14,36 @@
     </div>
 
     <SwitchField
-      :title="$t('admin.portalForm.askSubject')"
+      :title="$t('globals.messages.askForSubject')"
       :description="$t('admin.portalForm.askSubject.description')"
       :checked="ticketForm.ask_subject"
       @update:checked="ticketForm = { ...ticketForm, ask_subject: $event }"
     />
 
     <div class="space-y-4">
-      <h4 class="font-medium text-foreground">{{ $t('globals.terms.fields') }}</h4>
+      <h4 class="ui-heading">{{ $t('globals.terms.field', 2) }}</h4>
 
       <Draggable v-model="draggableFields" item-key="key" :animation="200" class="space-y-3">
         <template #item="{ element: field, index }">
           <div class="border rounded-lg p-4 space-y-4">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center space-x-3">
-                <div class="cursor-move text-muted-foreground">
-                  <GripVertical class="w-4 h-4" />
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div class="flex min-w-0 flex-1 items-center gap-3">
+                <div class="shrink-0 cursor-move text-muted-foreground">
+                  <GripVertical class="w-4 h-4" aria-hidden="true" />
                 </div>
-                <div>
+                <div class="min-w-0 [overflow-wrap:anywhere]">
                   <div class="font-medium">{{ field.label || $t('globals.terms.label') }}</div>
                   <div class="text-sm text-muted-foreground">
                     {{ field.type }} ·
                     {{
                       field.target === 'attribute'
-                        ? $t('admin.portalForm.savesToAttribute', { key: field.attribute_key })
-                        : $t('admin.portalForm.addedToMessage')
+                        ? $t('globals.messages.savedTo', { key: field.attribute_key })
+                        : $t('globals.messages.addedToMessage')
                     }}
                   </div>
                 </div>
               </div>
-              <div class="flex items-center">
+              <div class="ml-auto flex shrink-0 items-center">
                 <Button
                   type="button"
                   variant="ghost"
@@ -76,7 +76,7 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-4">
+            <div class="grid gap-4 sm:grid-cols-2">
               <div>
                 <Label :for="`${formId}-${field.key}-label`">{{ $t('globals.terms.label') }}</Label>
                 <Input
@@ -114,7 +114,7 @@
                   </SelectContent>
                 </Select>
               </div>
-              <div v-if="field.type === 'select'" class="col-span-2">
+              <div v-if="field.type === 'select'" class="sm:col-span-2">
                 <Label :for="`${formId}-${field.key}-options`">{{
                   $t('globals.messages.options')
                 }}</Label>
@@ -153,27 +153,26 @@
         </template>
       </Draggable>
 
-      <div v-if="fields.length === 0" class="text-center py-8 text-muted-foreground">
-        {{ $t('globals.messages.noFields') }}
-      </div>
-
       <Button type="button" variant="outline" size="sm" @click="addMessageField">
         <Plus class="w-4 h-4 mr-2" />
         {{ $t('globals.messages.addField') }}
       </Button>
 
-      <div v-if="availableAttributes.length > 0" class="space-y-3">
-        <h5 class="font-medium text-sm">{{ $t('globals.terms.conversationAttributes') }}</h5>
-        <div class="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
+      <div class="space-y-3">
+        <h5 class="font-medium text-sm">{{ $t('globals.terms.conversationAttribute', 2) }}</h5>
+        <p class="text-sm text-muted-foreground">
+          {{ $t('admin.customAttributes.customerWritable.formHint') }}
+        </p>
+        <div class="grid gap-2 max-h-48 overflow-y-auto sm:grid-cols-2">
           <Button
             v-for="attr in availableAttributes"
             type="button"
             :key="attr.id"
             variant="outline"
-            class="h-auto justify-start gap-2 p-2 text-left"
+            class="h-auto justify-start gap-2 p-2 text-left whitespace-normal"
             @click="addAttributeField(attr)"
           >
-            <span class="flex-1">
+            <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
               <span class="block font-medium text-sm">{{ attr.name }}</span>
               <span class="block text-xs text-muted-foreground">{{ attr.data_type }}</span>
             </span>
@@ -244,7 +243,7 @@ const fields = computed(() => ticketForm.value.fields || [])
 
 const availableAttributes = computed(() => {
   const used = fields.value.filter((f) => f.target === 'attribute').map((f) => f.attribute_key)
-  return attributes.value.filter((attr) => !used.includes(attr.key))
+  return attributes.value.filter((attr) => attr.customer_writable && !used.includes(attr.key))
 })
 
 const draggableFields = computed({

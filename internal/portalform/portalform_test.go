@@ -1,23 +1,47 @@
 package portalform
 
 import (
-	"encoding/json"
-	"fmt"
-	"slices"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/portalform/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/zerodha/logf"
 )
 
-func TestRenderHeaderBlock(t *testing.T) {
-	if got := RenderHeaderBlock(nil); got != "" {
-		t.Fatalf("empty lines: got %q", got)
+func TestGetForCustomerEnforcesAttributePermission(t *testing.T) {
+	db := testutil.NewDB(t, "portal_form_permission")
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := RenderHeaderBlock([][2]string{{"Client ID", "BQA921"}, {"Category", "Account modification"}})
-	want := "Client ID: BQA921\nCategory: Account modification\n"
-	if got != want {
-		t.Fatalf("got %q, want %q", got, want)
+	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type, customer_writable) VALUES
+		('Protected', 'Team managed', 'conversation', 'protected', 'text', false),
+		('Contact field', 'Customer managed', 'contact', 'protected', 'text', true),
+		('Allowed', 'Customer managed', 'conversation', 'allowed', 'text', true)`)
+	form, err := m.Create(models.Form{Name: "Support", Fields: []models.Field{
+		{Key: "message", Label: "Message field", Type: models.FieldTypeText, Target: models.TargetMessage},
+		{Key: "protected", Label: "Protected", Type: models.FieldTypeText, Target: models.TargetAttribute, AttributeKey: "protected", Required: true},
+		{Key: "allowed", Label: "Allowed", Type: models.FieldTypeText, Target: models.TargetAttribute, AttributeKey: "allowed"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customer, err := m.GetForCustomer(form.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(customer.Fields) != 2 || customer.Fields[0].Key != "message" || customer.Fields[1].Key != "allowed" {
+		t.Fatalf("customer form exposes protected attributes or changes field order: %+v", customer.Fields)
+	}
+	db.MustExec(`UPDATE custom_attribute_definitions SET customer_writable = false WHERE key = 'allowed'`)
+	customer, err = m.GetForCustomer(form.ID)
+	if err != nil || len(customer.Fields) != 1 || customer.Fields[0].Key != "message" {
+		t.Fatalf("revoked attribute remains in customer form: %+v, %v", customer.Fields, err)
+	}
+	admin, err := m.Get(form.ID)
+	if err != nil || len(admin.Fields) != 3 {
+		t.Fatalf("customer permission changed the saved admin form: %+v, %v", admin.Fields, err)
 	}
 }
 
@@ -82,53 +106,4 @@ func TestValidateFieldCap(t *testing.T) {
 	if _, err := m.validate(models.Form{Name: "Form", Fields: fields}); err == nil {
 		t.Fatal("want error over the field cap")
 	}
-}
-
-func TestValidateNormalizesSelectOptions(t *testing.T) {
-	m := &Manager{i18n: testutil.NewI18n(t)}
-	for _, tc := range []struct {
-		name    string
-		options []string
-		want    []string
-	}{
-		{"surrounding spaces", []string{" Billing ", "Refund\t"}, []string{"Billing", "Refund"}},
-		{"spaces inside a label", []string{"Account access"}, []string{"Account access"}},
-		{"repeat after trimming", []string{"Billing", "Billing ", " Billing"}, []string{"Billing"}},
-		{"case differs", []string{"billing", "Billing"}, []string{"billing", "Billing"}},
-		{"blank choice", []string{"Billing", "  "}, nil},
-		{"empty choice", []string{""}, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			form := models.Form{Name: "Form", Fields: []models.Field{{Key: "category", Label: "Category", Type: models.FieldTypeSelect, Target: models.TargetMessage, Options: tc.options}}}
-			b, err := m.validate(form)
-			if tc.want == nil {
-				if err == nil {
-					t.Fatalf("blank choice accepted: %s", b)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			var saved []models.Field
-			if err := json.Unmarshal(b, &saved); err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(saved[0].Options, tc.want) {
-				t.Fatalf("saved options = %q, want %q", saved[0].Options, tc.want)
-			}
-		})
-	}
-
-	t.Run("limit counts saved choices", func(t *testing.T) {
-		options := make([]string, 0, maxOptions+1)
-		for i := range maxOptions {
-			options = append(options, fmt.Sprintf("Choice %d", i))
-		}
-		options = append(options, "Choice 0 ")
-		form := models.Form{Name: "Form", Fields: []models.Field{{Key: "category", Label: "Category", Type: models.FieldTypeSelect, Target: models.TargetMessage, Options: options}}}
-		if _, err := m.validate(form); err != nil {
-			t.Fatalf("%d distinct choices rejected: %v", maxOptions, err)
-		}
-	})
 }

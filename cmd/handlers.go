@@ -51,6 +51,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.PUT("/api/v1/portal-forms/{id}", perm(clearsHCCache(handleUpdatePortalForm), "general_settings:manage"))
 	g.DELETE("/api/v1/portal-forms/{id}", perm(clearsHCCache(handleDeletePortalForm), "general_settings:manage"))
 	g.GET("/api/v1/settings/portal", perm(handleGetPortalSettings, "general_settings:manage"))
+	g.GET("/api/v1/settings/portal/help-centers", perm(handleGetPortalHelpCenters, "general_settings:manage"))
 	g.PUT("/api/v1/settings/portal", perm(clearsHCCache(handleUpdatePortalSettings), "general_settings:manage"))
 
 	// OpenID connect single sign-on.
@@ -199,10 +200,10 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/inboxes", auth(handleGetInboxes))
 	g.GET("/api/v1/inboxes/{id}/campaign-stats", perm(handleCampaignStats, "inboxes:manage"))
 	g.GET("/api/v1/inboxes/{id}", perm(handleGetInbox, "inboxes:manage"))
-	g.POST("/api/v1/inboxes", perm(handleCreateInbox, "inboxes:manage"))
-	g.PUT("/api/v1/inboxes/{id}/toggle", perm(handleToggleInbox, "inboxes:manage"))
-	g.PUT("/api/v1/inboxes/{id}", perm(handleUpdateInbox, "inboxes:manage"))
-	g.DELETE("/api/v1/inboxes/{id}", perm(handleDeleteInbox, "inboxes:manage"))
+	g.POST("/api/v1/inboxes", perm(clearsHCCache(handleCreateInbox), "inboxes:manage"))
+	g.PUT("/api/v1/inboxes/{id}/toggle", perm(clearsHCCache(handleToggleInbox), "inboxes:manage"))
+	g.PUT("/api/v1/inboxes/{id}", perm(clearsHCCache(handleUpdateInbox), "inboxes:manage"))
+	g.DELETE("/api/v1/inboxes/{id}", perm(clearsHCCache(handleDeleteInbox), "inboxes:manage"))
 	g.POST("/api/v1/inboxes/{id}/aliases/verify", perm(handleVerifySendForInboxAlias, "inboxes:manage"))
 
 	// OAuth endpoints for email inboxes.

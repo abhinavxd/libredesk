@@ -43,7 +43,7 @@
             {{ if or .Data.HelpCenter.NavLinks .Data.HelpCenter.PortalPath }}
             <nav class="hcd-sidebar-links" aria-label="{{ .L.T "globals.terms.main" }}">
                 {{ range .Data.HelpCenter.NavLinks }}<a href="{{ .URL }}">{{ .Label }}</a>{{ end }}
-                {{ if .Data.HelpCenter.PortalPath }}<a href="{{ .Data.HelpCenter.PortalPath }}">{{ .L.T "portal.myTickets" }}</a>{{ end }}
+                {{ if .Data.HelpCenter.PortalPath }}<a href="{{ .Data.HelpCenter.PortalPath }}">{{ .L.Tc "globals.terms.myTicket" 2 }}</a>{{ end }}
             </nav>
             {{ end }}
             <div class="hcd-nav-summary hcd-nav-home">

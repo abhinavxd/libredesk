@@ -573,13 +573,31 @@ SELECT
         WHERE m.conversation_id = c.id
             AND m.private IS FALSE
             AND m.type IN ('incoming', 'outgoing')
-    ) - 1 AS reply_count
+    ) - 1 AS reply_count,
+    (
+        SELECT COUNT(*)
+        FROM conversation_messages m
+        WHERE m.conversation_id = c.id
+            AND m.private IS FALSE
+            AND m.type = 'outgoing'
+            AND m.created_at > COALESCE(c.contact_last_seen_at, c.created_at)
+    ) AS unread_message_count
 FROM conversations c
 LEFT JOIN conversation_statuses cs ON c.status_id = cs.id
 WHERE c.contact_id = $1
     AND ($2 = '' OR ($2 = 'resolved' AND cs.category = 'resolved') OR ($2 = 'open' AND COALESCE(cs.category::TEXT, '') != 'resolved'))
 ORDER BY COALESCE(c.last_interaction_at, c.created_at) DESC, c.id DESC
 LIMIT $3 OFFSET $4;
+
+-- name: mark-portal-conversation-read
+-- Read positions only advance through messages displayed to the contact.
+UPDATE conversations
+SET contact_last_seen_at = $3,
+    updated_at = NOW()
+WHERE uuid = $1
+    AND contact_id = $2
+    AND COALESCE(contact_last_seen_at, created_at) < $3
+RETURNING contact_last_seen_at;
 
 -- name: get-conversation-uuid
 SELECT uuid from conversations where id = $1;
@@ -965,6 +983,21 @@ FROM conversation_messages m
 JOIN conversations c ON c.id = m.conversation_id
 WHERE c.uuid = $1 AND m.private = false AND m.type IN ('incoming', 'outgoing')
 ORDER BY (m.type = 'outgoing') DESC, m.id DESC
+LIMIT 1;
+
+-- name: get-portal-reply-cc
+SELECT ARRAY(
+    SELECT jsonb_array_elements_text(COALESCE(NULLIF(m.meta->'cc', 'null'::jsonb), '[]'::jsonb))
+)
+FROM conversation_messages m
+WHERE m.conversation_id = $1
+    AND m.private = false
+    AND m.type IN ('incoming', 'outgoing')
+    AND NOT COALESCE((m.meta->>'is_automated')::boolean, false)
+    AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
+    AND NOT COALESCE((m.meta->>'is_csat')::boolean, false)
+    AND m.meta ?| ARRAY['from', 'to', 'cc']
+ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1;
 
 -- name: get-outgoing-pending-messages

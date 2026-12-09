@@ -1,8 +1,13 @@
 {{ define "portal-new-ticket" }}
 {{ template "portal-header" . }}
 <div class="pt-wrap pt-form-page">
-    <p class="pt-back"><a href="/portal">← {{ .L.T "portal.backToTickets" }}</a></p>
-    <div class="pt-page-head"><h1>{{ .L.T "portal.newTicket" }}</h1></div>
+    <nav class="pt-breadcrumb" aria-label="{{ .L.T "globals.terms.breadcrumb" }}">
+        <ol>
+            <li><a href="/portal">{{ .L.Tc "globals.terms.myTicket" 2 }}</a></li>
+            <li><span aria-hidden="true">/</span><span aria-current="page">{{ .L.T "globals.messages.newTicket" }}</span></li>
+        </ol>
+    </nav>
+    <div class="pt-page-head"><h1>{{ .L.T "globals.messages.newTicket" }}</h1></div>
     {{ if .Data.Error }}<p class="pt-error" role="alert">{{ .Data.Error }}</p>{{ end }}
     <form class="pt-new-ticket" action="/portal/tickets" method="POST" enctype="multipart/form-data"
         data-pt-hc-slug="{{ .Data.Brand.HelpCenterSlug }}"
@@ -16,35 +21,47 @@
         <input type="hidden" name="csrf" value="{{ .Data.CSRF }}" />
         {{ if .Data.Article }}<input type="hidden" name="article" value="{{ .Data.Article }}" />{{ end }}
         <input type="hidden" name="article_locale" value="{{ .Data.ArticleLocale }}" />
-        {{ if .Data.AskSubject }}
-        <label for="pt-subject">{{ .L.Tc "globals.terms.subject" 1 }} <span class="pt-req" aria-hidden="true">*</span></label>
-        <input id="pt-subject" type="text" name="subject" required maxlength="255" value="{{ .Data.Subject }}" placeholder="{{ .L.T "portal.subjectPlaceholder" }}" />
-        {{ end }}
-        {{ range .Data.FormFields }}
-        {{ if eq .Type "checkbox" }}
-        <label class="pt-check"><input type="checkbox" name="field_{{ .Key }}" value="true"{{ if .Checked }} checked{{ end }} /> {{ .Label }}</label>
-        {{ else }}
-        <label for="pt-field-{{ .Key }}">{{ .Label }}{{ if .Required }} <span class="pt-req" aria-hidden="true">*</span>{{ end }}</label>
-        {{ if eq .Type "textarea" }}
-        <textarea id="pt-field-{{ .Key }}" name="field_{{ .Key }}" rows="4" maxlength="500" {{ if .Required }}required{{ end }} placeholder="{{ .Placeholder }}">{{ .Value }}</textarea>
-        {{ else if eq .Type "select" }}
-        <select id="pt-field-{{ .Key }}" name="field_{{ .Key }}" {{ if .Required }}required{{ end }}>
-            <option value="">{{ .Placeholder }}</option>
-            {{ $selected := .Value }}{{ range .Options }}<option value="{{ . }}"{{ if eq . $selected }} selected{{ end }}>{{ . }}</option>{{ end }}
-        </select>
-        {{ else }}
-        <input id="pt-field-{{ .Key }}" type="{{ if eq .Type "link" }}url{{ else }}{{ .Type }}{{ end }}" name="field_{{ .Key }}"{{ if eq .Type "number" }} step="any"{{ end }} {{ if .Required }}required{{ end }} maxlength="500" value="{{ .Value }}" placeholder="{{ .Placeholder }}" />
-        {{ end }}
-        {{ end }}
-        {{ end }}
-        <label for="pt-message">{{ .L.Tc "globals.terms.message" 1 }} <span class="pt-req" aria-hidden="true">*</span></label>
-        <textarea id="pt-message" name="message" rows="8" required maxlength="{{ .Data.MaxMessageLength }}" placeholder="{{ .L.T "portal.messagePlaceholder" }}">{{ .Data.Message }}</textarea>
+        <div class="pt-form-fields">
+            {{ if .Data.AskSubject }}
+            <div class="pt-field pt-field-wide">
+                <label for="pt-subject">{{ .L.Tc "globals.terms.subject" 1 }} <span class="pt-req" aria-hidden="true">*</span></label>
+                <input id="pt-subject" type="text" name="subject" required maxlength="255" value="{{ .Data.Subject }}" />
+            </div>
+            {{ end }}
+            {{ range .Data.FormFields }}
+            <div class="pt-field{{ if or (eq .Type "textarea") (eq .Type "checkbox") }} pt-field-wide{{ end }}">
+                {{ if eq .Type "checkbox" }}
+                <label class="pt-check"><input type="checkbox" name="field_{{ .Key }}" value="true"{{ if .Checked }} checked{{ end }} /> {{ .Label }}</label>
+                {{ else }}
+                <label for="pt-field-{{ .Key }}">{{ .Label }}{{ if .Required }} <span class="pt-req" aria-hidden="true">*</span>{{ end }}</label>
+                {{ if eq .Type "textarea" }}
+                <textarea id="pt-field-{{ .Key }}" name="field_{{ .Key }}" rows="4" maxlength="500" {{ if .Required }}required{{ end }} placeholder="{{ .Placeholder }}">{{ .Value }}</textarea>
+                {{ else if eq .Type "select" }}
+                <div class="pt-select">
+                    <select id="pt-field-{{ .Key }}" name="field_{{ .Key }}" {{ if .Required }}required{{ end }}>
+                        <option value="">{{ .Placeholder }}</option>
+                        {{ $selected := .Value }}{{ range .Options }}<option value="{{ . }}"{{ if eq . $selected }} selected{{ end }}>{{ . }}</option>{{ end }}
+                    </select>
+                    {{ LucideIcon "chevron-down" }}
+                </div>
+                {{ else }}
+                <input id="pt-field-{{ .Key }}" type="{{ if eq .Type "link" }}url{{ else }}{{ .Type }}{{ end }}" name="field_{{ .Key }}"{{ if eq .Type "number" }} step="any"{{ end }} {{ if .Required }}required{{ end }} maxlength="500" value="{{ .Value }}" placeholder="{{ .Placeholder }}" />
+                {{ end }}
+                {{ end }}
+            </div>
+            {{ end }}
+            <div class="pt-field pt-field-wide">
+                <label for="pt-message">{{ .L.Tc "globals.terms.message" 1 }} <span class="pt-req" aria-hidden="true">*</span></label>
+                <textarea id="pt-message" name="message" rows="6" required maxlength="{{ .Data.MaxMessageLength }}">{{ .Data.Message }}</textarea>
+            </div>
+        </div>
         <div class="pt-form-footer">
             <div class="pt-file-field">
                 <label class="pt-file-label" for="pt-files">{{ .L.Tc "globals.terms.attachment" 2 }}</label>
-                <input id="pt-files" type="file" name="files" multiple{{ if .Data.AcceptAttachments }} accept="{{ .Data.AcceptAttachments }}"{{ end }} />
+                <input id="pt-files" type="file" aria-describedby="pt-upload-limits" name="files" multiple{{ if .Data.AcceptAttachments }} accept="{{ .Data.AcceptAttachments }}"{{ end }} />
+                <p id="pt-upload-limits" class="pt-upload-hint">{{ .Data.AttachmentLimitLabel }}</p>
             </div>
-            <button type="submit">{{ .L.T "portal.submitTicket" }}</button>
+            <button type="submit">{{ .L.T "globals.messages.submit" }}</button>
         </div>
     </form>
 </div>

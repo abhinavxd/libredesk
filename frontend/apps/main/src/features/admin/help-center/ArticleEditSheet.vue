@@ -283,7 +283,7 @@
 
               <FormField v-slot="{ componentField }" name="portal_form_id">
                 <FormItem>
-                  <FormLabel>{{ t('admin.portalForm.tickets') }}</FormLabel>
+                  <FormLabel>{{ t('globals.terms.ticketForm') }}</FormLabel>
                   <FormControl>
                     <Select v-bind="componentField">
                       <SelectTrigger>

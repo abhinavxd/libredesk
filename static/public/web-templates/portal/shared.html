@@ -1,9 +1,19 @@
 {{ define "portal-head" }}
 <!DOCTYPE html>
-<html lang="{{ .Data.Locale }}" dir="{{ .Data.Dir }}">
+<html lang="{{ .Data.Locale }}" dir="{{ .Data.Dir }}"{{ if .Data.Brand.Dark }} class="hc-dark"{{ end }}>
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {{ if .Data.Brand.FollowSystemTheme }}<script data-cfasync="false">
+    (function () {
+        try {
+            var saved = localStorage.getItem('libredesk-hc-theme');
+            if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('hc-dark');
+            }
+        } catch (e) {}
+    })();
+    </script>{{ end }}
     <title>{{ .Data.Title }} · {{ .Data.Brand.Name }}</title>
     <meta name="robots" content="noindex" />
     {{ if .Data.Brand.Favicon }}<link rel="icon" href="{{ .Data.Brand.Favicon }}" />{{ else if ne FaviconURL "" }}<link rel="icon" href="{{ FaviconURL }}" />{{ end }}
@@ -12,7 +22,8 @@
     <link rel="stylesheet" href="/static/public/static/help-center-{{ .Data.Brand.Template }}.css?v={{ AssetVer }}" />
     <link rel="stylesheet" href="/static/public/static/portal.css?v={{ AssetVer }}" />
     <link rel="stylesheet" href="/static/public/static/article-content.css?v={{ AssetVer }}" />
-    <style>:root { --hc-accent: {{ .Data.Brand.Color }}; {{ .Data.Brand.ThemeCSS }} }</style>
+    <style>:root { --hc-accent: {{ .Data.Brand.Color }}; {{ .Data.Brand.ThemeCSS }} }
+    :root.hc-dark { --hc-accent: {{ .Data.Brand.ColorDark }};{{ with .Data.Brand.ThemeCSSDark }} {{ . }}{{ end }} }</style>
     {{ if .Data.Brand.CustomCSS }}<style>{{ .Data.Brand.CustomCSS }}</style>{{ end }}
 </head>
 {{ end }}
@@ -30,6 +41,7 @@
         "HomeURL" $home
         "Name" .Data.Brand.Name
         "LogoURL" .Data.Brand.LogoURL
+        "LogoURLDark" .Data.Brand.LogoURLDark
         "NavLinks" .Data.Brand.NavLinks
         "HelpCenterURL" .Data.Brand.HelpCenterURL
         "PortalPath" $tickets
@@ -45,6 +57,7 @@
             "HomeURL" $home
             "Name" .Data.Brand.Name
             "LogoURL" .Data.Brand.LogoURL
+            "LogoURLDark" .Data.Brand.LogoURLDark
             "NavLinks" .Data.Brand.NavLinks
             "HelpCenterURL" .Data.Brand.HelpCenterURL
             "PortalPath" $tickets

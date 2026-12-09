@@ -1,23 +1,64 @@
 package conversation
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/zerodha/logf"
 )
 
-func newPortalTestManager(t *testing.T) *Manager {
-	t.Helper()
-	db := testutil.NewDB(t, "portal")
-	var q queries
-	if err := dbutil.ScanSQLFile("queries.sql", &q, db, efs); err != nil {
-		t.Fatalf("preparing queries: %v", err)
+func TestPortalReplyCCPreservesRecipientChanges(t *testing.T) {
+	m := newPortalTestManager(t)
+	var inboxID, contactID, conversationID, otherID int
+	if err := m.db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Support', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
 	}
-	lo := logf.New(logf.Opts{})
-	return &Manager{q: q, lo: &lo, i18n: testutil.NewI18n(t), db: db}
+	if err := m.db.Get(&contactID, `INSERT INTO users (type, first_name, last_name, email) VALUES ('contact', 'Customer', '', 'customer@example.test') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []*int{&conversationID, &otherID} {
+		if err := m.db.Get(id, `INSERT INTO conversations (contact_id, inbox_id, status_id) VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Open')) RETURNING id`, contactID, inboxID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert := func(kind, meta string) {
+		t.Helper()
+		sender, status := "contact", "received"
+		if kind == "outgoing" {
+			sender, status = "agent", "sent"
+		}
+		m.db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content_type, content, meta)
+			VALUES ($1, $2, $3, $4, $5, 'text', 'Reply', $6::jsonb)`, conversationID, contactID, sender, kind, status, meta)
+	}
+	check := func(want []string) {
+		t.Helper()
+		got, err := m.GetPortalReplyCC(conversationID)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("portal reply CC = %v, %v, want %v", got, err, want)
+		}
+	}
+	insert("incoming", `{"cc":["original@example.test"]}`)
+	insert("incoming", `{}`)
+	m.db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content_type, content, private, meta)
+		VALUES ($1, $2, 'agent', 'outgoing', 'sent', 'text', 'Private note', true, '{"cc":["private@example.test"]}')`, conversationID, contactID)
+	insert("outgoing", `{"cc":["automated@example.test"],"is_automated":true}`)
+	m.db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content_type, content, meta)
+		VALUES ($1, $2, 'contact', 'incoming', 'received', 'text', 'Other ticket', '{"cc":["other@example.test"]}')`, otherID, contactID)
+	check([]string{"original@example.test"})
+
+	insert("outgoing", `{"to":["customer@example.test"],"cc":["updated@example.test"]}`)
+	insert("incoming", `{}`)
+	check([]string{"updated@example.test"})
+
+	insert("outgoing", `{"to":["customer@example.test"]}`)
+	insert("incoming", `{}`)
+	check(nil)
+	insert("incoming", `{"from":["customer@example.test"],"cc":null}`)
+	check(nil)
 }
 
 func TestGetContactPortalConversations(t *testing.T) {
@@ -125,4 +166,94 @@ func TestGetContactPortalConversations(t *testing.T) {
 	if total != 0 || len(none) != 0 {
 		t.Fatalf("want empty result, got total=%d len=%d", total, len(none))
 	}
+}
+
+func TestPortalUnreadReadPosition(t *testing.T) {
+	m := newPortalTestManager(t)
+	m.wsHub = ws.NewHub(m.lo, nil /** userStore **/)
+	var inboxID, contactID, otherContactID, conversationID int
+	var conversationUUID string
+	if err := m.db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Support', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []*int{&contactID, &otherContactID} {
+		if err := m.db.Get(id, `INSERT INTO users (type, first_name) VALUES ('contact', 'Customer') RETURNING id`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseline := time.Date(2026, time.January, 1, 10, 0, 0, 0, time.UTC)
+	if err := m.db.QueryRow(`INSERT INTO conversations (contact_id, inbox_id, status_id, created_at, contact_last_seen_at)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name='Open'), $3, NULL) RETURNING id, uuid`, contactID, inboxID, baseline).Scan(&conversationID, &conversationUUID); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(kind string, private bool, at time.Time) {
+		t.Helper()
+		sender := "agent"
+		if kind == "incoming" {
+			sender = "contact"
+		}
+		m.db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, private, created_at, content_type, content)
+			VALUES ($1, $2, $3, $4, 'sent', $5, $6, 'text', 'Reply')`, conversationID, contactID, sender, kind, private, at)
+	}
+	check := func(want int) {
+		t.Helper()
+		rows, total, err := m.GetContactPortalConversations(contactID, "", 1, 10)
+		if err != nil || total != 1 || len(rows) != 1 {
+			t.Fatalf("portal list: rows=%d total=%d err=%v", len(rows), total, err)
+		}
+		if got := rows[0].UnreadMessageCount; got != want {
+			t.Fatalf("unread replies=%d, want %d", got, want)
+		}
+	}
+	insert("outgoing", false /** private **/, baseline.Add(-time.Minute))
+	insert("incoming", false /** private **/, baseline.Add(time.Minute))
+	insert("outgoing", false /** private **/, baseline.Add(2*time.Minute))
+	insert("outgoing", true /** private **/, baseline.Add(3*time.Minute))
+	insert("activity", false /** private **/, baseline.Add(4*time.Minute))
+	latestShown := baseline.Add(5 * time.Minute)
+	insert("outgoing", false /** private **/, latestShown)
+	check(2)
+
+	if rows, total, err := m.GetContactPortalConversations(otherContactID, "", 1, 10); err != nil || total != 0 || len(rows) != 0 {
+		t.Fatalf("another contact saw tickets: total=%d err=%v", total, err)
+	}
+	arrivedLater := baseline.Add(6 * time.Minute)
+	insert("outgoing", false /** private **/, arrivedLater)
+	if err := m.MarkPortalConversationRead(conversationUUID, contactID, latestShown); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+
+	for _, tc := range []struct {
+		name    string
+		contact int
+		at      time.Time
+	}{
+		{"duplicate view", contactID, latestShown},
+		{"older view", contactID, baseline.Add(time.Minute)},
+		{"zero timestamp", contactID, time.Time{}},
+		{"other contact", otherContactID, arrivedLater},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := m.MarkPortalConversationRead(conversationUUID, tc.contact, tc.at); err != nil {
+				t.Fatal(err)
+			}
+			check(1)
+		})
+	}
+	if err := m.MarkPortalConversationRead(conversationUUID, contactID, arrivedLater); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
+
+func newPortalTestManager(t *testing.T) *Manager {
+	t.Helper()
+	db := testutil.NewDB(t, "portal")
+	var q queries
+	if err := dbutil.ScanSQLFile("queries.sql", &q, db, efs); err != nil {
+		t.Fatalf("preparing queries: %v", err)
+	}
+	lo := logf.New(logf.Opts{})
+	return &Manager{q: q, lo: &lo, i18n: testutil.NewI18n(t), db: db}
 }

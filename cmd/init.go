@@ -95,6 +95,11 @@ type constants struct {
 	PortalHelpCenterID           int
 	PortalTicketsFromArticleOnly bool
 	PortalFormID                 int
+	PortalMaxAttachments         int
+	PortalMaxAttachmentSizeMB    int
+	PortalStatusInProgress       string
+	PortalStatusAwaitingReply    string
+	PortalStatusResolved         string
 }
 
 // Config loads config from files and environment variables into koanf.
@@ -186,6 +191,11 @@ func initConstants() *constants {
 		PortalHelpCenterID:           ko.Int("portal.help_center_id"),
 		PortalTicketsFromArticleOnly: ko.Bool("portal.tickets_from_article_only"),
 		PortalFormID:                 ko.Int("portal.form_id"),
+		PortalMaxAttachments:         ko.Int("portal.max_attachments"),
+		PortalMaxAttachmentSizeMB:    ko.Int("portal.max_attachment_size_mb"),
+		PortalStatusInProgress:       ko.String("portal.status_in_progress"),
+		PortalStatusAwaitingReply:    ko.String("portal.status_awaiting_reply"),
+		PortalStatusResolved:         ko.String("portal.status_resolved"),
 	}
 }
 

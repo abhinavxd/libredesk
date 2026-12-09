@@ -155,6 +155,7 @@ const form = useForm({
     name: '',
     data_type: 'text',
     applies_to: appliesTo.value,
+    customer_writable: false,
     values: []
   }
 })

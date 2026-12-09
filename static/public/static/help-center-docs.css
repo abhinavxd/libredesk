@@ -457,11 +457,11 @@ main#hc-main > .hcd-collections-section { max-width: calc(var(--hcd-content-w) +
 }
 
 /* Was this helpful */
-.hcd-article-foot { margin-top: 2.5rem; }
+.hcd-article-foot { display: grid; gap: 2rem; margin-block-start: 2rem; }
 .hc-helpful {
     display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem;
     /* Tall enough for the buttons, so swapping them for the thank-you line moves nothing below. */
-    padding-top: 1.5rem; min-height: calc(1.5rem + 36px);
+    margin: 0; padding-block: 2rem 0; min-height: calc(2rem + 36px + 1px);
     border-top: 1px solid var(--hc-border);
 }
 .hc-helpful-actions { display: flex; align-items: center; gap: .5rem; flex-shrink: 0; }
@@ -478,23 +478,22 @@ main#hc-main > .hcd-collections-section { max-width: calc(var(--hcd-content-w) +
 .hc-helpful button:hover:not(:disabled) { border-color: var(--hc-accent-line); background: var(--hc-accent-tint); color: var(--hc-accent-ink); }
 .hc-helpful .hc-helpful-thanks { color: var(--hc-muted); font-size: .95rem; }
 .hc-still-stuck {
-    margin: 1rem 0 0; padding: 1rem 1.15rem;
-    display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
-    background: var(--hcd-sidebar-bg); border: 1px solid var(--hc-border); border-radius: var(--hc-radius);
+    margin: 0; padding-block: 2rem 0;
+    display: flex; flex-direction: column; align-items: flex-start; gap: .75rem;
+    border-block-start: 1px solid var(--hc-border);
 }
-.hc-still-stuck-copy { display: flex; flex-direction: column; gap: .15rem; }
-.hc-still-stuck-title { margin: 0; font-size: .95rem; font-weight: 500; color: var(--hc-ink); }
-.hc-still-stuck-sub { margin: 0; font-size: .875rem; color: var(--hc-muted); }
+.hc-still-stuck-title { margin: 0; font-size: .9375rem; font-weight: 400; color: var(--hc-muted); }
 .hc-still-stuck-cta {
     display: inline-flex; align-items: center; justify-content: center;
-    min-height: 2.75rem; padding: 0 1rem; white-space: nowrap;
-    font-size: .875rem; font-weight: 600;
-    color: var(--hc-accent-ink); background: var(--hc-bg);
-    border: 1px solid var(--hc-border); border-radius: var(--hc-radius-sm); transition: border-color .15s, background .15s;
+    min-height: 2.75rem; max-inline-size: 100%; padding: .625rem 1.5rem;
+    font-size: 1rem; font-weight: 500; line-height: 1.5; text-align: center;
+    color: var(--hc-bg); background: var(--hc-accent-ink);
+    border: 1px solid transparent; border-radius: var(--hc-radius-sm);
+    transition: background-color .15s;
 }
-.hc-still-stuck-cta:hover { border-color: var(--hc-accent-line); background: var(--hc-accent-tint); text-decoration: none; }
+.hc-still-stuck-cta:hover { background: color-mix(in srgb, var(--hc-accent-ink) 88%, var(--hc-ink)); text-decoration: none; }
 
-.hcd-related { margin-top: 2.25rem; }
+.hcd-related { min-width: 0; margin: 0; }
 .hcd-related h2 { margin: 0 0 .3rem; font-size: 1.2rem; font-weight: 700; letter-spacing: -.012em; }
 
 /* ---- Search results ---- */
@@ -696,7 +695,7 @@ main#hc-main > .hcd-collections-section { max-width: calc(var(--hcd-content-w) +
     .hcd-search-btn svg { width: 1.1rem; height: 1.1rem; }
     main#hc-main { padding: 1.5rem 1.25rem 3rem; }
     .hcd-hero-search .hcd-kbd-combo { display: none; }
-    .hc-helpful { min-height: calc(1.5rem + 44px); }
+    .hc-helpful { min-height: calc(2rem + 44px + 1px); }
     .hc-helpful button { min-height: 44px; }
 }
 @media (hover: hover) and (pointer: fine) {

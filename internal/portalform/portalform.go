@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -58,11 +59,12 @@ type Opts struct {
 
 // queries contains prepared SQL queries.
 type queries struct {
-	GetAll *sqlx.Stmt `query:"get-all"`
-	Get    *sqlx.Stmt `query:"get"`
-	Insert *sqlx.Stmt `query:"insert"`
-	Update *sqlx.Stmt `query:"update"`
-	Delete *sqlx.Stmt `query:"delete"`
+	GetAll         *sqlx.Stmt `query:"get-all"`
+	Get            *sqlx.Stmt `query:"get"`
+	GetForCustomer *sqlx.Stmt `query:"get-for-customer"`
+	Insert         *sqlx.Stmt `query:"insert"`
+	Update         *sqlx.Stmt `query:"update"`
+	Delete         *sqlx.Stmt `query:"delete"`
 }
 
 // New creates and returns a new instance of the Manager.
@@ -97,6 +99,20 @@ func (m *Manager) Get(id int) (models.Form, error) {
 			return form, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
 		}
 		m.lo.Error("error fetching portal form", "id", id, "error", err)
+		return form, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	m.decodeFields(&form)
+	return form, nil
+}
+
+// GetForCustomer filters attribute fields against current customer permissions.
+func (m *Manager) GetForCustomer(id int) (models.Form, error) {
+	var form models.Form
+	if err := m.q.GetForCustomer.Get(&form, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return form, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+		}
+		m.lo.Error("error fetching customer portal form", "id", id, "error", err)
 		return form, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	m.decodeFields(&form)
@@ -155,7 +171,7 @@ func (m *Manager) validate(form models.Form) ([]byte, error) {
 	seen := make(map[string]struct{}, len(form.Fields))
 	for i, f := range form.Fields {
 		if !fieldKeyRe.MatchString(f.Key) {
-			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.invalidFieldKey"), nil)
+			return nil, envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.lowercaseLettersNumbersUnderscoresOnly"), nil)
 		}
 		if _, dup := seen[f.Key]; dup {
 			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.duplicateFieldKey"), nil)

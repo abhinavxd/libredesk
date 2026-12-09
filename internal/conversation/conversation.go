@@ -350,6 +350,8 @@ type queries struct {
 	GetConversationsPageBase            string     `query:"get-conversations-page-base"`
 	GetContactChatConversations         *sqlx.Stmt `query:"get-contact-chat-conversations"`
 	GetContactPortalConversations       *sqlx.Stmt `query:"get-contact-portal-conversations"`
+	MarkPortalConversationRead          *sqlx.Stmt `query:"mark-portal-conversation-read"`
+	GetPortalReplyCC                    *sqlx.Stmt `query:"get-portal-reply-cc"`
 	GetChatConversation                 *sqlx.Stmt `query:"get-chat-conversation"`
 	GetContactPreviousConversations     *sqlx.Stmt `query:"get-contact-previous-conversations"`
 	GetContactConversationsForAI        *sqlx.Stmt `query:"get-contact-conversations-for-ai"`
@@ -563,6 +565,16 @@ func (c *Manager) GetContactChatConversations(contactID, inboxID int) ([]models.
 	return conversations, nil
 }
 
+// GetPortalReplyCC preserves the latest human email CC list, skipping portal replies without recipient metadata.
+func (c *Manager) GetPortalReplyCC(conversationID int) ([]string, error) {
+	cc := pq.StringArray{}
+	if err := c.q.GetPortalReplyCC.Get(&cc, conversationID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		c.lo.Error("error fetching portal reply CC", "conversation_id", conversationID, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil /** data **/)
+	}
+	return cc, nil
+}
+
 // GetContactPortalConversations returns one page of a contact's conversations and the total row count.
 func (c *Manager) GetContactPortalConversations(contactID int, statusFilter string, page, pageSize int) ([]models.PortalConversation, int, error) {
 	var conversations = make([]models.PortalConversation, 0)
@@ -578,6 +590,20 @@ func (c *Manager) GetContactPortalConversations(contactID int, statusFilter stri
 		total = conversations[0].Total
 	}
 	return conversations, total, nil
+}
+
+// MarkPortalConversationRead advances the owning contact's read position through the latest displayed message.
+func (c *Manager) MarkPortalConversationRead(conversationUUID string, contactID int, readAt time.Time) error {
+	var lastSeenAt time.Time
+	if err := c.q.MarkPortalConversationRead.Get(&lastSeenAt, conversationUUID, contactID, readAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		c.lo.Error("error marking portal conversation read", "conversation_uuid", conversationUUID, "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil /** data **/)
+	}
+	c.BroadcastConversationUpdate(conversationUUID, map[string]any{"contact_last_seen_at": lastSeenAt.Format(time.RFC3339Nano)})
+	return nil
 }
 
 func (c *Manager) GetContactUnreadPreviewMessages(contactID, inboxID, limit int) ([]models.ChatMessage, error) {

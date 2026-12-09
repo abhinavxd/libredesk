@@ -7,8 +7,10 @@
     <form action="/portal/login" method="POST">
         <input type="hidden" name="csrf" value="{{ .Data.CSRF }}" />
         <input type="hidden" name="return" value="{{ .Data.Return }}" />
-        <label for="pt-email">{{ .L.Tc "globals.terms.email" 1 }}</label>
-        <input id="pt-email" type="email" name="email" required autocomplete="email" autofocus />
+        <div class="pt-field">
+            <label for="pt-email">{{ .L.Tc "globals.terms.email" 1 }}</label>
+            <input id="pt-email" type="email" name="email" required autocomplete="email" autofocus />
+        </div>
         <button type="submit">{{ .L.T "globals.messages.sendCode" }}</button>
     </form>
     {{ if .Data.Providers }}

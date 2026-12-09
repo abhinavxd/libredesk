@@ -7,11 +7,49 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	customAttribute "github.com/abhinavxd/libredesk/internal/custom_attribute"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
+	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/zerodha/logf"
 )
+
+func TestCustomerAttributePermissionCoversWidgetDisplayAndWrites(t *testing.T) {
+	db := testutil.NewDB(t, "widget_attribute_permission")
+	lo := logf.New(logf.Opts{})
+	attributes, err := customAttribute.New(customAttribute.Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var allowedID, protectedID int
+	if err := db.Get(&allowedID, `INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type, regex, regex_hint, customer_writable) VALUES ('Allowed', 'Customer managed', 'conversation', 'allowed', 'text', '', '', true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&protectedID, `INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type, regex, regex_hint) VALUES ('Protected', 'Team managed', 'conversation', 'protected', 'text', '', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{customAttribute: attributes, lo: &lo}
+	config := livechat.Config{PreChatForm: livechat.PreChatFormConfig{Enabled: true, Fields: []livechat.PreChatFormField{
+		{Key: "name", IsDefault: true, Enabled: true},
+		{Key: "protected", CustomAttributeID: protectedID, Required: true, Enabled: true},
+		{Key: "allowed", CustomAttributeID: allowedID, Enabled: true},
+	}}}
+	visible, _ := filterPreChatFormFields(config.PreChatForm.Fields, app)
+	if len(visible) != 2 || visible[0].Key != "name" || visible[1].Key != "allowed" {
+		t.Fatalf("widget exposes protected fields: %+v", visible)
+	}
+	input := map[string]any{"protected": "forged", "allowed": "provided"}
+	_, saved := validateCustomAttributes(input, config, app)
+	if len(saved) != 1 || saved["allowed"] != "provided" {
+		t.Fatalf("widget saved a protected attribute: %+v", saved)
+	}
+	db.MustExec(`UPDATE custom_attribute_definitions SET customer_writable = false WHERE id = $1`, allowedID)
+	_, saved = validateCustomAttributes(input, config, app)
+	if len(saved) != 0 {
+		t.Fatalf("a form opened before revocation still writes the attribute: %+v", saved)
+	}
+}
 
 func TestValidateAttributeValuePreservesUTF8(t *testing.T) {
 	lo := logf.New(logf.Opts{})

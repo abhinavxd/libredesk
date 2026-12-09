@@ -1,21 +1,25 @@
 {{ define "portal-ticket" }}
 {{ template "portal-header" . }}
 <div class="pt-wrap pt-ticket">
-    <p class="pt-back"><a href="/portal">← {{ .L.T "portal.backToTickets" }}</a></p>
+    <nav class="pt-breadcrumb" aria-label="{{ .L.T "globals.terms.breadcrumb" }}">
+        <ol>
+            <li><a href="/portal">{{ .L.Tc "globals.terms.myTicket" 2 }}</a></li>
+            <li><span aria-hidden="true">/</span><span aria-current="page">#{{ .Data.ReferenceNumber }}</span></li>
+        </ol>
+    </nav>
     <div class="pt-ticket-head">
         <h1>{{ .Data.Subject }}</h1>
         <div class="pt-ticket-meta">
-            <button type="button" class="pt-ref-copy" data-pt-copy="{{ .Data.ReferenceNumber }}" data-copied="{{ .L.T "globals.messages.copied" }}" title="{{ .L.T "portal.copyTicketNumber" }}" aria-label="{{ .L.T "portal.copyTicketNumber" }} #{{ .Data.ReferenceNumber }}">
+            {{ template "portal-status-badge" .Data }}
+            <button type="button" class="pt-ref-copy" data-pt-copy="{{ .Data.ReferenceNumber }}" data-copied="{{ .L.T "globals.messages.copied" }}" title="{{ .L.T "globals.messages.copyTicketNumber" }}" aria-label="{{ .L.T "globals.messages.copyTicketNumber" }} #{{ .Data.ReferenceNumber }}">
                 <span class="pt-ref">#{{ .Data.ReferenceNumber }}</span>
                 <svg class="pt-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
                 <svg class="pt-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
                 <span class="hc-sr-only" role="status" aria-live="polite"></span>
             </button>
-            {{ template "portal-status-badge" .Data }}
             <span class="pt-muted">{{ .L.T "globals.terms.createdAt" }} <time datetime="{{ .Data.CreatedAtISO }}">{{ .Data.CreatedAt }}</time></span>
         </div>
     </div>
-    {{ if .Data.Error }}<p class="pt-error" role="alert">{{ .Data.Error }}</p>{{ end }}
     {{ if .Data.CSATWidgetURL }}
     <section class="pt-csat">
         <h2>{{ .L.T "csat.rateYourInteraction" }}</h2>
@@ -29,37 +33,48 @@
         {{ if gt .Data.Page 1 }}<a href="/portal/tickets/{{ .Data.ReferenceNumber }}?page={{ .Data.PrevPage }}">{{ .L.T "globals.messages.newerMessages" }}</a>{{ end }}
     </nav>
     {{ end }}
-    <ol class="pt-messages">
-        {{ range .Data.Messages }}
+    <ol class="pt-messages" aria-label="{{ .L.Tc "globals.terms.conversation" 1 }}">
+        {{ range $index, $message := .Data.Messages }}
         <li class="pt-message{{ if .IsAgent }} pt-message-agent{{ end }}{{ if .GroupWithPrev }} pt-message-grouped{{ end }}">
-            {{ if not .GroupWithPrev }}
-            <div class="pt-message-head">
-                <span class="pt-message-author">{{ .AuthorName }}</span>
-            </div>
-            {{ end }}
-            {{ if .HTML }}<div class="pt-message-body article-content{{ if .HasQuoted }} pt-hide-quoted{{ end }}">{{ .HTML }}</div>{{ else }}<div class="pt-message-body pt-message-text">{{ .Text }}</div>{{ end }}
-            {{ if .HasQuoted }}
-            <button type="button" class="pt-quote-toggle" data-pt-quote-toggle data-show="{{ $.L.T "conversation.showQuotedText" }}" data-hide="{{ $.L.T "conversation.hideQuotedText" }}">{{ $.L.T "conversation.showQuotedText" }}</button>
-            {{ end }}
-            {{ if .Attachments }}
-            <ul class="pt-attachments">
-                {{ range .Attachments }}<li><a href="{{ .URL }}" target="_blank" rel="noreferrer">{{ .Name }}</a></li>{{ end }}
-            </ul>
-            {{ end }}
-            {{ if not .GroupWithNext }}<time class="pt-message-time" datetime="{{ .CreatedAtISO }}">{{ .CreatedAt }}</time>{{ end }}
+            <span class="pt-message-avatar{{ if .GroupWithNext }} pt-message-avatar-hidden{{ end }}" aria-hidden="true">{{ printf "%.1s" .AuthorName }}</span>
+            <article class="pt-message-bubble">
+                {{ if not .GroupWithPrev }}
+                <header class="pt-message-head">
+                    <span class="pt-message-sender">
+                        <span class="pt-message-author">{{ .AuthorName }}</span>
+                    </span>
+                    <time class="pt-message-time" datetime="{{ .CreatedAtISO }}">{{ .CreatedAt }}</time>
+                </header>
+                {{ end }}
+                {{ if .HTML }}<div id="pt-message-body-{{ $index }}" class="pt-message-body article-content{{ if .HasQuoted }} pt-hide-quoted{{ end }}">{{ .HTML }}</div>{{ else }}<div id="pt-message-body-{{ $index }}" class="pt-message-body pt-message-text">{{ .Text }}</div>{{ end }}
+                {{ if .HasQuoted }}
+                <button type="button" class="pt-quote-toggle" data-pt-quote-toggle data-show="{{ $.L.T "conversation.showQuotedText" }}" data-hide="{{ $.L.T "conversation.hideQuotedText" }}" aria-expanded="false" aria-controls="pt-message-body-{{ $index }}">{{ $.L.T "conversation.showQuotedText" }}</button>
+                {{ end }}
+                {{ if .Attachments }}
+                <ul class="pt-attachments">
+                    {{ range .Attachments }}<li><a href="{{ .URL }}" target="_blank" rel="noreferrer">{{ LucideIcon "file-text" }}<span>{{ .Name }}</span>{{ LucideIcon "download" }}</a></li>{{ end }}
+                </ul>
+                {{ end }}
+            </article>
         </li>
         {{ end }}
     </ol>
     <form class="pt-reply" action="/portal/tickets/{{ .Data.ReferenceNumber }}/reply" method="POST" enctype="multipart/form-data">
         <input type="hidden" name="csrf" value="{{ .Data.CSRF }}" />
-        <label for="pt-reply-message">{{ .L.Tc "globals.terms.reply" 1 }}</label>
-        <textarea id="pt-reply-message" name="message" rows="5" maxlength="{{ .Data.MaxMessageLength }}" placeholder="{{ .L.T "globals.messages.writeReply" }}">{{ .Data.Message }}</textarea>
+        <h2><label for="pt-reply-message">{{ .L.Tc "globals.terms.reply" 1 }}</label></h2>
+        {{ if .Data.Error }}<p id="pt-reply-error" class="pt-error" role="alert" tabindex="-1">{{ .Data.Error }}</p>{{ end }}
+        <textarea id="pt-reply-message" name="message" rows="4" maxlength="{{ .Data.MaxMessageLength }}"{{ if .Data.Error }} aria-describedby="pt-reply-error"{{ end }}>{{ .Data.Message }}</textarea>
         <div class="pt-form-footer">
-            <div class="pt-file-field">
-                <label class="pt-file-label" for="pt-reply-files">{{ .L.Tc "globals.terms.attachment" 2 }}</label>
-                <input id="pt-reply-files" type="file" name="files" multiple{{ if .Data.AcceptAttachments }} accept="{{ .Data.AcceptAttachments }}"{{ end }} />
+            <div class="pt-reply-files">
+                <label class="pt-btn pt-attach-control">
+                    {{ LucideIcon "paperclip" }}
+                    <span>{{ .L.T "globals.messages.attachFile" }}</span>
+                    <input id="pt-reply-files" class="hc-sr-only" type="file" name="files" aria-describedby="pt-reply-file-names pt-upload-limits" multiple{{ if .Data.AcceptAttachments }} accept="{{ .Data.AcceptAttachments }}"{{ end }} />
+                </label>
+                <span id="pt-reply-file-names" class="pt-reply-file-names" role="status" aria-live="polite"></span>
             </div>
             <button type="submit">{{ .L.T "actions.sendReply" }}</button>
+            <p id="pt-upload-limits" class="pt-upload-hint">{{ .Data.AttachmentLimitLabel }}</p>
         </div>
     </form>
 </div>
@@ -85,7 +100,34 @@
             var body = btn.parentElement.querySelector('.pt-message-body');
             var hidden = body.classList.toggle('pt-hide-quoted');
             btn.textContent = hidden ? btn.dataset.show : btn.dataset.hide;
+            btn.setAttribute('aria-expanded', String(!hidden));
         });
+    });
+
+    var replyFiles = document.getElementById('pt-reply-files');
+    replyFiles.addEventListener('change', function () {
+        document.getElementById('pt-reply-file-names').textContent = Array.from(replyFiles.files, function (file) {
+            return file.name;
+        }).join(', ');
+    });
+
+    // Preserves history scroll restoration and avoids opening touch keyboards automatically.
+    document.addEventListener('DOMContentLoaded', function () {
+        var navigation = performance.getEntriesByType('navigation')[0];
+        if (window.location.hash || (navigation && navigation.type === 'back_forward') || document.activeElement !== document.body) return;
+
+        var error = document.getElementById('pt-reply-error');
+        if (error) {
+            error.focus();
+            return;
+        }
+        if ({{ .Data.Page }} !== 1) return;
+
+        var editor = document.getElementById('pt-reply-message');
+        editor.form.scrollIntoView({ block: 'end', behavior: 'instant' });
+        if (!window.matchMedia('(pointer: coarse)').matches) {
+            editor.focus({ preventScroll: true });
+        }
     });
 </script>
 {{ template "portal-footer" . }}

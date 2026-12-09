@@ -32,7 +32,7 @@ export const createColumns = (t, { onEdit } = {}) => [
     id: 'fields',
     enableGlobalFilter: false,
     header: function () {
-      return h('div', { class: 'text-center' }, t('globals.terms.fields'))
+      return h('div', { class: 'text-center' }, t('globals.terms.field', 2))
     },
     cell: function ({ row }) {
       return h('div', { class: 'text-center' }, String((row.original.fields || []).length))

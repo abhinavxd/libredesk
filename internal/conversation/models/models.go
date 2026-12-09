@@ -280,6 +280,7 @@ type PortalConversation struct {
 	Status                null.String `db:"status" json:"status"`
 	StatusCategory        string      `db:"status_category" json:"status_category"`
 	ReplyCount            int         `db:"reply_count" json:"reply_count"`
+	UnreadMessageCount    int         `db:"unread_message_count" json:"unread_message_count"`
 }
 
 type PreviousConversation struct {

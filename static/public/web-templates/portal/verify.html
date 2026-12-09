@@ -8,9 +8,11 @@
         <input type="hidden" name="csrf" value="{{ .Data.CSRF }}" />
         <input type="hidden" name="email" value="{{ .Data.Email }}" />
         <input type="hidden" name="return" value="{{ .Data.Return }}" />
-        <label for="pt-code">{{ .L.T "globals.terms.code" }}</label>
-        <input id="pt-code" type="text" name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autofocus />
-        <button type="submit">{{ .L.T "globals.messages.verifyAndSignIn" }}</button>
+        <div class="pt-field">
+            <label for="pt-code">{{ .L.T "globals.terms.code" }}</label>
+            <input id="pt-code" type="text" name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autofocus />
+        </div>
+        <button type="submit">{{ .L.T "auth.signInButton" }}</button>
     </form>
     <p class="pt-muted pt-auth-alt"><a href="/portal/login?return={{ .Data.Return }}">{{ .L.T "globals.messages.useDifferentEmail" }}</a></p>
 </div>

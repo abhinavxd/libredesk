@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -47,32 +48,33 @@ import (
 )
 
 const (
-	portalSessionPrefix     = "portal_session:"
-	portalOTPPrefix         = "portal:otp:"
-	portalOTPSendsPrefix    = "portal:otp:sends:"
-	portalOTPResendPrefix   = "portal:otp:resend:"
-	portalOIDCStatePrefix   = "portal-"
-	portalOIDCFlowPrefix    = "portal:oidc:"
-	portalWidgetSessionPath = "/portal/widget-session"
-	portalViaCode           = "code"
-	portalViaOIDC           = "sso"
-	portalSessionCookie     = "libredesk_portal_session"
-	portalOIDCStateCookie   = "libredesk_portal_oidc_state"
-	portalLocaleCookie      = "libredesk_portal_locale"
-	portalGuestCookie       = "libredesk_portal_guest"
-	portalSessionTTL        = 30 * 24 * time.Hour
-	portalGuestTTL          = 2 * time.Hour
-	portalLocaleTTL         = 365 * 24 * time.Hour
-	portalOTPTTL            = 10 * time.Minute
-	portalOTPSendsTTL       = 30 * time.Minute
-	portalOTPResendTTL      = 30 * time.Second
-	portalOTPMaxAttempts    = 3
-	portalOTPMaxSends       = 3
-	portalMaxSubjectLength  = 255
-	portalMaxFieldLength    = 500
-	portalMaxAttachments    = 5
-	portalTicketsPageSize   = 20
-	portalMessagesPageSize  = 200
+	portalSessionPrefix         = "portal_session:"
+	portalOTPPrefix             = "portal:otp:"
+	portalOTPSendsPrefix        = "portal:otp:sends:"
+	portalOTPResendPrefix       = "portal:otp:resend:"
+	portalOIDCStatePrefix       = "portal-"
+	portalOIDCFlowPrefix        = "portal:oidc:"
+	portalWidgetSessionPath     = "/portal/widget-session"
+	portalViaCode               = "code"
+	portalViaOIDC               = "sso"
+	portalSessionCookie         = "libredesk_portal_session"
+	portalOIDCStateCookie       = "libredesk_portal_oidc_state"
+	portalLocaleCookie          = "libredesk_portal_locale"
+	portalGuestCookie           = "libredesk_portal_guest"
+	portalSessionTTL            = 30 * 24 * time.Hour
+	portalGuestTTL              = 2 * time.Hour
+	portalLocaleTTL             = 365 * 24 * time.Hour
+	portalOTPTTL                = 10 * time.Minute
+	portalOTPSendsTTL           = 30 * time.Minute
+	portalOTPResendTTL          = 30 * time.Second
+	portalOTPMaxAttempts        = 3
+	portalOTPMaxSends           = 3
+	portalMaxSubjectLength      = 255
+	portalMaxFieldLength        = 500
+	portalDefaultMaxAttachments = 5
+	portalMaxAttachments        = 100
+	portalTicketsPageSize       = 20
+	portalMessagesPageSize      = 200
 
 	ctxPortalContactID = "portal_contact_id"
 	ctxPortalCSRF      = "portal_csrf"
@@ -163,7 +165,10 @@ type portalTicketRow struct {
 	CreatedAtISO      string
 	LastActivityAt    string
 	LastActivityAtISO string
+	LastActivityDate  string
 	ReplyLabel        string
+	UnreadCount       int
+	UnreadLabel       string
 }
 
 type portalMessageView struct {
@@ -274,7 +279,7 @@ func handlePortalTickets(r *fastglue.Request) error {
 		if c.LastInteractionAt.Valid {
 			lastActivity = c.LastInteractionAt.Time
 		}
-		label, class := portalStatusLabel(lcl, c.StatusCategory, c.LastInteractionSender.String)
+		label, class := portalStatusLabel(lcl, app.consts.Load().(*constants), c.StatusCategory, c.LastInteractionSender.String)
 		rows = append(rows, portalTicketRow{
 			ReferenceNumber:   c.ReferenceNumber,
 			Subject:           portalSubject(lcl, c.Subject.String),
@@ -284,19 +289,22 @@ func handlePortalTickets(r *fastglue.Request) error {
 			CreatedAtISO:      c.CreatedAt.In(loc).Format(time.RFC3339),
 			LastActivityAt:    lastActivity.In(loc).Format("Jan 2, 2006 15:04"),
 			LastActivityAtISO: lastActivity.In(loc).Format(time.RFC3339),
+			LastActivityDate:  lastActivity.In(loc).Format("Jan 2, 2006"),
 			ReplyLabel:        portalReplyLabel(lcl, c.ReplyCount),
+			UnreadCount:       c.UnreadMessageCount,
+			UnreadLabel:       strings.ReplaceAll(lcl.Tc("globals.messages.unreadCount", c.UnreadMessageCount), "{count}", strconv.Itoa(c.UnreadMessageCount)),
 		})
 	}
 
 	totalPages := (total + portalTicketsPageSize - 1) / portalTicketsPageSize
-	return renderPortalPage(r, "portal-tickets", lcl.T("portal.myTickets"), map[string]interface{}{
+	return renderPortalPage(r, "portal-tickets", lcl.Tc("globals.terms.myTicket", 2), map[string]interface{}{
 		"Tickets":      rows,
 		"StatusFilter": filter,
 		"Page":         page,
 		"TotalPages":   totalPages,
 		"PrevPage":     page - 1,
 		"NextPage":     page + 1,
-		"CanCreate":    portalInboxID(r) > 0 && !app.consts.Load().(*constants).PortalTicketsFromArticleOnly,
+		"CanCreate":    portalTicketInboxReady(app) && !app.consts.Load().(*constants).PortalTicketsFromArticleOnly,
 	})
 }
 
@@ -354,9 +362,9 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 		views = append(views, view)
 	}
 
-	label, class := portalStatusLabel(lcl, conversation.StatusCategory.String, conversation.LastInteractionSender.String)
+	label, class := portalStatusLabel(lcl, app.consts.Load().(*constants), conversation.StatusCategory.String, conversation.LastInteractionSender.String)
 	subject := portalSubject(lcl, conversation.Subject.String)
-	return renderPortalPage(r, "portal-ticket", subject, map[string]interface{}{
+	if err := renderPortalPage(r, "portal-ticket", subject, map[string]interface{}{
 		"ReferenceNumber": conversation.ReferenceNumber,
 		"Subject":         subject,
 		"StatusLabel":     label,
@@ -371,7 +379,15 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 		"NextPage":        page + 1,
 		"Error":           errMsg,
 		"Message":         reply,
-	})
+	}); err != nil {
+		return err
+	}
+	if page == 1 && len(messages) > 0 {
+		if err := app.conversation.MarkPortalConversationRead(conversation.UUID, conversation.ContactID, messages[len(messages)-1].CreatedAt); err != nil {
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
+	}
+	return nil
 }
 
 func handlePortalTicketReply(r *fastglue.Request) error {
@@ -387,6 +403,9 @@ func handlePortalTicketReply(r *fastglue.Request) error {
 	}
 
 	attachments, errKey := portalFormAttachments(r)
+	if errKey != "" {
+		return renderPortalTicket(r, conversation, message, portalAttachmentError(app, lcl, errKey))
+	}
 	if errKey == "" && message == "" && len(attachments) == 0 {
 		errKey = "portal.emptyMessage"
 	}
@@ -409,6 +428,13 @@ func handlePortalTicketReply(r *fastglue.Request) error {
 		Private:          false,
 		Attachments:      attachments,
 	}
+	if conversation.InboxChannel == inbox.ChannelEmail {
+		cc, err := app.conversation.GetPortalReplyCC(conversation.ID)
+		if err != nil {
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
+		msg.Meta, _ = json.Marshal(map[string]any{"cc": cc})
+	}
 	if _, err := app.conversation.ProcessIncomingContactMessage(msg, false); err != nil {
 		app.lo.Error("error processing portal reply", "conversation_uuid", conversation.UUID, "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
@@ -426,7 +452,7 @@ func handlePortalNewTicket(r *fastglue.Request) error {
 		articleLocale = strings.TrimSpace(string(r.RequestCtx.QueryArgs().Peek("article_locale")))
 		article       = portalArticle(app, articleSlug, articleLocale)
 	)
-	if portalInboxID(r) <= 0 {
+	if !portalTicketInboxReady(app) {
 		return renderPortalError(r, fasthttp.StatusNotFound)
 	}
 	subject := article.Title
@@ -434,7 +460,7 @@ func handlePortalNewTicket(r *fastglue.Request) error {
 		return renderPortalError(r, fasthttp.StatusNotFound)
 	}
 	form := portalTicketForm(app, article)
-	return renderPortalPage(r, "portal-new-ticket", lcl.T("portal.newTicket"), map[string]interface{}{
+	return renderPortalPage(r, "portal-new-ticket", lcl.T("globals.messages.newTicket"), map[string]interface{}{
 		"Subject":       subject,
 		"Article":       articleSlug,
 		"ArticleLocale": article.Locale,
@@ -466,7 +492,7 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 		}
 	}
 	retry := func(errMsg string) error {
-		return renderPortalPage(r, "portal-new-ticket", lcl.T("portal.newTicket"), map[string]interface{}{
+		return renderPortalPage(r, "portal-new-ticket", lcl.T("globals.messages.newTicket"), map[string]interface{}{
 			"Error":         errMsg,
 			"Subject":       subject,
 			"Message":       message,
@@ -489,8 +515,10 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 	}
 
 	attachments, errKey := portalFormAttachments(r)
+	if errKey != "" {
+		return retry(portalAttachmentError(app, lcl, errKey))
+	}
 	switch {
-	case errKey != "":
 	case subject == "":
 		errKey = "portal.emptySubject"
 	case utf8.RuneCountInString(subject) > portalMaxSubjectLength:
@@ -568,6 +596,8 @@ func handlePortalLoginPage(r *fastglue.Request) error {
 	switch string(r.RequestCtx.QueryArgs().Peek("error")) {
 	case "oidc":
 		errMsg = lcl.T("portal.oidcFailed")
+	case "oidc_email_unverified":
+		errMsg = lcl.T("portal.oidcEmailUnverified")
 	case "agent_email":
 		errMsg = lcl.T("portal.agentEmail")
 	case "disabled":
@@ -818,7 +848,7 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 
 	if claims.EmailVerified == nil || !*claims.EmailVerified {
 		app.lo.Warn("portal oidc email is not verified", "provider_id", providerID)
-		return redirectPortalLoginError(r, "oidc")
+		return redirectPortalLoginError(r, "oidc_email_unverified")
 	}
 
 	email := normalizePortalEmail(claims.Email)
@@ -920,6 +950,24 @@ func getPortalConversation(r *fastglue.Request) (cmodels.Conversation, error) {
 	return conversation, nil
 }
 
+// portalAttachmentLimits caps portal file sizes at the application upload limit.
+func portalAttachmentLimits(consts *constants) (int, int) {
+	maxFiles := consts.PortalMaxAttachments
+	if maxFiles <= 0 {
+		maxFiles = portalDefaultMaxAttachments
+	}
+	maxSizeMB := consts.MaxFileUploadSizeMB
+	if consts.PortalMaxAttachmentSizeMB > 0 {
+		maxSizeMB = min(maxSizeMB, consts.PortalMaxAttachmentSizeMB)
+	}
+	return maxFiles, maxSizeMB
+}
+
+func portalAttachmentError(app *App, lcl *i18n.I18n, key string) string {
+	maxFiles, maxSizeMB := portalAttachmentLimits(app.consts.Load().(*constants))
+	return strings.NewReplacer("{count}", strconv.Itoa(maxFiles), "{size}", strconv.Itoa(maxSizeMB)).Replace(lcl.T(key))
+}
+
 // portalFormAttachments returns a non-empty i18n key when a file is rejected.
 func portalFormAttachments(r *fastglue.Request) (attachment.Attachments, string) {
 	app := r.Context.(*App)
@@ -931,17 +979,17 @@ func portalFormAttachments(r *fastglue.Request) (attachment.Attachments, string)
 	if len(files) == 0 {
 		return nil, ""
 	}
-	if len(files) > portalMaxAttachments {
+	consts := app.consts.Load().(*constants)
+	maxFiles, maxSizeMB := portalAttachmentLimits(consts)
+	if len(files) > maxFiles {
 		return nil, "portal.tooManyAttachments"
 	}
-
-	consts := app.consts.Load().(*constants)
 	attachments := make(attachment.Attachments, 0, len(files))
 	for _, fileHeader := range files {
 		if fileHeader.Size <= 0 {
 			continue
 		}
-		if bytesToMegabytes(fileHeader.Size) > float64(consts.MaxFileUploadSizeMB) {
+		if fileHeader.Size > int64(maxSizeMB)*1024*1024 {
 			return nil, "portal.attachmentTooLarge"
 		}
 		name := stringutil.SanitizeFilename(fileHeader.Filename)
@@ -983,9 +1031,11 @@ func renderPortalPage(r *fastglue.Request, page, title string, data map[string]i
 	contactID, loggedIn := r.RequestCtx.UserValue(ctxPortalContactID).(int)
 	data["ContactID"] = contactID
 	data["LoggedIn"] = loggedIn
-	data["Brand"] = portalBrand(app)
+	data["Brand"] = portalBrand(app, r)
 	data["MaxMessageLength"] = maxChatMessageLength
 	data["AcceptAttachments"] = portalAcceptAttachments(app)
+	maxFiles, maxSizeMB := portalAttachmentLimits(app.consts.Load().(*constants))
+	data["AttachmentLimitLabel"] = strings.NewReplacer("{count}", strconv.Itoa(maxFiles), "{size}", strconv.Itoa(maxSizeMB)).Replace(lcl.Tc("globals.messages.attachmentLimit", maxFiles))
 	data["LivechatInboxUUID"] = portalLivechatInboxUUID(app)
 	data["LivechatSessionPath"] = portalWidgetSessionPath
 
@@ -1020,14 +1070,19 @@ func renderPortalError(r *fastglue.Request, status int) error {
 }
 
 // portalBrand themes the portal from the linked help center, falling back to the app defaults.
-func portalBrand(app *App) map[string]interface{} {
+func portalBrand(app *App, r *fastglue.Request) map[string]interface{} {
 	consts := app.consts.Load().(*constants)
 	brand := map[string]interface{}{
 		"Name":              consts.SiteName,
 		"LogoURL":           consts.LogoURL,
+		"LogoURLDark":       consts.LogoURL,
 		"Template":          hcmodels.TemplateClassic,
 		"Color":             hcmodels.DefaultTheme().Color,
+		"ColorDark":         hcmodels.DefaultTheme().Color,
 		"ThemeCSS":          template.CSS(""),
+		"ThemeCSSDark":      template.CSS(""),
+		"Dark":              false,
+		"FollowSystemTheme": false,
 		"CustomCSS":         template.CSS(""),
 		"CustomJS":          template.JS(""),
 		"NavLinks":          []hcmodels.NavLink{},
@@ -1059,6 +1114,12 @@ func portalBrand(app *App) map[string]interface{} {
 	if theme.LogoURL != "" {
 		brand["LogoURL"] = publicAssetPaths(app, theme.LogoURL)
 	}
+	brand["LogoURLDark"] = cmp.Or(publicAssetPaths(app, theme.LogoURLDark), brand["LogoURL"].(string))
+	scheme := resolveColorScheme(theme.ColorScheme, "" /** requested **/, false /** embed **/)
+	brand["Dark"] = scheme.dark
+	brand["FollowSystemTheme"] = scheme.followSystem
+	brand["ColorDark"] = cmp.Or(theme.ColorDark, theme.Color)
+	brand["ThemeCSSDark"] = buildDarkThemeCSSVars(theme)
 	brand["NavLinks"] = theme.NavLinks
 	brand["FooterLinks"] = theme.FooterLinks
 	brand["SocialLinks"] = theme.SocialLinks
@@ -1067,8 +1128,10 @@ func portalBrand(app *App) map[string]interface{} {
 	brand["Favicon"] = publicAssetPaths(app, theme.Favicon)
 	theme.Header.BackgroundImage = publicAssetPaths(app, theme.Header.BackgroundImage)
 	brand["ThemeCSS"] = buildThemeCSSVars(theme)
-	brand["CustomCSS"] = template.CSS(hc.CustomCSS)
-	brand["CustomJS"] = template.JS(hc.CustomJS)
+	if helpCenterCustomCodeAllowed(app, r, hc) {
+		brand["CustomCSS"] = template.CSS(hc.CustomCSS)
+		brand["CustomJS"] = template.JS(hc.CustomJS)
+	}
 	brand["HelpCenterURL"] = helpCenterBaseURL(app, hc) + helpCenterHomePath(hc, hc.DefaultLocale)
 	brand["HelpCenterSlug"] = hc.Slug
 	brand["ArticleBasePath"] = helpCenterBaseURL(app, hc) + helpCenterHomePath(hc, hc.DefaultLocale) + "/articles/"
@@ -1236,14 +1299,14 @@ func portalTimezone(app *App) *time.Location {
 }
 
 // portalStatusLabel maps internal status categories onto the three customer-facing labels and a CSS class.
-func portalStatusLabel(lcl *i18n.I18n, category, lastInteractionSender string) (string, string) {
+func portalStatusLabel(lcl *i18n.I18n, consts *constants, category, lastInteractionSender string) (string, string) {
 	if category == smodels.CategoryResolved {
-		return lcl.T("globals.terms.resolved"), "resolved"
+		return cmp.Or(consts.PortalStatusResolved, lcl.T("globals.terms.resolved")), "resolved"
 	}
 	if lastInteractionSender == cmodels.SenderTypeAgent {
-		return lcl.T("globals.messages.awaitingYourReply"), "waiting"
+		return cmp.Or(consts.PortalStatusAwaitingReply, lcl.T("globals.messages.awaitingYourReply")), "waiting"
 	}
-	return lcl.T("globals.terms.inProgress"), "open"
+	return cmp.Or(consts.PortalStatusInProgress, lcl.T("globals.terms.inProgress")), "open"
 }
 
 // portalTicketForm resolves the article's form override, else the portal default, else an empty subject-asking form.
@@ -1258,7 +1321,7 @@ func portalTicketForm(app *App, article hcmodels.Article) pfmodels.Form {
 	if formID <= 0 {
 		return fallback
 	}
-	form, err := app.portalForm.Get(formID)
+	form, err := app.portalForm.GetForCustomer(formID)
 	if err != nil {
 		return fallback
 	}
@@ -1434,6 +1497,16 @@ func portalContactFirstName(email string) string {
 
 func portalInboxID(r *fastglue.Request) int {
 	return r.Context.(*App).consts.Load().(*constants).PortalInboxID
+}
+
+// portalTicketInboxReady requires an enabled email inbox for new tickets.
+func portalTicketInboxReady(app *App) bool {
+	id := app.consts.Load().(*constants).PortalInboxID
+	if id <= 0 {
+		return false
+	}
+	i, err := app.inbox.Get(id)
+	return err == nil && i.Channel() == inbox.ChannelEmail
 }
 
 // portalLivechatInbox is the linked help center's chat widget inbox. It reports false when no help center is linked or its inbox is unset, disabled or not live chat.

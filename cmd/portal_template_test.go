@@ -24,7 +24,9 @@ func TestPortalTicketMessageNavigation(t *testing.T) {
 		{"oldest page", 3, 3, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tmpl := template.Must(template.New("test").Parse(`{{define "portal-header"}}{{end}}{{define "portal-footer"}}{{end}}{{define "portal-status-badge"}}{{end}}`))
+			tmpl := template.Must(template.New("test").Funcs(template.FuncMap{
+				"LucideIcon": func(string) template.HTML { return "" },
+			}).Parse(`{{define "portal-header"}}{{end}}{{define "portal-footer"}}{{end}}{{define "portal-status-badge"}}{{end}}{{define "hc-arrow-icon"}}{{end}}`))
 			tmpl = template.Must(tmpl.ParseFiles("../static/public/web-templates/portal/ticket.html"))
 			var out bytes.Buffer
 			err := tmpl.ExecuteTemplate(&out, "portal-ticket", map[string]any{
@@ -49,7 +51,10 @@ func TestPortalTicketMessageNavigation(t *testing.T) {
 }
 
 func TestPortalNumericFieldAllowsDecimals(t *testing.T) {
-	tmpl := template.Must(template.New("test").Funcs(template.FuncMap{"AssetVer": func() string { return "test" }}).Parse(`{{define "portal-header"}}{{end}}{{define "portal-footer"}}{{end}}`))
+	tmpl := template.Must(template.New("test").Funcs(template.FuncMap{
+		"AssetVer":   func() string { return "test" },
+		"LucideIcon": func(string) template.HTML { return "" },
+	}).Parse(`{{define "portal-header"}}{{end}}{{define "portal-footer"}}{{end}}{{define "hc-arrow-icon"}}{{end}}`))
 	tmpl = template.Must(tmpl.ParseFiles("../static/public/web-templates/portal/new-ticket.html"))
 	var out bytes.Buffer
 	err := tmpl.ExecuteTemplate(&out, "portal-new-ticket", map[string]any{

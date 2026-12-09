@@ -57,13 +57,13 @@
     <span class="hc-helpful-thanks" role="status" hidden>{{ .L.T "helpCenter.feedbackThanks" }}</span>
     <span class="hc-helpful-error" role="alert" hidden>{{ .L.T "globals.messages.somethingWentWrong" }}</span>
 </div>
+{{ end }}
+
+{{ define "hc-ticket-prompt" }}
 {{ if .Data.HelpCenter.NewTicketPath }}
 <aside class="hc-still-stuck">
-    <div class="hc-still-stuck-copy">
-        <p class="hc-still-stuck-title">{{ .L.T "globals.messages.stillNeedHelp" }}</p>
-        <p class="hc-still-stuck-sub">{{ .L.T "helpCenter.stillNeedHelp.description" }}</p>
-    </div>
-    <a class="hc-still-stuck-cta" href="{{ .Data.HelpCenter.NewTicketPath }}?article={{ .Data.Article.Slug }}&article_locale={{ .Data.Article.Locale }}">{{ .L.T "globals.messages.contactSupport" }}</a>
+    <p class="hc-still-stuck-title">{{ .L.T "globals.messages.stillNeedHelp" }}</p>
+    <a class="hc-still-stuck-cta" href="{{ .Data.HelpCenter.NewTicketPath }}?article={{ .Data.Article.Slug }}&article_locale={{ .Data.Article.Locale }}"{{ if .Data.HelpCenter.Embed }} data-hc-embed-exit target="_blank" rel="noopener noreferrer"{{ end }}>{{ .L.T "globals.messages.newTicket" }}</a>
 </aside>
 {{ end }}
 {{ end }}
@@ -120,7 +120,7 @@
             <div class="hc-nav-links" id="hc-nav-links">
                 {{ range .NavLinks }}<a href="{{ .URL }}">{{ .Label }}</a>{{ end }}
                 {{ if .HelpCenterURL }}<a href="{{ .HelpCenterURL }}">{{ .L.Tc "globals.terms.helpCenter" 1 }}</a>{{ end }}
-                {{ if .PortalPath }}<a href="{{ .PortalPath }}">{{ .L.T "portal.myTickets" }}</a>{{ end }}
+                {{ if .PortalPath }}<a href="{{ .PortalPath }}">{{ .L.Tc "globals.terms.myTicket" 2 }}</a>{{ end }}
                 {{ if .Logout }}{{ template "hc-logout" . }}{{ end }}
                 {{ if or .LangLinks .ShowThemeToggle }}
                 <div class="hc-nav-actions">
@@ -163,7 +163,7 @@
                 <nav class="hcd-topnav" id="hc-nav-links" aria-label="{{ .L.T "globals.terms.main" }}">
                     {{ range .NavLinks }}<a href="{{ .URL }}">{{ .Label }}</a>{{ end }}
                     {{ if .HelpCenterURL }}<a href="{{ .HelpCenterURL }}">{{ .L.Tc "globals.terms.helpCenter" 1 }}</a>{{ end }}
-                    {{ if .PortalPath }}<a href="{{ .PortalPath }}">{{ .L.T "portal.myTickets" }}</a>{{ end }}
+                    {{ if .PortalPath }}<a href="{{ .PortalPath }}">{{ .L.Tc "globals.terms.myTicket" 2 }}</a>{{ end }}
                     {{ if .Logout }}{{ template "hc-logout" . }}{{ end }}
                 </nav>
                 {{ end }}
