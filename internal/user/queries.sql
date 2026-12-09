@@ -1,8 +1,35 @@
 -- name: get-users-compact
-SELECT COUNT(*) OVER() as total, users.id, users.avatar_url, users.type, users.created_at, users.updated_at, users.first_name, users.last_name, users.email, users.enabled, users.external_user_id, users.availability_status
+WITH page AS MATERIALIZED (
+    %s
+)
+SELECT (SELECT COUNT(*) FROM (%s) matching) AS total, users.id, users.avatar_url, users.type, users.created_at, users.updated_at, users.first_name, COALESCE(users.last_name, '') AS last_name, users.email, users.enabled, users.external_user_id, users.availability_status
+FROM page
+JOIN users ON users.id = page.id
+ORDER BY page.sort_value %s NULLS LAST
+
+-- name: get-users-page-base
+SELECT users.id, %s AS sort_value
 FROM users
--- email != 'System' also drops NULL-email users (anonymous visitors); AI assistants have no email and must still be listed.
-WHERE (users.email != 'System' OR users.type = 'ai_assistant') AND users.deleted_at IS NULL AND type = ANY($1)
+-- Contacts and AI assistants may lack email, while anonymous visitors stay hidden.
+WHERE (users.email != 'System' OR (users.email IS NULL AND users.type IN ('contact', 'ai_assistant')))
+    AND users.deleted_at IS NULL AND type = ANY($1)
+
+-- name: get-agents-compact
+SELECT users.id, users.avatar_url, users.type, users.created_at, users.updated_at, users.first_name, COALESCE(users.last_name, '') AS last_name, users.email, users.enabled, users.external_user_id, users.availability_status
+FROM users
+WHERE (users.email != 'System' OR users.type = 'ai_assistant') AND users.deleted_at IS NULL AND users.type = ANY($1)
+    AND ($2 = '' OR CONCAT(users.first_name, ' ', COALESCE(users.last_name, '')) ILIKE $7 ESCAPE '\' OR users.email ILIKE $7 ESCAPE '\')
+    AND ($3 = '' OR users.type::text = $3)
+    AND (NOT $4 OR users.enabled)
+-- Enabled agents sort first so disabled ones never push them off the first page.
+ORDER BY users.enabled DESC, users.first_name, users.last_name, users.id
+LIMIT NULLIF($5, 0) OFFSET $6;
+
+-- name: get-agents-compact-by-ids
+SELECT users.id, users.avatar_url, users.type, users.created_at, users.updated_at, users.first_name, COALESCE(users.last_name, '') AS last_name, users.email, users.enabled, users.external_user_id, users.availability_status
+FROM users
+WHERE (users.email != 'System' OR users.type = 'ai_assistant') AND users.deleted_at IS NULL AND users.type = ANY($1) AND users.id = ANY($2)
+ORDER BY users.first_name, users.last_name, users.id;
 
 -- name: soft-delete-agent
 WITH soft_delete AS (
@@ -35,7 +62,7 @@ SELECT
     u.enabled,
     u.avatar_url,
     u.first_name,
-    u.last_name,
+    COALESCE(u.last_name, '') AS last_name,
     u.availability_status,
     u.last_active_at,
     u.last_login_at,
@@ -46,6 +73,7 @@ SELECT
     u.api_key_last_used_at,
     u.external_user_id,
     u.api_secret,
+    u.custom_attributes,
     array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL) AS roles,
     COALESCE(
         (SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'emoji', t.emoji))
@@ -62,7 +90,7 @@ LEFT JOIN LATERAL unnest(r.permissions) AS p ON true
 WHERE u.deleted_at IS NULL
     AND ($1 = 0 OR u.id = $1)
     AND ($2 = '' OR u.email = $2)
-    AND (cardinality($3::text[]) = 0 OR u.type::text = ANY($3::text[]))
+    AND (COALESCE(cardinality($3::text[]), 0) = 0 OR u.type::text = ANY($3::text[]))
 GROUP BY u.id
 ORDER BY u.id ASC
 LIMIT 1;
@@ -140,6 +168,13 @@ WHERE
   AND availability_status NOT IN ('offline', 'away_and_reassigning', 'away_manual')
 RETURNING id, type;
 
+-- name: set-agent-offline
+UPDATE users
+SET availability_status = 'offline'
+WHERE id = $1
+  AND type = 'agent'
+  AND availability_status IN ('online', 'away');
+
 -- name: get-availability-status
 SELECT availability_status FROM users WHERE id = $1;
 
@@ -213,6 +248,76 @@ SELECT EXISTS(
 UPDATE users SET external_user_id = $2, updated_at = now()
 WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL;
 
+-- name: set-contact-phone-if-missing
+UPDATE users SET phone_number = $2, phone_number_country_code = NULLIF($3, ''), updated_at = now()
+WHERE id = $1
+  AND type IN ('contact', 'visitor')
+  AND deleted_at IS NULL
+  AND (phone_number IS NULL OR phone_number = '');
+
+-- name: update-contact-name-if-default
+UPDATE users SET first_name = $2, last_name = $3, updated_at = now()
+WHERE id = $1
+  AND type = 'contact'
+  AND deleted_at IS NULL
+  AND first_name = $4
+  AND COALESCE(last_name, '') = '';
+
+-- name: get-contact-id-by-channel-identity
+SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $2;
+
+-- name: get-channel-identities-by-contact
+SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 ORDER BY id;
+
+-- name: get-channel-identity
+SELECT identifier FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels ORDER BY id LIMIT 1;
+
+-- name: insert-channel-identity
+INSERT INTO contact_channel_identities (contact_id, channel, identifier)
+VALUES ($1, $2::channels, $3)
+ON CONFLICT (channel, identifier) DO UPDATE SET updated_at = now()
+RETURNING contact_id;
+
+-- name: update-channel-identity
+-- $1=channel, $2=old identifier, $3=new identifier. No-op when the new identifier already belongs to a contact.
+UPDATE contact_channel_identities SET identifier = $3, updated_at = now()
+WHERE channel = $1::channels AND identifier = $2
+AND NOT EXISTS (
+    SELECT 1 FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $3
+)
+RETURNING contact_id;
+
+-- name: upsert-contact-with-channel-identity
+-- Atomic: a contact with no email and no ext_id has no uniqueness key, so a separate insert + link would orphan user rows on retry.
+-- $1=email, $2=first_name, $3=last_name, $4=password, $5=avatar_url, $6=channel, $7=identifier
+WITH existing AS (
+    SELECT contact_id FROM contact_channel_identities
+    WHERE channel = $6::channels AND identifier = $7
+),
+new_contact AS (
+    INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id)
+    SELECT $1, 'contact', $2, $3, $4, $5, NULL
+    WHERE NOT EXISTS (SELECT 1 FROM existing)
+    RETURNING id
+),
+new_identity AS (
+    INSERT INTO contact_channel_identities (contact_id, channel, identifier)
+    SELECT id, $6::channels, $7 FROM new_contact
+    ON CONFLICT (channel, identifier) DO UPDATE SET updated_at = now()
+    RETURNING contact_id
+)
+SELECT COALESCE(
+    (SELECT contact_id FROM new_identity),
+    (SELECT contact_id FROM existing)
+) AS id,
+(SELECT id FROM new_contact) AS inserted_id;
+
+-- name: delete-orphaned-contact
+-- Cleans up the losing row of a concurrent identity upsert. The guard keeps it a no-op for any contact that gained an identity.
+DELETE FROM users
+WHERE id = $1 AND type = 'contact'
+AND NOT EXISTS (SELECT 1 FROM contact_channel_identities WHERE contact_id = $1);
+
 -- name: insert-visitor
 INSERT INTO users (email, type, first_name, last_name, custom_attributes, phone_number, phone_number_country_code)
 VALUES ($1, 'visitor', $2, $3, $4, $5, $6)
@@ -228,6 +333,11 @@ WHERE id = $1;
 UPDATE users
 SET enabled = $3, updated_at = NOW()
 WHERE id = $1 AND type = $2;
+
+-- name: insert-contact
+INSERT INTO users (email, type, first_name, last_name, "password", phone_number, phone_number_country_code, country)
+VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7)
+RETURNING id;
 
 -- name: update-contact
 UPDATE users
@@ -399,7 +509,10 @@ UPDATE users SET type = 'contact', updated_at = now()
 WHERE id = $1 AND type = 'visitor';
 
 -- name: merge-visitor-to-contact
-WITH transfer_conversations AS (
+WITH transfer_campaigns AS (
+    UPDATE widget_campaign_deliveries SET contact_id = $2 WHERE contact_id = $1
+    RETURNING id
+), transfer_conversations AS (
     UPDATE conversations
     SET contact_id = $2, updated_at = now()
     WHERE contact_id = $1

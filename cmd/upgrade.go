@@ -47,6 +47,12 @@ var migList = []migFunc{
 	{"v2.5.0", migrations.V2_5_0},
 	{"v2.6.0", migrations.V2_6_0},
 	{"v2.8.0", migrations.V2_8_0},
+	{"v2.9.0-rc.8", migrations.V2_9_0_RC8},
+	{"v2.9.0-rc.9", migrations.V2_9_0_RC9},
+	{"v2.9.0-rc.10", migrations.V2_9_0_RC10},
+	{"v2.10.0-rc.1", migrations.V2_10_0_RC1},
+	{"v2.10.0-rc.2", migrations.V2_10_0_RC2},
+	{"v2.10.0-rc.3", migrations.V2_10_0_RC3},
 	{"v2.11.0", migrations.V2_11_0},
 }
 
@@ -137,9 +143,9 @@ func getLastMigrationVersion(db *sqlx.DB) (string, error) {
 // recordMigrationVersion inserts the given version (of DB migration) into the
 // `migrations` array in the settings table.
 func recordMigrationVersion(ver string, db *sqlx.DB) error {
-	_, err := db.Exec(fmt.Sprintf(`INSERT INTO settings (key, value)
-	VALUES('migrations', '["%s"]'::JSONB)
-	ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value`, ver))
+	_, err := db.Exec(`INSERT INTO settings (key, value)
+	VALUES('migrations', JSONB_BUILD_ARRAY($1::TEXT))
+	ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value`, ver)
 	return err
 }
 

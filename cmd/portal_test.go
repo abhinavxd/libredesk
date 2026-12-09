@@ -372,7 +372,7 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := authpkg.New(authpkg.Config{Providers: []authpkg.Provider{{ID: 1, ProviderURL: issuer, ClientID: "portal-test", RedirectURL: "https://app.example.com/api/v1/oidc/1/finish"}}}, lcl, rd, &lo, nil)
+	auth, err := authpkg.New(authpkg.Config{Providers: []authpkg.Provider{{ID: 1, ProviderURL: issuer, ClientID: "portal-test", RedirectURL: func() (string, error) { return "https://app.example.com/api/v1/oidc/1/finish", nil }}}}, lcl, rd, &lo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

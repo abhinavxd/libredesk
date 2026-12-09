@@ -13,7 +13,6 @@
               :submitForm="submitForm"
               :initial-values="initialValues"
               :inboxes="inboxes"
-              :livechat-inboxes="livechatInboxes"
               :help-centers="helpCenters"
               :ticket-forms="ticketForms"
             />
@@ -44,7 +43,6 @@ import api from '@/api'
 
 const initialValues = ref({})
 const inboxes = ref([])
-const livechatInboxes = ref([])
 const helpCenters = ref([])
 const ticketForms = ref([])
 const formsLoading = ref(false)
@@ -66,7 +64,6 @@ onMounted(async () => {
     ticketForms.value = formsResp.data.data || []
     const allInboxes = inboxesResp.data.data || []
     inboxes.value = allInboxes.filter((inb) => inb.channel === 'email' && inb.enabled)
-    livechatInboxes.value = allInboxes.filter((inb) => inb.channel === 'livechat' && inb.enabled)
     helpCenters.value = helpCentersResp.data.data || []
     const data = settingsResp.data.data
     initialValues.value = Object.keys(data).reduce((acc, key) => {
@@ -105,7 +102,6 @@ const submitForm = async (values) => {
     'portal.tickets_from_article_only': values.tickets_from_article_only,
     'portal.inbox_id': Number(values.inbox_id) || 0,
     'portal.help_center_id': Number(values.help_center_id) || 0,
-    'portal.livechat_inbox_id': Number(values.livechat_inbox_id) || 0,
     'portal.form_id': Number(values.form_id) || 0
   })
 }

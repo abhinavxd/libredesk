@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/setting/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
@@ -58,10 +59,13 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	}
 	// Trim whitespace and trailing slash from root URL.
 	req.RootURL = strings.TrimRight(strings.TrimSpace(req.RootURL), "/")
+	if !httputil.IsValidHTTPURL(req.RootURL) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.general.rootURL.valid"), nil, envelope.InputError)
+	}
 
-	// Get current language before update.
 	app.Lock()
 	oldLang := ko.String("app.lang")
+	oldRootURL := ko.String("app.root_url")
 	app.Unlock()
 
 	if err := app.setting.Update(req); err != nil {
@@ -87,6 +91,11 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 		app.lo.Error("error reloading templates", "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
+
+	if strings.TrimRight(oldRootURL, "/") != req.RootURL {
+		go reconcileWhatsAppRootURL(app)
+	}
+
 	return r.SendEnvelope(true)
 }
 
@@ -104,6 +113,7 @@ func handleGetEmailNotificationSettings(r *fastglue.Request) error {
 
 	// Unmarshal and filter out password.
 	if err := json.Unmarshal(out, &notif); err != nil {
+		app.lo.Error("error decoding notification settings", "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 	if notif.Password != "" {
@@ -138,6 +148,7 @@ func handleUpdateEmailNotificationSettings(r *fastglue.Request) error {
 	}
 
 	if err := json.Unmarshal(out, &cur); err != nil {
+		app.lo.Error("error decoding notification settings", "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 
@@ -198,12 +209,7 @@ func handleUpdatePortalSettings(r *fastglue.Request) error {
 			return sendErrorEnvelope(r, err)
 		}
 	}
-	if req.LivechatInboxID != 0 {
-		inboxRecord, err := app.inbox.GetDBRecord(req.LivechatInboxID)
-		if err != nil || !inboxRecord.Enabled || inboxRecord.Channel != inbox.ChannelLiveChat {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("portal.invalidInbox"), nil, envelope.InputError)
-		}
-	}
+
 	if err := app.setting.Update(req); err != nil {
 		return sendErrorEnvelope(r, err)
 	}

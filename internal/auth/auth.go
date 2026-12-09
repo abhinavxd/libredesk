@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,13 +30,21 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// ErrOIDCInvalidClient reports the provider rejecting the client credentials, typically an expired or wrong client secret.
-var ErrOIDCInvalidClient = errors.New("oidc provider rejected client credentials")
+const (
+	defaultSessionLifetime = 9 * time.Hour
+	sessionKeyPrefix       = "session:"
+	userSessionKeyPrefix   = "user_sessions:"
+)
+
+var (
+	ErrOIDCInvalidClient    = errors.New("oidc provider rejected client credentials")
+	ErrOIDCEmailNotVerified = errors.New("oidc email is not verified")
+)
 
 // OIDCclaim holds OIDC token claims data
 type OIDCclaim struct {
 	Email         string `json:"email"`
-	EmailVerified bool   `json:"email_verified"`
+	EmailVerified *bool  `json:"email_verified"`
 	Sub           string `json:"sub"`
 	Picture       string `json:"picture"`
 }
@@ -44,9 +54,10 @@ type Provider struct {
 	ID           int
 	Provider     string
 	ProviderURL  string
-	RedirectURL  string
+	RedirectURL  func() (string, error)
 	ClientID     string
 	ClientSecret string
+	VerifyEmail  bool
 }
 
 // Config holds OIDC providers and cookies security settings
@@ -56,26 +67,31 @@ type Config struct {
 	SessionLifetime time.Duration
 }
 
-// defaultSessionLifetime is used when Config.SessionLifetime is unset or non-positive.
-const defaultSessionLifetime = 9 * time.Hour
+type oidcProvider struct {
+	provider    *oidc.Provider
+	verifier    *oidc.IDTokenVerifier
+	verifyEmail bool
+}
 
 // Auth is the auth service it manages OIDC authentication and sessions
 type Auth struct {
-	mu         sync.RWMutex
-	cfg        Config
-	i18n       *i18n.I18n
-	oauthCfgs  map[int]oauth2.Config
-	verifiers  map[int]*oidc.IDTokenVerifier
-	sess       *simplesessions.Manager
-	logger     *logf.Logger
-	rd         *redis.Client
-	oidcClient *http.Client
+	mu           sync.RWMutex
+	cfg          Config
+	i18n         *i18n.I18n
+	oauthCfgs    map[int]oauth2.Config
+	providers    map[int]oidcProvider
+	redirectURLs map[int]func() (string, error)
+	sess         *simplesessions.Manager
+	logger       *logf.Logger
+	rd           *redis.Client
+	oidcClient   *http.Client
 }
 
 // New creates an Auth service with configured OIDC providers.
 func New(cfg Config, i18n *i18n.I18n, rd *redis.Client, logger *logf.Logger, dialControl ssrf.Control) (*Auth, error) {
 	oauthCfgs := make(map[int]oauth2.Config)
-	verifiers := make(map[int]*oidc.IDTokenVerifier)
+	providers := make(map[int]oidcProvider)
+	redirectURLs := make(map[int]func() (string, error))
 
 	oidcClient := newOIDCClient(dialControl)
 
@@ -90,23 +106,24 @@ func New(cfg Config, i18n *i18n.I18n, rd *redis.Client, logger *logf.Logger, dia
 			ClientID:     provider.ClientID,
 			ClientSecret: provider.ClientSecret,
 			Endpoint:     oidcProv.Endpoint(),
-			RedirectURL:  provider.RedirectURL,
 			Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
 		}
 
 		verifier := oidcProv.Verifier(&oidc.Config{ClientID: provider.ClientID})
 
 		oauthCfgs[provider.ID] = oauthCfg
-		verifiers[provider.ID] = verifier
+		providers[provider.ID] = oidcProvider{provider: oidcProv, verifier: verifier, verifyEmail: provider.VerifyEmail}
+		redirectURLs[provider.ID] = provider.RedirectURL
 	}
 
 	lifetime := cfg.SessionLifetime
 	if lifetime <= 0 {
 		lifetime = defaultSessionLifetime
 	}
+	cfg.SessionLifetime = lifetime
 
 	sess := simplesessions.New(simplesessions.Options{
-		EnableAutoCreate: true,
+		EnableAutoCreate: false,
 		SessionIDLength:  64,
 		Cookie: simplesessions.CookieOptions{
 			Name:       "libredesk_session",
@@ -118,31 +135,22 @@ func New(cfg Config, i18n *i18n.I18n, rd *redis.Client, logger *logf.Logger, dia
 	})
 
 	st := sessredisstore.New(context.TODO(), rd)
+	st.SetPrefix(sessionKeyPrefix)
 	st.SetTTL(lifetime, false)
 	sess.UseStore(st)
 	sess.SetCookieHooks(simpleSessGetCookieCB, simpleSessSetCookieCB)
 
 	return &Auth{
-		cfg:        cfg,
-		i18n:       i18n,
-		oauthCfgs:  oauthCfgs,
-		verifiers:  verifiers,
-		sess:       sess,
-		logger:     logger,
-		rd:         rd,
-		oidcClient: oidcClient,
+		cfg:          cfg,
+		i18n:         i18n,
+		oauthCfgs:    oauthCfgs,
+		providers:    providers,
+		redirectURLs: redirectURLs,
+		sess:         sess,
+		logger:       logger,
+		rd:           rd,
+		oidcClient:   oidcClient,
 	}, nil
-}
-
-// newOIDCClient builds the HTTP client used for OIDC discovery.
-func newOIDCClient(dialControl ssrf.Control) *http.Client {
-	transport := ssrf.NewTransport(dialControl, 3*time.Second)
-	transport.TLSHandshakeTimeout = 5 * time.Second
-	transport.ResponseHeaderTimeout = 5 * time.Second
-	return &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: transport,
-	}
 }
 
 // TestProvider tests the OIDC provider url by doing a discovery on it.
@@ -160,8 +168,17 @@ func (a *Auth) Reload(cfg Config) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	// Enforce stricter verification even when discovery prevents a full reload.
+	for _, provider := range cfg.Providers {
+		if current, ok := a.providers[provider.ID]; ok && provider.VerifyEmail {
+			current.verifyEmail = true
+			a.providers[provider.ID] = current
+		}
+	}
+
 	oauthCfgs := make(map[int]oauth2.Config)
-	verifiers := make(map[int]*oidc.IDTokenVerifier)
+	providers := make(map[int]oidcProvider)
+	redirectURLs := make(map[int]func() (string, error))
 
 	for _, provider := range cfg.Providers {
 		oidcProv, err := oidc.NewProvider(oidc.ClientContext(context.Background(), a.oidcClient), provider.ProviderURL)
@@ -174,21 +191,30 @@ func (a *Auth) Reload(cfg Config) error {
 			ClientID:     provider.ClientID,
 			ClientSecret: provider.ClientSecret,
 			Endpoint:     oidcProv.Endpoint(),
-			RedirectURL:  provider.RedirectURL,
 			Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
 		}
 
 		verifier := oidcProv.Verifier(&oidc.Config{ClientID: provider.ClientID})
 
 		oauthCfgs[provider.ID] = oauthCfg
-		verifiers[provider.ID] = verifier
+		providers[provider.ID] = oidcProvider{provider: oidcProv, verifier: verifier, verifyEmail: provider.VerifyEmail}
+		redirectURLs[provider.ID] = provider.RedirectURL
 	}
 
-	a.cfg = cfg
+	a.cfg.Providers = cfg.Providers
 	a.oauthCfgs = oauthCfgs
-	a.verifiers = verifiers
+	a.providers = providers
+	a.redirectURLs = redirectURLs
 
 	return nil
+}
+
+func (a *Auth) RemoveProvider(id int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.oauthCfgs, id)
+	delete(a.providers, id)
+	delete(a.redirectURLs, id)
 }
 
 // LoginURL binds the flow to the nonce and PKCE verifier.
@@ -199,6 +225,12 @@ func (a *Auth) LoginURL(providerID int, state, nonce, codeVerifier string) (stri
 	if !ok {
 		return "", envelope.NewError(envelope.InputError, a.i18n.T("validation.notFoundProvider"), nil)
 	}
+	redirectURL, err := a.resolveRedirectURL(providerID)
+	if err != nil {
+		a.logger.Error("error resolving oidc redirect url", "provider_id", providerID, "error", err)
+		return "", envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	oauthCfg.RedirectURL = redirectURL
 	return oauthCfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(codeVerifier)), nil
 }
 
@@ -212,8 +244,14 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code, code
 		a.logger.Error("oidc provider not configured, it may have failed to initialize at startup", "provider_id", providerID)
 		return "", OIDCclaim{}, fmt.Errorf("invalid provider ID: %d", providerID)
 	}
+	redirectURL, err := a.resolveRedirectURL(providerID)
+	if err != nil {
+		a.logger.Error("error resolving oidc redirect url", "provider_id", providerID, "error", err)
+		return "", OIDCclaim{}, err
+	}
+	oauthCfg.RedirectURL = redirectURL
 
-	verifier, ok := a.verifiers[providerID]
+	provider, ok := a.providers[providerID]
 	if !ok {
 		a.logger.Error("oidc verifier not configured, it may have failed to initialize at startup", "provider_id", providerID)
 		return "", OIDCclaim{}, fmt.Errorf("invalid provider ID: %d", providerID)
@@ -240,7 +278,7 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code, code
 	}
 
 	// Parse and verify ID Token payload.
-	idTk, err := verifier.Verify(ctx, rawIDTk)
+	idTk, err := provider.verifier.Verify(ctx, rawIDTk)
 	if err != nil {
 		a.logger.Error("error verifying oidc id_token", "provider_id", providerID, "error", err)
 		return "", OIDCclaim{}, fmt.Errorf("error verifying ID token: %v", err)
@@ -256,7 +294,30 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code, code
 		a.logger.Error("error parsing claims from oidc id_token", "provider_id", providerID, "error", err)
 		return "", OIDCclaim{}, errors.New("error getting user from OIDC")
 	}
-	a.logger.Debug("oidc token exchange successful", "provider_id", providerID, "email", claims.Email, "email_verified", claims.EmailVerified)
+	if strings.TrimSpace(claims.Email) == "" || (provider.verifyEmail && claims.EmailVerified == nil) {
+		userInfo, err := provider.provider.UserInfo(ctx, oauth2.StaticTokenSource(tk))
+		if err != nil {
+			a.logger.Error("error fetching oidc user info", "provider_id", providerID, "error", err)
+			return "", OIDCclaim{}, fmt.Errorf("error fetching OIDC user info: %w", err)
+		}
+		if userInfo.Subject == "" || userInfo.Subject != idTk.Subject {
+			return "", OIDCclaim{}, errors.New("oidc user info subject does not match ID token")
+		}
+		// Verification from UserInfo must apply to the email returned by UserInfo.
+		claims = OIDCclaim{}
+		if err := userInfo.Claims(&claims); err != nil {
+			return "", OIDCclaim{}, fmt.Errorf("error parsing OIDC user info: %w", err)
+		}
+	}
+	if strings.TrimSpace(claims.Email) == "" {
+		a.logger.Error("oidc id_token has no email, check that the provider sends the email claim", "provider_id", providerID)
+		return "", OIDCclaim{}, errors.New("oidc id_token has no email")
+	}
+	if provider.verifyEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
+		a.logger.Warn("oidc login rejected because email is not verified", "provider_id", providerID)
+		return "", OIDCclaim{}, ErrOIDCEmailNotVerified
+	}
+	a.logger.Debug("oidc token exchange successful", "provider_id", providerID, "email", claims.Email, "email_verified", claims.EmailVerified != nil && *claims.EmailVerified)
 	return rawIDTk, claims, nil
 }
 
@@ -267,30 +328,47 @@ func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
 
 	sess, err := a.sess.NewSession(r, r)
 	if err != nil {
-		a.logger.Error("error creating login session", "error", err)
+		a.logger.Error("error creating login session", "user_id", user.ID, "error", err)
 		return err
 	}
 
-	if err := sess.SetMulti(map[string]interface{}{
+	indexKey := userSessionKeyPrefix + strconv.Itoa(user.ID)
+	p := a.rd.TxPipeline()
+	p.SAdd(r.RequestCtx, indexKey, sess.ID())
+	p.ExpireNX(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
+	p.ExpireGT(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
+	if _, err := p.Exec(r.RequestCtx); err != nil {
+		a.logger.Error("error indexing login session", "user_id", user.ID, "error", err)
+		return err
+	}
+
+	if err := sess.SetMulti(map[string]any{
 		"id":         user.ID,
+		"indexed":    true,
 		"email":      user.Email,
 		"first_name": user.FirstName,
 		"last_name":  user.LastName,
 	}); err != nil {
-		a.logger.Error("error setting login session", "error", err)
+		a.logger.Error("error setting login session", "user_id", user.ID, "error", err)
 		return err
 	}
 	return nil
 }
 
-// SetSessionValues sets passed values in the session.
-func (a *Auth) SetSessionValues(r *fastglue.Request, values map[string]interface{}) error {
+// SetSessionValues preserves an existing session and creates one only when the browser has no valid session.
+func (a *Auth) SetSessionValues(r *fastglue.Request, values map[string]any) error {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
 	sess, err := a.sess.Acquire(r.RequestCtx, r, r)
+	if err == nil {
+		_, err = sess.GetMulti("id")
+	}
+	if errors.Is(err, simplesessions.ErrInvalidSession) {
+		sess, err = a.sess.NewSession(r, r)
+	}
 	if err != nil {
-		a.logger.Error("error acquiring session", "error", err)
+		a.logger.Error("error creating session", "error", err)
 		return err
 	}
 
@@ -356,7 +434,7 @@ func (a *Auth) ValidateSession(r *fastglue.Request) (models.User, error) {
 		return models.User{}, err
 	}
 
-	sessVals, err := sess.GetMulti("id", "email", "first_name", "last_name")
+	sessVals, err := sess.GetMulti("id", "email", "first_name", "last_name", "indexed")
 	if err != nil {
 		a.logger.Error("error fetching session variables", "error", err)
 		return models.User{}, err
@@ -368,6 +446,13 @@ func (a *Auth) ValidateSession(r *fastglue.Request) (models.User, error) {
 		firstName, _ = sess.String(sessVals["first_name"], nil)
 		lastName, _  = sess.String(sessVals["last_name"], nil)
 	)
+
+	if userID > 0 {
+		indexed, err := sess.Bool(sessVals["indexed"], nil /** err **/)
+		if err != nil || !indexed {
+			return models.User{}, simplesessions.ErrInvalidSession
+		}
+	}
 
 	return models.User{
 		ID:        userID,
@@ -383,15 +468,75 @@ func (a *Auth) DestroySession(r *fastglue.Request) error {
 	defer a.mu.RUnlock()
 
 	sess, err := a.sess.Acquire(r.RequestCtx, r, r)
+	if err == simplesessions.ErrInvalidSession {
+		return nil
+	}
 	if err != nil {
 		a.logger.Error("error acquiring session", "error", err)
+		return err
+	}
+	userID, err := sess.Int(sess.Get("id"))
+	if err != nil && !errors.Is(err, simplesessions.ErrNil) && !errors.Is(err, simplesessions.ErrInvalidSession) {
 		return err
 	}
 	if err := sess.Destroy(); err != nil {
 		a.logger.Error("error clearing session", "error", err)
 		return err
 	}
+	if userID > 0 {
+		if err := a.rd.SRem(r.RequestCtx, userSessionKeyPrefix+strconv.Itoa(userID), sess.ID()).Err(); err != nil {
+			a.logger.Error("error removing session index entry", "user_id", userID, "error", err)
+			return err
+		}
+	}
 	return nil
+}
+
+func (a *Auth) DestroyUserSessions(ctx context.Context, userID int) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if err := DestroyUserSessions(ctx, a.rd, userID); err != nil {
+		a.logger.Error("error destroying user sessions", "user_id", userID, "error", err)
+		return envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+// resolveRedirectURL reads the provider's redirect URL from the current root URL setting.
+func (a *Auth) resolveRedirectURL(providerID int) (string, error) {
+	fn, ok := a.redirectURLs[providerID]
+	if !ok || fn == nil {
+		return "", fmt.Errorf("no redirect URL resolver for provider: %d", providerID)
+	}
+	return fn()
+}
+
+func DestroyUserSessions(ctx context.Context, rd *redis.Client, userID int) error {
+	indexKey := userSessionKeyPrefix + strconv.Itoa(userID)
+	ids, err := rd.SMembers(ctx, indexKey).Result()
+	if err != nil {
+		return fmt.Errorf("fetching user sessions: %w", err)
+	}
+	keys := make([]string, 0, len(ids)+1)
+	keys = append(keys, indexKey)
+	for _, id := range ids {
+		keys = append(keys, sessionKeyPrefix+id)
+	}
+	if err := rd.Del(ctx, keys...).Err(); err != nil {
+		return fmt.Errorf("destroying user sessions: %w", err)
+	}
+	return nil
+}
+
+func newOIDCClient(dialControl ssrf.Control) *http.Client {
+	transport := ssrf.NewTransport(dialControl, 3*time.Second)
+	transport.TLSHandshakeTimeout = 5 * time.Second
+	transport.ResponseHeaderTimeout = 5 * time.Second
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+	}
 }
 
 // generateCSRFToken creates a random base64 encoded str.
@@ -418,9 +563,7 @@ func getRequestCookie(name string, r *fastglue.Request) (*fasthttp.Cookie, error
 	return c, nil
 }
 
-// simpleSessGetCookieCB is the simplessesions callback for retrieving the session cookie
-// from a fastglue request.
-func simpleSessGetCookieCB(name string, r interface{}) (*http.Cookie, error) {
+func simpleSessGetCookieCB(name string, r any) (*http.Cookie, error) {
 	req, ok := r.(*fastglue.Request)
 	if !ok {
 		return nil, errors.New("session callback doesn't have fastglue.Request")
@@ -451,9 +594,7 @@ func simpleSessGetCookieCB(name string, r interface{}) (*http.Cookie, error) {
 	}, nil
 }
 
-// simpleSessSetCookieCB is the simplessesions callback for setting the session cookie
-// to a fastglue request.
-func simpleSessSetCookieCB(c *http.Cookie, w interface{}) error {
+func simpleSessSetCookieCB(c *http.Cookie, w any) error {
 	req, ok := w.(*fastglue.Request)
 	if !ok {
 		return errors.New("session callback doesn't have fastglue.Request")

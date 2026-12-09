@@ -22,23 +22,29 @@ import (
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
+	"github.com/lib/pq"
 	"github.com/microcosm-cc/bluemonday"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
 const (
-	maxCollectionDepth = 3
-	defaultLocale      = "en"
-	defaultAccentColor = "#1f93ff"
-	maxCardAuthors     = 3
-	maxSearchQueryLen  = 200
-	maxSlugLen         = 200
-	maxNameLen         = 200
-	maxPageTitleLen    = 200
-	maxMetaDescLen     = 500
+	maxCollectionDepth  = 3
+	defaultLocale       = "en"
+	defaultAccentColor  = "#1f93ff"
+	maxCardAuthors      = 3
+	maxSearchQueryLen   = 200
+	maxSearchExcerptLen = 240
+	maxSlugLen          = 200
+	maxNameLen          = 200
+	maxPageTitleLen     = 200
+	maxMetaDescLen      = 500
 
 	// minSearchQueryLen mirrors the typeahead's floor; shorter terms miss the trigram index and seq-scan.
 	minSearchQueryLen = 2
+
+	// searchSnippetLead is how many characters a search preview keeps before the first query match.
+	searchSnippetLead = 60
 
 	// searchLogRetentionDays bounds both what insights read and what the cleaner keeps.
 	searchLogRetentionDays = 90
@@ -52,6 +58,7 @@ var (
 	reservedSlugs = []string{"articles", "search", "api", "sitemap.xml"}
 
 	headerBackgroundTypes = []string{"solid", "gradient", "image"}
+	colorSchemes          = []string{models.ColorSchemeSystem, models.ColorSchemeLight, models.ColorSchemeDark}
 
 	helpCenterTemplates = []string{models.TemplateDocs, models.TemplateClassic}
 
@@ -70,8 +77,6 @@ var (
 
 	// slugRe matches the charset stringutil.GenerateSlug emits; anything else breaks /hc/ URLs.
 	slugRe = regexp.MustCompile(fmt.Sprintf(`^[a-z0-9_-]{1,%d}$`, maxSlugLen))
-
-	ilikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 	youtubeEmbedRe = regexp.MustCompile(`^https://(www\.)?(youtube\.com|youtube-nocookie\.com)/embed/[\w-]+`)
 
@@ -109,6 +114,7 @@ type HelpCenterRequest struct {
 	Theme           json.RawMessage `json:"theme"`
 	CustomDomain    string          `json:"custom_domain"`
 	Template        string          `json:"template"`
+	LivechatInboxID null.Int        `json:"livechat_inbox_id"`
 }
 
 type CollectionRequest struct {
@@ -137,6 +143,7 @@ type ArticleRequest struct {
 	PortalFormID    *int   `json:"portal_form_id"`
 	CollectionID    *int   `json:"collection_id,omitempty"`
 	AuthorID        *int64 `json:"author_id"`
+	TranslationOfID *int   `json:"translation_of_id,omitempty"`
 	CreatedBy       *int64 `json:"-"`
 }
 
@@ -185,6 +192,7 @@ type queries struct {
 	DeleteCollection           *sqlx.Stmt `query:"delete-collection"`
 
 	GetArticleByID                *sqlx.Stmt `query:"get-article-by-id"`
+	GetArticleTranslations        *sqlx.Stmt `query:"get-article-translations"`
 	InsertArticle                 *sqlx.Stmt `query:"insert-article"`
 	UpdateArticle                 *sqlx.Stmt `query:"update-article"`
 	ArticleSlugExistsInHelpCenter *sqlx.Stmt `query:"article-slug-exists-in-help-center"`
@@ -192,13 +200,19 @@ type queries struct {
 	MoveArticleToCollection       *sqlx.Stmt `query:"move-article-to-collection"`
 	UpdateArticleSortOrder        *sqlx.Stmt `query:"update-article-sort-order"`
 	UpdateArticleStatus           *sqlx.Stmt `query:"update-article-status"`
+	UnlinkArticleTranslation      *sqlx.Stmt `query:"unlink-article-translation"`
+	LinkArticleTranslation        *sqlx.Stmt `query:"link-article-translation"`
+	GetLinkableArticles           *sqlx.Stmt `query:"get-linkable-translation-articles"`
+	LocaleInTranslationGroup      *sqlx.Stmt `query:"article-locale-in-translation-group"`
+	CountTranslationSiblings      *sqlx.Stmt `query:"count-article-translation-siblings"`
 	DeleteArticle                 *sqlx.Stmt `query:"delete-article"`
 	UserIsAuthorAssignable        *sqlx.Stmt `query:"user-is-author-assignable"`
 
 	GetHelpCenterTreeData            *sqlx.Stmt `query:"get-help-center-tree-data"`
 	GetPublicTreeData                *sqlx.Stmt `query:"get-public-tree-data"`
+	GetArticleReferences             *sqlx.Stmt `query:"get-article-references"`
 	GetPublishedArticleBySlug        *sqlx.Stmt `query:"get-published-article-by-slug"`
-	GetPublishedArticleLocales       *sqlx.Stmt `query:"get-published-article-locales"`
+	GetPublishedArticleTranslations  *sqlx.Stmt `query:"get-published-article-translations"`
 	GetPublishedCollectionLocales    *sqlx.Stmt `query:"get-published-collection-locales"`
 	GetPublishedArticles             *sqlx.Stmt `query:"get-published-articles"`
 	GetPublishedArticlesByCollection *sqlx.Stmt `query:"get-published-articles-by-collection"`
@@ -235,6 +249,9 @@ func (m *Manager) GetAllHelpCenters() ([]models.HelpCenter, error) {
 		m.lo.Error("error fetching help centers", "error", err)
 		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	for i := range helpCenters {
+		fillThemeDefaults(&helpCenters[i])
+	}
 	return helpCenters, nil
 }
 
@@ -244,6 +261,9 @@ func (m *Manager) GetActiveHelpCenters() ([]models.HelpCenter, error) {
 	if err := m.q.GetActiveHelpCenters.Select(&helpCenters); err != nil {
 		m.lo.Error("error fetching active help centers", "error", err)
 		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	for i := range helpCenters {
+		fillThemeDefaults(&helpCenters[i])
 	}
 	return helpCenters, nil
 }
@@ -258,6 +278,7 @@ func (m *Manager) GetHelpCenterByID(id int) (models.HelpCenter, error) {
 		m.lo.Error("error fetching help center", "error", err, "id", id)
 		return hc, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	fillThemeDefaults(&hc)
 	return hc, nil
 }
 
@@ -271,6 +292,7 @@ func (m *Manager) GetHelpCenterBySlug(slug string) (models.HelpCenter, error) {
 		m.lo.Error("error fetching help center by slug", "error", err, "slug", slug)
 		return hc, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	fillThemeDefaults(&hc)
 	return hc, nil
 }
 
@@ -293,7 +315,7 @@ func (m *Manager) CreateHelpCenter(req HelpCenterRequest) (models.HelpCenter, er
 	if err := m.validateCustomDomain(req.CustomDomain, 0); err != nil {
 		return hc, err
 	}
-	if err := m.q.InsertHelpCenter.Get(&hc, req.Name, req.Slug, req.PageTitle, req.MetaDescription, req.CustomCSS, req.CustomJS, req.DefaultLocale, req.AllowedLocales, req.Theme, req.CustomDomain, req.Template); err != nil {
+	if err := m.q.InsertHelpCenter.Get(&hc, req.Name, req.Slug, req.PageTitle, req.MetaDescription, req.CustomCSS, req.CustomJS, req.DefaultLocale, req.AllowedLocales, req.Theme, req.CustomDomain, req.Template, req.LivechatInboxID); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return hc, envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
 		}
@@ -323,6 +345,7 @@ func (m *Manager) DraftHelpCenter(id int, req HelpCenterRequest) (models.HelpCen
 	hc.Theme = req.Theme
 	hc.CustomDomain = req.CustomDomain
 	hc.Template = req.Template
+	hc.LivechatInboxID = req.LivechatInboxID
 	return hc, nil
 }
 
@@ -348,7 +371,7 @@ func (m *Manager) UpdateHelpCenter(id int, req HelpCenterRequest) (models.HelpCe
 	if err := m.validateCustomDomain(req.CustomDomain, id); err != nil {
 		return hc, err
 	}
-	if err := m.q.UpdateHelpCenter.Get(&hc, id, req.Name, req.Slug, req.PageTitle, req.MetaDescription, req.CustomCSS, req.CustomJS, req.DefaultLocale, req.AllowedLocales, req.Theme, req.CustomDomain, req.Template); err != nil {
+	if err := m.q.UpdateHelpCenter.Get(&hc, id, req.Name, req.Slug, req.PageTitle, req.MetaDescription, req.CustomCSS, req.CustomJS, req.DefaultLocale, req.AllowedLocales, req.Theme, req.CustomDomain, req.Template, req.LivechatInboxID); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return hc, envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
 		}
@@ -367,6 +390,7 @@ func (m *Manager) ToggleHelpCenterActive(id int) (models.HelpCenter, error) {
 	}
 	// A paused help center 404s publicly, so its articles must leave the AI index too.
 	m.reindexHelpCenterArticles(id)
+	fillThemeDefaults(&hc)
 	return hc, nil
 }
 
@@ -417,6 +441,22 @@ func (m *Manager) GetCollectionByID(id int) (models.Collection, error) {
 		return collection, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return collection, nil
+}
+
+// GetCollectionPath returns a collection preceded by its ancestors, root first.
+func (m *Manager) GetCollectionPath(collection models.Collection) []models.Collection {
+	if collection.ID == 0 {
+		return nil
+	}
+	path := []models.Collection{collection}
+	for path[0].ParentID != nil && len(path) < maxCollectionDepth {
+		parent, err := m.GetCollectionByID(*path[0].ParentID)
+		if err != nil {
+			break
+		}
+		path = append([]models.Collection{parent}, path...)
+	}
+	return path
 }
 
 // CreateCollection creates a new collection; the help center row lock keeps a concurrent re-parent from pushing the new node past maxCollectionDepth.
@@ -623,6 +663,15 @@ func (m *Manager) GetArticleByID(id int) (models.Article, error) {
 	return article, nil
 }
 
+func (m *Manager) GetArticleTranslations(id int) ([]models.ArticleTranslation, error) {
+	var translations = make([]models.ArticleTranslation, 0)
+	if err := m.q.GetArticleTranslations.Select(&translations, id); err != nil {
+		m.lo.Error("error fetching article translations", "error", err, "id", id)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return translations, nil
+}
+
 // CreateArticle creates a new article.
 func (m *Manager) CreateArticle(collectionID int, req ArticleRequest) (models.Article, error) {
 	var article models.Article
@@ -640,6 +689,25 @@ func (m *Manager) CreateArticle(collectionID int, req ArticleRequest) (models.Ar
 	}
 	if err := m.validateArticleAuthor(req.AuthorID); err != nil {
 		return article, err
+	}
+	translationGroupID := ""
+	if req.TranslationOfID != nil {
+		source, err := m.GetArticleByID(*req.TranslationOfID)
+		if err != nil {
+			return article, err
+		}
+		sourceCollection, err := m.GetCollectionByID(source.CollectionID)
+		if err != nil {
+			return article, err
+		}
+		targetCollection, err := m.GetCollectionByID(collectionID)
+		if err != nil {
+			return article, err
+		}
+		if sourceCollection.HelpCenterID != targetCollection.HelpCenterID {
+			return article, envelope.NewError(envelope.InputError, m.i18n.T("helpCenter.invalidCollection"), nil)
+		}
+		translationGroupID = source.TranslationGroupID
 	}
 
 	// Slug uniqueness is per help center but the DB index is per collection, so the
@@ -660,7 +728,7 @@ func (m *Manager) CreateArticle(collectionID int, req ArticleRequest) (models.Ar
 	req.Slug = slug
 	req.Content = articleSanitizer.Sanitize(req.Content)
 	req.Excerpt = strings.TrimSpace(req.Excerpt)
-	if err := tx.Stmtx(m.q.InsertArticle).Get(&article, collectionID, req.AuthorID, req.CreatedBy, req.Slug, req.Locale, req.Title, req.Content, req.Excerpt, req.MetaTitle, req.MetaDescription, req.MetaImageURL, req.SortOrder, req.Status, req.AIEnabled, req.PortalFormID); err != nil {
+	if err := tx.Stmtx(m.q.InsertArticle).Get(&article, collectionID, req.AuthorID, req.CreatedBy, req.Slug, req.Locale, req.Title, req.Content, req.Excerpt, req.MetaTitle, req.MetaDescription, req.MetaImageURL, req.SortOrder, req.Status, req.AIEnabled, translationGroupID, req.PortalFormID); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return article, envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
 		}
@@ -832,6 +900,83 @@ func (m *Manager) UpdateArticleStatus(id int, status string) (models.Article, er
 	return article, nil
 }
 
+// GetLinkableArticles returns articles in the help center written in another locale and not yet part of a translation group.
+func (m *Manager) GetLinkableArticles(helpCenterID int, excludeLocale string) ([]models.LinkableArticle, error) {
+	var articles = make([]models.LinkableArticle, 0)
+	if err := m.q.GetLinkableArticles.Select(&articles, helpCenterID, excludeLocale); err != nil {
+		m.lo.Error("error fetching linkable articles", "error", err, "help_center_id", helpCenterID)
+		return articles, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return articles, nil
+}
+
+// LinkArticleTranslation moves an article into the translation group of another article.
+func (m *Manager) LinkArticleTranslation(id, translationOfID int) (models.Article, error) {
+	var article models.Article
+	if id == translationOfID {
+		return article, envelope.NewError(envelope.InputError, m.i18n.T("helpCenter.cannotLinkArticleToItself"), nil)
+	}
+	source, err := m.GetArticleByID(translationOfID)
+	if err != nil {
+		return article, err
+	}
+	target, err := m.GetArticleByID(id)
+	if err != nil {
+		return article, err
+	}
+	sourceCollection, err := m.GetCollectionByID(source.CollectionID)
+	if err != nil {
+		return article, err
+	}
+	targetCollection, err := m.GetCollectionByID(target.CollectionID)
+	if err != nil {
+		return article, err
+	}
+	if sourceCollection.HelpCenterID != targetCollection.HelpCenterID {
+		return article, envelope.NewError(envelope.InputError, m.i18n.T("helpCenter.invalidCollection"), nil)
+	}
+	var siblings int
+	if err := m.q.CountTranslationSiblings.Get(&siblings, target.TranslationGroupID, target.ID); err != nil {
+		m.lo.Error("error counting translation siblings", "error", err, "id", id)
+		return article, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if siblings > 0 {
+		return article, envelope.NewError(envelope.ConflictError, m.i18n.T("helpCenter.articleAlreadyTranslated"), nil)
+	}
+	var localeTaken bool
+	if err := m.q.LocaleInTranslationGroup.Get(&localeTaken, source.TranslationGroupID, target.Locale); err != nil {
+		m.lo.Error("error checking translation group locale", "error", err, "id", id)
+		return article, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if localeTaken {
+		return article, envelope.NewError(envelope.ConflictError, m.i18n.T("helpCenter.localeAlreadyTranslated"), nil)
+	}
+	if err := m.q.LinkArticleTranslation.Get(&article, id, source.TranslationGroupID); err != nil {
+		if err == sql.ErrNoRows {
+			return article, envelope.NewError(envelope.ConflictError, m.i18n.T("helpCenter.articleAlreadyTranslated"), nil)
+		}
+		if dbutil.IsUniqueViolationError(err) {
+			return article, envelope.NewError(envelope.ConflictError, m.i18n.T("helpCenter.localeAlreadyTranslated"), nil)
+		}
+		m.lo.Error("error linking article translation", "error", err, "id", id)
+		return article, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return article, nil
+}
+
+// UnlinkArticleTranslation detaches an article from its translation group by giving it a group of its own.
+func (m *Manager) UnlinkArticleTranslation(id int) (models.Article, error) {
+	var article models.Article
+	if err := m.q.UnlinkArticleTranslation.Get(&article, id); err != nil {
+		if err == sql.ErrNoRows {
+			return article, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+		}
+		m.lo.Error("error unlinking article translation", "error", err, "id", id)
+		return article, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return article, nil
+}
+
 // DeleteArticle deletes an article by ID.
 func (m *Manager) DeleteArticle(id int) error {
 	if _, err := m.q.DeleteArticle.Exec(id); err != nil {
@@ -882,6 +1027,18 @@ func (m *Manager) GetPublicTree(helpCenter models.HelpCenter, locale string) (mo
 	return models.TreeResponse{HelpCenter: helpCenter, Tree: tree}, nil
 }
 
+func (m *Manager) GetArticleReferences(ids []int) ([]models.ArticleReference, error) {
+	references := []models.ArticleReference{}
+	if len(ids) == 0 {
+		return references, nil
+	}
+	if err := m.q.GetArticleReferences.Select(&references, pq.Array(ids)); err != nil {
+		m.lo.Error("error fetching article references", "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return references, nil
+}
+
 // GetPublishedArticle retrieves a published article by help center slug and article slug, restricted to locale (empty = any).
 func (m *Manager) GetPublishedArticle(helpCenterSlug, articleSlug, locale string) (models.Article, error) {
 	var article models.Article
@@ -893,6 +1050,15 @@ func (m *Manager) GetPublishedArticle(helpCenterSlug, articleSlug, locale string
 		return article, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return article, nil
+}
+
+func (m *Manager) GetPublishedArticleTranslations(helpCenterSlug string, articleID int) ([]models.ArticleTranslation, error) {
+	var translations = make([]models.ArticleTranslation, 0)
+	if err := m.q.GetPublishedArticleTranslations.Select(&translations, helpCenterSlug, articleID); err != nil {
+		m.lo.Error("error fetching article translations", "error", err, "help_center_slug", helpCenterSlug)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return translations, nil
 }
 
 // GetPopularArticles returns the most viewed published articles for a help center, filtered to locale (empty = all).
@@ -915,16 +1081,6 @@ func (m *Manager) GetPublishedArticlesByCollection(collectionID, excludeArticleI
 	return articles, nil
 }
 
-// GetPublishedArticleLocales returns the locales a published article with the given slug exists in.
-func (m *Manager) GetPublishedArticleLocales(helpCenterSlug, articleSlug string) ([]string, error) {
-	var locales = make([]string, 0)
-	if err := m.q.GetPublishedArticleLocales.Select(&locales, helpCenterSlug, articleSlug); err != nil {
-		m.lo.Error("error fetching article locales", "error", err, "help_center_slug", helpCenterSlug, "article_slug", articleSlug)
-		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
-	}
-	return locales, nil
-}
-
 // GetPublishedCollectionLocales returns the locales a published collection with the given slug exists in.
 func (m *Manager) GetPublishedCollectionLocales(helpCenterSlug, collectionSlug string) ([]string, error) {
 	var locales = make([]string, 0)
@@ -935,19 +1091,26 @@ func (m *Manager) GetPublishedCollectionLocales(helpCenterSlug, collectionSlug s
 	return locales, nil
 }
 
-// SearchPublishedArticles searches published articles in a help center, content trimmed to an excerpt, filtered to locale.
+// SearchPublishedArticles searches published articles in one locale and sets Content to a short plain-text preview.
 func (m *Manager) SearchPublishedArticles(helpCenterSlug, query, locale string, limit int) ([]models.Article, error) {
 	var articles = make([]models.Article, 0)
 	query = strings.TrimSpace(query)
 	if utf8.RuneCountInString(query) < minSearchQueryLen {
 		return articles, nil
 	}
-	query = truncateRunes(query, maxSearchQueryLen)
+	query = stringutil.TruncateRunes(query, maxSearchQueryLen)
 	tsQuery := prefixTSQuery(query)
-	query = ilikeEscaper.Replace(query)
-	if err := m.q.SearchPublishedArticles.Select(&articles, helpCenterSlug, query, limit, locale, tsQuery); err != nil {
+	if err := m.q.SearchPublishedArticles.Select(&articles, helpCenterSlug, dbutil.ContainsPattern(query), limit, locale, tsQuery); err != nil {
 		m.lo.Error("error searching published articles", "error", err, "help_center_slug", helpCenterSlug)
 		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	match := searchMatcher(query)
+	for i := range articles {
+		if articles[i].Excerpt != "" {
+			articles[i].Content = articles[i].Excerpt
+			continue
+		}
+		articles[i].Content = searchSnippet(stringutil.HTMLPreviewText(articles[i].Content), match)
 	}
 	return articles, nil
 }
@@ -977,7 +1140,7 @@ func (m *Manager) RecordArticleFeedback(articleID int, isHelpful bool) error {
 // LogSearch records a public search term and how many results it returned. Terms under
 // the search floor never ran, so logging them would pollute the zero-result insights.
 func (m *Manager) LogSearch(helpCenterID int, query string, resultsCount int) {
-	query = truncateRunes(strings.TrimSpace(query), maxSearchQueryLen)
+	query = stringutil.TruncateRunes(strings.TrimSpace(query), maxSearchQueryLen)
 	if utf8.RuneCountInString(query) < minSearchQueryLen {
 		return
 	}
@@ -1467,7 +1630,7 @@ func GenerateSlug(title string) string {
 
 // withSuffix truncates a slug so the suffix still fits inside maxSlugLen.
 func withSuffix(slug, suffix string) string {
-	return strings.Trim(truncateRunes(slug, maxSlugLen-len(suffix)), "-") + suffix
+	return strings.Trim(stringutil.TruncateRunes(slug, maxSlugLen-len(suffix)), "-") + suffix
 }
 
 func (m *Manager) normalizeHelpCenterRequest(req HelpCenterRequest) (HelpCenterRequest, error) {
@@ -1485,7 +1648,7 @@ func (m *Manager) normalizeHelpCenterRequest(req HelpCenterRequest) (HelpCenterR
 	}
 	theme, err := normalizeTheme(req.Theme)
 	if err != nil {
-		m.lo.Error("error normalizing help center theme", "error", err)
+		m.lo.Debug("error normalizing help center theme", "error", err)
 		return req, envelope.NewError(envelope.InputError, m.i18n.T("helpCenter.invalidTheme"), nil)
 	}
 	req.Theme = theme
@@ -1494,18 +1657,26 @@ func (m *Manager) normalizeHelpCenterRequest(req HelpCenterRequest) (HelpCenterR
 
 // normalizeTheme drops theme values that aren't safe to inject into CSS, and rejects a theme it can't read.
 func normalizeTheme(raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		return json.RawMessage("{}"), nil
+	if len(raw) == 0 || string(raw) == "null" {
+		raw = json.RawMessage("{}")
 	}
 	t := models.DefaultTheme()
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return nil, err
 	}
+	if !slices.Contains(colorSchemes, t.ColorScheme) {
+		t.ColorScheme = models.ColorSchemeLight
+	}
 	t.Color = sanitizeHexColor(t.Color)
 	if t.Color == "" {
 		t.Color = defaultAccentColor
 	}
+	t.ColorDark = sanitizeHexColor(t.ColorDark)
+	if t.ColorDark == "" {
+		t.ColorDark = t.Color
+	}
 	t.LogoURL = sanitizeAssetURL(t.LogoURL)
+	t.LogoURLDark = sanitizeAssetURL(t.LogoURLDark)
 	t.NavLinks = sanitizeNavLinks(t.NavLinks)
 	t.Header.Heading = strings.TrimSpace(t.Header.Heading)
 	t.Header.BackgroundColor = sanitizeHexColor(t.Header.BackgroundColor)
@@ -1515,6 +1686,8 @@ func normalizeTheme(raw json.RawMessage) (json.RawMessage, error) {
 	t.Header.TextColor = sanitizeHexColor(t.Header.TextColor)
 	t.Footer.BackgroundColor = sanitizeHexColor(t.Footer.BackgroundColor)
 	t.Footer.TextColor = sanitizeHexColor(t.Footer.TextColor)
+	t.Footer.BackgroundColorDark = sanitizeHexColor(t.Footer.BackgroundColorDark)
+	t.Footer.TextColorDark = sanitizeHexColor(t.Footer.TextColorDark)
 	t.Favicon = sanitizeAssetURL(t.Favicon)
 	t.FooterLinks = sanitizeNavLinks(t.FooterLinks)
 	t.SocialLinks = sanitizeSocialLinks(t.SocialLinks)
@@ -1626,14 +1799,6 @@ func isValidArticleStatus(status string) bool {
 	return status == models.ArticleStatusDraft || status == models.ArticleStatusPublished
 }
 
-func truncateRunes(s string, limit int) string {
-	runes := []rune(s)
-	if len(runes) <= limit {
-		return s
-	}
-	return string(runes[:limit])
-}
-
 // buildArticleSanitizer returns the HTML sanitization policy for article content.
 func buildArticleSanitizer() *bluemonday.Policy {
 	p := bluemonday.UGCPolicy()
@@ -1662,6 +1827,53 @@ func buildArticleSanitizer() *bluemonday.Policy {
 	return p
 }
 
+// searchSnippet cuts text to preview length, starting just before the first query match when the match would fall outside it.
+func searchSnippet(text string, match *regexp.Regexp) string {
+	var (
+		runes = []rune(text)
+		// Leaves room for both ellipses within maxSearchExcerptLen.
+		size  = maxSearchExcerptLen - 2
+		start = 0
+	)
+	if len(runes) <= size {
+		return text
+	}
+	if match != nil {
+		if loc := match.FindStringIndex(text); loc != nil {
+			if at := utf8.RuneCountInString(text[:loc[0]]); at > size-searchSnippetLead {
+				start = at - searchSnippetLead
+				for start < at && runes[start-1] != ' ' {
+					start++
+				}
+			}
+		}
+	}
+	end := min(start+size, len(runes))
+	out := strings.TrimSpace(string(runes[start:end]))
+	if start > 0 {
+		out = "…" + out
+	}
+	if end < len(runes) {
+		out += "…"
+	}
+	return out
+}
+
+// searchMatcher matches any query word of two or more characters, the same words the search page highlights.
+func searchMatcher(query string) *regexp.Regexp {
+	var words []string
+	for _, word := range strings.Fields(query) {
+		if utf8.RuneCountInString(word) > 1 {
+			words = append(words, regexp.QuoteMeta(word))
+		}
+	}
+	if len(words) == 0 {
+		return nil
+	}
+	match, _ := regexp.Compile("(?i)" + strings.Join(words, "|"))
+	return match
+}
+
 // prefixTSQuery builds an AND-ed prefix tsquery from the reader's search terms.
 func prefixTSQuery(query string) string {
 	var terms []string
@@ -1682,4 +1894,11 @@ func buildInlineTextSanitizer() *bluemonday.Policy {
 	p.RequireNoFollowOnFullyQualifiedLinks(true)
 	p.AllowElements("b", "strong", "i", "em", "u", "s", "del", "ins", "mark", "small", "sub", "sup", "br", "span", "code")
 	return p
+}
+
+// fillThemeDefaults gives a theme saved before a field existed that field's default.
+func fillThemeDefaults(hc *models.HelpCenter) {
+	if theme, err := normalizeTheme(hc.Theme); err == nil {
+		hc.Theme = theme
+	}
 }

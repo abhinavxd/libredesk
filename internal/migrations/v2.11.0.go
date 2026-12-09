@@ -13,7 +13,6 @@ func V2_11_0(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 			('portal.enabled', 'false'::jsonb),
 			('portal.inbox_id', '0'::jsonb),
 			('portal.help_center_id', '0'::jsonb),
-			('portal.livechat_inbox_id', '0'::jsonb),
 			('portal.tickets_from_article_only', 'false'::jsonb),
 			('portal.form_id', '0'::jsonb)
 		ON CONFLICT ("key") DO NOTHING;

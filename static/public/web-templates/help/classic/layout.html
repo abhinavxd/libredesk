@@ -1,4 +1,6 @@
-{{ define "classic-header" }}
+{{ define "classic-header" }}{{ if .Data.HelpCenter.Embed }}{{ template "hc-embed-open" . }}{{ else }}{{ template "classic-site-header" . }}{{ end }}{{ end }}
+
+{{ define "classic-site-header" }}
 {{ template "hc-head" . }}
 <body>
     <a class="hc-skip-link" href="#hc-main">{{ .L.T "helpCenter.skipToContent" }}</a>
@@ -9,10 +11,12 @@
             "HomeURL" .Data.HelpCenter.BasePath
             "Name" .Data.HelpCenter.Name
             "LogoURL" .Data.HelpCenter.LogoURL
+            "LogoURLDark" .Data.HelpCenter.LogoURLDark
             "NavLinks" .Data.HelpCenter.NavLinks
             "PortalPath" .Data.HelpCenter.PortalPath
             "LangLinks" $langs
             "Locale" .Data.HelpCenter.CurrentLocale
+            "ShowThemeToggle" .Data.HelpCenter.ShowThemeToggle
             "L" .L) }}
         <div class="hc-hero{{ if not .Data.LandingHero }} hc-slim{{ end }}">
             {{ if .Data.LandingHero }}
@@ -30,14 +34,17 @@
     <main id="hc-main" tabindex="-1">
 {{ end }}
 
-{{ define "classic-footer" }}
+{{ define "classic-footer" }}{{ if .Data.HelpCenter.Embed }}{{ template "hc-embed-close" . }}{{ else }}{{ template "classic-site-footer" . }}{{ end }}{{ end }}
+
+{{ define "classic-site-footer" }}
     </main>
     {{ template "hc-footer" (map "TaglineHTML" .Data.HelpCenter.FooterTaglineHTML "Links" .Data.HelpCenter.Theme.FooterLinks "Social" .Data.HelpCenter.Theme.SocialLinks "L" .L) }}
     {{ template "hc-shared-behavior" }}
     {{ template "hc-nav-behavior" }}
     <script src="/static/public/static/help-center-search.js?v={{ AssetVer }}" defer></script>
-    {{ template "hc-livechat-widget" . }}
     {{ if .Data.HelpCenter.CustomJS }}<script>{{ .Data.HelpCenter.CustomJS }}</script>{{ end }}
+    {{ if .Data.HelpCenter.ShowThemeToggle }}{{ template "hc-theme-script" . }}{{ end }}
+{{ template "hc-livechat-widget" . }}
 </body>
 </html>
 {{ end }}

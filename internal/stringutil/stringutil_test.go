@@ -1,9 +1,102 @@
 package stringutil
 
 import (
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
+
+func TestTruncateUTF8(t *testing.T) {
+	texts := []string{
+		"",
+		strings.Repeat("a", 1100),
+		strings.Repeat("é", 550),
+		strings.Repeat("界", 400),
+		strings.Repeat("😀", 300),
+		strings.Repeat("aé界😀", 120),
+		"这是客服的测试回复：如果你在邮箱里看到这条，说明离线邮件已经打通。直接回复这封邮件，内容会回到这个会话里。",
+	}
+	for _, text := range texts {
+		for limit := -1; limit <= len(text)+1; limit++ {
+			got := TruncateUTF8(text, limit)
+			var want strings.Builder
+			for _, r := range text {
+				if want.Len()+utf8.RuneLen(r) > limit {
+					break
+				}
+				want.WriteRune(r)
+			}
+			if !utf8.ValidString(got) || got != want.String() {
+				t.Fatalf("limit %d: got %q, want %q", limit, got, want.String())
+			}
+		}
+	}
+}
+
+func TestTruncateRunes(t *testing.T) {
+	tests := []struct {
+		name  string
+		in    string
+		limit int
+		want  string
+	}{
+		{"empty", "", 5, ""},
+		{"negative limit", "hello", -1, ""},
+		{"zero limit", "hello", 0, ""},
+		{"below limit", "hello", 10, "hello"},
+		{"at limit", "hello", 5, "hello"},
+		{"above limit", "hello", 3, "hel"},
+		{"unicode at limit", "aé界😀", 4, "aé界😀"},
+		{"unicode above limit", "aé界😀x", 4, "aé界😀"},
+		{"emoji", "😀界éa", 1, "😀"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := TruncateRunes(tt.in, tt.limit)
+			if !utf8.ValidString(got) || got != tt.want {
+				t.Fatalf("TruncateRunes(%q, %d) = %q, want %q", tt.in, tt.limit, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWhatsAppPhoneForDialCode(t *testing.T) {
+	tests := []struct {
+		name        string
+		phone       string
+		dialCode    string
+		want        string
+		wantMatches bool
+	}{
+		{"national", "98765 43210", "91", "919876543210", true},
+		{"international plus", "+1 (555) 000-1111", "1", "15550001111", true},
+		{"international double zero", "0091 98765 43210", "91", "919876543210", true},
+		{"national starts with dial code", "9198765432", "91", "919198765432", true},
+		{"international mismatch", "+1 555 000 1111", "91", "", false},
+		{"national trunk zero", "07700 900123", "44", "447700900123", true},
+		{"international with bracketed trunk zero", "+44 (0) 7700 900123", "44", "447700900123", true},
+		{"italy keeps leading zero", "06 1234 5678", "39", "390612345678", true},
+		{"italy international keeps leading zero", "+39 06 1234 5678", "39", "390612345678", true},
+		{"congo keeps leading zero", "06 123 4567", "242", "242061234567", true},
+		{"congo international keeps leading zero", "+242 06 123 4567", "242", "242061234567", true},
+		{"congo double zero prefix keeps national zero", "00242 06 123 4567", "242", "242061234567", true},
+		{"congo mismatched country", "+243 06 123 4567", "242", "", false},
+		{"dial code only", "+44", "44", "", true},
+		{"trunk zero only", "0", "44", "", true},
+		{"empty", "", "91", "", true},
+		{"punctuation", "+ - ", "91", "", true},
+		{"missing dial code", "9876543210", "", "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, matches := WhatsAppPhoneForDialCode(tc.phone, tc.dialCode)
+			if got != tc.want || matches != tc.wantMatches {
+				t.Fatalf("got (%q, %v), want (%q, %v)", got, matches, tc.want, tc.wantMatches)
+			}
+		})
+	}
+}
 
 func TestRemoveItemByValue(t *testing.T) {
 	tests := []struct {
@@ -175,6 +268,48 @@ func TestExtractConvUUID(t *testing.T) {
 	}
 }
 
+func TestRemoveConvPlusAddress(t *testing.T) {
+	tests := []struct {
+		name     string
+		email    string
+		expected string
+	}{
+		{
+			name:     "conversation plus address",
+			email:    "support+conv-13216cf7-6626-4b0d-a938-46ce65a20701@domain.com",
+			expected: "support@domain.com",
+		},
+		{
+			name:     "uppercase conversation plus address",
+			email:    "support+conv-13216CF7-6626-4B0D-A938-46CE65A20701@domain.com",
+			expected: "support@domain.com",
+		},
+		{
+			name:     "no plus addressing",
+			email:    "support@domain.com",
+			expected: "support@domain.com",
+		},
+		{
+			name:     "non-conv plus addressing",
+			email:    "support+sales@domain.com",
+			expected: "support+sales@domain.com",
+		},
+		{
+			name:     "short non-UUID",
+			email:    "support+conv-21321@domain.com",
+			expected: "support+conv-21321@domain.com",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if result := RemoveConvPlusAddress(tt.email); result != tt.expected {
+				t.Errorf("RemoveConvPlusAddress(%q) = %q, want %q", tt.email, result, tt.expected)
+			}
+		})
+	}
+}
+
 func TestExtractReferenceNumber(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -330,6 +465,27 @@ func TestSplitName(t *testing.T) {
 		})
 	}
 }
+
+func TestCapitalizeFirst(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{input: "", want: ""},
+		{input: "thulasi", want: "Thulasi"},
+		{input: "Thulasi", want: "Thulasi"},
+		{input: "john.doe", want: "John.doe"},
+		{input: "123abc", want: "123abc"},
+		{input: "élodie", want: "Élodie"},
+		{input: "\xffabc", want: "\xffabc"},
+	}
+
+	for _, tt := range tests {
+		if got := CapitalizeFirst(tt.input); got != tt.want {
+			t.Errorf("CapitalizeFirst(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}
 func TestGenerateSlug(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -430,9 +586,34 @@ func TestHTML2TextMarkdownLinks(t *testing.T) {
 			want: "Mail [billing](mailto:billing@example.com).",
 		},
 		{
-			name: "linked image becomes bare url",
+			name: "linked image keeps its description and url",
 			html: `<a href="https://x.io"><img src="cid:1" alt="Banner"></a>`,
-			want: "https://x.io",
+			want: "[Banner](https://x.io)",
+		},
+		{
+			name: "image description",
+			html: `<p><img src="cid:1" alt="Screenshot of the error"></p>`,
+			want: "Screenshot of the error",
+		},
+		{
+			name: "image without description",
+			html: `<img src="cid:1">`,
+			want: "[Image]",
+		},
+		{
+			name: "blank image description",
+			html: `<img src="cid:1" alt="   ">`,
+			want: "[Image]",
+		},
+		{
+			name: "image description entities stay literal",
+			html: `<img src="cid:1" alt="Error &amp; &lt;details&gt;">`,
+			want: "Error & <details>",
+		},
+		{
+			name: "text and multiple images",
+			html: `<p>Screenshot:</p><p><img src="cid:1" alt="First error"></p><p><img src="cid:2"></p>`,
+			want: "Screenshot:\n\nFirst error\n\n[Image]",
 		},
 		{
 			name: "bold kept as markdown",
@@ -469,6 +650,27 @@ func TestHTML2TextMarkdownLinks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := HTML2TextMarkdownLinks(tt.html); got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNormalizeMessageID(t *testing.T) {
+	for _, tc := range []struct {
+		name, in, want string
+	}{
+		{"bracketed", "<abc@example.com>", "abc@example.com"},
+		{"already bare", "abc@example.com", "abc@example.com"},
+		{"surrounding whitespace", "  <abc@example.com>  ", "abc@example.com"},
+		{"empty stays empty", "", ""},
+		{"brackets only", "<>", ""},
+		{"line feed is rejected", "a\nb@example.com", ""},
+		{"carriage return is rejected", "a\rb@example.com", ""},
+		{"crlf inside brackets is rejected", "<a\r\nb@host>", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NormalizeMessageID(tc.in); got != tc.want {
+				t.Errorf("NormalizeMessageID(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}

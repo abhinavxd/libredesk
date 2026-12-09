@@ -1,12 +1,14 @@
 # Libredesk Roadmap
 
-The open-source customer support platform you actually own. One inbox for email, live chat, and WhatsApp - self-hosted, no per-seat pricing.
+The open-source customer support platform you actually own.
+One app for email, live chat, WhatsApp, and more — self-hosted, with no per-seat pricing.
 
-## Near Term
-- Help center - WIP
-- GDPR - WIP
-- WhatsApp channel - WIP
+## In Progress
+- Customer portal for managing tickets
+- Contact merging
+- 2FA for password login
+- Advanced conversation reports
+- Telegram channel
 
-## Mid Term
-- Contact merging - TODO
-- 2FA for password login - TODO
+## Planned
+

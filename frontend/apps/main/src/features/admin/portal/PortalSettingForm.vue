@@ -45,29 +45,6 @@
         </FormItem>
       </FormField>
 
-      <FormField v-slot="{ componentField }" name="livechat_inbox_id">
-        <FormItem>
-          <FormLabel>{{ t('globals.terms.livechatWidget') }}</FormLabel>
-          <FormControl>
-            <Select v-bind="componentField">
-              <SelectTrigger>
-                <SelectValue :placeholder="t('placeholders.selectInbox')" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="0">{{ t('globals.terms.none') }}</SelectItem>
-                  <SelectItem v-for="inb in livechatInboxes" :key="inb.id" :value="inb.id.toString()">
-                    {{ inb.name }}
-                  </SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </FormControl>
-          <FormDescription>{{ t('admin.portal.livechatInbox.description') }}</FormDescription>
-          <FormMessage />
-        </FormItem>
-      </FormField>
-
       <FormField v-slot="{ componentField }" name="help_center_id">
         <FormItem>
           <FormLabel>{{ t('globals.terms.helpCenter') }}</FormLabel>
@@ -159,10 +136,6 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
-  livechatInboxes: {
-    type: Array,
-    default: () => []
-  },
   helpCenters: {
     type: Array,
     default: () => []
@@ -210,7 +183,6 @@ watch(
         tickets_from_article_only: Boolean(newValues.tickets_from_article_only),
         inbox_id: String(newValues.inbox_id || 0),
         help_center_id: String(newValues.help_center_id || 0),
-        livechat_inbox_id: String(newValues.livechat_inbox_id || 0),
         form_id: String(newValues.form_id || 0)
       },
       false

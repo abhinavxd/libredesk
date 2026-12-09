@@ -11,6 +11,7 @@ type General struct {
 	Timezone                    string   `json:"app.timezone"`
 	BusinessHoursID             string   `json:"app.business_hours_id"`
 	ShowConversationSubject     bool     `json:"app.show_conversation_subject"`
+	BlockAssignAwayReassigning  bool     `json:"app.block_assign_away_reassigning"`
 }
 
 type EmailNotification struct {
@@ -34,7 +35,6 @@ type Portal struct {
 	Enabled                bool `json:"portal.enabled"`
 	InboxID                int  `json:"portal.inbox_id"`
 	HelpCenterID           int  `json:"portal.help_center_id"`
-	LivechatInboxID        int  `json:"portal.livechat_inbox_id"`
 	TicketsFromArticleOnly bool `json:"portal.tickets_from_article_only"`
 	FormID                 int  `json:"portal.form_id"`
 }

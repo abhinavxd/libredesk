@@ -1,19 +1,22 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
-	authzModels "github.com/abhinavxd/libredesk/internal/authz/models"
 	"github.com/abhinavxd/libredesk/internal/automation/models"
+	"github.com/abhinavxd/libredesk/internal/conversation"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/countries"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	vmodels "github.com/abhinavxd/libredesk/internal/view/models"
@@ -22,6 +25,10 @@ import (
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 )
+
+type conversationReadReq struct {
+	MessageUUID string `json:"message_uuid"`
+}
 
 type assigneeChangeReq struct {
 	AssigneeID int `json:"assignee_id"`
@@ -46,19 +53,33 @@ type tagsUpdateReq struct {
 }
 
 type createConversationRequest struct {
-	InboxID          int            `json:"inbox_id"`
-	AssignedAgentID  int            `json:"agent_id"`
-	AssignedTeamID   int            `json:"team_id"`
-	Email            string         `json:"contact_email"`
-	FirstName        string         `json:"first_name"`
-	LastName         string         `json:"last_name"`
-	ExternalUserID   string         `json:"external_user_id"`
-	ReuseContact     bool           `json:"reuse_contact"`
-	Subject          string         `json:"subject"`
-	Content          string         `json:"content"`
-	Attachments      []int          `json:"attachments"`
-	Initiator        string         `json:"initiator"` // "contact" | "agent"
-	CustomAttributes map[string]any `json:"custom_attributes"`
+	InboxID                int               `json:"inbox_id"`
+	AssignedAgentID        int               `json:"agent_id"`
+	AssignedTeamID         int               `json:"team_id"`
+	Email                  string            `json:"contact_email"`
+	CC                     []string          `json:"cc"`
+	BCC                    []string          `json:"bcc"`
+	FirstName              string            `json:"first_name"`
+	LastName               string            `json:"last_name"`
+	ExternalUserID         string            `json:"external_user_id"`
+	ReuseContact           bool              `json:"reuse_contact"`
+	Subject                string            `json:"subject"`
+	Content                string            `json:"content"`
+	SendFrom               string            `json:"send_from"`
+	Attachments            []int             `json:"attachments"`
+	Initiator              string            `json:"initiator"` // "contact" | "agent"
+	SourceID               string            `json:"source_id"` // RFC 5322 Message-ID of the inbound message. Stored on the created contact message so replies thread on it. Contact-initiated only.
+	CustomAttributes       map[string]any    `json:"custom_attributes"`
+	ContactID              int               `json:"contact_id"`
+	PhoneNumber            string            `json:"phone_number"`
+	PhoneNumberCountryCode string            `json:"phone_number_country_code"`
+	WhatsAppTemplateID     int               `json:"whatsapp_template_id"`
+	WhatsAppTemplateParams map[string]string `json:"whatsapp_template_params"`
+}
+
+type whatsAppOpenConversationResponse struct {
+	Exists bool   `json:"exists"`
+	UUID   string `json:"uuid"`
 }
 
 // handleGetAllConversations retrieves all conversations.
@@ -203,46 +224,11 @@ func handleGetViewConversations(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	hasAccess := false
-	switch view.Visibility {
-	case vmodels.VisibilityUser:
-		hasAccess = view.UserID != nil && *view.UserID == auser.ID
-	case vmodels.VisibilityAll:
-		hasAccess = true
-	case vmodels.VisibilityTeam:
-		if view.TeamID != nil {
-			hasAccess = slices.Contains(user.Teams.IDs(), *view.TeamID)
-		}
-	}
-
-	if !hasAccess {
+	if !conversation.UserCanAccessView(view, auser.ID, user.Teams.IDs()) {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("conversation.viewPermissionDenied"), nil, envelope.PermissionError)
 	}
 
-	// Prepare lists user has access to based on user permissions, internally this prepares the SQL query.
-	lists := []string{}
-	hasTeamAll := slices.Contains(user.Permissions, authzModels.PermConversationsReadTeamAll)
-	for _, perm := range user.Permissions {
-		if perm == authzModels.PermConversationsReadAll {
-			// No further lists required as user has access to all conversations.
-			lists = []string{cmodels.AllConversations}
-			break
-		}
-		if perm == authzModels.PermConversationsReadUnassigned {
-			lists = append(lists, cmodels.UnassignedConversations)
-		}
-		if perm == authzModels.PermConversationsReadAssigned {
-			lists = append(lists, cmodels.AssignedConversations)
-		}
-		// Skip TeamUnassignedConversations if user has TeamAllConversations (superset).
-		if perm == authzModels.PermConversationsReadTeamInbox && !hasTeamAll {
-			lists = append(lists, cmodels.TeamUnassignedConversations)
-		}
-		if perm == authzModels.PermConversationsReadTeamAll {
-			lists = append(lists, cmodels.TeamAllConversations)
-		}
-	}
-
+	lists := conversation.ListsForUserPermissions(user.Permissions)
 	// No lists found, user doesn't have access to any conversations.
 	if len(lists) == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("status.deniedPermission"), nil, envelope.PermissionError)
@@ -263,6 +249,73 @@ func handleGetViewConversations(r *fastglue.Request) error {
 		TotalPages: (total + pageSize - 1) / pageSize,
 		Page:       page,
 	})
+}
+
+// handleGetSidebarCounts returns open-conversation counts for inbox sidebar badges.
+func handleGetSidebarCounts(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+	)
+
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	personalViews, err := app.view.GetUsersViews(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	sharedViews, err := app.view.GetSharedViewsForUser(user.Teams.IDs())
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	allViews := make([]vmodels.View, 0, len(personalViews)+len(sharedViews))
+	allViews = append(allViews, personalViews...)
+	allViews = append(allViews, sharedViews...)
+
+	counts, err := app.conversation.GetSidebarCounts(user.ID, user.Permissions, user.Teams.IDs(), allViews)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	return r.SendEnvelope(counts)
+}
+
+// handleGetViewCount returns the sidebar badge count for one view.
+func handleGetViewCount(r *fastglue.Request) error {
+	var (
+		app       = r.Context.(*App)
+		auser     = r.RequestCtx.UserValue("user").(amodels.User)
+		viewID, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if viewID < 1 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+
+	view, err := app.view.Get(viewID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	if !conversation.UserCanAccessView(view, auser.ID, user.Teams.IDs()) {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("conversation.viewPermissionDenied"), nil, envelope.PermissionError)
+	}
+
+	count, err := app.conversation.GetViewCount(user.ID, user.Permissions, user.Teams.IDs(), view)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	return r.SendEnvelope(map[string]int{"count": count})
 }
 
 // handleGetTeamUnassignedConversations returns conversations assigned to a team but not to any user.
@@ -327,12 +380,16 @@ func handleGetConversation(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	prev, _ := app.conversation.GetContactPreviousConversations(conv.ContactID, 10)
-	conv.PreviousConversations = filterCurrentPreviousConv(prev, conv.UUID)
+	prev, err := app.conversation.GetContactPreviousConversations(conv.ContactID, 10, user)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	// The current conversation stays in the list; the sidebar highlights it, like the conversation list does.
+	conv.PreviousConversations = prev
 	return r.SendEnvelope(conv)
 }
 
-// handleDownloadConversationTranscript sends the conversation transcript as a text file download.
+// handleDownloadConversationTranscript downloads the public transcript as plain text.
 func handleDownloadConversationTranscript(r *fastglue.Request) error {
 	var (
 		app   = r.Context.(*App)
@@ -345,7 +402,7 @@ func handleDownloadConversationTranscript(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	conversation, err := enforceConversationAccess(app, uuid, user)
+	conv, err := enforceConversationAccess(app, uuid, user)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -356,8 +413,8 @@ func handleDownloadConversationTranscript(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	transcript := app.conversation.BuildTranscript(*conversation, messages, time.Now())
-	safeRef := stringutil.SanitizeFilename(conversation.ReferenceNumber)
+	transcript := app.conversation.BuildTranscript(*conv, messages, time.Now() /* downloadedAt */)
+	safeRef := stringutil.SanitizeFilename(conv.ReferenceNumber)
 	filename := fmt.Sprintf("transcript-%s.txt", safeRef)
 	r.RequestCtx.Response.Header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	r.RequestCtx.Response.Header.Set("X-Content-Type-Options", "nosniff")
@@ -394,20 +451,44 @@ func handleUpdateConversationAssigneeLastSeen(r *fastglue.Request) error {
 		app   = r.Context.(*App)
 		uuid  = r.RequestCtx.UserValue("uuid").(string)
 		auser = r.RequestCtx.UserValue("user").(amodels.User)
+		req   = conversationReadReq{}
 	)
+	if len(r.RequestCtx.PostBody()) > 0 {
+		if err := r.Decode(&req, "json"); err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+		}
+	}
 	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	_, err = enforceConversationAccess(app, uuid, user)
+	conv, err := enforceConversationAccess(app, uuid, user)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	if err = app.conversation.UpdateUserLastSeen(uuid, auser.ID); err != nil {
+	var (
+		readInboxID  int
+		readSourceID string
+	)
+	if conv.InboxChannel == whatsappChannel.ChannelWhatsApp {
+		readInboxID, readSourceID, err = app.conversation.WhatsAppReadReceiptTarget(uuid, auser.ID, req.MessageUUID)
+		if err != nil {
+			app.lo.Error("error resolving whatsapp read receipt target", "conversation_uuid", uuid, "error", err)
+		}
+	}
+
+	read, err := app.conversation.UpdateUserLastSeen(uuid, auser.ID, req.MessageUUID)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	return r.SendEnvelope(true)
+
+	if readSourceID != "" {
+		go markWhatsAppMessageRead(app, readInboxID, readSourceID)
+	}
+	state := map[string]any{"conversation_uuid": uuid, "last_seen_at": read.LastSeenAt, "read_version": read.ReadVersion}
+	app.conversation.BroadcastConversationRead(auser.ID, state)
+	return r.SendEnvelope(state)
 }
 
 // handleMarkConversationAsUnread marks a conversation as unread for the current user.
@@ -426,10 +507,13 @@ func handleMarkConversationAsUnread(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	if err = app.conversation.MarkAsUnread(uuid, auser.ID); err != nil {
+	unread, err := app.conversation.MarkAsUnread(uuid, auser.ID)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	return r.SendEnvelope(true)
+	state := map[string]any{"conversation_uuid": uuid, "last_seen_at": unread.LastSeenAt, "read_version": unread.ReadVersion, "is_unread": true}
+	app.conversation.BroadcastConversationRead(auser.ID, state)
+	return r.SendEnvelope(state)
 }
 
 // handleGetConversationParticipants retrieves participants of a conversation.
@@ -464,7 +548,7 @@ func handleUpdateUserAssignee(r *fastglue.Request) error {
 	)
 
 	if err := r.Decode(&req, "json"); err != nil {
-		app.lo.Error("error decoding assignee change request", "error", err)
+		app.lo.Debug("error decoding assignee change request", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 
@@ -747,7 +831,7 @@ func handleRemoveUserAssignee(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err = app.conversation.RemoveConversationAssignee(uuid, "user", user); err != nil {
+	if err = app.conversation.UnassignConversationUser(uuid, user); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(true)
@@ -774,16 +858,6 @@ func handleRemoveTeamAssignee(r *fastglue.Request) error {
 	return r.SendEnvelope(true)
 }
 
-// filterCurrentPreviousConv removes the current conversation from the list of previous conversations.
-func filterCurrentPreviousConv(convs []cmodels.PreviousConversation, uuid string) []cmodels.PreviousConversation {
-	for i, c := range convs {
-		if c.UUID == uuid {
-			return append(convs[:i], convs[i+1:]...)
-		}
-	}
-	return []cmodels.PreviousConversation{}
-}
-
 // handleCreateConversation creates a new conversation and sends a message to it.
 func handleCreateConversation(r *fastglue.Request) error {
 	var (
@@ -799,65 +873,121 @@ func handleCreateConversation(r *fastglue.Request) error {
 
 	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
 
-	if err := validateCreateConversationRequest(req, app); err != nil {
+	channel, err := validateCreateConversationRequest(req, app)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	email := req.Email
-	to := []string{email}
 	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	contact := umodels.User{
-		Email:            null.StringFrom(email),
-		FirstName:        req.FirstName,
-		LastName:         req.LastName,
-		ExternalUserID:   null.NewString(req.ExternalUserID, req.ExternalUserID != ""),
-		CustomAttributes: json.RawMessage(`{}`),
-	}
-	canWriteContacts, err := app.authz.Enforce(user, "contacts", "write")
-	if err != nil {
-		app.lo.Error("error checking permission", "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
-	policy := umodels.ContactReuse
-	if canWriteContacts && !req.ReuseContact {
-		policy = umodels.ContactSync
-	}
-	if err := app.user.ResolveContact(&contact, policy); err != nil {
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
-	// A contact matched by external ID keeps its stored email as the recipient.
-	if policy == umodels.ContactReuse && contact.Email.String != "" {
-		to = []string{contact.Email.String}
+	if req.Initiator == umodels.UserTypeContact {
+		canWriteAsContact, err := app.authz.Enforce(user, "messages", "write_as_contact")
+		if err != nil {
+			app.lo.Error("error checking permission", "error", err)
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+		if !canWriteAsContact {
+			return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil))
+		}
 	}
 
-	// Create conversation first.
+	var (
+		contactID int
+		to        = []string{req.Email}
+	)
+	switch channel {
+	case whatsappChannel.ChannelWhatsApp:
+		if req.ContactID <= 0 {
+			canWriteContacts, err := app.authz.Enforce(user, "contacts", "write")
+			if err != nil {
+				app.lo.Error("error checking permission", "error", err)
+				return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+			}
+			if !canWriteContacts {
+				return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil))
+			}
+		}
+		contactID, err = resolveWhatsAppContact(app, req)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	default:
+		contact := umodels.User{
+			Email:            null.StringFrom(req.Email),
+			FirstName:        req.FirstName,
+			LastName:         req.LastName,
+			ExternalUserID:   null.NewString(req.ExternalUserID, req.ExternalUserID != ""),
+			CustomAttributes: json.RawMessage(`{}`),
+		}
+		canWriteContacts, err := app.authz.Enforce(user, "contacts", "write")
+		if err != nil {
+			app.lo.Error("error checking permission", "error", err)
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+		policy := umodels.ContactReuse
+		if canWriteContacts && !req.ReuseContact {
+			policy = umodels.ContactSync
+		}
+		if err := app.user.ResolveContact(&contact, policy); err != nil {
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+		// A contact matched by external ID keeps its stored email as the recipient.
+		if policy == umodels.ContactReuse && contact.Email.String != "" {
+			to = []string{contact.Email.String}
+		}
+		contactID = contact.ID
+	}
+
+	subject, appendRefNum := req.Subject, true
+	if channel == whatsappChannel.ChannelWhatsApp {
+		subject, appendRefNum = "", false
+		// A contact gets one open WhatsApp conversation per inbox. The lock keeps an incoming message from creating one between this check and the create below.
+		defer lockWhatsAppConversation(contactID, req.InboxID)()
+		_, openUUID, lookupErr := app.conversation.GetLatestOpenConversationForContact(contactID, req.InboxID)
+		switch {
+		case lookupErr == nil:
+			accessibleUUID, accessErr := accessibleConversationUUID(app, openUUID, user)
+			if accessErr != nil {
+				return sendErrorEnvelope(r, accessErr)
+			}
+			messageKey := "conversation.whatsapp.error.conversationExistsNoAccess"
+			var data map[string]any
+			if accessibleUUID != "" {
+				messageKey = "conversation.whatsapp.error.conversationExists"
+				data = map[string]any{"conversation_uuid": accessibleUUID}
+			}
+			return sendErrorEnvelope(r, envelope.NewError(envelope.ConflictError, app.i18n.T(messageKey), data))
+		case !errors.Is(lookupErr, sql.ErrNoRows):
+			return sendErrorEnvelope(r, lookupErr)
+		}
+	}
+
+	media, err := getUnassociatedMedia(app, req.Attachments, auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	conversationID, conversationUUID, err := app.conversation.CreateConversation(
-		contact.ID,
+		contactID,
 		req.InboxID,
 		"",         /** last_message **/
 		time.Now(), /** last_message_at **/
-		req.Subject,
-		true, /** append reference number to subject? **/
-		nil,
+		subject,
+		appendRefNum,
+		nil, /** meta **/
 		req.CustomAttributes,
-		0, 0,
+		0, /** max_conversations **/
+		0, /** rate_limit_window **/
 	)
 	if err != nil {
 		app.lo.Error("error creating conversation", "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 
-	// Get media for the attachment ids, skip any already associated with a model.
-	media, err := getUnassociatedMedia(app, req.Attachments)
-	if err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
-	}
-
-	// Assign team first, it clears any assigned agent.
+	// Team assignment clears the assigned agent.
 	if req.AssignedTeamID > 0 {
 		app.conversation.UpdateConversationTeamAssignee(conversationUUID, req.AssignedTeamID, user)
 	}
@@ -865,76 +995,147 @@ func handleCreateConversation(r *fastglue.Request) error {
 		app.conversation.UpdateConversationUserAssignee(conversationUUID, req.AssignedAgentID, user)
 	}
 
-	// Send initial message based on the initiator of conversation.
-	switch req.Initiator {
-	case umodels.UserTypeAgent:
-		// Queue reply.
-		if _, err := app.conversation.QueueReply(media, req.InboxID, auser.ID /**sender_id**/, contact.ID, conversationUUID, req.Content, to, nil /**cc**/, nil /**bcc**/, map[string]any{} /**meta**/); err != nil {
-			// Delete the conversation if msg queue fails.
-			if err := app.conversation.DeleteConversation(conversationUUID); err != nil {
-				app.lo.Error("error deleting conversation", "error", err)
-			}
-			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.errorSendingMessage"), nil))
+	// WhatsApp is always an agent-initiated template. Email follows the initiator.
+	agentInitiated := true
+	var sendErr error
+	switch {
+	case channel == whatsappChannel.ChannelWhatsApp:
+		meta := map[string]any{"whatsapp_template_id": req.WhatsAppTemplateID}
+		if len(req.WhatsAppTemplateParams) > 0 {
+			meta["whatsapp_template_params"] = req.WhatsAppTemplateParams
 		}
-		// Trigger webhook for agent-initiated conversation, for contact intitiated the incoming message hooks handle it.
+		_, sendErr = app.conversation.QueueReply(media, req.InboxID, auser.ID, contactID, conversationUUID, "" /** content **/, nil /** to **/, nil /** cc **/, nil /** bcc **/, "" /** sendFrom **/, meta)
+	case req.Initiator == umodels.UserTypeAgent:
+		content := app.conversation.RenderStaffTemplate(conversationUUID, auser.ID, req.Content)
+		_, sendErr = app.conversation.QueueReply(media, req.InboxID, auser.ID, contactID, conversationUUID, content, to, req.CC, req.BCC, req.SendFrom, map[string]any{} /** meta **/)
+	case req.Initiator == umodels.UserTypeContact:
+		agentInitiated = false
+		_, sendErr = app.conversation.CreateContactMessage(media, contactID, conversationUUID, req.Content, cmodels.ContentTypeHTML, true, req.SourceID, auser.ID)
+	default:
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	if sendErr != nil {
+		app.lo.Error("error sending first message of new conversation", "conversation_uuid", conversationUUID, "error", sendErr)
+		if err := app.conversation.DeleteConversation(conversationUUID); err != nil {
+			app.lo.Error("error deleting conversation", "error", err)
+		}
+		// Only envelope errors carry a message that is safe to show the agent.
+		if _, ok := sendErr.(envelope.Error); ok {
+			return sendErrorEnvelope(r, sendErr)
+		}
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.errorSendingMessage"), nil))
+	}
+
+	// Contact-initiated conversations get this event from the incoming message hooks.
+	if agentInitiated {
 		if c, err := app.conversation.GetConversation(0, conversationUUID, ""); err == nil {
 			app.webhook.TriggerEvent(wmodels.EventConversationCreated, c)
 		}
-	case umodels.UserTypeContact:
-		// Create contact message.
-		if _, err := app.conversation.CreateContactMessage(media, contact.ID, conversationUUID, req.Content, cmodels.ContentTypeHTML, true); err != nil {
-			// Delete the conversation if message creation fails.
-			if err := app.conversation.DeleteConversation(conversationUUID); err != nil {
-				app.lo.Error("error deleting conversation", "error", err)
-			}
-			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.errorSendingMessage"), nil))
-		}
-	default:
-		// Guard anyway.
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
 
 	conversation, _ := app.conversation.GetConversation(conversationID, "", "")
 	return r.SendEnvelope(conversation)
 }
 
-func validateCreateConversationRequest(req createConversationRequest, app *App) error {
-	if req.InboxID <= 0 {
-		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`inbox_id`"), nil)
-	}
-	if req.Content == "" {
-		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`content`"), nil)
-	}
-	if req.Email == "" {
-		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`contact_email`"), nil)
-	}
-	if req.FirstName == "" {
-		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`first_name`"), nil)
-	}
-	if !stringutil.ValidEmail(req.Email) {
-		return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidEmail"), nil)
-	}
-	if req.Initiator != umodels.UserTypeContact && req.Initiator != umodels.UserTypeAgent {
-		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+// handleGetWhatsAppOpenConversation returns the open conversation a contact already has in a WhatsApp inbox. UUID is empty when the agent cannot access it.
+func handleGetWhatsAppOpenConversation(r *fastglue.Request) error {
+	var (
+		app          = r.Context.(*App)
+		auser        = r.RequestCtx.UserValue("user").(amodels.User)
+		contactID, _ = strconv.Atoi(r.RequestCtx.UserValue("contact_id").(string))
+		inboxID, _   = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("inbox_id")))
+	)
+
+	if contactID <= 0 || inboxID <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
 
-	// Check if inbox exists and is enabled.
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	resp := whatsAppOpenConversationResponse{}
+	_, uuid, err := app.conversation.GetLatestOpenConversationForContact(contactID, inboxID)
+	switch {
+	case err == nil:
+		resp.Exists = true
+		resp.UUID, err = accessibleConversationUUID(app, uuid, user)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(resp)
+}
+
+func validateCreateConversationRequest(req createConversationRequest, app *App) (string, error) {
+	if req.InboxID <= 0 {
+		return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`inbox_id`"), nil)
+	}
+
 	inbox, err := app.inbox.GetDBRecord(req.InboxID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !inbox.Enabled {
-		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.disabled"), nil)
+		return "", envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.disabled"), nil)
 	}
-	if inbox.Channel != "email" {
-		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+
+	switch inbox.Channel {
+	case whatsappChannel.ChannelWhatsApp:
+		if req.WhatsAppTemplateID <= 0 {
+			return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`whatsapp_template_id`"), nil)
+		}
+		if req.ContactID <= 0 {
+			if req.PhoneNumber == "" {
+				return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`phone_number`"), nil)
+			}
+			if req.PhoneNumberCountryCode == "" {
+				return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`phone_number_country_code`"), nil)
+			}
+			if req.FirstName == "" {
+				return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`first_name`"), nil)
+			}
+		}
+	case "email":
+		if req.Content == "" {
+			return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`content`"), nil)
+		}
+		if req.Email == "" {
+			return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`contact_email`"), nil)
+		}
+		if req.FirstName == "" {
+			return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`first_name`"), nil)
+		}
+		if !stringutil.ValidEmail(req.Email) {
+			return "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidEmail"), nil)
+		}
+		for _, addr := range append(req.CC, req.BCC...) {
+			if !stringutil.ValidEmail(addr) {
+				return "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidEmail"), nil)
+			}
+		}
+		if req.Initiator != umodels.UserTypeContact && req.Initiator != umodels.UserTypeAgent {
+			return "", envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+	default:
+		return "", envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	// The assignee is checked before the conversation exists because a failed assignment after creation is not reported.
+	if req.AssignedAgentID > 0 {
+		if err := app.conversation.ValidateUserAssignee(req.AssignedAgentID); err != nil {
+			return "", err
+		}
 	}
 
 	// Validate custom attribute keys. Skip unknown keys.
 	if len(req.CustomAttributes) > 0 {
 		attrs, err := app.customAttribute.GetAll("conversation")
 		if err != nil {
-			return err
+			return "", err
 		}
 		validKeys := make(map[string]struct{}, len(attrs))
 		for _, a := range attrs {
@@ -947,5 +1148,65 @@ func validateCreateConversationRequest(req createConversationRequest, app *App) 
 		}
 	}
 
-	return nil
+	return inbox.Channel, nil
+}
+
+// resolveWhatsAppContact returns the outbound contact, creating one keyed by the wa_id when none is selected.
+func resolveWhatsAppContact(app *App, req createConversationRequest) (int, error) {
+	if req.ContactID > 0 {
+		if _, err := app.user.GetContactOrVisitor(req.ContactID, ""); err != nil {
+			return 0, err
+		}
+		return req.ContactID, nil
+	}
+	dialCode := countries.DialCodeForISO(req.PhoneNumberCountryCode)
+	if dialCode == "" {
+		return 0, envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.pickValidPhoneCountry"), nil)
+	}
+	local, err := localPhoneNumber(app, req.PhoneNumber, dialCode)
+	if err != nil {
+		return 0, err
+	}
+	waID := dialCode + local
+	contact := umodels.User{
+		Type:             umodels.UserTypeContact,
+		FirstName:        req.FirstName,
+		LastName:         req.LastName,
+		CustomAttributes: json.RawMessage(`{}`),
+	}
+	id, err := app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, waID, &contact)
+	if err != nil {
+		return 0, err
+	}
+	if err := app.user.SetContactPhoneIfMissing(id, local, req.PhoneNumberCountryCode); err != nil {
+		app.lo.Error("error setting whatsapp contact phone", "user_id", id, "error", err)
+	}
+	return id, nil
+}
+
+// localPhoneNumber returns the digits after the country dial code, accepting numbers typed with a leading + or 00.
+func localPhoneNumber(app *App, phone, dialCode string) (string, error) {
+	phone, matchesCountry := stringutil.WhatsAppPhoneForDialCode(phone, dialCode)
+	if !matchesCountry {
+		return "", envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.phoneCountryMismatch"), nil)
+	}
+	if phone == "" {
+		return "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidPhone"), nil)
+	}
+	local := strings.TrimPrefix(phone, dialCode)
+	if local == "" {
+		return "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidPhone"), nil)
+	}
+	return local, nil
+}
+
+func accessibleConversationUUID(app *App, uuid string, user umodels.User) (string, error) {
+	if _, err := enforceConversationAccess(app, uuid, user); err != nil {
+		var accessErr envelope.Error
+		if errors.As(err, &accessErr) && accessErr.ErrorType == envelope.PermissionError {
+			return "", nil
+		}
+		return "", err
+	}
+	return uuid, nil
 }

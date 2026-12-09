@@ -17,20 +17,20 @@
                 <div class="hc-lang" data-hc-lang>
                     <button type="button" class="hc-lang-btn" aria-expanded="false" aria-controls="hc-lang-menu" aria-label="{{ .L.T "globals.terms.language" }}">
                         <svg class="hc-lang-globe" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M2.5 10h15M10 2.5c2.5 2.4 2.5 12.6 0 15M10 2.5c-2.5 2.4-2.5 12.6 0 15" stroke-linecap="round"/></svg>
-                        <span class="hc-lang-current">{{ .Current }}</span>
+                        <span class="hc-lang-current" data-hc-locale-name="{{ .Current }}">{{ .Current }}</span>
                         <svg class="hc-lang-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </button>
                     <ul class="hc-lang-menu" id="hc-lang-menu">
-                        {{ range .Links }}<li><a hreflang="{{ .Locale }}" href="{{ .Path }}"{{ if eq .Locale $.Current }} class="hc-lang-active" aria-current="page"{{ end }}>{{ .Locale }}</a></li>{{ end }}
+                        {{ range .Links }}<li><a hreflang="{{ .Locale }}" href="{{ .Path }}" lang="{{ .Locale }}" data-hc-locale-name="{{ .Locale }}"{{ if eq .Locale $.Current }} class="hc-lang-active" aria-current="page"{{ end }}>{{ .Locale }}</a></li>{{ end }}
                     </ul>
                 </div>
 {{ end }}
 
-{{ define "hc-livechat-widget" }}
-{{ if .Data.HelpCenter.LivechatInboxUUID }}
-<script>window.LibredeskSettings = { baseURL: '{{ RootURL }}', inboxID: '{{ .Data.HelpCenter.LivechatInboxUUID }}', sessionPath: '{{ .Data.HelpCenter.LivechatSessionPath }}' };</script>
-<script async src="{{ RootURL }}/widget.js"></script>
-{{ end }}
+{{ define "hc-theme-toggle" }}
+                <button type="button" class="hc-theme-btn" data-hc-theme aria-label="{{ .L.T "globals.messages.toggleTheme" }}">
+                    <svg class="hc-theme-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="4"/><path d="M10 1.5v2M10 16.5v2M18.5 10h-2M3.5 10h-2M16 4l-1.4 1.4M5.4 14.6 4 16M16 16l-1.4-1.4M5.4 5.4 4 4" stroke-linecap="round"/></svg>
+                    <svg class="hc-theme-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M17 11.3A7.5 7.5 0 0 1 8.7 3a7.5 7.5 0 1 0 8.3 8.3Z" stroke-linejoin="round"/></svg>
+                </button>
 {{ end }}
 
 {{ define "hc-search-icon" }}<svg{{ with . }} class="{{ . }}"{{ end }} viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="m18 18-4.5-4.5" stroke-linecap="round" /></svg>{{ end }}
@@ -50,9 +50,12 @@
 {{ define "hc-helpful" }}
 <div class="hc-helpful" id="hc-helpful" role="group" aria-labelledby="hc-helpful-q" data-endpoint="/api/v1/public/help-centers/{{ .Data.HelpCenter.Slug }}/articles/{{ .Data.Article.Slug }}/feedback?locale={{ .Data.Article.Locale }}">
     <span class="hc-helpful-q" id="hc-helpful-q">{{ .L.T "helpCenter.wasHelpful" }}</span>
-    <button type="button" data-helpful="true">{{ .L.T "globals.messages.yes" }}</button>
-    <button type="button" data-helpful="false">{{ .L.T "globals.messages.no" }}</button>
-    <span class="hc-helpful-thanks" hidden>{{ .L.T "helpCenter.feedbackThanks" }}</span>
+    <div class="hc-helpful-actions">
+        <button type="button" data-helpful="true">{{ .L.T "globals.messages.yes" }}</button>
+        <button type="button" data-helpful="false">{{ .L.T "globals.messages.no" }}</button>
+    </div>
+    <span class="hc-helpful-thanks" role="status" hidden>{{ .L.T "helpCenter.feedbackThanks" }}</span>
+    <span class="hc-helpful-error" role="alert" hidden>{{ .L.T "globals.messages.somethingWentWrong" }}</span>
 </div>
 {{ if .Data.HelpCenter.NewTicketPath }}
 <aside class="hc-still-stuck">
@@ -65,7 +68,6 @@
 {{ end }}
 {{ end }}
 
-{{ define "hc-doc-icon" }}<svg class="hc-doc" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 1.5h5L12.5 5v9.5h-8.5z" stroke-linejoin="round"/><path d="M8.5 1.5V5h4" stroke-linejoin="round"/></svg>{{ end }}
 {{ define "hc-arrow-icon" }}<svg class="hc-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 3l5 5-5 5" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ end }}
 
 {{ define "hc-social-icon" }}{{ if eq . "twitter" }}<svg viewBox="-1 -1 26 26" fill="currentColor" aria-hidden="true"><path d="M18.9 2H22l-7.1 8.2L23.3 22h-6.6l-5.2-6.8L5.6 22H2.5l7.6-8.7L1 2h6.8l4.7 6.2L18.9 2Zm-1.2 18h1.8L7.4 3.9H5.5L17.7 20Z"/></svg>{{ else if eq . "github" }}<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49v-1.7c-2.78.62-3.37-1.22-3.37-1.22-.46-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.02-2.75-.1-.26-.44-1.3.1-2.72 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.54 1.42.2 2.46.1 2.72.64.72 1.02 1.63 1.02 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9v2.82c0 .27.18.6.69.49A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>{{ else if eq . "linkedin" }}<svg viewBox="-2 -2 28 28" fill="currentColor" aria-hidden="true"><path d="M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.13 1.44-2.13 2.94v5.67H9.35V9h3.42v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28ZM5.34 7.43a2.07 2.07 0 1 1 0-4.14 2.07 2.07 0 0 1 0 4.14ZM7.12 20.45H3.55V9h3.57v11.45ZM22.22 0H1.77C.79 0 0 .77 0 1.72v20.55C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.72C24 .77 23.2 0 22.22 0Z"/></svg>{{ else if eq . "facebook" }}<svg viewBox="-2 -2 28 28" fill="currentColor" aria-hidden="true"><path d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.25h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07Z"/></svg>{{ else if eq . "instagram" }}<svg viewBox="-2 -2 28 28" fill="currentColor" aria-hidden="true"><path d="M7.0301.084c-1.2768.0602-2.1487.264-2.911.5634-.7888.3075-1.4575.72-2.1228 1.3877-.6652.6677-1.075 1.3368-1.3802 2.127-.2954.7638-.4956 1.6365-.552 2.914-.0564 1.2775-.0689 1.6882-.0626 4.947.0062 3.2586.0206 3.6671.0825 4.9473.061 1.2765.264 2.1482.5635 2.9107.308.7889.72 1.4573 1.388 2.1228.6679.6655 1.3365 1.0743 2.1285 1.38.7632.295 1.6361.4961 2.9134.552 1.2773.056 1.6884.069 4.9462.0627 3.2578-.0062 3.668-.0207 4.9478-.0814 1.28-.0607 2.147-.2652 2.9098-.5633.7889-.3086 1.4578-.72 2.1228-1.3881.665-.6682 1.0745-1.3378 1.3795-2.1284.2957-.7632.4966-1.636.552-2.9124.056-1.2809.0692-1.6898.063-4.948-.0063-3.2583-.021-3.6668-.0817-4.9465-.0607-1.2797-.264-2.1487-.5633-2.9117-.3084-.7889-.72-1.4568-1.3876-2.1228C21.2982 1.33 20.628.9208 19.8378.6165 19.074.321 18.2017.1197 16.9244.0645 15.6471.0093 15.236-.005 11.977.0014 8.718.0076 8.31.0215 7.0301.0839m.1402 21.6932c-1.17-.0509-1.8053-.2453-2.2287-.408-.5606-.216-.96-.4771-1.3819-.895-.422-.4178-.6811-.8186-.9-1.378-.1644-.4234-.3624-1.058-.4171-2.228-.0595-1.2645-.072-1.6442-.079-4.848-.007-3.2037.0053-3.583.0607-4.848.05-1.169.2456-1.805.408-2.2282.216-.5613.4762-.96.895-1.3816.4188-.4217.8184-.6814 1.3783-.9003.423-.1651 1.0575-.3614 2.227-.4171 1.2655-.06 1.6447-.072 4.848-.079 3.2033-.007 3.5835.005 4.8495.0608 1.169.0508 1.8053.2445 2.228.408.5608.216.96.4754 1.3816.895.4217.4194.6816.8176.9005 1.3787.1653.4217.3617 1.056.4169 2.2263.0602 1.2655.0739 1.645.0796 4.848.0058 3.203-.0055 3.5834-.061 4.848-.051 1.17-.245 1.8055-.408 2.2294-.216.5604-.4763.96-.8954 1.3814-.419.4215-.8181.6811-1.3783.9-.4224.1649-1.0577.3617-2.2262.4174-1.2656.0595-1.6448.072-4.8493.079-3.2045.007-3.5825-.006-4.848-.0608M16.953 5.5864A1.44 1.44 0 1 0 18.39 4.144a1.44 1.44 0 0 0-1.437 1.4424M5.8385 12.012c.0067 3.4032 2.7706 6.1557 6.173 6.1493 3.4026-.0065 6.157-2.7701 6.1506-6.1733-.0065-3.4032-2.771-6.1565-6.174-6.1498-3.403.0067-6.156 2.771-6.1496 6.1738M8 12.0077a4 4 0 1 1 4.008 3.9921A3.9996 3.9996 0 0 1 8 12.0077"/></svg>{{ else if eq . "youtube" }}<svg viewBox="-2 -2 28 28" fill="currentColor" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.12-2.13C19.5 3.55 12 3.55 12 3.55s-7.5 0-9.38.52A3 3 0 0 0 .5 6.2 31.3 31.3 0 0 0 0 12a31.3 31.3 0 0 0 .5 5.8 3 3 0 0 0 2.12 2.13c1.88.52 9.38.52 9.38.52s7.5 0 9.38-.52a3 3 0 0 0 2.12-2.13A31.3 31.3 0 0 0 24 12a31.3 31.3 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.2 3.6-6.2 3.6Z"/></svg>{{ else }}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M2.5 10h15M10 2.5c2.5 2.4 2.5 12.6 0 15M10 2.5c-2.5 2.4-2.5 12.6 0 15" stroke-linecap="round"/></svg>{{ end }}{{ end }}
@@ -109,9 +111,9 @@
 {{ define "hc-navbar" }}
         <nav class="hc-nav" aria-label="{{ .L.T "globals.terms.main" }}">
             <a class="hc-brand" href="{{ .HomeURL }}">
-                {{ if .LogoURL }}<img src="{{ .LogoURL }}" alt="{{ .Name }}" />{{ else }}<span class="hc-name">{{ .Name }}</span>{{ end }}
+                {{ if .LogoURL }}<img class="hc-logo-light" src="{{ .LogoURL }}" alt="{{ .Name }}" />{{ if .LogoURLDark }}<img class="hc-logo-dark" src="{{ .LogoURLDark }}" alt="{{ .Name }}" />{{ end }}{{ else }}<span class="hc-name">{{ .Name }}</span>{{ end }}
             </a>
-            {{ if or .NavLinks .PortalPath .HelpCenterURL .LangLinks .Logout }}
+            {{ if or .NavLinks .PortalPath .HelpCenterURL .LangLinks .ShowThemeToggle .Logout }}
             <button type="button" class="hc-nav-toggle" data-hc-nav-toggle aria-expanded="false" aria-controls="hc-nav-links" aria-label="{{ .L.T "globals.terms.menu" }}">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke-linecap="round"/></svg>
             </button>
@@ -119,8 +121,13 @@
                 {{ range .NavLinks }}<a href="{{ .URL }}">{{ .Label }}</a>{{ end }}
                 {{ if .HelpCenterURL }}<a href="{{ .HelpCenterURL }}">{{ .L.Tc "globals.terms.helpCenter" 1 }}</a>{{ end }}
                 {{ if .PortalPath }}<a href="{{ .PortalPath }}">{{ .L.T "portal.myTickets" }}</a>{{ end }}
-                {{ if .LangLinks }}{{ template "hc-lang-switcher" (map "Links" .LangLinks "Current" .Locale "L" .L) }}{{ end }}
                 {{ if .Logout }}{{ template "hc-logout" . }}{{ end }}
+                {{ if or .LangLinks .ShowThemeToggle }}
+                <div class="hc-nav-actions">
+                    {{ if .LangLinks }}{{ template "hc-lang-switcher" (map "Links" .LangLinks "Current" .Locale "L" .L) }}{{ end }}
+                    {{ if .ShowThemeToggle }}{{ template "hc-theme-toggle" . }}{{ end }}
+                </div>
+                {{ end }}
             </div>
             {{ end }}
         </nav>
@@ -136,11 +143,11 @@
                 </button>
                 {{ end }}
                 <a class="hcd-brand" href="{{ .HomeURL }}">
-                    {{ if .LogoURL }}<img src="{{ .LogoURL }}" alt="{{ .Name }}" />{{ else }}<span class="hcd-brand-name">{{ .Name }}</span>{{ end }}
+                    {{ if .LogoURL }}<img class="hc-logo-light" src="{{ .LogoURL }}" alt="{{ .Name }}" />{{ if .LogoURLDark }}<img class="hc-logo-dark" src="{{ .LogoURLDark }}" alt="{{ .Name }}" />{{ end }}{{ else }}<span class="hcd-brand-name">{{ .Name }}</span>{{ end }}
                 </a>
             </div>
             {{ if .SearchPath }}
-            <a class="hcd-search-btn" href="{{ .SearchPath }}" data-hcd-search-open>
+            <a class="hcd-search-btn" href="{{ .SearchPath }}" data-hcd-search-open aria-label="{{ .L.T "globals.terms.search" }}">
                 {{ template "hc-search-icon" }}
                 <span class="hcd-search-btn-label">{{ .L.T "globals.terms.search" }}</span>
                 <span class="hcd-kbd-combo" aria-hidden="true"><kbd class="hcd-kbd hcd-kbd-mod">Ctrl</kbd><kbd class="hcd-kbd">K</kbd></span>
@@ -160,7 +167,12 @@
                     {{ if .Logout }}{{ template "hc-logout" . }}{{ end }}
                 </nav>
                 {{ end }}
-                {{ if .LangLinks }}{{ template "hc-lang-switcher" (map "Links" .LangLinks "Current" .Locale "L" .L) }}{{ end }}
+                {{ if or .LangLinks .ShowThemeToggle }}
+                <div class="hc-nav-actions">
+                    {{ if .LangLinks }}{{ template "hc-lang-switcher" (map "Links" .LangLinks "Current" .Locale "L" .L) }}{{ end }}
+                    {{ if .ShowThemeToggle }}{{ template "hc-theme-toggle" . }}{{ end }}
+                </div>
+                {{ end }}
             </div>
         </div>
     </header>
@@ -197,20 +209,142 @@
     (function () {
         var toggle = document.querySelector('[data-hc-nav-toggle]');
         var nav = toggle && toggle.closest('.hc-nav, .hcd-topbar-inner');
-        if (!nav) return;
-        var close = function () { nav.removeAttribute('data-nav-open'); toggle.setAttribute('aria-expanded', 'false'); };
+        var links = toggle && document.getElementById(toggle.getAttribute('aria-controls'));
+        if (!nav || !links) return;
+        var animation;
+        var close = function () {
+            if (animation) animation.cancel();
+            nav.removeAttribute('data-nav-open');
+            toggle.setAttribute('aria-expanded', 'false');
+        };
         toggle.addEventListener('click', function (e) {
-            e.stopPropagation();
-            if (nav.hasAttribute('data-nav-open')) { close(); return; }
-            nav.setAttribute('data-nav-open', '');
-            toggle.setAttribute('aria-expanded', 'true');
+            if (animation) animation.cancel();
+            var open = nav.hasAttribute('data-nav-open');
+            if (open) { nav.removeAttribute('data-nav-open'); } else { nav.setAttribute('data-nav-open', ''); }
+            toggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+            if (!open && e.detail > 0) {
+                var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                animation = links.animate(reduced ? [{ opacity: 0 }, { opacity: 1 }] : [
+                    { opacity: 0, transform: 'translateY(-4px)' },
+                    { opacity: 1, transform: 'translateY(0)' }
+                ], { duration: reduced ? 100 : 150, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+            }
         });
         document.addEventListener('click', function (e) { if (!nav.contains(e.target)) close(); });
         document.addEventListener('keydown', function (e) {
             if (e.key !== 'Escape' || !nav.hasAttribute('data-nav-open')) return;
+            if (links.contains(document.activeElement)) toggle.focus();
             close();
-            toggle.focus();
         });
+        links.addEventListener('focusout', function (e) { if (!nav.contains(e.relatedTarget)) close(); });
     })();
     </script>
+{{ end }}
+
+{{ define "hc-theme-script" }}
+<script>
+(function () {
+    var root = document.documentElement;
+    document.querySelectorAll('[data-hc-theme]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            var dark = root.classList.toggle('hc-dark');
+            try { localStorage.setItem('libredesk-hc-theme', dark ? 'dark' : 'light'); } catch (e) {}
+        });
+    });
+})();
+</script>
+{{ end }}
+
+{{ define "hc-embed-open" }}
+{{ template "hc-head" . }}
+<body class="hc-embed{{ if eq .Data.HelpCenter.Template "docs" }} hcd{{ end }}">
+    <main id="hc-main">
+{{ end }}
+
+{{ define "hc-embed-close" }}
+    </main>
+    {{ if gt (len .Data.LocaleLinks) 1 }}
+    <div class="hc-embed-langs">
+        <label for="hc-embed-lang">{{ .L.T "globals.terms.language" }}</label>
+        <select id="hc-embed-lang">
+            {{ range .Data.LocaleLinks }}<option value="{{ .Path }}"{{ if eq .Locale $.Data.HelpCenter.CurrentLocale }} selected{{ end }}>{{ .Locale }}</option>{{ end }}
+        </select>
+    </div>
+    {{ end }}
+    <a class="hc-embed-open" data-hc-embed-exit href="{{ .Data.HelpCenter.BaseURL }}{{ if .Data.CanonicalPath }}{{ .Data.CanonicalPath }}{{ else }}{{ .Data.HelpCenter.BasePath }}{{ end }}" target="_blank" rel="noopener noreferrer">
+        {{ .L.T "globals.messages.openInHelpCenter" }}
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+    </a>
+    <script>
+    (function () {
+        var theme = new URLSearchParams(location.search).get('theme');
+        var embedded = function (href) {
+            var url = new URL(href, location.href);
+            url.searchParams.set('embed', '1');
+            if (theme) url.searchParams.set('theme', theme);
+            return url.href;
+        };
+
+        var select = document.getElementById('hc-embed-lang');
+        if (select) select.addEventListener('change', function () { location.href = embedded(select.value); });
+
+        // Navigating to a page without embed=1 would show the full site inside the widget panel.
+        var keepEmbedded = function () {
+            document.querySelectorAll('a[href]:not([data-hc-embed-exit])').forEach(function (link) {
+                var href = link.getAttribute('href');
+                if (!href || href.charAt(0) === '#' || /^[a-z]+:/i.test(href) && !/^https?:/i.test(href)) return;
+                var url = new URL(link.href, location.href);
+                if (url.origin !== location.origin) {
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    return;
+                }
+                if (url.searchParams.get('embed') !== '1' || (theme && url.searchParams.get('theme') !== theme)) link.href = embedded(link.href);
+            });
+        };
+        keepEmbedded();
+        new MutationObserver(keepEmbedded).observe(document.body, { childList: true, subtree: true });
+
+        // The parent sizes this iframe to the document height, so the widget panel owns scrolling.
+        document.addEventListener('click', function (event) {
+            var link = event.target.closest('a[href^="#"]');
+            if (!link) return;
+            var id = decodeURIComponent(link.getAttribute('href').slice(1));
+            var target = id && document.getElementById(id);
+            if (!target) return;
+            event.preventDefault();
+            var top = target.getBoundingClientRect().top + window.scrollY;
+            parent.postMessage({ source: 'libredesk-hc-embed', type: 'scroll', top: Math.max(top - 12, 0) }, '*');
+            if (history.replaceState) history.replaceState(null, '', '#' + id);
+        });
+
+        var last = 0;
+        var report = function () {
+            var height = Math.ceil(document.body.getBoundingClientRect().height);
+            if (height === last) return;
+            last = height;
+            parent.postMessage({ source: 'libredesk-hc-embed', type: 'height', height: height }, '*');
+        };
+        parent.postMessage({ source: 'libredesk-hc-embed', type: 'loaded' }, '*');
+        new ResizeObserver(report).observe(document.body);
+        report();
+    })();
+    </script>
+    {{ if .Data.HelpCenter.CustomJS }}<script>{{ .Data.HelpCenter.CustomJS }}</script>{{ end }}
+</body>
+</html>
+{{ end }}
+
+{{ define "hc-livechat-widget" }}
+{{ if .Data.HelpCenter.WidgetInboxUUID }}
+<script>
+(function () {
+    window.LibredeskSettings = { baseURL: {{ .Data.HelpCenter.WidgetRootURL }}, inboxID: {{ .Data.HelpCenter.WidgetInboxUUID }}{{ if .Data.HelpCenter.WidgetSessionPath }}, sessionPath: {{ .Data.HelpCenter.WidgetSessionPath }}{{ end }} };
+    var s = document.createElement('script');
+    s.async = true;
+    s.src = {{ .Data.HelpCenter.WidgetRootURL }} + '/widget.js';
+    document.head.appendChild(s);
+})();
+</script>
+{{ end }}
 {{ end }}

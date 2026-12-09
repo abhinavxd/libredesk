@@ -26,6 +26,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
+	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
@@ -36,7 +37,6 @@ import (
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
-	realip "github.com/ferluci/fast-realip"
 	"github.com/knadh/go-i18n"
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/redis/go-redis/v9"
@@ -519,7 +519,7 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 	}
 
 	meta := map[string]any{
-		"ip":         realip.FromRequest(r.RequestCtx),
+		"ip":         httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
 		"user_agent": string(r.RequestCtx.Request.Header.Peek("User-Agent")),
 	}
 	_, conversationUUID, err := app.conversation.CreateConversation(contactID, inboxID, "", time.Now(), subject, false, meta, attrs,
@@ -816,7 +816,7 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 		return redirectPortalLoginError(r, "oidc")
 	}
 
-	if !claims.EmailVerified {
+	if claims.EmailVerified == nil || !*claims.EmailVerified {
 		app.lo.Warn("portal oidc email is not verified", "provider_id", providerID)
 		return redirectPortalLoginError(r, "oidc")
 	}
@@ -1436,13 +1436,17 @@ func portalInboxID(r *fastglue.Request) int {
 	return r.Context.(*App).consts.Load().(*constants).PortalInboxID
 }
 
-// portalLivechatInbox reports false when the inbox is unset, disabled or not a livechat channel.
+// portalLivechatInbox is the linked help center's chat widget inbox. It reports false when no help center is linked or its inbox is unset, disabled or not live chat.
 func portalLivechatInbox(app *App) (imodels.Inbox, bool) {
-	id := app.consts.Load().(*constants).PortalLivechatInboxID
-	if id <= 0 {
+	hcID := app.consts.Load().(*constants).PortalHelpCenterID
+	if hcID <= 0 {
 		return imodels.Inbox{}, false
 	}
-	inboxRecord, err := app.inbox.GetDBRecord(id)
+	hc, err := app.helpcenter.GetHelpCenterByID(hcID)
+	if err != nil || !hc.LivechatInboxID.Valid {
+		return imodels.Inbox{}, false
+	}
+	inboxRecord, err := app.inbox.GetDBRecord(hc.LivechatInboxID.Int)
 	if err != nil || !inboxRecord.Enabled || inboxRecord.Channel != inbox.ChannelLiveChat {
 		return imodels.Inbox{}, false
 	}

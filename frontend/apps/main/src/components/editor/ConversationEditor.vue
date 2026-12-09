@@ -1,7 +1,7 @@
 <template>
   <div
-    class="editor-wrapper relative flex flex-col h-full overflow-y-auto"
-    :class="{ 'pointer-events-none': disabled, 'ai-generating': isGenerating }"
+    class="editor-wrapper flex flex-col h-full overflow-y-auto"
+    :class="{ 'pointer-events-none': disabled }"
   >
     <BubbleMenu
       v-if="editor"
@@ -12,9 +12,9 @@
     >
       <EditorToolbar
         :editor="editor"
-        :ai-prompts="aiPrompts"
+        show-ai
         @open-link="linkDialog?.open()"
-        @ai-prompt="runAiPrompt"
+        @ai-generation-change="emit('aiGenerationChange', $event)"
       />
     </BubbleMenu>
     <EditorContent :editor="editor" class="native-html" />
@@ -32,7 +32,6 @@ import EditorToolbar from './EditorToolbar.vue'
 import EditorLinkDialog from './EditorLinkDialog.vue'
 import { buildConversationExtensions } from './editorExtensions'
 import { useTextEditor } from './useTextEditor'
-import { useAiPrompts } from './useAiPrompts'
 
 const textContent = defineModel('textContent', { default: '' })
 const htmlContent = defineModel('htmlContent', { default: '' })
@@ -42,22 +41,24 @@ const props = defineProps({
   insertContent: String,
   messageType: String,
   autoFocus: { type: Boolean, default: true },
-  enableAiPrompts: { type: Boolean, default: true },
   disabled: { type: Boolean, default: false },
   enableMentions: { type: Boolean, default: false },
   getSuggestions: { type: Function, default: null },
+  enableConversationReferences: { type: Boolean, default: false },
+  getConversationSuggestions: { type: Function, default: null },
   enableInlineImages: { type: Boolean, default: false },
   linkedModel: { type: String, default: 'messages' }
 })
 
-const emit = defineEmits(['send', 'mentionsChanged', 'filesDropped'])
+const emit = defineEmits([
+  'send',
+  'aiGenerationChange',
+  'mentionsChanged',
+  'filesDropped',
+  'toggleMessageType'
+])
 
 const linkDialog = ref(null)
-
-const { aiPrompts, isGenerating, runAiPrompt } = useAiPrompts({
-  enabled: props.enableAiPrompts,
-  htmlContent
-})
 
 // Suppress the formatting bubble when an image node is selected so it
 // doesn't fight with the image's own size/remove toolbar.
@@ -88,10 +89,14 @@ const { editor, extractMentions, focus } = useTextEditor({
   isInlineEnabled: () => props.enableInlineImages,
   linkedModel: props.linkedModel,
   getSuggestions: props.getSuggestions,
+  enableMentions: () => props.enableMentions,
+  getConversationSuggestions: props.getConversationSuggestions,
+  conversationReferencesEnabled: () => props.enableConversationReferences,
   onSend: () => {
     emit('send')
     stopTyping()
   },
+  onToggleMessageType: () => emit('toggleMessageType'),
   onUpdate: () => {
     startTyping()
     if (props.enableMentions) emit('mentionsChanged', extractMentions())
