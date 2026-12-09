@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/idle"
 	"github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/fasthttp/websocket"
 )
@@ -46,6 +47,8 @@ func (c *Client) Serve() {
 	for {
 		select {
 		case <-heartBeatTicker.C:
+			// A connected client counts as activity, so background jobs keep running while someone has the app open.
+			idle.Touch()
 			c.Conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return

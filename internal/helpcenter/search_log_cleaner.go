@@ -3,6 +3,8 @@ package helpcenter
 import (
 	"context"
 	"time"
+
+	"github.com/abhinavxd/libredesk/internal/idle"
 )
 
 // RunSearchLogCleaner deletes stale search log rows on start and then once a day.
@@ -25,6 +27,9 @@ func (m *Manager) RunSearchLogCleaner(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			if err := m.DeleteStaleSearchQueries(); err != nil {
 				m.lo.Error("error cleaning stale search queries", "error", err)
 			}

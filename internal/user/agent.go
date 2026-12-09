@@ -9,6 +9,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/idle"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
@@ -22,6 +23,9 @@ func (u *Manager) MonitorUserAvailability(ctx context.Context, onUsersOffline fu
 	for {
 		select {
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			if users := u.MarkInactiveUsersOffline(); len(users) > 0 && onUsersOffline != nil {
 				onUsersOffline(users)
 			}

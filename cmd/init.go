@@ -934,15 +934,18 @@ func initRedis() *redis.Client {
 		if err != nil {
 			log.Fatalf("error parsing redis url: %v", err)
 		}
+		applyIdleRedisSettings(options)
 		return redis.NewClient(options)
 	}
 	// Load from individual config options.
-	return redis.NewClient(&redis.Options{
+	options := &redis.Options{
 		Addr:     ko.MustString("redis.address"),
 		Username: ko.String("redis.user"),
 		Password: ko.String("redis.password"),
 		DB:       ko.Int("redis.db"),
-	})
+	}
+	applyIdleRedisSettings(options)
+	return redis.NewClient(options)
 }
 
 func initFastCache(rdb *redis.Client) *fastcache.FastCache {
@@ -962,14 +965,12 @@ func initDB() *sqlx.DB {
 		ko.String("db.params"),
 	)
 
-	db, err := sqlx.Connect("postgres", dsn)
-	if err != nil {
-		log.Fatalf("error connecting to DB: %v", err)
-	}
+	db := connectDB(dsn)
 
 	db.SetMaxOpenConns(ko.MustInt("db.max_open"))
 	db.SetMaxIdleConns(ko.MustInt("db.max_idle"))
 	db.SetConnMaxLifetime(ko.MustDuration("db.max_lifetime"))
+	applyIdleDBSettings(db)
 
 	return db
 }

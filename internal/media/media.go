@@ -18,6 +18,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/idle"
 	"github.com/abhinavxd/libredesk/internal/image"
 	"github.com/abhinavxd/libredesk/internal/media/models"
 	"github.com/gabriel-vasile/mimetype"
@@ -370,6 +371,9 @@ func (m *Manager) DeleteUnlinkedMedia(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(12 * time.Hour):
+			if !idle.Active() {
+				continue
+			}
 			m.lo.Info("starting periodic deletion of unlinked media")
 			m.deleteUnlinked()
 		}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/conversation"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/idle"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/mr-karan/balance"
@@ -88,6 +89,9 @@ func (e *Engine) Run(ctx context.Context, autoAssignInterval time.Duration) {
 			e.closedMu.Unlock()
 			if closed {
 				return
+			}
+			if !idle.Active() {
+				continue
 			}
 			// Reload the balancer with latest team and user data.
 			if err := e.reloadBalancer(); err != nil {

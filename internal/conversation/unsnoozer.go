@@ -4,10 +4,15 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/abhinavxd/libredesk/internal/idle"
 )
 
 // RunUnsnoozer runs the conversation unsnoozer.
 func (c *Manager) RunUnsnoozer(ctx context.Context, unsnoozeInterval time.Duration) {
+	if idle.Enabled() {
+		c.unsnoozeAll(ctx)
+	}
 	ticker := time.NewTicker(unsnoozeInterval)
 	defer ticker.Stop()
 	for {
@@ -15,6 +20,9 @@ func (c *Manager) RunUnsnoozer(ctx context.Context, unsnoozeInterval time.Durati
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			c.unsnoozeAll(ctx)
 		}
 	}

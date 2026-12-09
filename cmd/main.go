@@ -161,6 +161,7 @@ func main() {
 
 	// Load the config files into Koanf.
 	initConfig(ko)
+	initIdle()
 
 	// Validate custom static directory if provided.
 	if dir := getCustomStaticDir(); dir != "" {
@@ -287,6 +288,7 @@ func main() {
 	go helpCenter.RunSearchLogCleaner(ctx)
 	go aiAgent.Run(ctx, cmp.Or(ko.Int("ai_agent.worker_count"), 10))
 	go ai.Run(ctx)
+	go watchIdle(ctx)
 
 	var app = &App{
 		ctx:              ctx,
@@ -338,6 +340,7 @@ func main() {
 	g.SetContext(app)
 	initHandlers(g, wsHub)
 	initCORS(g, ko)
+	trackActivity(g)
 	g.Router.NotFound = helpCenterHostNotFound(app, g)
 
 	// Buffers above this are dropped rather than reused, and the ones we keep stay with the connection until it closes.

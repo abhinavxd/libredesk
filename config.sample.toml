@@ -6,6 +6,10 @@ log_level = "debug"
 env = "dev"
 # Whether to automatically check for application updates on start up, app updates are shown as a banner in the admin panel.
 check_updates = true
+# Pause background jobs (SLA checks, outgoing message scans, cleaners, ...) once nobody has used the app
+# for this long, and close idle database and Redis connections, so a host that sleeps idle apps (e.g.
+# Railway) can suspend it. Jobs run again on the next request. Leave unset or "0s" to keep them always on.
+# idle_timeout = "6m"
 # Encryption key. Generate using `openssl rand -hex 16` must be 32 characters long.
 encryption_key = "your-32-char-random-string-here!"
 # Path to a directory with custom static files and templates to override the defaults.

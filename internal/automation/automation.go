@@ -15,6 +15,7 @@ import (
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/idle"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
@@ -133,6 +134,11 @@ func (e *Engine) Run(ctx context.Context, workerCount int) {
 		go e.worker(ctx)
 	}
 
+	// An app that sleeps when idle may never stay up for an hour, so evaluate time triggers at startup too.
+	if idle.Enabled() {
+		e.taskQueue <- ConversationTask{taskType: TimeTrigger}
+	}
+
 	// Hourly ticker for timed triggers.
 	ticker := time.NewTicker(1 * time.Hour)
 	defer func() {
@@ -144,6 +150,9 @@ func (e *Engine) Run(ctx context.Context, workerCount int) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			e.lo.Info("queuing time triggers")
 			e.taskQueue <- ConversationTask{taskType: TimeTrigger}
 		}

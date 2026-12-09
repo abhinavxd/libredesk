@@ -10,6 +10,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/idle"
 	"github.com/abhinavxd/libredesk/internal/notification/models"
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
@@ -174,6 +175,9 @@ func (m *UserNotificationManager) RunNotificationCleaner(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			if err := m.DeleteOldNotifications(ctx); err != nil {
 				m.lo.Error("error cleaning old notifications", "error", err)
 			}

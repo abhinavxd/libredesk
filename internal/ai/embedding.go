@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/ai/models"
+	"github.com/abhinavxd/libredesk/internal/idle"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/lib/pq"
 )
@@ -307,6 +308,9 @@ func (m *Manager) reconcileLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			m.reconcile(ctx)
 		}
 	}

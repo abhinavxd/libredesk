@@ -16,6 +16,7 @@ import (
 	cstatusmodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/idle"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	nmodels "github.com/abhinavxd/libredesk/internal/notification/models"
 	"github.com/abhinavxd/libredesk/internal/sla/models"
@@ -523,6 +524,11 @@ func (m *Manager) Run(ctx context.Context, interval time.Duration) {
 // runSLAEvaluation periodically evaluates pending SLAs.
 func (m *Manager) runSLAEvaluation(ctx context.Context, interval time.Duration) {
 	defer m.wg.Done()
+	if idle.Enabled() {
+		if err := m.evaluatePendingSLAs(ctx); err != nil {
+			m.lo.Error("error processing pending SLAs", "error", err)
+		}
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -531,6 +537,9 @@ func (m *Manager) runSLAEvaluation(ctx context.Context, interval time.Duration) 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			if err := m.evaluatePendingSLAs(ctx); err != nil {
 				m.lo.Error("error processing pending SLAs", "error", err)
 			}
@@ -541,6 +550,11 @@ func (m *Manager) runSLAEvaluation(ctx context.Context, interval time.Duration) 
 // runSLAEventEvaluation periodically evaluates pending SLA events.
 func (m *Manager) runSLAEventEvaluation(ctx context.Context, interval time.Duration) {
 	defer m.wg.Done()
+	if idle.Enabled() {
+		if err := m.evaluatePendingSLAEvents(ctx); err != nil {
+			m.lo.Error("error marking SLA events as breached", "error", err)
+		}
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -549,6 +563,9 @@ func (m *Manager) runSLAEventEvaluation(ctx context.Context, interval time.Durat
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			if err := m.evaluatePendingSLAEvents(ctx); err != nil {
 				m.lo.Error("error marking SLA events as breached", "error", err)
 			}
@@ -566,6 +583,10 @@ func (m *Manager) SendNotifications(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
+			if !idle.Active() {
+				<-ticker.C
+				continue
+			}
 			var notifications []models.ScheduledSLANotification
 			if err := m.q.GetScheduledSLANotifications.SelectContext(ctx, &notifications); err != nil {
 				if err == ctx.Err() {

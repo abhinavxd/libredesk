@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/idle"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -24,6 +25,11 @@ const (
 
 // RunContinuity starts a goroutine that sends continuity emails containing unread outgoing messages to contacts who have been offline for a configured duration.
 func (m *Manager) RunContinuity(ctx context.Context) {
+	if idle.Enabled() {
+		if err := m.processContinuityEmails(); err != nil {
+			m.lo.Error("error processing continuity emails", "error", err)
+		}
+	}
 	ticker := time.NewTicker(m.continuityConfig.BatchCheckInterval)
 	defer ticker.Stop()
 
@@ -32,6 +38,9 @@ func (m *Manager) RunContinuity(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !idle.Active() {
+				continue
+			}
 			if err := m.processContinuityEmails(); err != nil {
 				m.lo.Error("error processing continuity emails", "error", err)
 			}
