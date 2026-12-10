@@ -246,7 +246,7 @@ describe('portal session lookup', () => {
     }
   })
 
-  test.each([true, false])('uses the cookie after a stalled body with native timeout support: %s', async (nativeTimeout) => {
+  test.each([true, false])('stops portal initialization after a stalled body with native timeout support: %s', async (nativeTimeout) => {
     const body = Promise.withResolvers()
     if (!nativeTimeout) vi.stubGlobal('AbortSignal', {})
     else vi.spyOn(window.AbortSignal, 'timeout').mockImplementation((ms) => {
@@ -263,7 +263,19 @@ describe('portal session lookup', () => {
     const pending = widget.handleVueAppReady()
     await vi.advanceTimersByTimeAsync(5000)
     await pending
-    expect(widget.postToIframe.mock.calls.filter(([message]) => message.type === 'SESSION_DATA')).toHaveLength(1)
-    expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: 'cookie-token' }))
+    expect(widget.postToIframe).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA' }))
   })
+
+  test.each(['empty', 'http', 'network'])('does not install another contact cookie after a portal lookup failure: %s', async (failure) => {
+    widget.config.sessionPath = '/portal/widget-session'
+    vi.spyOn(widget, 'getCookie').mockImplementation((name) => name === widget.getCookieName('session') ? 'other-contact-token' : null)
+    vi.stubGlobal('fetch', vi.fn(() => failure === 'network'
+      ? Promise.reject(new Error('offline'))
+      : Promise.resolve({ ok: failure !== 'http', json: async () => ({ data: { session_token: '' } }) })))
+    const writeCookie = vi.spyOn(widget, 'setCookie')
+    await widget.handleVueAppReady()
+    expect(widget.postToIframe).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA' }))
+    expect(writeCookie).not.toHaveBeenCalled()
+  })
+
 })

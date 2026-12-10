@@ -4,6 +4,9 @@ SET snoozed_until = NULL, status_id = (SELECT id FROM conversation_statuses WHER
 WHERE snoozed_until <= NOW()
   AND status_id = (SELECT id FROM conversation_statuses WHERE name = 'Snoozed');
 
+-- name: check-conversation-cap
+SELECT COUNT(*) < $3::int FROM conversations WHERE contact_id = $1 AND created_at >= $2;
+
 -- name: lock-capped-conversation-contact
 -- Ordinary message inserts can keep their foreign-key key-share locks.
 SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;

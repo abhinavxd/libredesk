@@ -374,6 +374,7 @@ type queries struct {
 	UpdateConversationStatus            *sqlx.Stmt `query:"update-conversation-status"`
 	UpdateConversationLastMessage       *sqlx.Stmt `query:"update-conversation-last-message"`
 	InsertConversationParticipant       *sqlx.Stmt `query:"insert-conversation-participant"`
+	CheckConversationCap                *sqlx.Stmt `query:"check-conversation-cap"`
 	LockCappedConversationContact       *sqlx.Stmt `query:"lock-capped-conversation-contact"`
 	InsertConversation                  *sqlx.Stmt `query:"insert-conversation"`
 	AddConversationTags                 *sqlx.Stmt `query:"add-conversation-tags"`
@@ -470,6 +471,21 @@ func (c *Manager) CreateConversation(contactID, inboxID int, lastMessage string,
 		c.lo.Error("error fetching conversation list item for broadcast", "uuid", uuid, "error", err)
 	}
 	return id, uuid, nil
+}
+
+// checkConversationCap rejects an already exhausted cap before uploading attachments.
+func (c *Manager) checkConversationCap(contactID, maxConversations int, rateWindow time.Duration) error {
+	if maxConversations <= 0 {
+		return nil
+	}
+	var allowed bool
+	if err := c.q.CheckConversationCap.Get(&allowed, contactID, time.Now().Add(-rateWindow), maxConversations); err != nil {
+		return fmt.Errorf("checking conversation cap: %w", err)
+	}
+	if !allowed {
+		return envelope.NewError(envelope.RateLimitError, c.i18n.T("globals.messages.tooManyRequests"), nil /** data **/)
+	}
+	return nil
 }
 
 // lockCappedConversationContact serializes the count and insert for one contact until the transaction ends.

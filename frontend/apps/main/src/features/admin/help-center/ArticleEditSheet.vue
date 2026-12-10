@@ -915,6 +915,7 @@ watch(
     const seq = ++loadSeq
     loadedArticle.value = null
     isLoadingArticle.value = Boolean(props.article)
+    if (isLoadingArticle.value) isArticleGenerating.value = false
     const [, article] = await Promise.all([
       fetchAvailableCollections(),
       fetchArticle(),

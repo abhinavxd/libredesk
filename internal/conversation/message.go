@@ -1212,12 +1212,18 @@ func (m *Manager) ProcessIncomingContactMessage(msg models.Message, isNewConvers
 
 // CreatePortalTicket commits the ticket and first message together before publishing either record.
 func (m *Manager) CreatePortalTicket(msg models.Message, subject string, meta, attrs map[string]any, maxConversations int, rateWindow time.Duration) (models.Message, error) {
+	if err := m.checkConversationCap(msg.SenderID, maxConversations, rateWindow); err != nil {
+		return models.Message{}, err
+	}
 	committed := false
 	defer func() {
 		if !committed {
 			m.deleteUploadedMedia(msg.Media)
 		}
 	}()
+	if err := m.uploadMessageAttachments(&msg); err != nil {
+		return models.Message{}, fmt.Errorf("uploading portal attachments: %w", err)
+	}
 	tx, err := m.db.Beginx()
 	if err != nil {
 		return models.Message{}, fmt.Errorf("starting portal ticket: %w", err)
@@ -1231,9 +1237,6 @@ func (m *Manager) CreatePortalTicket(msg models.Message, subject string, meta, a
 		return models.Message{}, err
 	}
 	msg.ConversationID, msg.ConversationUUID = id, uuid
-	if err := m.uploadMessageAttachments(&msg); err != nil {
-		return models.Message{}, fmt.Errorf("uploading portal attachments: %w", err)
-	}
 	inlineUUIDs, err := m.InsertMessageTx(tx, &msg)
 	if err != nil {
 		return models.Message{}, err

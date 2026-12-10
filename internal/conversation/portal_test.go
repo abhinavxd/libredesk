@@ -1,18 +1,44 @@
 package conversation
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/attachment"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/ws"
+	"github.com/jmoiron/sqlx"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
+
+type portalPoolProbeMedia struct {
+	mediaStore
+	db      *sqlx.DB
+	uploads int
+}
+
+// UploadAndInsert checks that attachment SQL can obtain the only pooled connection before failing the upload.
+func (m *portalPoolProbeMedia) UploadAndInsert(string, string, string, null.String, null.Int, io.ReadSeeker, int, null.String, []byte, bool) (mmodels.Media, error) {
+	m.uploads++
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var result int
+	if err := m.db.GetContext(ctx, &result, `SELECT 1`); err != nil {
+		return mmodels.Media{}, fmt.Errorf("attachment SQL could not obtain a connection: %w", err)
+	}
+	return mmodels.Media{}, fmt.Errorf("forced upload failure after obtaining a connection")
+}
 
 func TestPortalReplyCCPreservesRecipientChanges(t *testing.T) {
 	m := newPortalTestManager(t)
@@ -357,5 +383,34 @@ func TestPortalConversationCapSerializesWithWidgetCreation(t *testing.T) {
 	}
 	if count != 50 {
 		t.Fatalf("concurrent capped requests created %d tickets", count)
+	}
+}
+
+func TestPortalAttachmentsCheckCapBeforeUsingThePool(t *testing.T) {
+	m := newPortalTestManager(t)
+	m.db.SetMaxOpenConns(1)
+	var contact, inbox int
+	if err := m.db.Get(&contact, `INSERT INTO users (type,first_name,last_name) VALUES ('contact','Customer','') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.db.Get(&inbox, `INSERT INTO inboxes (name,channel) VALUES ('Support','email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	probe := &portalPoolProbeMedia{db: m.db}
+	m.mediaStore = probe
+	msg := models.Message{SenderID: contact, InboxID: inbox, Attachments: attachment.Attachments{{Name: "receipt.txt", ContentType: "text/plain", Content: []byte("receipt"), Size: 7}}}
+	m.db.MustExec(`INSERT INTO conversations (contact_id,inbox_id,status_id) VALUES ($1,$2,(SELECT id FROM conversation_statuses WHERE name='Open'))`, contact, inbox)
+	if _, err := m.CreatePortalTicket(msg, "Capped", nil /** meta **/, nil /** attrs **/, 1 /** max_conversations **/, 24*time.Hour /** rate_window **/); err == nil {
+		t.Fatal("exhausted cap accepted a ticket")
+	}
+	if probe.uploads != 0 {
+		t.Fatal("exhausted cap uploaded an attachment")
+	}
+	_, err := m.CreatePortalTicket(msg, "Allowed", nil /** meta **/, nil /** attrs **/, 2 /** max_conversations **/, 24*time.Hour /** rate_window **/)
+	if err == nil || !strings.Contains(err.Error(), "forced upload failure after obtaining a connection") {
+		t.Fatalf("attachment did not obtain the only connection: %v", err)
+	}
+	if probe.uploads != 1 {
+		t.Fatalf("upload attempts: %d", probe.uploads)
 	}
 }

@@ -604,7 +604,7 @@
             var self = this;
             var generation = this.identityGeneration;
             return this.resolveSessionToken(generation).then(function (sessionToken) {
-                if (generation !== self.identityGeneration) return;
+                if (generation !== self.identityGeneration || sessionToken === null) return;
                 self.postToIframe({
                     type: 'SESSION_DATA',
                     sessionToken: sessionToken || '',
@@ -615,7 +615,7 @@
             });
         }
 
-        // resolveSessionToken prefers the portal's session for a signed-in contact over the cookie left by an earlier chat.
+        // resolveSessionToken requires the portal identity when sessionPath is configured.
         resolveSessionToken (generation) {
             var cookieToken = this.getCookie(this.getCookieName('session'));
             if (!this.config.sessionPath) {
@@ -634,13 +634,13 @@
             return fetch(new URL(this.config.sessionPath, window.location.origin).href, { credentials: 'same-origin', signal: signal })
                 .then(function (resp) { return resp.ok ? resp.json() : null; })
                 .then(function (body) {
-                    if (generation !== self.identityGeneration || signal.aborted) return cookieToken;
+                    if (generation !== self.identityGeneration || signal.aborted) return null;
                     var token = body && body.data && body.data.session_token;
-                    if (!token) return cookieToken;
+                    if (!token) return null;
                     self.setCookie(self.getCookieName('session'), token);
                     return token;
                 })
-                .catch(function () { return cookieToken; })
+                .catch(function () { return null; })
                 .finally(function () { clearTimeout(timer); });
         }
 
