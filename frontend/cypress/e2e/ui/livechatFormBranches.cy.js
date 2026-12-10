@@ -69,6 +69,7 @@ describe('Live chat inbox form: branches the other specs skip', () => {
       description: 'Cypress branch coverage',
       applies_to: 'contact',
       data_type: 'text',
+      customer_writable: true,
       values: [],
       regex: '',
       regex_hint: ''
@@ -257,7 +258,7 @@ describe('Live chat inbox form: branches the other specs skip', () => {
     editInbox(inboxId)
     cy.openInboxSection('Pre-chat form')
     enablePreChatForm()
-    cy.inboxSection('Pre-chat form').contains('div.font-medium', attributeName).click()
+    cy.inboxSection('Pre-chat form').contains('button', attributeName).click()
     cy.get('button[type="submit"]').click()
     savedConfig('@updateInbox').then((config) => {
       const keys = config.prechat_form.visitors.fields.map((field) => field.key)
@@ -409,7 +410,7 @@ describe('Live chat inbox form: branches the other specs skip', () => {
     editInbox(inboxId)
     cy.openInboxSection('Pre-chat form')
     cy.audienceTab('Pre-chat form', 'Users').click()
-    cy.inboxSection('Pre-chat form').contains('div.font-medium', attributeName).click()
+    cy.inboxSection('Pre-chat form').contains('button', attributeName).click()
     cy.get('button[type="submit"]').click()
 
     savedConfig('@updateInbox').then((config) => {
