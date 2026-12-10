@@ -224,6 +224,12 @@ describe('opening proactive messages', () => {
 describe('portal session lookup', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  test('initializes an ordinary visitor without a contact cookie', async () => {
+    vi.spyOn(widget, 'getCookie').mockReturnValue(null)
+    await widget.handleVueAppReady()
+    expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: '', visitorToken: '' }))
+  })
+
   test.each(['unchanged', 'logout', 'setUser', 'destroy'])('only installs the current identity after %s', async (action) => {
     const response = Promise.withResolvers()
     vi.stubGlobal('fetch', vi.fn(() => response.promise))

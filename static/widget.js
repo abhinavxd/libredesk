@@ -604,7 +604,7 @@
             var self = this;
             var generation = this.identityGeneration;
             return this.resolveSessionToken(generation).then(function (sessionToken) {
-                if (generation !== self.identityGeneration || sessionToken === null) return;
+                if (generation !== self.identityGeneration || (self.config.sessionPath && sessionToken === null)) return;
                 self.postToIframe({
                     type: 'SESSION_DATA',
                     sessionToken: sessionToken || '',
