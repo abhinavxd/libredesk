@@ -19,7 +19,7 @@
           <template #content>
             <LoadingOverlay :loading="isLoading">
               <PortalSettingForm
-                v-if="!loadFailed"
+                v-if="isInitialized && !loadFailed"
                 :submitForm="submitForm"
                 :initial-values="initialValues"
                 :inboxes="inboxes"
@@ -111,7 +111,8 @@ const inboxes = ref([])
 const helpCenters = ref([])
 const ticketForms = ref([])
 const formsLoading = ref(false)
-const isLoading = ref(false)
+const isLoading = ref(true)
+const isInitialized = ref(false)
 const emitter = useEmitter()
 
 const isSaving = ref(false)
@@ -168,6 +169,7 @@ onMounted(async () => {
       acc[key.replace(/^portal\./, '')] = data[key]
       return acc
     }, {})
+    isInitialized.value = true
   } catch (error) {
     loadFailed.value = true
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
@@ -195,6 +197,7 @@ const fetchTicketForms = async () => {
 }
 
 const submitForm = async (values) => {
+  if (!isInitialized.value || loadFailed.value) return
   await api.updateSettings('portal', {
     'portal.enabled': values.enabled,
     'portal.tickets_from_article_only': values.tickets_from_article_only,

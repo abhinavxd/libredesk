@@ -508,6 +508,9 @@ LIMIT 1;
 UPDATE users SET type = 'contact', updated_at = now()
 WHERE id = $1 AND type = 'visitor';
 
+-- name: lock-visitor-for-merge
+SELECT id FROM users WHERE id = $1 AND type = 'visitor' FOR UPDATE;
+
 -- name: merge-visitor-to-contact
 WITH transfer_campaigns AS (
     UPDATE widget_campaign_deliveries SET contact_id = $2 WHERE contact_id = $1

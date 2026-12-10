@@ -543,6 +543,9 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 
 // reloadSettings reloads the settings from the database into the Koanf instance.
 func reloadSettings(app *App) error {
+	app.settingsReloadMu.Lock()
+	defer app.settingsReloadMu.Unlock()
+
 	app.lo.Info("reloading settings")
 	j, err := app.setting.GetAllJSON()
 	if err != nil {
@@ -1435,10 +1438,10 @@ func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.
 
 		cfgKey := "rate_limit." + d.Name
 		if ko.Exists(cfgKey) {
-			var cfg struct {
+			cfg := struct {
 				Enabled           bool `toml:"enabled"`
 				RequestsPerMinute int  `toml:"requests_per_minute"`
-			}
+			}{Enabled: true}
 			ko.UnmarshalWithConf(cfgKey, &cfg, koanf.UnmarshalConf{Tag: "toml"})
 			enabled = cfg.Enabled
 			if cfg.RequestsPerMinute > 0 {

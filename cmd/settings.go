@@ -90,6 +90,9 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	if oldLang != newLang {
 		app.lo.Info("language changed, reloading i18n", "old_lang", oldLang, "new_lang", newLang)
 		app.i18n = initI18n(app.fs)
+		if app.portalForm != nil {
+			app.portalForm.SetI18n(app.i18n)
+		}
 		app.lo.Info("reloaded i18n", "old_lang", oldLang, "new_lang", newLang)
 	}
 	app.Unlock()

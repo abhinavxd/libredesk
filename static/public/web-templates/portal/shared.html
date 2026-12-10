@@ -84,6 +84,10 @@
     (function () {
         var buttons = [];
         var draftPrefix = 'pt-contact-draft-' + {{ .Data.ContactID }} + '-';
+        var createdDraft = {{ .Data.CreatedDraftKey }};
+        if (createdDraft && createdDraft.indexOf(draftPrefix) === 0) {
+            try { localStorage.removeItem(createdDraft); } catch (e) {}
+        }
         function clearDrafts(storage, prefix) {
             for (var i = storage.length - 1; i >= 0; i--) {
                 var key = storage.key(i);

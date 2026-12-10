@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 	"reflect"
 	"testing"
 
@@ -53,5 +55,47 @@ func TestInboxConfigCannotChangeAppPolicy(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPortalAuthRateOverrideKeepsDefaultEnabled(t *testing.T) {
+	original := ko
+	t.Cleanup(func() { ko = original })
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	for _, tc := range []struct {
+		name    string
+		enabled *bool
+		limited bool
+	}{
+		{"rate only", nil, true}, {"explicit enabled", new(true), true}, {"explicit disabled", new(false), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr.FlushAll()
+			ko = koanf.New(".")
+			for key, value := range map[string]any{"app.log_level": "error", "app.env": "test"} {
+				if err := ko.Set(key, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := ko.Set("rate_limit.portal_auth.requests_per_minute", 1); err != nil {
+				t.Fatal(err)
+			}
+			if tc.enabled != nil {
+				if err := ko.Set("rate_limit.portal_auth.enabled", *tc.enabled); err != nil {
+					t.Fatal(err)
+				}
+			}
+			limiter := initRateLimit(rd, "" /** client_ip_header **/)
+			r := request("http://localhost/portal/code", "" /** if_none_match **/)
+			r.RequestCtx.Init2(nil /** conn **/, nil /** logger **/, false /** reduce_memory_usage **/)
+			if err := limiter.Check(r.RequestCtx, "portal_auth"); err != nil {
+				t.Fatalf("first request: %v", err)
+			}
+			if err := limiter.Check(r.RequestCtx, "portal_auth"); (err != nil) != tc.limited {
+				t.Fatalf("second request error = %v, want limited %v", err, tc.limited)
+			}
+		})
 	}
 }

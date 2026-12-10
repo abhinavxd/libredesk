@@ -572,6 +572,7 @@ SELECT
         FROM conversation_messages m
         WHERE m.conversation_id = c.id
             AND m.private IS FALSE
+            AND COALESCE(m.meta->>'continuity_email', 'false') != 'true'
             AND m.type IN ('incoming', 'outgoing')
     ) - 1 AS reply_count,
     (
@@ -579,6 +580,7 @@ SELECT
         FROM conversation_messages m
         WHERE m.conversation_id = c.id
             AND m.private IS FALSE
+            AND COALESCE(m.meta->>'continuity_email', 'false') != 'true'
             AND m.type = 'outgoing'
             AND m.created_at > COALESCE(c.contact_last_seen_at, c.created_at)
     ) AS unread_message_count

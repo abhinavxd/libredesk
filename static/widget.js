@@ -71,6 +71,7 @@
             this.hideLauncher = config.hideLauncher || false;
             this.language = config.language || '';
             this.widgetLoaded = false;
+            this.identityGeneration = 0;
             this._onShowCallback = null;
             this._onHideCallback = null;
             this._onUnreadCountChangeCallback = null;
@@ -601,7 +602,9 @@
             }
 
             var self = this;
-            this.resolveSessionToken().then(function (sessionToken) {
+            var generation = this.identityGeneration;
+            return this.resolveSessionToken(generation).then(function (sessionToken) {
+                if (generation !== self.identityGeneration) return;
                 self.postToIframe({
                     type: 'SESSION_DATA',
                     sessionToken: sessionToken || '',
@@ -613,15 +616,17 @@
         }
 
         // resolveSessionToken prefers the portal's session for a signed-in contact over the cookie left by an earlier chat.
-        resolveSessionToken () {
+        resolveSessionToken (generation) {
             var cookieToken = this.getCookie(this.getCookieName('session'));
             if (!this.config.sessionPath) {
                 return Promise.resolve(cookieToken);
             }
             var self = this;
-            return fetch(new URL(this.config.sessionPath, window.location.origin).href, { credentials: 'same-origin' })
+            var signal = AbortSignal.timeout(5000);
+            return fetch(new URL(this.config.sessionPath, window.location.origin).href, { credentials: 'same-origin', signal: signal })
                 .then(function (resp) { return resp.ok ? resp.json() : null; })
                 .then(function (body) {
+                    if (generation !== self.identityGeneration || signal.aborted) return cookieToken;
                     var token = body && body.data && body.data.session_token;
                     if (!token) return cookieToken;
                     self.setCookie(self.getCookieName('session'), token);
@@ -985,6 +990,7 @@
         }
 
         setUser (jwt) {
+            this.identityGeneration++;
             this.clearPreviews();
             this.postToIframe({ type: 'SET_JWT_TOKEN', jwt: jwt });
         }
@@ -997,6 +1003,7 @@
         }
 
         logout () {
+            this.identityGeneration++;
             this.clearPreviews();
             this.deleteCookie(this.getCookieName('session'));
             this.deleteCookie(this.getCookieName('visitor'));
@@ -1006,6 +1013,7 @@
         }
 
         destroy () {
+            this.identityGeneration++;
             this.clearPreviews();
             clearInterval(this.campaignInterval);
             this.stopPageTracking();

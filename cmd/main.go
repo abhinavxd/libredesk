@@ -105,6 +105,8 @@ type App struct {
 	consts             atomic.Value
 	auth               *auth_.Auth
 	sessionsMu         sync.RWMutex
+	settingsReloadMu   sync.Mutex
+	portalSessionsMu   sync.Mutex
 	authz              *authz.Enforcer
 	i18n               *i18n.I18n
 	lo                 *logf.Logger

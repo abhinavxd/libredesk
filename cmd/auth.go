@@ -138,6 +138,9 @@ func handleOIDCCallback(r *fastglue.Request) error {
 	}
 	nonceStr, _ := sessionNonce.(string)
 	verifierStr, _ := sessionVerifier.(string)
+	if nonceStr == "" || verifierStr == "" {
+		return redirectLoginError(r, oidcErrSessionExpired, nextStr)
+	}
 
 	_, claims, err := app.auth.ExchangeOIDCToken(r.RequestCtx, providerID, code, verifierStr, nonceStr)
 	if err != nil {

@@ -11,7 +11,6 @@
     var draftKey = 'pt-contact-draft-' + form.getAttribute('data-pt-contact-id') + '-' +
         (form.getAttribute('data-pt-article-locale') || '') + '-' +
         (form.getAttribute('data-pt-article') || 'default');
-    var pendingKey = draftKey + '-pending';
 
     var DEBOUNCE = 300;
     var MIN_CHARS = 3;
@@ -34,21 +33,11 @@
         } catch (e) {}
     }
 
-    function clearDraft() {
-        try {
-            localStorage.removeItem(draftKey);
-        } catch (e) {}
-    }
-
-    try {
-        if (sessionStorage.getItem(pendingKey)) {
-            if (form.getAttribute('data-pt-has-error') !== 'true') clearDraft();
-            sessionStorage.removeItem(pendingKey);
-        }
-    } catch (e) {}
     var draft = readDraft();
-    if (subject && !subject.value && draft.subject) subject.value = draft.subject;
-    if (message && !message.value && draft.message) message.value = draft.message;
+    if (form.getAttribute('data-pt-has-error') !== 'true') {
+        if (subject && typeof draft.subject === 'string') subject.value = draft.subject;
+        if (message && typeof draft.message === 'string') message.value = draft.message;
+    }
 
     var saveTimer = null;
     function queueSave() {
@@ -64,7 +53,6 @@
     form.addEventListener('submit', function () {
         clearTimeout(saveTimer);
         saveDraft();
-        try { sessionStorage.setItem(pendingKey, '1'); } catch (e) {}
     });
 
     if (!subject || !slug || !window.fetch) return;

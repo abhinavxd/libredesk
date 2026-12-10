@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -47,7 +49,7 @@ var (
 type Manager struct {
 	q    queries
 	lo   *logf.Logger
-	i18n *i18n.I18n
+	i18n atomic.Pointer[i18n.I18n]
 }
 
 // Opts contains options for initializing the Manager.
@@ -73,18 +75,21 @@ func New(opts Opts) (*Manager, error) {
 	if err := dbutil.ScanSQLFile("queries.sql", &q, opts.DB, efs); err != nil {
 		return nil, err
 	}
-	return &Manager{
-		q:    q,
-		lo:   opts.Lo,
-		i18n: opts.I18n,
-	}, nil
+	m := &Manager{q: q, lo: opts.Lo}
+	m.SetI18n(opts.I18n)
+	return m, nil
+}
+
+// SetI18n updates the language used by subsequent form validation and storage errors.
+func (m *Manager) SetI18n(lcl *i18n.I18n) {
+	m.i18n.Store(lcl)
 }
 
 func (m *Manager) GetAll() ([]models.Form, error) {
 	var forms = make([]models.Form, 0)
 	if err := m.q.GetAll.Select(&forms); err != nil {
 		m.lo.Error("error fetching portal forms", "error", err)
-		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.Load().T("globals.messages.somethingWentWrong"), nil)
 	}
 	for i := range forms {
 		m.decodeFields(&forms[i])
@@ -96,10 +101,10 @@ func (m *Manager) Get(id int) (models.Form, error) {
 	var form models.Form
 	if err := m.q.Get.Get(&form, id); err != nil {
 		if err == sql.ErrNoRows {
-			return form, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+			return form, envelope.NewError(envelope.NotFoundError, m.i18n.Load().T("globals.messages.notFound"), nil)
 		}
 		m.lo.Error("error fetching portal form", "id", id, "error", err)
-		return form, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return form, envelope.NewError(envelope.GeneralError, m.i18n.Load().T("globals.messages.somethingWentWrong"), nil)
 	}
 	m.decodeFields(&form)
 	return form, nil
@@ -110,10 +115,10 @@ func (m *Manager) GetForCustomer(id int) (models.Form, error) {
 	var form models.Form
 	if err := m.q.GetForCustomer.Get(&form, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return form, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+			return form, envelope.NewError(envelope.NotFoundError, m.i18n.Load().T("globals.messages.notFound"), nil)
 		}
 		m.lo.Error("error fetching customer portal form", "id", id, "error", err)
-		return form, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return form, envelope.NewError(envelope.GeneralError, m.i18n.Load().T("globals.messages.somethingWentWrong"), nil)
 	}
 	m.decodeFields(&form)
 	return form, nil
@@ -127,7 +132,7 @@ func (m *Manager) Create(form models.Form) (models.Form, error) {
 	var out models.Form
 	if err := m.q.Insert.Get(&out, form.Name, form.AskSubject, fields); err != nil {
 		m.lo.Error("error inserting portal form", "error", err)
-		return out, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return out, envelope.NewError(envelope.GeneralError, m.i18n.Load().T("globals.messages.somethingWentWrong"), nil)
 	}
 	m.decodeFields(&out)
 	return out, nil
@@ -141,10 +146,10 @@ func (m *Manager) Update(id int, form models.Form) (models.Form, error) {
 	var out models.Form
 	if err := m.q.Update.Get(&out, id, form.Name, form.AskSubject, fields); err != nil {
 		if err == sql.ErrNoRows {
-			return out, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+			return out, envelope.NewError(envelope.NotFoundError, m.i18n.Load().T("globals.messages.notFound"), nil)
 		}
 		m.lo.Error("error updating portal form", "id", id, "error", err)
-		return out, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return out, envelope.NewError(envelope.GeneralError, m.i18n.Load().T("globals.messages.somethingWentWrong"), nil)
 	}
 	m.decodeFields(&out)
 	return out, nil
@@ -154,7 +159,7 @@ func (m *Manager) Update(id int, form models.Form) (models.Form, error) {
 func (m *Manager) Delete(id int) error {
 	if _, err := m.q.Delete.Exec(id); err != nil {
 		m.lo.Error("error deleting portal form", "id", id, "error", err)
-		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return envelope.NewError(envelope.GeneralError, m.i18n.Load().T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil
 }
@@ -162,32 +167,32 @@ func (m *Manager) Delete(id int) error {
 // validate returns the fields marshalled ready to store.
 func (m *Manager) validate(form models.Form) ([]byte, error) {
 	if strings.TrimSpace(form.Name) == "" {
-		return nil, envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.required", "name", "{globals.terms.name}"), nil)
+		return nil, envelope.NewError(envelope.InputError, m.i18n.Load().Ts("globals.messages.required", "name", "{globals.terms.name}"), nil)
 	}
 	if len(form.Fields) > maxFields {
-		return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.tooManyFields"), nil)
+		return nil, envelope.NewError(envelope.InputError, m.i18n.Load().T("admin.portalForm.tooManyFields"), nil)
 	}
 
 	seen := make(map[string]struct{}, len(form.Fields))
 	for i, f := range form.Fields {
 		if !fieldKeyRe.MatchString(f.Key) {
-			return nil, envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.lowercaseLettersNumbersUnderscoresOnly"), nil)
+			return nil, envelope.NewError(envelope.InputError, m.i18n.Load().T("globals.messages.lowercaseLettersNumbersUnderscoresOnly"), nil)
 		}
 		if _, dup := seen[f.Key]; dup {
-			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.duplicateFieldKey"), nil)
+			return nil, envelope.NewError(envelope.InputError, m.i18n.Load().T("admin.portalForm.duplicateFieldKey"), nil)
 		}
 		seen[f.Key] = struct{}{}
 
-		if strings.TrimSpace(f.Label) == "" || len(f.Label) > maxLabelLength {
-			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.invalidFieldLabel"), nil)
+		if strings.TrimSpace(f.Label) == "" || utf8.RuneCountInString(f.Label) > maxLabelLength {
+			return nil, envelope.NewError(envelope.InputError, m.i18n.Load().T("admin.portalForm.invalidFieldLabel"), nil)
 		}
 		if _, ok := fieldTypes[f.Type]; !ok {
-			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.invalidFieldType"), nil)
+			return nil, envelope.NewError(envelope.InputError, m.i18n.Load().T("admin.portalForm.invalidFieldType"), nil)
 		}
 		if f.Type == models.FieldTypeSelect {
 			options, ok := normalizeOptions(f.Options)
 			if !ok || len(options) == 0 || len(options) > maxOptions {
-				return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.invalidFieldOptions"), nil)
+				return nil, envelope.NewError(envelope.InputError, m.i18n.Load().T("admin.portalForm.invalidFieldOptions"), nil)
 			}
 			form.Fields[i].Options = options
 		}
@@ -196,16 +201,19 @@ func (m *Manager) validate(form models.Form) ([]byte, error) {
 			form.Fields[i].AttributeKey = ""
 		case models.TargetAttribute:
 			if f.AttributeKey == "" {
-				return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.attributeRequired"), nil)
+				return nil, envelope.NewError(envelope.InputError, m.i18n.Load().T("admin.portalForm.attributeRequired"), nil)
 			}
 		default:
-			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.portalForm.invalidFieldTarget"), nil)
+			return nil, envelope.NewError(envelope.InputError, m.i18n.Load().T("admin.portalForm.invalidFieldTarget"), nil)
 		}
 	}
 
+	if form.Fields == nil {
+		form.Fields = []models.Field{}
+	}
 	b, err := json.Marshal(form.Fields)
 	if err != nil {
-		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.Load().T("globals.messages.somethingWentWrong"), nil)
 	}
 	return b, nil
 }

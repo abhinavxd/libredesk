@@ -1,10 +1,12 @@
 package portalform
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/portalform/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/knadh/go-i18n"
 	"github.com/zerodha/logf"
 )
 
@@ -46,7 +48,8 @@ func TestGetForCustomerEnforcesAttributePermission(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
-	m := &Manager{i18n: testutil.NewI18n(t)}
+	m := &Manager{}
+	m.SetI18n(testutil.NewI18n(t))
 
 	field := func(mut func(*models.Field)) models.Field {
 		f := models.Field{Key: "client_id", Label: "Client ID", Type: models.FieldTypeText, Target: models.TargetMessage}
@@ -60,6 +63,8 @@ func TestValidate(t *testing.T) {
 		wantErr bool
 	}{
 		{"no name", models.Form{}, true},
+		{"empty field list", models.Form{Name: "Form"}, false},
+		{"CJK label", models.Form{Name: "Form", Fields: []models.Field{field(func(f *models.Field) { f.Label = strings.Repeat("日", 140) })}}, false},
 		{"message field", models.Form{Name: "Form", Fields: []models.Field{field(func(*models.Field) {})}}, false},
 		{"bad key", models.Form{Name: "Form", Fields: []models.Field{field(func(f *models.Field) { f.Key = "Client ID" })}}, true},
 		{"duplicate key", models.Form{Name: "Form", Fields: []models.Field{field(func(*models.Field) {}), field(func(*models.Field) {})}}, true},
@@ -76,7 +81,10 @@ func TestValidate(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := m.validate(c.form)
+			encoded, err := m.validate(c.form)
+			if !c.wantErr && c.form.Fields == nil && string(encoded) != "[]" {
+				t.Fatalf("empty fields stored as %s", encoded)
+			}
 			if (err != nil) != c.wantErr {
 				t.Fatalf("wantErr %v, got %v", c.wantErr, err)
 			}
@@ -85,7 +93,8 @@ func TestValidate(t *testing.T) {
 }
 
 func TestValidateClearsAttributeKeyOnMessageField(t *testing.T) {
-	m := &Manager{i18n: testutil.NewI18n(t)}
+	m := &Manager{}
+	m.SetI18n(testutil.NewI18n(t))
 	form := models.Form{Name: "Form", Fields: []models.Field{
 		{Key: "client_id", Label: "Client ID", Type: models.FieldTypeText, Target: models.TargetMessage, AttributeKey: "stale"},
 	}}
@@ -98,12 +107,28 @@ func TestValidateClearsAttributeKeyOnMessageField(t *testing.T) {
 }
 
 func TestValidateFieldCap(t *testing.T) {
-	m := &Manager{i18n: testutil.NewI18n(t)}
+	m := &Manager{}
+	m.SetI18n(testutil.NewI18n(t))
 	fields := make([]models.Field, maxFields+1)
 	for i := range fields {
 		fields[i] = models.Field{Key: "f" + string(rune('a'+i%26)) + string(rune('a'+i/26)), Label: "L", Type: models.FieldTypeText, Target: models.TargetMessage}
 	}
 	if _, err := m.validate(models.Form{Name: "Form", Fields: fields}); err == nil {
 		t.Fatal("want error over the field cap")
+	}
+}
+
+func TestValidationUsesUpdatedLanguage(t *testing.T) {
+	m := &Manager{}
+	m.SetI18n(testutil.NewI18n(t))
+	_, before := m.validate(models.Form{})
+	next, err := i18n.New([]byte(`{"_.code":"test","_.name":"Test","globals.messages.required":"A translated error"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetI18n(next)
+	_, after := m.validate(models.Form{})
+	if before == nil || after == nil || after.Error() != "A translated error" || before.Error() == after.Error() {
+		t.Fatalf("language update: before=%v after=%v", before, after)
 	}
 }

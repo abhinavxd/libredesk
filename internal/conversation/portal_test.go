@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/ws"
@@ -212,6 +213,8 @@ func TestPortalUnreadReadPosition(t *testing.T) {
 	insert("activity", false /** private **/, baseline.Add(4*time.Minute))
 	latestShown := baseline.Add(5 * time.Minute)
 	insert("outgoing", false /** private **/, latestShown)
+	m.db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, private, created_at, content_type, content, meta)
+        VALUES ($1, $2, 'agent', 'outgoing', 'sent', false, $3, 'text', 'Email copy', '{"continuity_email":true}')`, conversationID, contactID, baseline.Add(7*time.Minute))
 	check(2)
 
 	if rows, total, err := m.GetContactPortalConversations(otherContactID, "", 1, 10); err != nil || total != 0 || len(rows) != 0 {
@@ -256,4 +259,31 @@ func newPortalTestManager(t *testing.T) *Manager {
 	}
 	lo := logf.New(logf.Opts{})
 	return &Manager{q: q, lo: &lo, i18n: testutil.NewI18n(t), db: db}
+}
+
+func TestPortalTicketRollsBackWhenFirstMessageFails(t *testing.T) {
+	m := newPortalTestManager(t)
+	var contact, inbox int
+	if err := m.db.Get(&contact, `INSERT INTO users (type,first_name,last_name) VALUES ('contact','Customer','') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.db.Get(&inbox, `INSERT INTO inboxes (name,channel) VALUES ('Support','email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	m.db.MustExec(`CREATE FUNCTION fail_portal_message() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced message failure'; END $$;
+ CREATE TRIGGER fail_portal_message BEFORE INSERT ON conversation_messages FOR EACH ROW EXECUTE FUNCTION fail_portal_message();`)
+	msg := models.Message{SenderID: contact, InboxID: inbox, Type: models.MessageIncoming, SenderType: models.SenderTypeContact, Status: models.MessageStatusReceived, ContentType: models.ContentTypeText, Content: "Ticket body"}
+	if _, err := m.CreatePortalTicket(msg, "Subject", nil /** meta **/, nil /** attrs **/, 0 /** max_conversations **/, 0 /** rate_window **/); err == nil {
+		t.Fatal("message storage failure was hidden")
+	}
+	var tickets, messages int
+	if err := m.db.Get(&tickets, `SELECT COUNT(*) FROM conversations`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.db.Get(&messages, `SELECT COUNT(*) FROM conversation_messages`); err != nil {
+		t.Fatal(err)
+	}
+	if tickets != 0 || messages != 0 {
+		t.Fatalf("failed creation left %d tickets and %d messages", tickets, messages)
+	}
 }

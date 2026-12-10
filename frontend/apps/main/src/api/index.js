@@ -67,6 +67,7 @@ const updateCustomAttribute = (id, data) =>
     }
   })
 const deleteCustomAttribute = (id) => http.delete(`/api/v1/custom-attributes/${id}`)
+const getHelpCenterFormOptions = () => http.get('/api/v1/help-center-form-options')
 const getPortalForms = () => http.get('/api/v1/portal-forms')
 const getPortalHelpCenters = () => http.get('/api/v1/settings/portal/help-centers')
 const getPortalForm = (id) => http.get(`/api/v1/portal-forms/${id}`)
@@ -935,6 +936,7 @@ export default {
   deleteCustomAttribute,
   getCustomAttribute,
   getPortalForms,
+  getHelpCenterFormOptions,
   getPortalForm,
   createPortalForm,
   updatePortalForm,

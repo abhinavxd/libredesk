@@ -9,6 +9,19 @@ import (
 	"github.com/zerodha/fastglue"
 )
 
+func handleGetHelpCenterFormOptions(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	forms, err := app.portalForm.GetAll()
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	options := make([]map[string]any, 0, len(forms))
+	for _, form := range forms {
+		options = append(options, map[string]any{"id": form.ID, "name": form.Name})
+	}
+	return r.SendEnvelope(options)
+}
+
 func handleGetPortalForms(r *fastglue.Request) error {
 	app := r.Context.(*App)
 	forms, err := app.portalForm.GetAll()

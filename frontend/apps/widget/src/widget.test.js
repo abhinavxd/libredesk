@@ -219,3 +219,50 @@ describe('opening proactive messages', () => {
     expect(widget.postToIframe).toHaveBeenCalledExactlyOnceWith({ type: 'WIDGET_OPENED' })
   })
 })
+
+
+describe('portal session lookup', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  test.each(['unchanged', 'logout', 'setUser', 'destroy'])('only installs the current identity after %s', async (action) => {
+    const response = Promise.withResolvers()
+    vi.stubGlobal('fetch', vi.fn(() => response.promise))
+    widget.config.sessionPath = '/portal/widget-session'
+    const writeCookie = vi.spyOn(widget, 'setCookie')
+    const pending = widget.handleVueAppReady()
+    if (action === 'setUser') widget.setUser('new-user-jwt')
+    if (action === 'logout') widget.logout()
+    if (action === 'destroy') widget.destroy()
+    writeCookie.mockClear()
+    widget.postToIframe.mockClear()
+    response.resolve({ ok: true, json: async () => ({ data: { session_token: 'portal-token' } }) })
+    await pending
+    if (action === 'unchanged') {
+      expect(writeCookie).toHaveBeenCalledWith(widget.getCookieName('session'), 'portal-token')
+      expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: 'portal-token' }))
+    } else {
+      expect(writeCookie).not.toHaveBeenCalled()
+      expect(widget.postToIframe).not.toHaveBeenCalled()
+    }
+  })
+
+  test('uses the cookie when the response body stalls past the deadline', async () => {
+    const body = Promise.withResolvers()
+    vi.spyOn(window.AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(), ms)
+      return controller.signal
+    })
+    vi.stubGlobal('fetch', vi.fn((url, { signal }) => {
+      signal.addEventListener('abort', () => body.reject(signal.reason), { once: true })
+      return Promise.resolve({ ok: true, json: () => body.promise })
+    }))
+    widget.config.sessionPath = '/portal/widget-session'
+    vi.spyOn(widget, 'getCookie').mockImplementation((name) => name === widget.getCookieName('session') ? 'cookie-token' : null)
+    const pending = widget.handleVueAppReady()
+    await vi.advanceTimersByTimeAsync(5000)
+    await pending
+    expect(widget.postToIframe.mock.calls.filter(([message]) => message.type === 'SESSION_DATA')).toHaveLength(1)
+    expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: 'cookie-token' }))
+  })
+})

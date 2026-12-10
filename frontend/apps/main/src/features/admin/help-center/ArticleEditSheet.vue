@@ -787,7 +787,7 @@ watch(
 
 const fetchPortalForms = async () => {
   try {
-    const { data } = await api.getPortalForms()
+    const { data } = await api.getHelpCenterFormOptions()
     portalForms.value = data.data || []
   } catch {
     portalForms.value = []

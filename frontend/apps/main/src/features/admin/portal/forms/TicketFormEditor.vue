@@ -120,6 +120,7 @@
                 }}</Label>
                 <TagsInput
                   :model-value="field.options || []"
+                  :disabled="field.target === 'attribute'"
                   add-on-blur
                   @update:model-value="updateField(index, { options: $event })"
                   class="mt-1"
@@ -316,7 +317,7 @@ const addAttributeField = (attr) => {
   draggableFields.value = [
     ...fields.value,
     {
-      key: attr.key,
+      key: nextFieldKey(),
       label: attr.name,
       type: ATTRIBUTE_FIELD_TYPES[attr.data_type] || 'text',
       required: false,

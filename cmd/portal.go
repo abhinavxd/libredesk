@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"math"
 	"net/mail"
 	"net/url"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/abhinavxd/libredesk/internal/attachment"
+	authpkg "github.com/abhinavxd/libredesk/internal/auth"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	smodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -61,6 +63,7 @@ const (
 	portalOIDCStateCookie       = "libredesk_portal_oidc_state"
 	portalLocaleCookie          = "libredesk_portal_locale"
 	portalGuestCookie           = "libredesk_portal_guest"
+	portalCreatedDraftCookie    = "libredesk_portal_created_draft"
 	portalSessionTTL            = 30 * 24 * time.Hour
 	portalGuestTTL              = 2 * time.Hour
 	portalLocaleTTL             = 365 * 24 * time.Hour
@@ -129,6 +132,20 @@ if n == 1 then
 	redis.call('EXPIRE', KEYS[1], ARGV[1])
 end
 return n
+`)
+
+// releasePortalOTPSendScript restores a failed send's budget only while it owns the resend reservation.
+var releasePortalOTPSendScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('DEL', KEYS[1])
+if tonumber(redis.call('GET', KEYS[2]) or '0') > 0 then redis.call('DECR', KEYS[2]) end
+return 1
+`)
+
+// deletePortalOTPIfMatchScript removes a failed delivery's code without deleting a newer code.
+var deletePortalOTPIfMatchScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+return redis.call('DEL', KEYS[1])
 `)
 
 // Cached once: the embedded filesystem never changes at runtime.
@@ -272,6 +289,9 @@ func handlePortalTickets(r *fastglue.Request) error {
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
 
+	if page > 1 && len(conversations) == 0 {
+		return r.RedirectURI("/portal", fasthttp.StatusSeeOther, map[string]any{"status": filter}, "")
+	}
 	loc := portalTimezone(app)
 	rows := make([]portalTicketRow, 0, len(conversations))
 	for _, c := range conversations {
@@ -382,9 +402,9 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 	}); err != nil {
 		return err
 	}
-	if page == 1 && len(messages) > 0 {
+	if r.RequestCtx.IsGet() && page == 1 && len(messages) > 0 {
 		if err := app.conversation.MarkPortalConversationRead(conversation.UUID, conversation.ContactID, messages[len(messages)-1].CreatedAt); err != nil {
-			return renderPortalError(r, fasthttp.StatusInternalServerError)
+			app.lo.Error("error marking portal ticket read", "conversation_uuid", conversation.UUID, "error", err)
 		}
 	}
 	return nil
@@ -435,7 +455,7 @@ func handlePortalTicketReply(r *fastglue.Request) error {
 		}
 		msg.Meta, _ = json.Marshal(map[string]any{"cc": cc})
 	}
-	if _, err := app.conversation.ProcessIncomingContactMessage(msg, false); err != nil {
+	if _, err := app.conversation.ProcessIncomingPortalMessage(msg, false); err != nil {
 		app.lo.Error("error processing portal reply", "conversation_uuid", conversation.UUID, "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
@@ -459,7 +479,10 @@ func handlePortalNewTicket(r *fastglue.Request) error {
 	if app.consts.Load().(*constants).PortalTicketsFromArticleOnly && article.ID == 0 {
 		return renderPortalError(r, fasthttp.StatusNotFound)
 	}
-	form := portalTicketForm(app, article)
+	form, err := portalTicketForm(app, article)
+	if err != nil {
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
+	}
 	return renderPortalPage(r, "portal-new-ticket", lcl.T("globals.messages.newTicket"), map[string]interface{}{
 		"Subject":       subject,
 		"Article":       articleSlug,
@@ -480,10 +503,13 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 		articleSlug   = strings.TrimSpace(string(r.RequestCtx.FormValue("article")))
 		articleLocale = strings.TrimSpace(string(r.RequestCtx.FormValue("article_locale")))
 		article       = portalArticle(app, articleSlug, articleLocale)
-		form          = portalTicketForm(app, article)
 	)
 	if app.consts.Load().(*constants).PortalTicketsFromArticleOnly && article.ID == 0 {
 		return renderPortalError(r, fasthttp.StatusNotFound)
+	}
+	form, err := portalTicketForm(app, article)
+	if err != nil {
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
 	if !form.AskSubject {
 		subject = article.Title
@@ -550,36 +576,29 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 		"ip":         httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
 		"user_agent": string(r.RequestCtx.Request.Header.Peek("User-Agent")),
 	}
-	_, conversationUUID, err := app.conversation.CreateConversation(contactID, inboxID, "", time.Now(), subject, false, meta, attrs,
-		maxChatConversationsPerContact, chatConversationRateLimitWindow)
+	msg := cmodels.Message{
+		InboxID:     inboxID,
+		SenderID:    contactID,
+		Type:        cmodels.MessageIncoming,
+		SenderType:  cmodels.SenderTypeContact,
+		Status:      cmodels.MessageStatusReceived,
+		Content:     message,
+		ContentType: cmodels.ContentTypeText,
+		Private:     false,
+		Attachments: attachments,
+	}
+	created, err := app.conversation.CreatePortalTicket(msg, subject, meta, attrs, maxChatConversationsPerContact, chatConversationRateLimitWindow)
 	if err != nil {
-		app.lo.Error("error creating portal conversation", "contact_id", contactID, "inbox_id", inboxID, "error", err)
-		var envErr envelope.Error
-		if errors.As(err, &envErr) && envErr.ErrorType == envelope.RateLimitError {
+		app.lo.Error("error creating portal ticket", "contact_id", contactID, "inbox_id", inboxID, "error", err)
+		if e, ok := errors.AsType[envelope.Error](err); ok && e.ErrorType == envelope.RateLimitError {
 			return retry(lcl.T("globals.messages.tooManyRequests"))
 		}
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
+	conversationUUID := created.ConversationUUID
 
-	msg := cmodels.Message{
-		ConversationUUID: conversationUUID,
-		SenderID:         contactID,
-		Type:             cmodels.MessageIncoming,
-		SenderType:       cmodels.SenderTypeContact,
-		Status:           cmodels.MessageStatusReceived,
-		Content:          message,
-		ContentType:      cmodels.ContentTypeText,
-		Private:          false,
-		Attachments:      attachments,
-	}
-	if _, err := app.conversation.ProcessIncomingContactMessage(msg, true); err != nil {
-		app.lo.Error("error inserting portal ticket message", "conversation_uuid", conversationUUID, "error", err)
-		if err := app.conversation.DeleteConversation(conversationUUID); err != nil {
-			app.lo.Error("error deleting conversation after portal message insert failure", "conversation_uuid", conversationUUID, "error", err)
-		}
-		return renderPortalError(r, fasthttp.StatusInternalServerError)
-	}
-
+	draftKey := fmt.Sprintf("pt-contact-draft-%d-%s-%s", contactID, article.Locale, cmp.Or(articleSlug, "default"))
+	setPortalCookie(r, portalCreatedDraftCookie, draftKey, "/portal", portalOTPTTL)
 	conversation, err := app.conversation.GetConversation(0, conversationUUID, "")
 	if err != nil {
 		return r.RedirectURI("/portal", fasthttp.StatusSeeOther, nil, "")
@@ -630,7 +649,11 @@ func handlePortalSendCode(r *fastglue.Request) error {
 	}
 
 	// Resend throttle and send cap, both per address.
-	ok, err := app.redis.SetNX(ctx, portalOTPResendPrefix+email, "1", portalOTPResendTTL).Result()
+	reservation, err := stringutil.RandomAlphanumeric(32)
+	if err != nil {
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
+	}
+	ok, err := app.redis.SetNX(ctx, portalOTPResendPrefix+email, reservation, portalOTPResendTTL).Result()
 	if err != nil {
 		app.lo.Error("error throttling portal otp sends", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
@@ -645,6 +668,9 @@ func handlePortalSendCode(r *fastglue.Request) error {
 			return loginPage("portal.tooManyCodeRequests")
 		}
 		if err := sendPortalLoginCode(app, email); err != nil {
+			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+				app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
+			}
 			app.lo.Error("error sending portal login code", "error", err)
 			return renderPortalError(r, fasthttp.StatusInternalServerError)
 		}
@@ -694,13 +720,14 @@ func handlePortalVerifyCode(r *fastglue.Request) error {
 // handlePortalLogout also drops the widget session minted alongside the portal one.
 func handlePortalLogout(r *fastglue.Request) error {
 	var (
-		app       = r.Context.(*App)
-		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
-		token     = string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie))
+		app   = r.Context.(*App)
+		token = string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie))
 	)
-	deletePortalSession(app, token)
+	if err := deletePortalSession(app, token); err != nil {
+		app.lo.Error("error deleting portal session", "error", err)
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
+	}
 	clearPortalSessionCookie(r)
-	deletePortalWidgetSession(app, contactID)
 	return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
 }
 
@@ -727,11 +754,8 @@ func handlePortalWidgetSession(r *fastglue.Request) error {
 		r.RequestCtx.NotFound()
 		return nil
 	}
-	contactID, _, err := loadPortalSession(app, string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie)))
-	if err != nil {
-		return r.SendEnvelope(map[string]any{"session_token": ""})
-	}
-	return r.SendEnvelope(map[string]any{"session_token": portalWidgetSessionToken(app, contactID)})
+	token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie))
+	return r.SendEnvelope(map[string]any{"session_token": portalWidgetSessionToken(app, token)})
 }
 
 func handlePortalOIDCLogin(r *fastglue.Request) error {
@@ -777,16 +801,19 @@ func handlePortalOIDCLogin(r *fastglue.Request) error {
 	state := portalOIDCStatePrefix + nonce
 	codeVerifier := oauth2.GenerateVerifier()
 
-	if err := app.redis.HSet(context.Background(), portalOIDCFlowPrefix+state, map[string]any{
+	ctx := context.Background()
+	pipe := app.redis.TxPipeline()
+	pipe.HSet(ctx, portalOIDCFlowPrefix+state, map[string]any{
 		"nonce":         idNonce,
 		"code_verifier": codeVerifier,
 		"provider_id":   providerID,
 		"return_to":     portalReturnPath(r, string(r.RequestCtx.QueryArgs().Peek("return"))),
-	}).Err(); err != nil {
+	})
+	pipe.Expire(ctx, portalOIDCFlowPrefix+state, portalOTPTTL)
+	if _, err := pipe.Exec(ctx); err != nil {
 		app.lo.Error("error saving portal oidc flow", "error", err)
 		return redirectPortalLoginError(r, "oidc")
 	}
-	app.redis.Expire(context.Background(), portalOIDCFlowPrefix+state, portalOTPTTL)
 
 	authURL, err := app.auth.LoginURL(providerID, state, idNonce, codeVerifier)
 	if err != nil {
@@ -815,12 +842,12 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	}
 
 	cookieState := string(r.RequestCtx.Request.Header.Cookie(portalOIDCStateCookie))
-	clearPortalCookie(r, portalOIDCStateCookie, "/")
 	if cookieState == "" || state != cookieState {
 		app.lo.Error("portal oidc state mismatch", "provider_id", providerID)
 		return redirectPortalLoginError(r, "oidc")
 	}
 
+	clearPortalCookie(r, portalOIDCStateCookie, "/")
 	provider, err := app.oidc.Get(providerID)
 	if err != nil || !provider.Enabled || !provider.EnabledForPortal {
 		app.lo.Warn("portal oidc callback for a provider that is not enabled for the portal", "provider_id", providerID)
@@ -840,9 +867,12 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 		return redirectPortalLoginError(r, "oidc")
 	}
 
-	_, claims, err := app.auth.ExchangeOIDCToken(r.RequestCtx, providerID, code, flow["code_verifier"], flow["nonce"])
+	_, claims, err := app.auth.ExchangePortalOIDCToken(r.RequestCtx, providerID, code, flow["code_verifier"], flow["nonce"])
 	if err != nil {
 		app.lo.Error("error exchanging portal oidc token", "provider_id", providerID, "error", err)
+		if errors.Is(err, authpkg.ErrOIDCEmailNotVerified) {
+			return redirectPortalLoginError(r, "oidc_email_unverified")
+		}
 		return redirectPortalLoginError(r, "oidc")
 	}
 
@@ -910,10 +940,6 @@ func sendPortalLoginCode(app *App, email string) error {
 	if err != nil {
 		return err
 	}
-	if err := app.redis.Set(context.Background(), portalOTPPrefix+email, b, portalOTPTTL).Err(); err != nil {
-		return err
-	}
-
 	lcl := localeI18n(app, portalDefaultLocale(app))
 	content, err := app.tmpl.RenderInMemoryTemplate(tmpl.TmplPortalLoginCode, map[string]string{
 		"Code":    code,
@@ -924,12 +950,22 @@ func sendPortalLoginCode(app *App, email string) error {
 	if err != nil {
 		return err
 	}
-	return app.notifier.Send(notifier.Message{
+	ctx := context.Background()
+	if err := app.redis.Set(ctx, portalOTPPrefix+email, b, portalOTPTTL).Err(); err != nil {
+		return err
+	}
+	err = app.notifier.SendSync(notifier.Message{
 		RecipientEmails: []string{email},
 		Subject:         lcl.T("portal.loginCodeEmailSubject"),
 		Content:         content,
 		Provider:        notifier.ProviderEmail,
 	})
+	if err != nil {
+		if cleanupErr := deletePortalOTPIfMatchScript.Run(ctx, app.redis, []string{portalOTPPrefix + email}, string(b)).Err(); cleanupErr != nil {
+			app.lo.Error("error removing undelivered portal code", "error", cleanupErr)
+		}
+	}
+	return err
 }
 
 // getPortalConversation rejects a conversation that does not belong to the session contact.
@@ -1023,6 +1059,10 @@ func renderPortalPage(r *fastglue.Request, page, title string, data map[string]i
 	locale := portalLocale(app, r)
 	lcl := localeI18n(app, locale)
 
+	data["CreatedDraftKey"] = string(r.RequestCtx.Request.Header.Cookie(portalCreatedDraftCookie))
+	if data["CreatedDraftKey"] != "" {
+		clearPortalCookie(r, portalCreatedDraftCookie, "/portal")
+	}
 	data["Title"] = title
 	data["Locale"] = locale
 	data["LocaleLinks"] = portalLocaleLinks(app, r)
@@ -1310,7 +1350,7 @@ func portalStatusLabel(lcl *i18n.I18n, consts *constants, category, lastInteract
 }
 
 // portalTicketForm resolves the article's form override, else the portal default, else an empty subject-asking form.
-func portalTicketForm(app *App, article hcmodels.Article) pfmodels.Form {
+func portalTicketForm(app *App, article hcmodels.Article) (pfmodels.Form, error) {
 	fallback := pfmodels.Form{AskSubject: true}
 	consts := app.consts.Load().(*constants)
 
@@ -1319,13 +1359,16 @@ func portalTicketForm(app *App, article hcmodels.Article) pfmodels.Form {
 		formID = article.PortalFormID.Int
 	}
 	if formID <= 0 {
-		return fallback
+		return fallback, nil
 	}
 	form, err := app.portalForm.GetForCustomer(formID)
 	if err != nil {
-		return fallback
+		if e, ok := errors.AsType[envelope.Error](err); ok && e.ErrorType == envelope.NotFoundError {
+			return fallback, nil
+		}
+		return pfmodels.Form{}, err
 	}
-	return form
+	return form, nil
 }
 
 // portalFieldViews carries the submitted answers back into a re-rendered form.
@@ -1374,16 +1417,20 @@ func portalFormAnswers(r *fastglue.Request, form pfmodels.Form) (map[string]any,
 		if utf8.RuneCountInString(raw) > portalMaxFieldLength || f.Type == pfmodels.FieldTypeSelect && !slices.Contains(f.Options, raw) {
 			return nil, nil, "portal.invalidField", f.Label
 		}
+		var number float64
+		if f.Type == pfmodels.FieldTypeNumber {
+			var err error
+			number, err = strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(number) || math.IsInf(number, 0 /** sign **/) {
+				return nil, nil, "portal.invalidField", f.Label
+			}
+		}
 		if f.Target != pfmodels.TargetAttribute {
 			lines = append(lines, [2]string{f.Label, raw})
 			continue
 		}
 		if f.Type == pfmodels.FieldTypeNumber {
-			n, err := strconv.ParseFloat(raw, 64)
-			if err != nil {
-				return nil, nil, "portal.invalidField", f.Label
-			}
-			attrs[f.AttributeKey] = n
+			attrs[f.AttributeKey] = number
 			continue
 		}
 		attrs[f.AttributeKey] = raw
@@ -1505,8 +1552,8 @@ func portalTicketInboxReady(app *App) bool {
 	if id <= 0 {
 		return false
 	}
-	i, err := app.inbox.Get(id)
-	return err == nil && i.Channel() == inbox.ChannelEmail
+	i, err := app.inbox.GetDBRecord(id)
+	return err == nil && i.Enabled && i.Channel == inbox.ChannelEmail
 }
 
 // portalLivechatInbox is the linked help center's chat widget inbox. It reports false when no help center is linked or its inbox is unset, disabled or not live chat.
@@ -1535,8 +1582,18 @@ func portalLivechatInboxUUID(app *App) string {
 	return inboxRecord.UUID
 }
 
-// portalWidgetSessionToken reuses the contact's existing widget session when one is still valid.
-func portalWidgetSessionToken(app *App, contactID int) string {
+// portalWidgetSessionToken issues credentials owned by this portal session and linked inbox.
+func portalWidgetSessionToken(app *App, portalToken string) string {
+	app.portalSessionsMu.Lock()
+	defer app.portalSessionsMu.Unlock()
+	contactID, _, err := loadPortalSession(app, portalToken)
+	if err != nil {
+		return ""
+	}
+	u, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil || !u.Enabled {
+		return ""
+	}
 	inboxRecord, ok := portalLivechatInbox(app)
 	if !ok {
 		return ""
@@ -1546,45 +1603,25 @@ func portalWidgetSessionToken(app *App, contactID int) string {
 		app.lo.Error("error parsing linked livechat inbox config", "inbox_id", inboxRecord.ID, "error", err)
 		return ""
 	}
-
-	var (
-		ctx        = context.Background()
-		reverseKey = widgetUserKey(inboxRecord.ID, contactID)
-		ttl        = getSessionDuration(config)
-	)
-	if token, err := app.redis.Get(ctx, reverseKey).Result(); err == nil && token != "" {
+	ctx := context.Background()
+	key := portalSessionPrefix + portalToken
+	field := "widget_" + strconv.Itoa(inboxRecord.ID)
+	if token, err := app.redis.HGet(ctx, key, field).Result(); err == nil && token != "" {
 		if _, err := loadSession(app, token, config); err == nil {
-			app.redis.Expire(ctx, reverseKey, ttl)
 			return token
 		}
 	}
-
-	u, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	token, err := generateSessionToken(app, contactID, inboxRecord.ID, false /** is_visitor **/, u.ExternalUserID.String, getSessionDuration(config))
 	if err != nil {
+		app.lo.Error("error creating portal widget session", "contact_id", contactID, "error", err)
 		return ""
 	}
-	token, err := generateSessionToken(app, contactID, inboxRecord.ID, false, u.ExternalUserID.String, ttl)
-	if err != nil {
-		app.lo.Error("error creating widget session for portal contact", "contact_id", contactID, "error", err)
-		return ""
-	}
-	app.redis.Set(ctx, reverseKey, token, ttl)
-	return token
-}
-
-func deletePortalWidgetSession(app *App, contactID int) {
-	inboxRecord, ok := portalLivechatInbox(app)
-	if !ok {
-		return
-	}
-	var (
-		ctx = context.Background()
-		key = widgetUserKey(inboxRecord.ID, contactID)
-	)
-	if token, err := app.redis.Get(ctx, key).Result(); err == nil && token != "" {
+	if err := app.redis.HSet(ctx, key, field, token).Err(); err != nil {
 		deleteSessionToken(app, token)
+		app.lo.Error("error indexing portal widget session", "error", err)
+		return ""
 	}
-	app.redis.Del(ctx, key)
+	return token
 }
 
 // portalReturnTo keeps a redirect target only while it resolves to a page inside the portal.
@@ -1668,11 +1705,26 @@ func loadPortalSession(app *App, token string) (int, string, error) {
 	return userID, data["csrf"], nil
 }
 
-func deletePortalSession(app *App, token string) {
+// deletePortalSession revokes the portal and every widget credential issued by that session.
+func deletePortalSession(app *App, token string) error {
 	if token == "" {
-		return
+		return nil
 	}
-	app.redis.Del(context.Background(), portalSessionPrefix+token)
+	app.portalSessionsMu.Lock()
+	defer app.portalSessionsMu.Unlock()
+	ctx := context.Background()
+	key := portalSessionPrefix + token
+	fields, err := app.redis.HGetAll(ctx, key).Result()
+	if err != nil {
+		return err
+	}
+	keys := []string{key}
+	for field, widgetToken := range fields {
+		if strings.HasPrefix(field, "widget_") && widgetToken != "" {
+			keys = append(keys, widgetSessionPrefix+widgetToken)
+		}
+	}
+	return app.redis.Del(ctx, keys...).Err()
 }
 
 // setPortalCookie sets an HttpOnly, SameSite=Lax cookie scoped to path.

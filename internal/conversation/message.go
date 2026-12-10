@@ -1205,23 +1205,78 @@ func (m *Manager) ProcessIncomingLiveChatMessage(msg models.Message) (models.Mes
 	return m.ProcessIncomingContactMessage(msg, false)
 }
 
-// ProcessIncomingContactMessage handles a message sent by a contact on any channel.
+// ProcessIncomingContactMessage records a contact message and advances the widget's read position.
 func (m *Manager) ProcessIncomingContactMessage(msg models.Message, isNewConversation bool) (models.Message, error) {
+	return m.processIncomingContactMessage(msg, isNewConversation, true /** mark_read **/)
+}
+
+// CreatePortalTicket commits the ticket and first message together before publishing either record.
+func (m *Manager) CreatePortalTicket(msg models.Message, subject string, meta, attrs map[string]any, maxConversations int, rateWindow time.Duration) (models.Message, error) {
+	if err := m.uploadMessageAttachments(&msg); err != nil {
+		m.deleteUploadedMedia(msg.Media)
+		return models.Message{}, fmt.Errorf("uploading portal attachments: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			m.deleteUploadedMedia(msg.Media)
+		}
+	}()
+	tx, err := m.db.Beginx()
+	if err != nil {
+		return models.Message{}, fmt.Errorf("starting portal ticket: %w", err)
+	}
+	defer tx.Rollback()
+	id, uuid, err := m.insertConversation(tx.Stmtx(m.q.InsertConversation), msg.SenderID, msg.InboxID, "" /** last_message **/, time.Now(), subject, false /** append_ref_num_to_subject **/, meta, attrs, maxConversations, rateWindow)
+	if err != nil {
+		return models.Message{}, err
+	}
+	msg.ConversationID, msg.ConversationUUID = id, uuid
+	inlineUUIDs, err := m.InsertMessageTx(tx, &msg)
+	if err != nil {
+		return models.Message{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return models.Message{}, fmt.Errorf("committing portal ticket: %w", err)
+	}
+	committed = true
+	if item, err := m.GetConversationListItem(uuid); err == nil {
+		m.BroadcastNewConversation(&item)
+	} else {
+		m.lo.Error("error fetching new portal ticket for broadcast", "uuid", uuid, "error", err)
+	}
+	m.AfterMessageInsert(&msg, inlineUUIDs)
+	if err := m.ProcessIncomingMessageHooks(msg, true /** is_new_conversation **/); err != nil {
+		m.lo.Error("error processing portal ticket hooks", "conversation_uuid", uuid, "error", err)
+	}
+	return msg, nil
+}
+
+// ProcessIncomingPortalMessage records a portal message while preserving unread replies until they are displayed.
+func (m *Manager) ProcessIncomingPortalMessage(msg models.Message, isNewConversation bool) (models.Message, error) {
+	return m.processIncomingContactMessage(msg, isNewConversation, false /** mark_read **/)
+}
+
+// processIncomingContactMessage cleans up failed uploads and runs hooks after the message is stored.
+func (m *Manager) processIncomingContactMessage(msg models.Message, isNewConversation, markRead bool) (models.Message, error) {
 	// Upload message attachments.
 	if err := m.uploadMessageAttachments(&msg); err != nil {
+		m.deleteUploadedMedia(msg.Media)
 		return models.Message{}, fmt.Errorf("uploading message attachments: %w", err)
 	}
 
 	// Insert message.
 	if err := m.InsertMessage(&msg); err != nil {
+		m.deleteUploadedMedia(msg.Media)
 		return models.Message{}, err
 	}
 
 	// Advance contact_last_seen_at.
-	if err := m.UpdateConversationContactLastSeen(msg.ConversationUUID); err != nil {
-		m.lo.Error("error updating contact last seen after contact message", "conversation_uuid", msg.ConversationUUID, "error", err)
+	if markRead {
+		if err := m.UpdateConversationContactLastSeen(msg.ConversationUUID); err != nil {
+			m.lo.Error("error updating contact last seen after contact message", "conversation_uuid", msg.ConversationUUID, "error", err)
+		}
 	}
-
 	// Process post-message hooks (automation rules, webhooks, SLA, etc.).
 	if err := m.ProcessIncomingMessageHooks(msg, isNewConversation); err != nil {
 		m.lo.Error("error processing incoming message hooks", "conversation_uuid", msg.ConversationUUID, "error", err)

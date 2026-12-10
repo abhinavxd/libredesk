@@ -21,6 +21,8 @@ import (
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
+	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
+	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/portalform"
 	pfmodels "github.com/abhinavxd/libredesk/internal/portalform/models"
 	"github.com/zerodha/logf"
@@ -125,6 +127,9 @@ func TestPortalFormAnswersOptions(t *testing.T) {
 	}{
 		{"text with stale options", "text", "new answer", []string{"old"}, false, false},
 		{"number with stale options", "number", "0", []string{"old"}, false, false},
+		{"not a number", "number", "abc", nil, false, true},
+		{"infinite number", "number", "Inf", nil, false, true},
+		{"nan number", "number", "NaN", nil, false, true},
 		{"negative number", "number", "-12", []string{"old"}, false, false},
 		{"select member", "select", "yes", []string{"yes", "no"}, false, false},
 		{"select nonmember", "select", "other", []string{"yes", "no"}, false, true},
@@ -178,7 +183,10 @@ func TestPortalArticleLocaleAndPublication(t *testing.T) {
 			if (article.ID > 0) != tc.valid {
 				t.Fatalf("article = %+v", article)
 			}
-			form := portalTicketForm(app, article)
+			form, err := portalTicketForm(app, article)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if tc.valid && (article.Title != "Remboursements" || form.ID != 2) {
 				t.Fatalf("article/form mismatch: %+v / %+v", article, form)
 			}
@@ -187,6 +195,15 @@ func TestPortalArticleLocaleAndPublication(t *testing.T) {
 	db.MustExec(`UPDATE help_centers SET is_active = false WHERE id = 1`)
 	if article := portalArticle(app, "refunds", "fr"); article.ID != 0 {
 		t.Fatal("inactive help center accepted")
+	}
+	app.consts.Store(&constants{PortalFormID: 9999})
+	if form, err := portalTicketForm(app, hcmodels.Article{}); err != nil || !form.AskSubject {
+		t.Fatalf("missing form fallback = %+v, %v", form, err)
+	}
+	app.consts.Store(&constants{PortalFormID: 1})
+	db.MustExec(`DROP TABLE portal_forms CASCADE`)
+	if _, err := portalTicketForm(app, hcmodels.Article{}); err == nil {
+		t.Fatal("database failure became an empty form")
 	}
 }
 
@@ -329,7 +346,9 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/auth", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
+			json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/auth", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys", "userinfo_endpoint": issuer + "/userinfo", "id_token_signing_alg_values_supported": []string{"RS256"}})
+		case "/userinfo":
+			json.NewEncoder(w).Encode(map[string]any{"sub": "customer", "email": "customer@example.com", "email_verified": false})
 		case "/keys":
 			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test", Algorithm: "RS256", Use: "sig"}}})
 		case "/token":
@@ -482,7 +501,9 @@ func TestPortalSessionLifecycle(t *testing.T) {
 		t.Fatal("idle session outlived its expiry")
 	}
 
-	deletePortalSession(app, token)
+	if err := deletePortalSession(app, token); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := loadPortalSession(app, token); err == nil {
 		t.Fatal("deleted session still loads")
 	}
@@ -796,5 +817,102 @@ func TestPortalSettingsRejectInvalidAttachmentLimits(t *testing.T) {
 		if r.RequestCtx.Response.StatusCode() != 400 || !bytes.Contains(r.RequestCtx.Response.Body(), []byte(`"error"`)) {
 			t.Fatalf("invalid limits %v/%v accepted: %s", tc.count, tc.size, r.RequestCtx.Response.Body())
 		}
+	}
+}
+
+func TestPortalLogoutRevokesOnlyOwnedWidgetCredentials(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	app := &App{redis: rd}
+	token, err := createPortalSession(app, 7, portalViaCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := createPortalSession(app, 7, portalViaCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr.HSet(portalSessionPrefix+token, "widget_1", "first-inbox", "widget_2", "second-inbox")
+	for _, widget := range []string{"first-inbox", "second-inbox", "standalone"} {
+		mr.HSet(widgetSessionPrefix+widget, "user_id", "7")
+	}
+	if err := deletePortalSession(app, token); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{portalSessionPrefix + token, widgetSessionPrefix + "first-inbox", widgetSessionPrefix + "second-inbox"} {
+		if mr.Exists(key) {
+			t.Fatalf("logout left %s usable", key)
+		}
+	}
+	if !mr.Exists(portalSessionPrefix+other) || !mr.Exists(widgetSessionPrefix+"standalone") {
+		t.Fatal("logout revoked an independent login")
+	}
+	if err := deletePortalSession(app, token); err != nil {
+		t.Fatalf("repeated logout: %v", err)
+	}
+	mr.SetError("redis unavailable")
+	if err := deletePortalSession(app, other); err == nil {
+		t.Fatal("logout hid a Redis failure")
+	}
+}
+
+func TestPortalFailedCodeDeliveryCleanup(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	for _, newer := range []bool{false, true} {
+		mr.Set("resend", "attempt")
+		mr.Set("sends", "1")
+		mr.Set("code", "failed-code")
+		if newer {
+			mr.Set("resend", "newer-attempt")
+			mr.Set("sends", "2")
+			mr.Set("code", "newer-code")
+		}
+		if err := releasePortalOTPSendScript.Run(t.Context(), rd, []string{"resend", "sends"}, "attempt").Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := deletePortalOTPIfMatchScript.Run(t.Context(), rd, []string{"code"}, "failed-code").Err(); err != nil {
+			t.Fatal(err)
+		}
+		if newer {
+			count, _ := mr.Get("sends")
+			code, _ := mr.Get("code")
+			if count != "2" || code != "newer-code" || !mr.Exists("resend") {
+				t.Fatal("failed send removed newer state")
+			}
+		} else {
+			count, _ := mr.Get("sends")
+			if count != "0" || mr.Exists("resend") || mr.Exists("code") {
+				t.Fatal("failed send cannot be retried immediately")
+			}
+		}
+	}
+}
+
+func TestPortalTicketInboxReadinessUsesSavedConfiguration(t *testing.T) {
+	db := testutil.NewDB(t, "portal_inbox_ready")
+	lo := logf.New(logf.Opts{})
+	manager, err := inbox.New(&lo, db, testutil.NewI18n(t), "01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{inbox: manager}
+	var id int
+	if err := db.Get(&id, `INSERT INTO inboxes (name,channel,enabled,"from") VALUES ('Support','email',true,'') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	app.consts.Store(&constants{PortalInboxID: id})
+	if !portalTicketInboxReady(app) {
+		t.Fatal("saved enabled inbox requires a runtime SMTP connection")
+	}
+	db.MustExec(`UPDATE inboxes SET enabled=false WHERE id=$1`, id)
+	if portalTicketInboxReady(app) {
+		t.Fatal("disabled inbox accepts portal tickets")
+	}
+	db.MustExec(`UPDATE inboxes SET enabled=true,channel='livechat' WHERE id=$1`, id)
+	if portalTicketInboxReady(app) {
+		t.Fatal("livechat inbox accepts portal tickets")
 	}
 }

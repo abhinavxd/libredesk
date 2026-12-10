@@ -12,9 +12,9 @@
         <EditorToolbar
           :editor="editor"
           show-article-tools
-          :ai-prompts="aiPrompts"
+          :show-ai="enableAiPrompts"
           :enable-inline-images="enableInlineImages"
-          @ai-prompt="runAiPrompt"
+          @ai-generation-change="isGenerating = $event"
           @open-link="linkDialog?.open()"
           @open-youtube="youtubeDialog?.open()"
           @open-image="imageInput?.click()"
@@ -50,7 +50,6 @@ import EditorLinkDialog from './EditorLinkDialog.vue'
 import EditorYoutubeDialog from './EditorYoutubeDialog.vue'
 import { buildArticleExtensions } from './editorExtensions'
 import { useTextEditor } from './useTextEditor'
-import { useAiPrompts } from './useAiPrompts'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -77,10 +76,7 @@ const linkDialog = ref(null)
 const youtubeDialog = ref(null)
 const imageInput = ref(null)
 
-const { aiPrompts, isGenerating, runAiPrompt } = useAiPrompts({
-  enabled: props.enableAiPrompts,
-  htmlContent
-})
+const isGenerating = ref(false)
 
 const { editor, insertImages, focus } = useTextEditor({
   extensions: buildArticleExtensions({

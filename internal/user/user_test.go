@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zerodha/logf"
 	"golang.org/x/crypto/bcrypt"
@@ -92,5 +93,78 @@ func TestUserListCountMatchesFilteredPages(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMergeVisitorPreservesReplyCommittedWhileMergeWaits(t *testing.T) {
+	u, db := newTestManager(t)
+	var visitor, contact, inbox, conversation int
+	db.MustExec(`INSERT INTO users (type, first_name, last_name) VALUES ('visitor', 'Visitor', ''), ('contact', 'Contact', '')`)
+	if err := db.Get(&visitor, `SELECT id FROM users WHERE type = 'visitor'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&contact, `SELECT id FROM users WHERE type = 'contact'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inbox, `INSERT INTO inboxes (name, channel) VALUES ('Chat', 'livechat') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&conversation, `INSERT INTO conversations (contact_id, inbox_id, status_id) VALUES ($1,$2,(SELECT id FROM conversation_statuses WHERE name='Open')) RETURNING id`, visitor, inbox); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := db.Beginx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	var writerPID, messageID int
+	if err := writer.Get(&writerPID, `SELECT pg_backend_pid()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Get(&messageID, `INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content_type, content) VALUES ($1,$2,'contact','incoming','received','text','In flight') RETURNING id`, conversation, visitor); err != nil {
+		t.Fatal(err)
+	}
+	merged := make(chan error, 1)
+	go func() { merged <- u.MergeVisitorToContact(visitor, contact) }()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	waiting := false
+	for !waiting {
+		if err := db.Get(&waiting, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, writerPID); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-merged:
+			t.Fatalf("merge did not wait for the in-flight reply: %v", err)
+		case <-deadline.C:
+			t.Fatal("merge never reached the visitor lock")
+		case <-tick.C:
+		}
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-merged:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-deadline.C:
+		t.Fatal("merge did not finish")
+	}
+	var sender, owner int
+	if err := db.Get(&sender, `SELECT sender_id FROM conversation_messages WHERE id = $1`, messageID); err != nil {
+		t.Fatalf("committed reply was lost: %v", err)
+	}
+	if err := db.Get(&owner, `SELECT contact_id FROM conversations WHERE id = $1`, conversation); err != nil {
+		t.Fatal(err)
+	}
+	if sender != contact || owner != contact {
+		t.Fatalf("reply sender %d, conversation owner %d, want %d", sender, owner, contact)
 	}
 }
