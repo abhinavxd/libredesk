@@ -1212,10 +1212,6 @@ func (m *Manager) ProcessIncomingContactMessage(msg models.Message, isNewConvers
 
 // CreatePortalTicket commits the ticket and first message together before publishing either record.
 func (m *Manager) CreatePortalTicket(msg models.Message, subject string, meta, attrs map[string]any, maxConversations int, rateWindow time.Duration) (models.Message, error) {
-	if err := m.uploadMessageAttachments(&msg); err != nil {
-		m.deleteUploadedMedia(msg.Media)
-		return models.Message{}, fmt.Errorf("uploading portal attachments: %w", err)
-	}
 	committed := false
 	defer func() {
 		if !committed {
@@ -1227,11 +1223,17 @@ func (m *Manager) CreatePortalTicket(msg models.Message, subject string, meta, a
 		return models.Message{}, fmt.Errorf("starting portal ticket: %w", err)
 	}
 	defer tx.Rollback()
-	id, uuid, err := m.insertConversation(tx.Stmtx(m.q.InsertConversation), msg.SenderID, msg.InboxID, "" /** last_message **/, time.Now(), subject, false /** append_ref_num_to_subject **/, meta, attrs, maxConversations, rateWindow)
+	if err := m.lockCappedConversationContact(tx, msg.SenderID, maxConversations); err != nil {
+		return models.Message{}, err
+	}
+	id, uuid, err := m.insertConversation(tx.Stmtx(m.q.InsertConversation), msg.SenderID, msg.InboxID, "" /** last_message **/, time.Now() /** last_message_at **/, subject, false /** append_ref_num_to_subject **/, meta, attrs, maxConversations, rateWindow)
 	if err != nil {
 		return models.Message{}, err
 	}
 	msg.ConversationID, msg.ConversationUUID = id, uuid
+	if err := m.uploadMessageAttachments(&msg); err != nil {
+		return models.Message{}, fmt.Errorf("uploading portal attachments: %w", err)
+	}
 	inlineUUIDs, err := m.InsertMessageTx(tx, &msg)
 	if err != nil {
 		return models.Message{}, err
@@ -1254,7 +1256,12 @@ func (m *Manager) CreatePortalTicket(msg models.Message, subject string, meta, a
 
 // ProcessIncomingPortalMessage records a portal message while preserving unread replies until they are displayed.
 func (m *Manager) ProcessIncomingPortalMessage(msg models.Message, isNewConversation bool) (models.Message, error) {
-	return m.processIncomingContactMessage(msg, isNewConversation, false /** mark_read **/)
+	stored, err := m.processIncomingContactMessage(msg, isNewConversation, false /** mark_read **/)
+	if err != nil {
+		return models.Message{}, err
+	}
+	m.broadcastMessageToWidgetClients(&stored)
+	return stored, nil
 }
 
 // processIncomingContactMessage cleans up failed uploads and runs hooks after the message is stored.

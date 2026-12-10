@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"fmt"
 	"github.com/abhinavxd/libredesk/internal/oidc"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"time"
 
 	authpkg "github.com/abhinavxd/libredesk/internal/auth"
@@ -34,9 +37,27 @@ import (
 	"github.com/zerodha/fastglue"
 )
 
+type portalCredentialRedisHook struct{ fail string }
+
 type portalTestSettings struct{ rootURL string }
 
 func (s portalTestSettings) GetAppRootURL() (string, error) { return s.rootURL, nil }
+
+func (h *portalCredentialRedisHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *portalCredentialRedisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+// ProcessHook fails credential reads without interrupting the owning portal-session lookup.
+func (h *portalCredentialRedisHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		args := cmd.Args()
+		if len(args) > 1 && cmd.Name() == h.fail && (h.fail == "hget" || strings.HasPrefix(fmt.Sprint(args[1]), widgetSessionPrefix)) {
+			return fmt.Errorf("forced credential lookup failure")
+		}
+		return next(ctx, cmd)
+	}
+}
 
 func TestPortalStatusLabel(t *testing.T) {
 	lcl := testutil.NewI18n(t)
@@ -914,5 +935,68 @@ func TestPortalTicketInboxReadinessUsesSavedConfiguration(t *testing.T) {
 	db.MustExec(`UPDATE inboxes SET enabled=true,channel='livechat' WHERE id=$1`, id)
 	if portalTicketInboxReady(app) {
 		t.Fatal("livechat inbox accepts portal tickets")
+	}
+}
+
+func TestPortalWidgetCredentialLookupFailureKeepsRevocationIndex(t *testing.T) {
+	db := testutil.NewDB(t, "portal_widget_redis")
+	lo := logf.New(logf.Opts{})
+	lang := testutil.NewI18n(t)
+	users, err := user.New(lang, user.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxes, err := inbox.New(&lo, db, lang, "01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, err := helpcenter.New(helpcenter.Opts{DB: db, Lo: &lo, I18n: lang})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contact, inboxID int
+	if err := db.Get(&contact, `INSERT INTO users (type,first_name,last_name,email) VALUES ('contact','Customer','','customer@example.test') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name,channel,"from",config) VALUES ('Chat','livechat','','{}') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO help_centers (id,name,slug,livechat_inbox_id) VALUES (1,'Help','help',$1)`, inboxID)
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	hook := &portalCredentialRedisHook{}
+	rd.AddHook(hook)
+	app := &App{user: users, inbox: inboxes, helpcenter: hc, redis: rd, lo: &lo}
+	app.consts.Store(&constants{PortalHelpCenterID: 1})
+	portalToken, err := createPortalSession(app, contact, portalViaCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := portalWidgetSessionToken(app, portalToken)
+	if original == "" {
+		t.Fatal("initial widget session was not created")
+	}
+	field := "widget_" + strconv.Itoa(inboxID)
+	for _, fail := range []string{"hget", "hgetall"} {
+		hook.fail = fail
+		if got := portalWidgetSessionToken(app, portalToken); got != "" {
+			t.Fatal("credential backend failure still returned a token")
+		}
+		if mr.HGet(portalSessionPrefix+portalToken, field) != original || !mr.Exists(widgetSessionPrefix+original) {
+			t.Fatal("backend failure replaced a valid credential")
+		}
+	}
+	hook.fail = ""
+	mr.Del(widgetSessionPrefix + original)
+	replacement := portalWidgetSessionToken(app, portalToken)
+	if replacement == "" || replacement == original {
+		t.Fatal("confirmed expiry did not regenerate a credential")
+	}
+	if err := deletePortalSession(app, portalToken); err != nil {
+		t.Fatal(err)
+	}
+	if mr.Exists(widgetSessionPrefix + replacement) {
+		t.Fatal("logout left the regenerated credential usable")
 	}
 }

@@ -6,7 +6,7 @@
     <Teleport :to="toolbarTarget" :disabled="!toolbarTarget">
       <div
         v-if="editor"
-        :inert="disabled"
+        :inert="disabled || isGenerating"
         class="editor-toolbar sticky top-0 z-10 mx-auto w-fit max-w-full rounded-xl border bg-background p-1 shadow-sm"
       >
         <EditorToolbar
@@ -14,7 +14,7 @@
           show-article-tools
           :show-ai="enableAiPrompts"
           :enable-inline-images="enableInlineImages"
-          @ai-generation-change="isGenerating = $event"
+          @ai-generation-change="setGenerating"
           @open-link="linkDialog?.open()"
           @open-youtube="youtubeDialog?.open()"
           @open-image="imageInput?.click()"
@@ -70,7 +70,7 @@ const props = defineProps({
   accentColorDark: { type: String, default: '' }
 })
 
-const emit = defineEmits(['send', 'filesDropped'])
+const emit = defineEmits(['send', 'filesDropped', 'aiGenerationChange'])
 
 const linkDialog = ref(null)
 const youtubeDialog = ref(null)
@@ -97,8 +97,14 @@ const { editor, insertImages, focus } = useTextEditor({
 
 watch(
   () => props.disabled,
-  (disabled) => editor.value?.setEditable(!disabled, false)
+  (disabled) => editor.value?.setEditable(!disabled && !isGenerating.value, false)
 )
+
+const setGenerating = (value) => {
+  isGenerating.value = value
+  editor.value?.setEditable(!props.disabled && !value, false)
+  emit('aiGenerationChange', value)
+}
 
 const onImageInputChange = (event) => {
   const files = Array.from(event.target.files || [])

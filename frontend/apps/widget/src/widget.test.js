@@ -246,9 +246,10 @@ describe('portal session lookup', () => {
     }
   })
 
-  test('uses the cookie when the response body stalls past the deadline', async () => {
+  test.each([true, false])('uses the cookie after a stalled body with native timeout support: %s', async (nativeTimeout) => {
     const body = Promise.withResolvers()
-    vi.spyOn(window.AbortSignal, 'timeout').mockImplementation((ms) => {
+    if (!nativeTimeout) vi.stubGlobal('AbortSignal', {})
+    else vi.spyOn(window.AbortSignal, 'timeout').mockImplementation((ms) => {
       const controller = new AbortController()
       setTimeout(() => controller.abort(), ms)
       return controller.signal

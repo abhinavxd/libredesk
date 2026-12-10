@@ -50,6 +50,8 @@ const (
 	phoneCountryCodeSuffix          = "_country_code"
 )
 
+var errWidgetSessionNotFound = errors.New("widget session not found or expired")
+
 // WidgetSession holds session data stored in Redis.
 type WidgetSession struct {
 	UserID         int
@@ -1090,7 +1092,7 @@ func loadSession(app *App, token string, config livechat.Config) (*WidgetSession
 		return nil, fmt.Errorf("looking up session: %w", err)
 	}
 	if len(data) == 0 {
-		return nil, fmt.Errorf("session not found or expired")
+		return nil, errWidgetSessionNotFound
 	}
 
 	userID, _ := strconv.Atoi(data["user_id"])

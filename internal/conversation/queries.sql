@@ -4,6 +4,10 @@ SET snoozed_until = NULL, status_id = (SELECT id FROM conversation_statuses WHER
 WHERE snoozed_until <= NOW()
   AND status_id = (SELECT id FROM conversation_statuses WHERE name = 'Snoozed');
 
+-- name: lock-capped-conversation-contact
+-- Ordinary message inserts can keep their foreign-key key-share locks.
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
 -- name: insert-conversation
 -- $11 = rate limit window start (timestamptz), $12 = max conversations (0 = unlimited)
 -- $13 = subject reference marker template (placeholder: {ref})

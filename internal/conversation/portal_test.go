@@ -1,12 +1,14 @@
 package conversation
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/zerodha/logf"
@@ -285,5 +287,75 @@ func TestPortalTicketRollsBackWhenFirstMessageFails(t *testing.T) {
 	}
 	if tickets != 0 || messages != 0 {
 		t.Fatalf("failed creation left %d tickets and %d messages", tickets, messages)
+	}
+}
+
+func TestPortalConversationCapSerializesWithWidgetCreation(t *testing.T) {
+	m := newPortalTestManager(t)
+	var contact, inbox int
+	if err := m.db.Get(&contact, `INSERT INTO users (type,first_name,last_name) VALUES ('contact','Customer','') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.db.Get(&inbox, `INSERT INTO inboxes (name,channel) VALUES ('Support','email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	m.db.MustExec(`INSERT INTO conversations (contact_id,inbox_id,status_id) SELECT $1,$2,(SELECT id FROM conversation_statuses WHERE name='Open') FROM generate_series(1,49)`, contact, inbox)
+	tx, err := m.db.Beginx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var pid int
+	if err := tx.Get(&pid, `SELECT pg_backend_pid()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.lockCappedConversationContact(tx, contact, 50 /** max_conversations **/); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.insertConversation(tx.Stmtx(m.q.InsertConversation), contact, inbox, "" /** last_message **/, time.Now() /** last_message_at **/, "Portal", false /** append_ref_num_to_subject **/, nil /** meta **/, nil /** custom_attributes **/, 50 /** max_conversations **/, 24*time.Hour /** rate_limit_window **/); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	go func() {
+		_, _, err := m.CreateConversation(contact, inbox, "" /** last_message **/, time.Now() /** last_message_at **/, "Widget", false /** append_ref_num_to_subject **/, nil /** meta **/, nil /** custom_attributes **/, 50 /** max_conversations **/, 24*time.Hour /** rate_limit_window **/)
+		second <- err
+	}()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var blocked bool
+		if err := m.db.Get(&blocked, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, pid); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-second:
+			t.Fatalf("concurrent creation did not wait: %v", err)
+		case <-timer.C:
+			t.Fatal("second creation did not reach the contact lock")
+		case <-tick.C:
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-second:
+		if e, ok := errors.AsType[envelope.Error](err); !ok || e.ErrorType != envelope.RateLimitError {
+			t.Fatalf("second creation error: %v", err)
+		}
+	case <-timer.C:
+		t.Fatal("second creation did not finish")
+	}
+	var count int
+	if err := m.db.Get(&count, `SELECT COUNT(*) FROM conversations WHERE contact_id=$1`, contact); err != nil {
+		t.Fatal(err)
+	}
+	if count != 50 {
+		t.Fatalf("concurrent capped requests created %d tickets", count)
 	}
 }

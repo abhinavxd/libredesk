@@ -374,6 +374,7 @@ type queries struct {
 	UpdateConversationStatus            *sqlx.Stmt `query:"update-conversation-status"`
 	UpdateConversationLastMessage       *sqlx.Stmt `query:"update-conversation-last-message"`
 	InsertConversationParticipant       *sqlx.Stmt `query:"insert-conversation-participant"`
+	LockCappedConversationContact       *sqlx.Stmt `query:"lock-capped-conversation-contact"`
 	InsertConversation                  *sqlx.Stmt `query:"insert-conversation"`
 	AddConversationTags                 *sqlx.Stmt `query:"add-conversation-tags"`
 	SetConversationTags                 *sqlx.Stmt `query:"set-conversation-tags"`
@@ -440,9 +441,28 @@ type queries struct {
 
 // CreateConversation atomically enforces the contact's conversation cap when maxConversations is positive.
 func (c *Manager) CreateConversation(contactID, inboxID int, lastMessage string, lastMessageAt time.Time, subject string, appendRefNumToSubject bool, meta, customAttributes map[string]any, maxConversations int, rateLimitWindow time.Duration) (int, string, error) {
-	id, uuid, err := c.insertConversation(c.q.InsertConversation, contactID, inboxID, lastMessage, lastMessageAt, subject, appendRefNumToSubject, meta, customAttributes, maxConversations, rateLimitWindow)
+	stmt := c.q.InsertConversation
+	var tx *sqlx.Tx
+	if maxConversations > 0 {
+		var err error
+		tx, err = c.db.Beginx()
+		if err != nil {
+			return 0, "", err
+		}
+		defer tx.Rollback()
+		if err := c.lockCappedConversationContact(tx, contactID, maxConversations); err != nil {
+			return 0, "", err
+		}
+		stmt = tx.Stmtx(stmt)
+	}
+	id, uuid, err := c.insertConversation(stmt, contactID, inboxID, lastMessage, lastMessageAt, subject, appendRefNumToSubject, meta, customAttributes, maxConversations, rateLimitWindow)
 	if err != nil {
 		return 0, "", err
+	}
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return 0, "", err
+		}
 	}
 	if item, err := c.GetConversationListItem(uuid); err == nil {
 		c.BroadcastNewConversation(&item)
@@ -450,6 +470,18 @@ func (c *Manager) CreateConversation(contactID, inboxID int, lastMessage string,
 		c.lo.Error("error fetching conversation list item for broadcast", "uuid", uuid, "error", err)
 	}
 	return id, uuid, nil
+}
+
+// lockCappedConversationContact serializes the count and insert for one contact until the transaction ends.
+func (c *Manager) lockCappedConversationContact(tx *sqlx.Tx, contactID, maxConversations int) error {
+	if maxConversations <= 0 {
+		return nil
+	}
+	var id int
+	if err := tx.Stmtx(c.q.LockCappedConversationContact).Get(&id, contactID); err != nil {
+		return fmt.Errorf("locking contact for conversation cap: %w", err)
+	}
+	return nil
 }
 
 // insertConversation stores conversation metadata through the caller's statement, including its rate limit.

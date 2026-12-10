@@ -1606,9 +1606,16 @@ func portalWidgetSessionToken(app *App, portalToken string) string {
 	ctx := context.Background()
 	key := portalSessionPrefix + portalToken
 	field := "widget_" + strconv.Itoa(inboxRecord.ID)
-	if token, err := app.redis.HGet(ctx, key, field).Result(); err == nil && token != "" {
-		if _, err := loadSession(app, token, config); err == nil {
-			return token
+	existing, err := app.redis.HGet(ctx, key, field).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		app.lo.Error("error reading portal widget credential", "error", err)
+		return ""
+	}
+	if existing != "" {
+		if _, err := loadSession(app, existing, config); err == nil {
+			return existing
+		} else if !errors.Is(err, errWidgetSessionNotFound) {
+			return ""
 		}
 	}
 	token, err := generateSessionToken(app, contactID, inboxRecord.ID, false /** is_visitor **/, u.ExternalUserID.String, getSessionDuration(config))

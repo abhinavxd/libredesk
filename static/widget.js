@@ -622,7 +622,15 @@
                 return Promise.resolve(cookieToken);
             }
             var self = this;
-            var signal = AbortSignal.timeout(5000);
+            var timer;
+            var signal;
+            if (typeof AbortSignal.timeout === 'function') {
+                signal = AbortSignal.timeout(5000);
+            } else {
+                var controller = new AbortController();
+                signal = controller.signal;
+                timer = setTimeout(function () { controller.abort(); }, 5000);
+            }
             return fetch(new URL(this.config.sessionPath, window.location.origin).href, { credentials: 'same-origin', signal: signal })
                 .then(function (resp) { return resp.ok ? resp.json() : null; })
                 .then(function (body) {
@@ -632,7 +640,8 @@
                     self.setCookie(self.getCookieName('session'), token);
                     return token;
                 })
-                .catch(function () { return cookieToken; });
+                .catch(function () { return cookieToken; })
+                .finally(function () { clearTimeout(timer); });
         }
 
         handleWidgetLoaded () {
