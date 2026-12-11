@@ -609,6 +609,9 @@ func collectAttachments(envelope *enmime.Envelope) []attachment.Attachment {
 	}
 
 	for _, part := range envelope.Inlines {
+		if isInlineBodyPart(part) {
+			continue
+		}
 		attachments = append(attachments, partToAttachment(part, dispositionForPart(part)))
 	}
 
@@ -621,6 +624,15 @@ func collectAttachments(envelope *enmime.Envelope) []attachment.Attachment {
 	}
 
 	return attachments
+}
+
+// isInlineBodyPart reports whether an inline part is a text or HTML body part (some clients, e.g. Spark, mark body parts
+// inline) rather than an attachment.
+func isInlineBodyPart(part *enmime.Part) bool {
+	if part.FileName != "" || part.ContentID != "" {
+		return false
+	}
+	return part.ContentType == "text/plain" || part.ContentType == "text/html"
 }
 
 // dispositionForPart returns inline for parts that have a ContentID, attachment otherwise.

@@ -639,6 +639,20 @@ func TestCollectAttachments_Fixtures(t *testing.T) {
 			},
 		},
 		{
+			// Spark marks the text and HTML body parts inline, without filename or cid.
+			fixture: "spark-inline-body.eml",
+			want:    nil,
+		},
+		{
+			// Inline body parts are dropped; the cid image, the named inline .txt and the PDF are kept.
+			fixture: "spark-inline-body-reply.eml",
+			want: []want{
+				{name: "screenshot.png", contentID: "screenshot@example.com", contentType: "image/png", disposition: attachment.DispositionInline},
+				{name: "notes.txt", contentType: "text/plain", disposition: attachment.DispositionAttachment},
+				{name: "receipt.pdf", contentType: "application/pdf", disposition: attachment.DispositionAttachment},
+			},
+		},
+		{
 			fixture: "mixed-attachments.eml",
 			want: []want{
 				{name: "logo.png", contentID: "logo@example.com", contentType: "image/png", disposition: attachment.DispositionInline},
@@ -1538,4 +1552,39 @@ func serveEncodedSenderEnvelope(listener net.Listener, from string) error {
 		}
 	}
 	return nil
+}
+
+// TestInlineBodyParts_StayInBody checks that inline body parts skipped by collectAttachments still end up in the body.
+func TestInlineBodyParts_StayInBody(t *testing.T) {
+	tests := []struct {
+		fixture  string
+		wantText string
+		wantHTML string
+	}{
+		{fixture: "spark-inline-body.eml", wantText: "Hello, where is my order?", wantHTML: "<div>Hello, where is my order?</div>"},
+		{fixture: "spark-inline-body-reply.eml", wantText: "Here is the receipt and a screenshot.", wantHTML: "<div>Here is the receipt and a screenshot.</div>"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.fixture, func(t *testing.T) {
+			f, err := os.Open(filepath.Join("testdata", tt.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+
+			envelope, err := enmime.ReadEnvelope(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(envelope.Text, tt.wantText) {
+				t.Errorf("expected text body to contain %q, got %q", tt.wantText, envelope.Text)
+			}
+			html := strings.Join(extractAllHTMLParts(envelope.Root), "")
+			if !strings.Contains(html, tt.wantHTML) {
+				t.Errorf("expected HTML body to contain %q, got %q", tt.wantHTML, html)
+			}
+		})
+	}
 }
