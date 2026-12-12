@@ -187,7 +187,7 @@ func TestQueueWhatsAppReplyVariables(t *testing.T) {
 		if _, err := users.LinkChannelIdentity(otherID, "whatsapp", "15550000200"); err != nil {
 			t.Fatal(err)
 		}
-		if err := users.UpdateWhatsAppIdentities(user.WhatsAppIdentityChange{OldPhone: "15550000100", NewPhone: "15550000200", WABAID: "WABA-A"}); err != nil {
+		if err := users.UpdateChannelIdentities(whatsappChannel.ChannelWhatsApp, user.ChannelIdentityChange{OldPhone: "15550000100", NewPhone: "15550000200", AccountID: "WABA-A"}); err != nil {
 			t.Fatal(err)
 		}
 		record, err := inboxes.GetDBRecord(inboxID)
@@ -197,7 +197,7 @@ func TestQueueWhatsAppReplyVariables(t *testing.T) {
 		if _, err := m.prepareWhatsAppOutbound(record, conv.UUID, "hello", false /** hasAttachments **/, map[string]any{}); err == nil {
 			t.Fatal("queued a reply to a retired phone")
 		}
-		if to, err := users.GetWhatsAppRecipient(contactID, "WABA-A"); err != nil || to != "" {
+		if to, err := users.GetChannelRecipient(contactID, whatsappChannel.ChannelWhatsApp, "WABA-A"); err != nil || to != "" {
 			t.Fatalf("unexpected outbound identity %q, %v", to, err)
 		}
 	})

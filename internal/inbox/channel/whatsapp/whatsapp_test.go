@@ -22,7 +22,7 @@ type testIdentityStore struct {
 	identifier string
 }
 
-func (s *testIdentityStore) GetWhatsAppRecipient(int, string) (string, error) {
+func (s *testIdentityStore) GetChannelRecipient(int, string, string) (string, error) {
 	return s.identifier, nil
 }
 

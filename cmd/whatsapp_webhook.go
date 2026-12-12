@@ -239,7 +239,7 @@ func applyWhatsAppReceipt(app *App, st whatsapp.ParsedStatus) error {
 	}
 	for _, identifier := range []string{st.RecipientUserID, st.RecipientParentUserID} {
 		if whatsapp.IsBSUID(identifier) {
-			if err := app.user.LinkWhatsAppReceipt(id, identifier, st.WABAID, st.Timestamp); err != nil {
+			if err := app.user.LinkChannelReceipt(id, whatsappChannel.ChannelWhatsApp, identifier, st.WABAID, st.Timestamp); err != nil {
 				return err
 			}
 		}
@@ -409,11 +409,11 @@ func applyWhatsAppSystemEvent(app *App, m whatsapp.ParsedMessage) error {
 		ing.identityMu.Lock()
 		defer ing.identityMu.Unlock()
 	}
-	return app.user.UpdateWhatsAppIdentities(user.WhatsAppIdentityChange{
+	return app.user.UpdateChannelIdentities(whatsappChannel.ChannelWhatsApp, user.ChannelIdentityChange{
 		OldPhone: oldPhone, NewPhone: newPhone,
 		OldUserID: m.SystemPreviousUserID, NewUserID: m.SystemNewUserID,
 		OldParentUserID: m.SystemPreviousParentUserID, NewParentUserID: m.SystemNewParentUserID,
-		WABAID: m.WABAID, ChangedAt: m.Timestamp,
+		AccountID: m.WABAID, ChangedAt: m.Timestamp,
 	})
 }
 
@@ -573,7 +573,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 	}
 
 	// Route delayed messages to the previous owner without restoring retired IDs.
-	if id, err := app.user.GetRetiredWhatsAppContact(identities, m.Timestamp); err != nil || id != 0 {
+	if id, err := app.user.GetRetiredChannelIdentityOwner(whatsappChannel.ChannelWhatsApp, identities, m.Timestamp); err != nil || id != 0 {
 		return id, err
 	}
 	first, last := splitName(m.ContactName)
@@ -583,7 +583,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 		LastName:  last,
 	}
 
-	owners, err := app.user.GetWhatsAppIdentityOwners(identities, inboxID)
+	owners, err := app.user.GetChannelIdentityOwners(whatsappChannel.ChannelWhatsApp, identities, inboxID)
 	if err != nil {
 		return 0, err
 	}
@@ -608,7 +608,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 		}
 	}
 	for _, identifier := range missing {
-		linkedID, err := app.user.LinkWhatsAppIdentity(id, identifier, m.Timestamp)
+		linkedID, err := app.user.ActivateChannelIdentity(id, whatsappChannel.ChannelWhatsApp, identifier, m.Timestamp)
 		if err != nil {
 			return 0, err
 		}
@@ -621,13 +621,13 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 		if !whatsapp.IsBSUID(identifier) {
 			continue
 		}
-		if err := app.user.RegisterWhatsAppAccount(id, identifier, wabaID); err != nil {
+		if err := app.user.RegisterChannelAccount(id, whatsappChannel.ChannelWhatsApp, identifier, wabaID); err != nil {
 			return 0, err
 		}
 	}
 
 	if m.ContactUsername != "" {
-		if err := app.user.UpdateWhatsAppUsername(id, m.ContactUsername, m.Timestamp); err != nil {
+		if err := app.user.UpdateChannelUsername(id, whatsappChannel.ChannelWhatsApp, m.ContactUsername, m.Timestamp); err != nil {
 			return 0, err
 		}
 	}

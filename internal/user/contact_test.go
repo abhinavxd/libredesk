@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
@@ -91,6 +92,46 @@ func insertVisitor(t *testing.T, db *sqlx.DB, email string) int {
 		t.Fatalf("inserting visitor: %v", err)
 	}
 	return id
+}
+
+func TestChannelIdentityIsolation(t *testing.T) {
+	u, db := newTestManager(t)
+	first := newContact("first@example.com", "", "First", "")
+	second := newContact("second@example.com", "", "Second", "")
+	resolve(t, u, first, models.ContactReuse)
+	resolve(t, u, second, models.ContactReuse)
+	before := time.Unix(100, 0)
+	if err := u.LinkChannelReceipt(first.ID, "email", "shared", "account", before); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.LinkChannelReceipt(second.ID, "livechat", "shared", "account", before); err != nil {
+		t.Fatal(err)
+	}
+	change := ChannelIdentityChange{OldUserID: "shared", NewUserID: "new", AccountID: "account", ChangedAt: time.Unix(200, 0)}
+	if err := u.UpdateChannelIdentities("livechat", change); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		channel, recipient       string
+		contactID, previousOwner int
+	}{
+		{"email", "shared", first.ID, 0},
+		{"livechat", "new", second.ID, second.ID},
+	} {
+		if got, err := u.GetChannelRecipient(tc.contactID, tc.channel, "account"); err != nil || got != tc.recipient {
+			t.Errorf("%s recipient = %q, want %q, %v", tc.channel, got, tc.recipient, err)
+		}
+		if got, err := u.GetRetiredChannelIdentityOwner(tc.channel, []string{"shared"}, before); err != nil || got != tc.previousOwner {
+			t.Errorf("%s previous owner = %d, want %d, %v", tc.channel, got, tc.previousOwner, err)
+		}
+		if err := u.UpdateChannelUsername(first.ID, tc.channel, tc.recipient, before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var namesMatch bool
+	if err := db.Get(&namesMatch, `SELECT meta->>'email_username' = 'shared' AND meta->>'livechat_username' = 'new' FROM users WHERE id = $1`, first.ID); err != nil || !namesMatch {
+		t.Fatalf("channel usernames were not stored separately: %v", err)
+	}
 }
 
 func TestResolveContactReuse(t *testing.T) {
