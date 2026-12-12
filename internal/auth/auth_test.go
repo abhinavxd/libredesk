@@ -223,7 +223,11 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 	provider := Provider{ID: 1, ProviderURL: server.URL, ClientID: "desk", RedirectURL: func() (string, error) { return "https://app.example.com/finish", nil }}
 	tightened, removed := provider, provider
 	tightened.ID, removed.ID = 3, 4
-	a, err := New(Config{Providers: []Provider{provider, tightened, removed}}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
+	replaced, changedClient, rotatedSecret := provider, provider, provider
+	replaced.ID, changedClient.ID, rotatedSecret.ID = 5, 6, 7
+	rotatedSecret.ClientSecret = "old"
+	cfg := Config{Providers: []Provider{provider, tightened, removed, replaced, changedClient, rotatedSecret}}
+	a, err := New(cfg, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,6 +286,24 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 	duringDiscovery(4, func() { a.RemoveProvider(4) })
 	if _, ok := a.providers[4]; ok {
 		t.Fatal("provider removed during discovery was stored")
+	}
+
+	replaced.ProviderURL = server.URL + "/new"
+	changedClient.ClientID = "new"
+	rotatedSecret.ClientSecret = "new"
+	duringDiscovery(replaced.ID, func() {
+		unavailable := Provider{ID: 2, ProviderURL: server.URL + "/unavailable"}
+		if err := a.Reload(Config{Providers: []Provider{unavailable, replaced, changedClient, rotatedSecret}}); err == nil {
+			t.Error("expected failed discovery")
+		}
+	})
+	if _, ok := a.providers[replaced.ID]; ok {
+		t.Error("discovery stored the replaced issuer")
+	}
+	for _, id := range []int{replaced.ID, changedClient.ID, rotatedSecret.ID} {
+		if _, err := a.LoginURL(id, "state"); err == nil {
+			t.Errorf("provider %d accepted login with obsolete settings", id)
+		}
 	}
 
 	a.RemoveProvider(1)

@@ -101,6 +101,7 @@ func New(cfg Config, i18n *i18n.I18n, rd *redis.Client, logger *logf.Logger, dia
 		lifetime = defaultSessionLifetime
 	}
 	cfg.SessionLifetime = lifetime
+	cfg.Providers = slices.Clone(cfg.Providers)
 
 	sess := simplesessions.New(simplesessions.Options{
 		EnableAutoCreate: false,
@@ -153,17 +154,26 @@ func (a *Auth) Reload(cfg Config) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	// Enforce stricter verification even when discovery prevents a full reload.
+	// Apply stricter verification and invalidate stale retries even if discovery fails.
 	for _, provider := range cfg.Providers {
-		if current, ok := a.providers[provider.ID]; ok && provider.VerifyEmail {
-			current.verifyEmail = true
-			a.providers[provider.ID] = current
+		if current, ok := a.providers[provider.ID]; ok {
+			if provider.VerifyEmail {
+				current.verifyEmail = true
+				a.providers[provider.ID] = current
+			}
+			continue
 		}
-		// a.cfg too, since a provider that is not initialized yet is initialized from it on first use.
 		for i, p := range a.cfg.Providers {
-			if p.ID == provider.ID && provider.VerifyEmail {
+			if p.ID != provider.ID {
+				continue
+			}
+			if p.ProviderURL != provider.ProviderURL || p.ClientID != provider.ClientID || p.ClientSecret != provider.ClientSecret {
+				// Discovery already in progress checks this list before storing its result.
+				a.cfg.Providers = slices.Delete(a.cfg.Providers, i, i+1)
+			} else if provider.VerifyEmail {
 				a.cfg.Providers[i].VerifyEmail = true
 			}
+			break
 		}
 	}
 
@@ -177,7 +187,7 @@ func (a *Auth) Reload(cfg Config) error {
 		}
 	}
 
-	a.cfg.Providers = cfg.Providers
+	a.cfg.Providers = slices.Clone(cfg.Providers)
 	a.oauthCfgs = oauthCfgs
 	a.providers = providers
 	a.redirectURLs = redirectURLs
