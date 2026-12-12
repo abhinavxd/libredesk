@@ -184,7 +184,7 @@ func (p *WebhookPayload) ExtractMessages() []ParsedMessage {
 			for _, m := range c.Value.Messages {
 				var ct WebhookContact
 				if m.Type != "system" {
-					ct = matchContact(c.Value.Contacts, m.From, m.FromUserID, m.FromParentUserID, len(c.Value.Messages) == 1)
+					ct = matchContact(c.Value.Contacts, m.From, m.FromUserID, m.FromParentUserID, len(c.Value.Messages)+len(c.Value.Statuses) == 1)
 				}
 				pm := ParsedMessage{
 					From:             cmp.Or(m.From, ct.WAID),
@@ -274,7 +274,7 @@ func (p *WebhookPayload) ExtractStatuses() []ParsedStatus {
 				continue
 			}
 			for _, s := range c.Value.Statuses {
-				ct := matchContact(c.Value.Contacts, s.RecipientID, s.RecipientUserID, s.RecipientParentUserID, len(c.Value.Statuses) == 1)
+				ct := matchContact(c.Value.Contacts, s.RecipientID, s.RecipientUserID, s.RecipientParentUserID, len(c.Value.Messages)+len(c.Value.Statuses) == 1)
 				ps := ParsedStatus{
 					WABAID:                e.ID,
 					PhoneNumberID:         c.Value.Metadata.PhoneNumberID,

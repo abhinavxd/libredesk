@@ -52,6 +52,14 @@ describe('Contact Form Schema', () => {
         expect(() => schema.parse(form)).toThrow()
     })
 
+    test('an existing WhatsApp identity allows edits without a phone or email', () => {
+        const values = { first_name: 'Jane', email: null, phone_number: null }
+        const edit = createFormSchema(mockT, [{ channel: 'whatsapp', identifier: 'US.A' }])
+        expect(edit.safeParse(values).success).toBe(true)
+        expect(schema.safeParse(values).success).toBe(false)
+        expect(edit.safeParse({ ...values, email: 'invalid' }).success).toBe(false)
+    })
+
     test('email invalid format', () => {
         expect(() => schema.parse({ ...validForm, email: 'john' })).toThrow()
         expect(() => schema.parse({ ...validForm, email: 'john@' })).toThrow()

@@ -132,6 +132,9 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 
 	// A message can precede its sender's ID change or delivery receipt in the same batch.
 	messages := payload.ExtractMessages()
+	slices.SortStableFunc(messages, func(a, b whatsapp.ParsedMessage) int {
+		return a.Timestamp.Compare(b.Timestamp)
+	})
 	for _, msg := range messages {
 		if msg.Type == "system" {
 			if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
@@ -208,7 +211,7 @@ func applyWhatsAppReceipt(app *App, st whatsapp.ParsedStatus) error {
 			}
 		}
 	}
-	return nil
+	return app.user.ApplyPendingWhatsAppChanges(id)
 }
 
 func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsapp.ParsedMessage) error {
@@ -520,8 +523,9 @@ func whatsAppSenderIdentities(m whatsapp.ParsedMessage) []string {
 // upsertWhatsAppContact resolves the contact by any of its identities and links the ones it lacks, so a phone number that arrives after a BSUID-only message (or the reverse) lands on the same contact.
 func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, identities []string, wabaID string) (int, error) {
 	if ing := app.ingester(); ing != nil {
-		ing.identityMu.RLock()
-		defer ing.identityMu.RUnlock()
+		// Two messages on opposite sides of a pending change share no sender lock.
+		ing.identityMu.Lock()
+		defer ing.identityMu.Unlock()
 	}
 
 	// Resolve late deliveries without restoring an old identifier or changing a later owner's profile.
@@ -542,7 +546,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 	var id int
 	missing := slices.Clone(identities)
 	if len(owners) == 0 {
-		id, err = app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, missing[0], &contact)
+		id, err = app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, missing[0], &contact, m.Timestamp)
 		if err != nil {
 			return 0, err
 		}
@@ -579,7 +583,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 	}
 
 	if m.ContactUsername != "" {
-		if err := app.user.UpdateWhatsAppUsername(id, m.ContactUsername); err != nil {
+		if err := app.user.UpdateWhatsAppUsername(id, m.ContactUsername, m.Timestamp); err != nil {
 			return 0, err
 		}
 	}
@@ -592,7 +596,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 			app.lo.Error("error updating whatsapp contact name", "user_id", id, "error", err)
 		}
 	}
-	return id, nil
+	return id, app.user.ApplyPendingWhatsAppChanges(id)
 }
 
 func splitName(name string) (string, string) {

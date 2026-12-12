@@ -221,7 +221,7 @@ const userStore = useUserStore()
 const contactStore = useContactStore()
 
 const form = useForm({
-  validationSchema: toTypedSchema(createFormSchema(t))
+  validationSchema: computed(() => toTypedSchema(createFormSchema(t, contact.value?.channel_identities)))
 })
 
 const canOpenActionsMenu = computed(

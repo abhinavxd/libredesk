@@ -257,8 +257,10 @@ WHERE id = $1
   AND (phone_number IS NULL OR phone_number = '');
 
 -- name: update-whatsapp-username
-UPDATE users SET whatsapp_username = $2, updated_at = now()
-WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL AND whatsapp_username <> $2;
+UPDATE users SET whatsapp_username = $2, whatsapp_username_seen_at = $3,
+    updated_at = CASE WHEN whatsapp_username <> $2 THEN now() ELSE updated_at END
+WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
+    AND (whatsapp_username_seen_at IS NULL OR whatsapp_username_seen_at < $3);
 
 -- name: replace-whatsapp-phone
 -- Preserve numbers entered separately by an agent.
@@ -282,21 +284,23 @@ SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels A
 SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 AND retired_at IS NULL ORDER BY id;
 
 -- name: get-whatsapp-identity-owners
--- A blocked alias stays blocked. Otherwise prefer inbox history, breaking ties in sender address order.
+-- A blocked alias stays blocked. Prefer an open conversation, then resolved history, then sender address order.
 SELECT ci.contact_id, ci.identifier
 FROM contact_channel_identities ci
 JOIN users u ON u.id = ci.contact_id
 WHERE ci.channel = 'whatsapp' AND ci.retired_at IS NULL AND ci.identifier = ANY($1::text[])
-ORDER BY u.enabled, EXISTS (
-    SELECT 1 FROM conversations c WHERE c.contact_id = ci.contact_id AND c.inbox_id = $2
-) DESC, array_position($1::text[], ci.identifier);
+ORDER BY u.enabled, (
+    SELECT bool_or(s.category != 'resolved')
+    FROM conversations c JOIN conversation_statuses s ON s.id = c.status_id
+    WHERE c.contact_id = ci.contact_id AND c.inbox_id = $2
+) DESC NULLS LAST, array_position($1::text[], ci.identifier);
 
 -- name: get-whatsapp-recipient
 -- A shared phone works across portfolios. A BSUID only works for accounts that received it.
 SELECT identifier FROM contact_channel_identities
 WHERE contact_id = $1 AND channel = 'whatsapp' AND retired_at IS NULL
     AND (identifier ~ '^[0-9]+$' OR $2 = ANY(whatsapp_account_ids))
-ORDER BY (identifier ~ '^[0-9]+$') DESC, id LIMIT 1;
+ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIMIT 1;
 
 -- name: get-retired-whatsapp-contact
 -- The first retirement after the message identifies the owner before any later reuse of the number.
@@ -310,6 +314,26 @@ SELECT contact_id FROM contact_channel_identities
 WHERE channel = 'whatsapp' AND identifier = $1 AND (retired_at IS NULL OR retired_at = $2)
     AND (valid_from IS NULL OR valid_from <= $2)
 ORDER BY retired_at NULLS LAST LIMIT 1;
+
+-- name: save-pending-whatsapp-change
+INSERT INTO pending_whatsapp_identity_changes
+    (old_phone, new_phone, old_user_id, new_user_id, old_parent_user_id, new_parent_user_id, waba_id, changed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT DO NOTHING;
+
+-- name: take-pending-whatsapp-change
+-- A replacement BSUID can establish ownership even when the first message arrives after a change.
+DELETE FROM pending_whatsapp_identity_changes
+WHERE (waba_id, changed_at, old_phone, old_user_id, old_parent_user_id) = (
+    SELECT p.waba_id, p.changed_at, p.old_phone, p.old_user_id, p.old_parent_user_id
+    FROM pending_whatsapp_identity_changes p
+    JOIN contact_channel_identities ci ON ci.contact_id = $1 AND ci.channel = 'whatsapp' AND ci.retired_at IS NULL
+    WHERE (ci.identifier IN (p.old_phone, p.old_user_id, p.old_parent_user_id)
+           AND (ci.valid_from IS NULL OR ci.valid_from <= p.changed_at))
+       OR ci.identifier IN (p.new_user_id, p.new_parent_user_id)
+    ORDER BY p.changed_at LIMIT 1
+)
+RETURNING *;
 
 -- name: get-whatsapp-replacement-owner
 -- An early inbound message can establish ownership before the number change reaches us.
@@ -342,23 +366,27 @@ WHERE contact_id = $1 AND channel = 'whatsapp' AND identifier = $2 AND retired_a
     AND ($4 <> '' OR NOT ($3 = ANY(whatsapp_account_ids)));
 
 -- name: insert-channel-identity
-INSERT INTO contact_channel_identities (contact_id, channel, identifier)
-VALUES ($1, $2::channels, $3)
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
+VALUES ($1, $2::channels, $3, date_trunc('second', now()))
 ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE SET updated_at = now()
 RETURNING contact_id;
 
 -- name: activate-whatsapp-identity
--- Use the event time so different business accounts can report the same number change in either order.
-INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
-SELECT $1, 'whatsapp', $2, $3
+-- An explicit replacement overrides a private retirement for this owner at the same event time.
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, phone_confirmed_at)
+SELECT $1, 'whatsapp', $2, $3, CASE WHEN $4 THEN $3::timestamptz END
 WHERE NOT EXISTS (
     SELECT 1 FROM contact_channel_identities
     WHERE channel = 'whatsapp' AND identifier = $2 AND retired_at >= $3
+        AND NOT ($4 AND contact_id = $1 AND retired_at = $3)
 )
 ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
 SET valid_from = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
-    THEN COALESCE(contact_channel_identities.valid_from, EXCLUDED.valid_from)
-    ELSE contact_channel_identities.valid_from END
+    THEN LEAST(contact_channel_identities.valid_from, EXCLUDED.valid_from)
+    ELSE contact_channel_identities.valid_from END,
+    phone_confirmed_at = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
+    THEN GREATEST(contact_channel_identities.phone_confirmed_at, EXCLUDED.phone_confirmed_at)
+    ELSE contact_channel_identities.phone_confirmed_at END
 RETURNING contact_id;
 
 -- name: retire-whatsapp-phones
@@ -366,6 +394,7 @@ WITH retired AS (
     UPDATE contact_channel_identities SET retired_at = $2
     WHERE contact_id = $1 AND channel = 'whatsapp' AND identifier ~ '^[0-9]+$' AND retired_at IS NULL
         AND (valid_from IS NULL OR valid_from < $2)
+        AND (phone_confirmed_at IS NULL OR phone_confirmed_at < $2)
     RETURNING identifier
 )
 UPDATE users SET phone_number = NULL, updated_at = now()
@@ -385,12 +414,13 @@ SELECT $1, 'whatsapp', $2, $3
 WHERE NOT EXISTS (SELECT 1 FROM retired)
     AND NOT EXISTS (
         SELECT 1 FROM contact_channel_identities
-        WHERE channel = 'whatsapp' AND identifier = $2 AND (retired_at IS NULL OR retired_at >= $3)
+        WHERE channel = 'whatsapp' AND identifier = $2
+            AND ((retired_at IS NULL AND (valid_from IS NULL OR valid_from <= $3)) OR retired_at >= $3)
     );
 
 -- name: upsert-contact-with-channel-identity
 -- Atomic: a contact with no email and no ext_id has no uniqueness key, so a separate insert + link would orphan user rows on retry.
--- $1=email, $2=first_name, $3=last_name, $4=password, $5=avatar_url, $6=channel, $7=identifier
+-- $1=email, $2=first_name, $3=last_name, $4=password, $5=avatar_url, $6=channel, $7=identifier, $8=valid from
 WITH existing AS (
     SELECT contact_id FROM contact_channel_identities
     WHERE channel = $6::channels AND identifier = $7 AND retired_at IS NULL
@@ -402,8 +432,8 @@ new_contact AS (
     RETURNING id
 ),
 new_identity AS (
-    INSERT INTO contact_channel_identities (contact_id, channel, identifier)
-    SELECT id, $6::channels, $7 FROM new_contact
+    INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
+    SELECT id, $6::channels, $7, $8 FROM new_contact
     ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE SET updated_at = now()
     RETURNING contact_id
 )

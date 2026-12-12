@@ -123,6 +123,8 @@ type queries struct {
 	GetWhatsAppIdentityOwners        *sqlx.Stmt `query:"get-whatsapp-identity-owners"`
 	GetWhatsAppRecipient             *sqlx.Stmt `query:"get-whatsapp-recipient"`
 	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
+	SavePendingWhatsAppChange        *sqlx.Stmt `query:"save-pending-whatsapp-change"`
+	TakePendingWhatsAppChange        *sqlx.Stmt `query:"take-pending-whatsapp-change"`
 	GetWhatsAppReplacementOwner      *sqlx.Stmt `query:"get-whatsapp-replacement-owner"`
 	GetWhatsAppOwnerAtChange         *sqlx.Stmt `query:"get-whatsapp-owner-at-change"`
 	GetRetiredWhatsAppContact        *sqlx.Stmt `query:"get-retired-whatsapp-contact"`

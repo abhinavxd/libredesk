@@ -206,6 +206,9 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 
 	// The new phone can appear in a message before Meta delivers the number change.
 	ingest("wamid.bsuid.4", "573009998877", "CO.200")
+	if got, err := app.user.GetWhatsAppRecipient(contactID, "WABA-A"); err != nil || got != "573009998877" {
+		t.Fatalf("recipient before the change notice = %q, %v", got, err)
+	}
 	numChange := whatsapp.ParsedMessage{ID: "wamid.bsuid.num", Type: "system", WABAID: "WABA-A", SystemType: "user_changed_number",
 		From: "573001112244", SystemNewWAID: "573009998877", SystemPreviousUserID: "CO.200", SystemNewUserID: "CO.300", Timestamp: time.Now()}
 	results := make(chan error, 2)
@@ -319,6 +322,20 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 		}
 	}
 
+	// A newer observation of the same username still rules out a delayed rename.
+	for _, update := range []struct {
+		name string
+		at   int64
+	}{{"alice", 1700000004}, {"older", 1700000003}} {
+		msg := whatsapp.ParsedMessage{FromUserID: "US.2", ContactUsername: update.name, Timestamp: time.Unix(update.at, 0)}
+		if _, err := upsertWhatsAppContact(app, inboxID, msg, whatsAppSenderIdentities(msg), "A"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := app.user.GetContactOrVisitor(contactID, "" /** email **/); err != nil || got.WhatsAppUsername != "alice" {
+		t.Fatalf("delayed message changed username to %q, %v", got.WhatsAppUsername, err)
+	}
+
 	// A parent ID can arrive before the change, even if we never saw the previous ID.
 	early := whatsapp.ParsedMessage{FromParentUserID: "US.ENT.3", Timestamp: time.Now()}
 	earlyID, err := upsertWhatsAppContact(app, inboxID, early, whatsAppSenderIdentities(early), "A")
@@ -337,6 +354,10 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 		t.Fatalf("early parent linked to %d, %v, want %d", id, err, earlyID)
 	}
 
+	if got, err := app.user.GetRetiredWhatsAppContact([]string{change.SystemPreviousParentUserID}, change.Timestamp.Add(-time.Minute)); err != nil || got != earlyID {
+		t.Fatalf("late message from the previous parent ID resolved to %d, %v, want %d", got, err, earlyID)
+	}
+
 	// A phone with no history in this inbox must not pull a reply away from the existing conversation.
 	phone := whatsapp.ParsedMessage{From: "15554445555"}
 	other, err := upsertWhatsAppContact(app, inboxID, phone, whatsAppSenderIdentities(phone), "A")
@@ -346,6 +367,13 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 	phone.FromParentUserID = "US.ENT.2"
 	if id, err := upsertWhatsAppContact(app, inboxID, phone, whatsAppSenderIdentities(phone), "A"); err != nil || id != contactID {
 		t.Fatalf("lost the existing conversation: %d, %v", id, err)
+	}
+	if _, err := db.Exec(`INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE category = 'resolved' LIMIT 1))`, other, inboxID); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := upsertWhatsAppContact(app, inboxID, phone, whatsAppSenderIdentities(phone), "A"); err != nil || id != contactID {
+		t.Fatalf("resolved phone history displaced the open conversation: %d, %v", id, err)
 	}
 	if owner, err := app.user.GetContactIDByChannelIdentity("whatsapp", phone.From); err != nil || owner != other {
 		t.Fatalf("phone ownership changed: %d, %v", owner, err)
@@ -409,6 +437,110 @@ func TestWhatsAppIdentityHistory(t *testing.T) {
 	}
 }
 
+func TestWhatsAppChangesBeforeFirstMessage(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+	inboxID, _, _ := newWhatsAppTestConversation(t, db)
+	later := whatsapp.ParsedMessage{
+		ID: "wamid.later", Type: "system", WABAID: "A", SystemType: "user_changed_number",
+		From: "15550000002", SystemNewWAID: "15550000003", SystemPreviousUserID: "US.B", SystemNewUserID: "US.C",
+		Timestamp: time.Unix(300, 0),
+	}
+	for range 2 {
+		if err := ingestWhatsAppMessage(t.Context(), app, inboxID, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
+		"metadata":{"phone_number_id":"PN-A"},
+		"messages":[
+			{"type":"text","id":"wamid.first","timestamp":"100","from":"15550000001","from_user_id":"US.A","text":{"body":"Hi"}},
+			{"type":"system","id":"wamid.earlier","timestamp":"200","from":"15550000001","system":{
+				"type":"user_changed_number","wa_id":"15550000002","previous_user_id":"US.A","user_id":"US.B"}}
+		]}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := processWhatsAppPayload(ctx, app, inboxID, payload); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation after contact resolution, got %v", err)
+	}
+	id, err := app.user.GetRetiredWhatsAppContact([]string{"US.A"}, time.Unix(100, 0))
+	if err != nil || id == 0 {
+		t.Fatalf("original sender = %d, %v", id, err)
+	}
+	if got, err := app.user.GetWhatsAppRecipient(id, "A"); err != nil || got != "15550000003" {
+		t.Fatalf("recipient after both changes = %q, %v", got, err)
+	}
+	if got, err := app.user.GetContactIDByChannelIdentity("whatsapp", "US.C"); err != nil || got != id {
+		t.Fatalf("latest identity belongs to %d, %v, want %d", got, err, id)
+	}
+	var pending int
+	if err := db.Get(&pending, "SELECT count(*) FROM pending_whatsapp_identity_changes"); err != nil || pending != 0 {
+		t.Fatalf("pending changes = %d, %v", pending, err)
+	}
+
+	// A new sender may first appear under the replacement ID after the notice arrived.
+	change := user.WhatsAppIdentityChange{OldUserID: "US.OLD", NewUserID: "US.NEW", NewPhone: "15550000009", WABAID: "A", ChangedAt: time.Unix(400, 0)}
+	if err := app.user.UpdateWhatsAppIdentities(change); err != nil {
+		t.Fatal(err)
+	}
+	first := whatsapp.ParsedMessage{FromUserID: change.NewUserID, Timestamp: time.Unix(500, 0)}
+	replacement, err := upsertWhatsAppContact(app, inboxID, first, whatsAppSenderIdentities(first), "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := app.user.GetWhatsAppRecipient(replacement, "A"); err != nil || got != change.NewPhone {
+		t.Fatalf("replacement ID failed to link the shared phone, got %q, %v", got, err)
+	}
+
+	// An older notice must not redirect the new owner of a recycled phone.
+	msg := whatsapp.ParsedMessage{From: "15550000004", FromUserID: "US.D", Timestamp: time.Unix(500, 0)}
+	current, err := upsertWhatsAppContact(app, inboxID, msg, whatsAppSenderIdentities(msg), "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	later.From, later.SystemNewWAID = msg.From, "15550000005"
+	later.SystemPreviousUserID, later.SystemNewUserID = "US.PREV", "US.NEXT"
+	later.ID = "wamid.delayed"
+	if err := ingestWhatsAppMessage(t.Context(), app, inboxID, later); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := app.user.GetWhatsAppRecipient(current, "A"); err != nil || got != msg.From {
+		t.Fatalf("recycled phone redirected to %q, %v", got, err)
+	}
+}
+
+func TestWhatsAppConcurrentIdentityChange(t *testing.T) {
+	app, _ := newWhatsAppIngestApp(t)
+	at := time.Now().UTC().Truncate(time.Second)
+	change := user.WhatsAppIdentityChange{OldUserID: "US.OLD", NewUserID: "US.NEW", WABAID: "A", ChangedAt: at}
+	if err := app.user.UpdateWhatsAppIdentities(change); err != nil {
+		t.Fatal(err)
+	}
+	owners := make(chan int, 2)
+	for _, msg := range []whatsapp.ParsedMessage{
+		{FromUserID: change.OldUserID, Timestamp: at.Add(-time.Second)},
+		{FromUserID: change.NewUserID, Timestamp: at.Add(time.Second)},
+	} {
+		go func() {
+			id, err := upsertWhatsAppContact(app, 0 /** inboxID **/, msg, whatsAppSenderIdentities(msg), change.WABAID)
+			if err != nil {
+				t.Error(err)
+			}
+			owners <- id
+		}()
+	}
+	first, second := <-owners, <-owners
+	if first != second {
+		t.Fatalf("messages before and after the change created contacts %d and %d", first, second)
+	}
+	if got, err := app.user.GetWhatsAppRecipient(first, change.WABAID); err != nil || got != change.NewUserID {
+		t.Fatalf("reply would go to %q, %v", got, err)
+	}
+}
+
 func TestWhatsAppNumberChangeAcrossAccounts(t *testing.T) {
 	app, _ := newWhatsAppIngestApp(t)
 	at := time.Now().UTC().Truncate(time.Second)
@@ -440,6 +572,10 @@ func TestWhatsAppNumberChangeAcrossAccounts(t *testing.T) {
 			oldPhone, newPhone = "573000005555", "573000006666"
 		}
 		previous := create(whatsapp.ParsedMessage{From: oldPhone, FromUserID: "CO." + oldPhone, WABAID: "B", Timestamp: at.Add(-time.Hour)})
+		// The replacement phone was already linked before either account reported the change.
+		if _, err := app.user.LinkWhatsAppIdentity(previous, newPhone, at.Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
 		events := []whatsapp.ParsedMessage{
 			{SystemType: "user_changed_number", WABAID: "A", Timestamp: at, From: oldPhone, SystemNewWAID: newPhone},
 			{SystemType: "user_changed_user_id", WABAID: "B", Timestamp: at, SystemPreviousUserID: "CO." + oldPhone, SystemNewUserID: "CO." + newPhone},

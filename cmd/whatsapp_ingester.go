@@ -33,7 +33,7 @@ type whatsAppJob struct {
 type WhatsAppIngester struct {
 	queue       *streamqueue.Queue
 	sourceLocks *keyedLock
-	identityMu  sync.RWMutex
+	identityMu  sync.Mutex
 }
 
 // keyedLock serializes work per string key. Entries are refcounted and dropped once the last holder releases.
