@@ -78,6 +78,55 @@ describe('reply status updates', () => {
     expect(store.conversationMessages[2]).toMatchObject({ uuid: second, status: 'pending' })
   })
 
+  it.each(['request', 'history'])('keeps the live status when another browser loads a reply via %s', async (source) => {
+    const store = setup()
+    const loading = Promise.withResolvers()
+    const message = { ...reply, type: 'outgoing', status: 'pending', content: 'Hello' }
+    api.getConversationMessage.mockReturnValueOnce(loading.promise)
+    const pending = store.updateConversationMessage(message)
+    store.mergeMessageUpdate({ ...reply, status: 'sent' })
+    if (source === 'history') {
+      api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [message], page: 2, total_pages: 2 } } })
+      await store.fetchNextMessages()
+    }
+    loading.resolve({ data: { data: message } })
+    await pending
+
+    expect(store.conversationMessages[1]).toMatchObject({ status: 'sent', content: 'Hello' })
+    expect(api.getConversationMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['before', 'after'])('shows rendered text when the send response arrives %s the status', async (order) => {
+    const store = setup()
+    const echoId = store.addPendingMessage(reply.conversation_uuid, 'Hi {{ .Contact.FirstName }}', false /* isPrivate */, { id: 7 })
+    const message = { ...reply, type: 'outgoing', echo_id: echoId }
+    const response = { ...message, private: false, content: 'Hi Ada', text_content: 'Hi Ada', content_type: 'html', status: 'pending' }
+    if (order === 'before') store.confirmSentMessage(reply.conversation_uuid, echoId, response)
+    store.mergeMessageUpdate({ ...message, status: 'failed', meta: { provider_failure_reason: 'Rejected' } })
+    await vi.advanceTimersByTimeAsync(11000)
+    await store.updateConversationMessage(message)
+    if (order === 'after') store.confirmSentMessage(reply.conversation_uuid, echoId, response)
+
+    expect(store.conversationMessages).toHaveLength(2)
+    expect(store.conversationMessages[1]).toMatchObject({
+      render_key: echoId, content: 'Hi Ada', text_content: 'Hi Ada', status: 'failed', meta: { provider_failure_reason: 'Rejected' }
+    })
+    expect(api.getConversationMessage).not.toHaveBeenCalled()
+  })
+
+  it('keeps the status from reloaded history when an earlier send response arrives during reconnect', async () => {
+    const store = setup()
+    const echoId = store.addPendingMessage(reply.conversation_uuid, 'My reply', false /* isPrivate */, { id: 7 })
+    const history = Promise.withResolvers()
+    api.getConversationMessages.mockReturnValueOnce(history.promise)
+    const recovery = store.refreshMessagesAfterReconnect()
+    const message = { ...reply, type: 'outgoing', private: false, content: 'My reply', status: 'pending' }
+    store.confirmSentMessage(reply.conversation_uuid, echoId, message)
+    history.resolve({ data: { data: { results: [oldMessage, { ...message, status: 'failed' }], page: 1, total_pages: 1 } } })
+    await recovery
+    expect(store.conversationMessages[1].status).toBe('failed')
+  })
+
   it('uses the latest status from history after reconnecting', async () => {
     const store = setup()
     const echoId = store.addPendingMessage(reply.conversation_uuid, 'My reply', false /* isPrivate */, { id: 7 })

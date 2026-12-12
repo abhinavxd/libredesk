@@ -546,11 +546,16 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
-  const hasPendingMessages = computed(() => [...messages.pending.values()].includes(conversation.data?.uuid))
+  const hasPendingMessages = computed(() =>
+    [...messages.pending.values()].some(pending => pending.conversationUUID === conversation.data?.uuid)
+  )
 
+  // A history page can load the reply before its own request finishes.
   function clearPendingMessages (uuid) {
-    for (const [messageUUID, conversationUUID] of messages.pending) {
-      if (conversationUUID === uuid && messages.data.hasMessage(uuid, messageUUID)) messages.pending.delete(messageUUID)
+    for (const [messageUUID, pending] of messages.pending) {
+      if (pending.conversationUUID !== uuid || !messages.data.hasMessage(uuid, messageUUID)) continue
+      if (pending.updates) messages.data.updateMessage(uuid, messageUUID, pending.updates)
+      messages.pending.delete(messageUUID)
     }
   }
 
@@ -622,6 +627,7 @@ export const useConversationStore = defineStore('conversation', () => {
   async function refreshMessagesAfterReconnect () {
     const generation = ++messageCacheGeneration
     const abandoned = [...messages.pending]
+    for (const [, pending] of abandoned) pending.updates = null
     for (const guard of messageLoadingGuards) guard.cancel()
     messageLoadingGuards.clear()
     messages.loading = false
@@ -635,8 +641,9 @@ export const useConversationStore = defineStore('conversation', () => {
     if (generation !== messageCacheGeneration) return
     const failed = uuid && messages.data.getLastFetchedPage(uuid) === 0
     const retries = []
-    for (const [messageUUID, conversationUUID] of abandoned) {
-      if (failed && conversationUUID === uuid && !messages.data.hasMessage(uuid, messageUUID)) {
+    for (const [messageUUID, pending] of abandoned) {
+      if (messages.pending.get(messageUUID) !== pending) continue
+      if (failed && pending.conversationUUID === uuid && !messages.data.hasMessage(uuid, messageUUID)) {
         retries.push(fetchMessage(uuid, messageUUID))
       } else {
         messages.pending.delete(messageUUID)
@@ -649,14 +656,16 @@ export const useConversationStore = defineStore('conversation', () => {
     return fetchMessages(conversation.data.uuid, true)
   }
 
+  // Keep live changes with the request so they take precedence over its older response.
   async function fetchMessage (conversationUUID, messageUUID) {
     const generation = messageCacheGeneration
-    messages.pending.set(messageUUID, conversationUUID)
+    const pending = { conversationUUID, updates: null }
+    messages.pending.set(messageUUID, pending)
     try {
       const response = await api.getConversationMessage(conversationUUID, messageUUID)
       if (generation !== messageCacheGeneration) return
       if (response?.data?.data) {
-        const newMsg = response.data.data
+        const newMsg = { ...response.data.data, ...pending.updates }
         messages.data.addMessage(conversationUUID, newMsg)
         messages.pending.delete(messageUUID)
         incrementMessageVersion()
@@ -669,6 +678,7 @@ export const useConversationStore = defineStore('conversation', () => {
         description: handleHTTPError(error).message
       })
     }
+    pending.updates = null
     staleConversationUUIDs.add(conversationUUID)
     const isCurrent = conversation.data?.uuid === conversationUUID
     if (isCurrent) await fetchMessages(conversationUUID)
@@ -1108,6 +1118,19 @@ export const useConversationStore = defineStore('conversation', () => {
     return echoId?.startsWith('pending-') && messages.data.hasMessage(conversationUUID, echoId)
   }
 
+  // Public send responses can predate live delivery updates and reconnect history.
+  function confirmSentMessage (conversationUUID, tempUUID, message) {
+    if (message.private) {
+      replacePendingMessage(conversationUUID, tempUUID, message)
+      return
+    }
+    const { uuid, id, created_at, content, text_content, content_type } = message
+    mergeMessageUpdate({
+      conversation_uuid: conversationUUID, echo_id: tempUUID,
+      uuid, id, created_at, content, text_content, content_type
+    })
+  }
+
   function replacePendingMessage (conversationUUID, tempUUID, realMessage) {
     if (messages.data.hasMessage(conversationUUID, realMessage.uuid)) {
       messages.data.removeMessage(conversationUUID, tempUUID)
@@ -1135,6 +1158,9 @@ export const useConversationStore = defineStore('conversation', () => {
       incrementMessageVersion()
     } else if (hasPendingReply(conversation_uuid, echo_id)) {
       replacePendingMessage(conversation_uuid, echo_id, { uuid, ...fields })
+    } else {
+      const pending = messages.pending.get(uuid)
+      if (pending?.conversationUUID === conversation_uuid) pending.updates = { ...pending.updates, ...fields }
     }
   }
 
@@ -1433,7 +1459,7 @@ export const useConversationStore = defineStore('conversation', () => {
     setSelectedDraftType,
     resolveDraftType,
     addPendingMessage,
-    replacePendingMessage,
+    confirmSentMessage,
     removePendingMessage,
     selectedUUIDs,
     selectedCount,
