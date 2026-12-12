@@ -962,9 +962,9 @@ CREATE TABLE contact_channel_identities (
 	channel channels NOT NULL,
 	identifier TEXT NOT NULL,
 	valid_from TIMESTAMPTZ,
-	phone_confirmed_at TIMESTAMPTZ,
+	confirmed_at TIMESTAMPTZ,
 	retired_at TIMESTAMPTZ,
-	whatsapp_account_ids TEXT[] NOT NULL DEFAULT '{}',
+	channel_account_ids TEXT[] NOT NULL DEFAULT '{}',
 	CONSTRAINT constraint_contact_channel_identities_on_identifier CHECK (length(identifier) <= 1000)
 );
 CREATE UNIQUE INDEX index_unique_active_contact_channel_identity ON contact_channel_identities (channel, identifier) WHERE retired_at IS NULL;
