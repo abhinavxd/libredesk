@@ -1147,7 +1147,7 @@ SET meta = COALESCE(m.meta, '{}'::jsonb) || $2::jsonb,
 FROM conversations c
 WHERE m.uuid = $1
   AND c.id = m.conversation_id
-RETURNING m.uuid, c.uuid AS conversation_uuid, m.meta;
+RETURNING m.uuid, m.id, m.created_at, c.uuid AS conversation_uuid, m.meta;
 
 -- name: apply-whatsapp-message-status
 -- Meta guard is monotonic (rank order) and sticky on failure. The enum status only guards against un-failing a failed message.
@@ -1172,7 +1172,7 @@ SET status = CASE WHEN m.status != 'failed' THEN $2::message_status ELSE m.statu
 FROM conversations c
 WHERE m.source_id = $1
   AND c.id = m.conversation_id
-RETURNING m.uuid, c.uuid AS conversation_uuid, m.status, m.meta;
+RETURNING m.uuid, m.id, m.created_at, c.uuid AS conversation_uuid, m.status, m.meta;
 
 -- name: get-whatsapp-read-receipt-target
 SELECT cm.source_id, c.inbox_id

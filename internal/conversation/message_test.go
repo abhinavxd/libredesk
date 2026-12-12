@@ -16,6 +16,9 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/ws"
+	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
+	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -57,6 +60,54 @@ func (s citationSettingsStore) GetAppRootURL() (string, error) {
 		(*s.lookups)++
 	}
 	return s.rootURL, nil
+}
+
+func TestReplyStatusIdentifiesPendingMessage(t *testing.T) {
+	db := testutil.NewDB(t, "reply_status")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t), wsHub: ws.NewHub(&lo, nil /** userStore **/), webhookStore: whatsAppReplyWebhook{}}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	convID, _, senderID := seedOutgoingOrderTest(t, db)
+	if _, err := db.Exec(`UPDATE users SET last_name = '' WHERE id = $1`, senderID); err != nil {
+		t.Fatal(err)
+	}
+	id := insertPendingMessage(t, db, convID, senderID, "Reply")
+	if _, err := db.Exec(`UPDATE conversation_messages SET meta = '{"echo_id":"pending-1"}', source_id = 'wamid.1' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	var reply models.Message
+	if err := m.q.GetOutgoingPendingMessages.Get(&reply, pq.Array([]int{})); err != nil {
+		t.Fatal(err)
+	}
+	client := &ws.Client{Send: make(chan wsmodels.WSMessage, 2)}
+	m.wsHub.SubscribeOpenConv(client, reply.ConversationUUID)
+	if err := m.UpdateMessageStatus(&reply, models.MessageStatusSent); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyWhatsAppStatus(reply.SourceID.String, WhatsAppStatusFailed, time.Now() /** eventAt **/, "Rejected", 0 /** errorCode **/); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{models.MessageStatusSent, models.MessageStatusFailed} {
+		select {
+		case update := <-client.Send:
+			var event struct {
+				Type string         `json:"type"`
+				Data map[string]any `json:"data"`
+			}
+			if err := json.Unmarshal(update.Data, &event); err != nil {
+				t.Fatal(err)
+			}
+			data := event.Data
+			if event.Type != wsmodels.MessageTypeMessageUpdate || data["status"] != status || data["echo_id"] != "pending-1" ||
+				data["uuid"] != reply.UUID || data["id"] != float64(id) || data["created_at"] != reply.CreatedAt.Format(time.RFC3339Nano) {
+				t.Fatalf("wrong %s update: %s", status, update.Data)
+			}
+		default:
+			t.Fatalf("missing %s update", status)
+		}
+	}
 }
 
 func TestAIConversationMessagesFilterBeforePagination(t *testing.T) {
