@@ -331,6 +331,30 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 	}
 }
 
+func TestSessionValidationDuringProviderUpdate(t *testing.T) {
+	a, _, _ := sessionAuthForTest(t, time.Hour)
+	cookie := saveTestSession(t, a, 1)
+
+	a.providerMu.Lock()
+	done := make(chan struct{})
+	defer func() {
+		a.providerMu.Unlock()
+		<-done
+	}()
+	go func() {
+		defer close(done)
+		user, err := a.ValidateSession(sessionRequest(cookie))
+		if err != nil || user.ID != 1 {
+			t.Errorf("session user=%d err=%v, want user=1", user.ID, err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("session validation blocked on a provider update")
+	}
+}
+
 func TestSessionsRejectRevokedAndLegacyCookies(t *testing.T) {
 	a, rd, _ := sessionAuthForTest(t, time.Hour)
 	first := saveTestSession(t, a, 1)
