@@ -1174,7 +1174,7 @@ func resolveWhatsAppContact(app *App, req createConversationRequest) (int, error
 		LastName:         req.LastName,
 		CustomAttributes: json.RawMessage(`{}`),
 	}
-	id, err := app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, waID, &contact)
+	id, err := app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, waID, &contact, time.Now().Truncate(time.Second) /** validFrom **/)
 	if err != nil {
 		return 0, err
 	}

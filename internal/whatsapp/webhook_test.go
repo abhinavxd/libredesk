@@ -409,6 +409,10 @@ func TestWhatsAppProfileMatching(t *testing.T) {
 		st[1].RecipientUserID != "US.B" || st[2].RecipientParentUserID != "" {
 		t.Fatalf("unexpected recipients: %+v", st)
 	}
+	mixed := wrapValue(t, `{"contacts":[{"user_id":"US.A"}],"messages":[{"from_user_id":"US.A"}],"statuses":[{"recipient_id":"123"}]}`)
+	if got := mixed.ExtractStatuses()[0].RecipientUserID; got != "" {
+		t.Fatalf("unrelated receipt inherited sender %q", got)
+	}
 	single := wrapValue(t, `{"contacts":[{"parent_user_id":"US.ENT.C"}],"messages":[{"id":"wamid.C"}]}`)
 	if got := single.ExtractMessages()[0].FromParentUserID; got != "US.ENT.C" {
 		t.Fatalf("missing contact-only sender: %q", got)

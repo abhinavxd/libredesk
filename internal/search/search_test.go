@@ -306,7 +306,11 @@ func TestContactSearchMatchesName(t *testing.T) {
 		('contact', 'literal@example.com', 'Rate%_\value', NULL, NULL, NULL),
 		('contact', 'deleted@example.com', 'Solo', NULL, NULL, now()),
 		('agent', 'agent@example.com', 'Solo', NULL, NULL, NULL),
-		('visitor', 'visitor@example.com', 'Solo', NULL, NULL, NULL)
+		('visitor', 'visitor@example.com', 'Solo', NULL, NULL, NULL);
+		INSERT INTO contact_channel_identities (contact_id, channel, identifier, retired_at)
+		SELECT id, 'whatsapp', 'US.OLD', now() FROM users WHERE first_name = 'Nameonly';
+		INSERT INTO contact_channel_identities (contact_id, channel, identifier)
+		SELECT id, 'whatsapp', 'US.NEW' FROM users WHERE first_name = 'Nameonly'
 	`); err != nil {
 		t.Fatalf("inserting contacts: %v", err)
 	}
@@ -329,6 +333,11 @@ func TestContactSearchMatchesName(t *testing.T) {
 			}
 			if len(results) != 1 || results[0].FirstName != want {
 				t.Fatalf("contact search for %q returned %+v, want only %s", term, results, want)
+			}
+			if want == "Nameonly" {
+				if ids := results[0].ChannelIdentities; len(ids) != 1 || ids[0].Identifier != "US.NEW" {
+					t.Fatalf("expected only the active WhatsApp identity, got %+v", ids)
+				}
 			}
 			if want != "Jane" && results[0].LastName != "" {
 				t.Fatalf("last name = %q, want empty string", results[0].LastName)
