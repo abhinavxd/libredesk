@@ -123,36 +123,45 @@ type templateListResponse struct {
 }
 
 type ParsedMessage struct {
-	// From is the sender's phone number (wa_id). Meta omits it for users who don't share their number, leaving only FromUserID.
+	// From is the sender's phone number (wa_id). Meta omits it for users who don't share their number, leaving only business-scoped IDs.
 	From string
 	// FromUserID is the sender's business-scoped user ID (BSUID).
-	FromUserID    string
-	ID            string
-	Timestamp     time.Time
-	Type          string
-	Text          string
-	ButtonReplyID string
-	ListReplyID   string
-	MediaID       string
-	MediaMimeType string
-	Caption       string
-	Filename      string
-	ContactName   string
-	PhoneNumberID string
-	ContextID     string
-	SystemType    string
-	SystemNewWAID string
+	FromUserID       string
+	FromParentUserID string
+	ContactUsername  string
+	WABAID           string
+	ID               string
+	Timestamp        time.Time
+	Type             string
+	Text             string
+	ButtonReplyID    string
+	ListReplyID      string
+	MediaID          string
+	MediaMimeType    string
+	Caption          string
+	Filename         string
+	ContactName      string
+	PhoneNumberID    string
+	ContextID        string
+	SystemType       string
+	SystemNewWAID    string
 
-	SystemNewUserID      string
-	SystemPreviousUserID string
+	SystemNewUserID            string
+	SystemPreviousUserID       string
+	SystemNewParentUserID      string
+	SystemPreviousParentUserID string
 }
 
 type ParsedStatus struct {
-	ErrorCode int
-	MessageID string
-	Status    string
-	Timestamp time.Time
-	UserMsg   string
+	WABAID                string
+	PhoneNumberID         string
+	RecipientUserID       string
+	RecipientParentUserID string
+	ErrorCode             int
+	MessageID             string
+	Status                string
+	Timestamp             time.Time
+	UserMsg               string
 }
 
 type ParsedTemplateStatus struct {

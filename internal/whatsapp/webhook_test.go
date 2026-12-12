@@ -99,7 +99,9 @@ func TestExtractStatuses(t *testing.T) {
 						"id": "wamid.OUT",
 						"status": "delivered",
 						"timestamp": "1716000000",
-						"recipient_id": "919876543210"
+						"recipient_id": "919876543210",
+						"recipient_user_id": "IN.A",
+						"recipient_parent_user_id": "IN.ENT.A"
 					}]
 				}
 			}]
@@ -107,7 +109,8 @@ func TestExtractStatuses(t *testing.T) {
 	}`)
 	p, _ := ParsePayload(body)
 	st := p.ExtractStatuses()
-	if len(st) != 1 || st[0].MessageID != "wamid.OUT" || st[0].Status != "delivered" {
+	if len(st) != 1 || st[0].MessageID != "wamid.OUT" || st[0].Status != "delivered" ||
+		st[0].RecipientUserID != "IN.A" || st[0].RecipientParentUserID != "IN.ENT.A" {
 		t.Fatalf("unexpected statuses: %+v", st)
 	}
 }
@@ -374,60 +377,41 @@ func TestExtractMessages_SystemNumberChangeLegacyField(t *testing.T) {
 	}
 }
 
-// Users who don't share their phone number are identified only by a business-scoped user ID (BSUID).
-func TestExtractMessages_BSUIDWithoutPhone(t *testing.T) {
+func TestWhatsAppProfileMatching(t *testing.T) {
 	p := wrapValue(t, `{
-		"messaging_product": "whatsapp",
-		"metadata": {"display_phone_number": "+1", "phone_number_id": "PN-1"},
-		"contacts": [{"profile": {"name": "Jane Doe", "username": "jane"}, "user_id": "CO.13491208655302741918"}],
-		"messages": [{"from_user_id": "CO.13491208655302741918", "id": "wamid.BSUID", "timestamp": "1716000000", "type": "text", "text": {"body": "hello"}}]
-	}`)
-	msgs := p.ExtractMessages()
-	if len(msgs) != 1 {
-		t.Fatalf("expected 1 message, got %d", len(msgs))
-	}
-	m := msgs[0]
-	if m.From != "" || m.FromUserID != "CO.13491208655302741918" || m.ID != "wamid.BSUID" || m.Text != "hello" {
-		t.Fatalf("unexpected parsed message: %+v", m)
-	}
-	if m.ContactName != "Jane Doe" {
-		t.Fatalf("expected contact name Jane Doe, got %q", m.ContactName)
-	}
-}
-
-func TestExtractMessages_BSUIDWithPhone(t *testing.T) {
-	p := wrapValue(t, `{
-		"contacts": [
-			{"profile": {"name": "Other"}, "wa_id": "15550000000", "user_id": "US.111"},
-			{"profile": {"name": "Jane Doe"}, "wa_id": "919876543210", "user_id": "IN.222"}
+		"metadata":{"phone_number_id":"PN-1"},
+		"contacts":[
+			{"wa_id":"123","user_id":"US.A","parent_user_id":"US.ENT.A","profile":{"name":"Alice","username":" @alice "}},
+			{"user_id":"US.B","parent_user_id":"US.ENT.B","profile":{"name":"Bob"}}
 		],
-		"messages": [{"from": "919876543210", "from_user_id": "IN.222", "id": "wamid.BOTH", "timestamp": "1716000000", "type": "text", "text": {"body": "hi"}}]
-	}`)
-	m := p.ExtractMessages()[0]
-	if m.From != "919876543210" || m.FromUserID != "IN.222" || m.ContactName != "Jane Doe" {
-		t.Fatalf("unexpected parsed message: %+v", m)
-	}
-}
-
-// With several contacts and no phone, the name is matched by user_id.
-func TestExtractMessages_BSUIDContactNameByUserID(t *testing.T) {
-	p := wrapValue(t, `{
-		"contacts": [
-			{"profile": {"name": "Other"}, "user_id": "US.111"},
-			{"profile": {"name": "Jane Doe"}, "user_id": "IN.222"}
+		"messages":[
+			{"from":"123"},
+			{"from_user_id":"US.B"},
+			{"from_parent_user_id":"US.ENT.B"},
+			{"from":"456","from_user_id":"US.A"}
 		],
-		"messages": [{"from_user_id": "IN.222", "id": "wamid.NAME", "timestamp": "1716000000", "type": "text", "text": {"body": "hi"}}]
+		"statuses":[{"recipient_id":"123"},{"recipient_parent_user_id":"US.ENT.B"},{"recipient_user_id":"US.C"}]
 	}`)
-	if got := p.ExtractMessages()[0].ContactName; got != "Jane Doe" {
-		t.Fatalf("expected contact name Jane Doe, got %q", got)
+	m := p.ExtractMessages()
+	if len(m) != 4 || m[0].From != "123" || m[0].FromUserID != "US.A" || m[0].FromParentUserID != "US.ENT.A" || m[0].ContactUsername != "alice" {
+		t.Fatalf("unexpected messages: %+v", m)
 	}
-}
-
-func TestExtractMessages_SystemUserIDChange(t *testing.T) {
-	msgs := messagesFrom(t, `{"id":"wamid.SYS4","timestamp":"1716000000","type":"system","system":{"type":"user_changed_user_id","body":"User changed","user_id":"CO.NEW","previous_user_id":"CO.OLD"}}`)
-	m := msgs[0]
-	if m.SystemType != "user_changed_user_id" || m.SystemNewUserID != "CO.NEW" || m.SystemPreviousUserID != "CO.OLD" {
-		t.Fatalf("unexpected system message: %+v", m)
+	for _, msg := range m[1:3] {
+		if msg.ContactName != "Bob" || msg.FromUserID != "US.B" || msg.FromParentUserID != "US.ENT.B" || msg.From != "" {
+			t.Fatalf("wrong profile for hidden number: %+v", msg)
+		}
+	}
+	if m[3].ContactName != "" {
+		t.Fatalf("matched a conflicting phone and BSUID: %+v", m[3])
+	}
+	st := p.ExtractStatuses()
+	if len(st) != 3 || st[0].WABAID != "WABA-1" || st[0].PhoneNumberID != "PN-1" || st[0].RecipientUserID != "US.A" ||
+		st[1].RecipientUserID != "US.B" || st[2].RecipientParentUserID != "" {
+		t.Fatalf("unexpected recipients: %+v", st)
+	}
+	single := wrapValue(t, `{"contacts":[{"parent_user_id":"US.ENT.C"}],"messages":[{"id":"wamid.C"}]}`)
+	if got := single.ExtractMessages()[0].FromParentUserID; got != "US.ENT.C" {
+		t.Fatalf("missing contact-only sender: %q", got)
 	}
 }
 

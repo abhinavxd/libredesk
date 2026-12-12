@@ -1,15 +1,31 @@
 package user
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 )
+
+type WhatsAppIdentityOwner struct {
+	ContactID  int    `db:"contact_id"`
+	Identifier string `db:"identifier"`
+}
+
+type WhatsAppIdentityChange struct {
+	OldPhone, NewPhone               string
+	OldUserID, NewUserID             string
+	OldParentUserID, NewParentUserID string
+	WABAID                           string
+	ChangedAt                        time.Time
+}
 
 // ResolveContact resolves user.ID to a contact by external_user_id or email, creating one if absent; policy decides if a matched contact may be updated.
 func (u *Manager) ResolveContact(user *models.User, policy models.ContactPolicy) error {
@@ -254,26 +270,104 @@ func (u *Manager) LinkChannelIdentity(contactID int, channel, identifier string)
 	return linkedID, nil
 }
 
-// UpdateChannelIdentity returns the contact id, or 0 when the new identifier already belongs to a contact.
-func (u *Manager) UpdateChannelIdentity(channel, oldIdentifier, newIdentifier string) (int, error) {
-	var contactID int
-	if err := u.q.UpdateChannelIdentity.QueryRow(channel, oldIdentifier, newIdentifier).Scan(&contactID); err != nil {
-		if err == sql.ErrNoRows {
-			return 0, nil
-		}
-		u.lo.Error("error updating channel identity", "channel", channel, "error", err)
-		return 0, fmt.Errorf("updating channel identity: %w", err)
+// LinkWhatsAppIdentity records when an incoming message first supplied an additional identifier.
+func (u *Manager) LinkWhatsAppIdentity(contactID int, identifier string, sentAt time.Time) (int, error) {
+	var linkedID int
+	if err := u.q.ActivateWhatsAppIdentity.Get(&linkedID, contactID, identifier, null.NewTime(sentAt, !sentAt.IsZero())); err != nil {
+		return 0, fmt.Errorf("linking whatsapp identity: %w", err)
 	}
-	return contactID, nil
+	return linkedID, nil
 }
 
-// DeleteChannelIdentity removes one of the contact's identifiers on a channel.
-func (u *Manager) DeleteChannelIdentity(contactID int, channel, identifier string) error {
-	if _, err := u.q.DeleteChannelIdentity.Exec(contactID, channel, identifier); err != nil {
-		u.lo.Error("error deleting channel identity", "contact_id", contactID, "channel", channel, "error", err)
-		return fmt.Errorf("deleting channel identity: %w", err)
+// UpdateWhatsAppIdentities replaces the sender's identifiers together without transferring ownership between contacts.
+func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error {
+	at := change.ChangedAt
+	if at.IsZero() {
+		at = time.Now()
 	}
-	return nil
+	tx, err := u.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Resolve each previous ID before changing any of them.
+	pairs := []struct {
+		oldID, newID string
+		contactID    int
+		phone        bool
+	}{
+		{oldID: change.OldPhone, newID: change.NewPhone, phone: true},
+		{oldID: change.OldUserID, newID: change.NewUserID},
+		{oldID: change.OldParentUserID, newID: change.NewParentUserID},
+	}
+	var owner int
+	for i, pair := range pairs {
+		if pair.oldID == "" {
+			continue
+		}
+		err := tx.Stmtx(u.q.GetWhatsAppOwnerAtChange).Get(&pairs[i].contactID, pair.oldID, at)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		owner = cmp.Or(owner, pairs[i].contactID)
+	}
+	knownPrevious := owner != 0
+	if !knownPrevious {
+		current := []string{change.NewPhone, change.NewUserID, change.NewParentUserID}
+		err := tx.Stmtx(u.q.GetWhatsAppReplacementOwner).Get(&owner, pq.Array(current))
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	var rotated bool
+	for _, pair := range pairs {
+		if pair.newID == "" || pair.newID == pair.oldID {
+			continue
+		}
+		rotated = true
+		pair.contactID = cmp.Or(pair.contactID, owner)
+		var linkedID int
+		// A later change may already have retired the replacement. Still retire its predecessor.
+		err := tx.Stmtx(u.q.ActivateWhatsAppIdentity).Get(&linkedID, pair.contactID, pair.newID, at)
+		if err != nil && err != sql.ErrNoRows {
+			return fmt.Errorf("linking whatsapp identity: %w", err)
+		}
+		if linkedID != 0 && linkedID != pair.contactID {
+			u.lo.Warn("whatsapp identity already belongs to another contact", "user_id", pair.contactID, "other_user_id", linkedID)
+		}
+		if pair.phone {
+			// Never copy a number claimed by another contact into this profile.
+			phone := pair.newID
+			if linkedID != pair.contactID {
+				phone = ""
+			}
+			if _, err := tx.Stmtx(u.q.ReplaceWhatsAppPhone).Exec(pair.contactID, pair.oldID, phone); err != nil {
+				return fmt.Errorf("updating whatsapp phone: %w", err)
+			}
+		} else if linkedID == pair.contactID {
+			if _, err := tx.Stmtx(u.q.RegisterWhatsAppAccount).Exec(linkedID, pair.newID, change.WABAID, pair.oldID); err != nil {
+				return fmt.Errorf("registering whatsapp account: %w", err)
+			}
+		}
+		if knownPrevious && pair.oldID != "" {
+			if _, err := tx.Stmtx(u.q.RetireWhatsAppIdentity).Exec(pair.contactID, pair.oldID, at); err != nil {
+				return fmt.Errorf("retiring whatsapp identity: %w", err)
+			}
+		}
+	}
+
+	// Meta regenerates the BSUID even when it withholds the replacement phone number.
+	if knownPrevious && rotated && change.NewPhone == "" {
+		if _, err := tx.Stmtx(u.q.RetireWhatsAppPhones).Exec(owner, at); err != nil {
+			return fmt.Errorf("retiring whatsapp phone: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (u *Manager) UpsertContactByChannelIdentity(channel, identifier string, contact *models.User) (int, error) {
@@ -320,6 +414,12 @@ func (u *Manager) upsertContactWithChannelIdentity(channel, identifier string, c
 	return id, nil
 }
 
+// UpdateWhatsAppUsername keeps the last shared username for display only.
+func (u *Manager) UpdateWhatsAppUsername(id int, username string) error {
+	_, err := u.q.UpdateWhatsAppUsername.Exec(id, username)
+	return err
+}
+
 // SetContactPhoneIfMissing sets phone_number only when it is empty, never clobbering an agent-curated value.
 func (u *Manager) SetContactPhoneIfMissing(id int, phone, countryCode string) error {
 	if id == 0 || phone == "" {
@@ -341,17 +441,48 @@ func (u *Manager) GetChannelIdentities(contactID int) ([]models.ChannelIdentity,
 	return out, nil
 }
 
-// GetChannelIdentity returns the contact's identifier on a channel, "" with nil error when none.
-func (u *Manager) GetChannelIdentity(contactID int, channel string) (string, error) {
+// GetWhatsAppIdentityOwners lists existing matches in the order used to route incoming messages.
+func (u *Manager) GetWhatsAppIdentityOwners(identifiers []string, inboxID int) ([]WhatsAppIdentityOwner, error) {
+	var owners []WhatsAppIdentityOwner
+	err := u.q.GetWhatsAppIdentityOwners.Select(&owners, pq.Array(identifiers), inboxID)
+	return owners, err
+}
+
+// GetWhatsAppRecipient chooses an active phone or a BSUID known to the sending business account.
+func (u *Manager) GetWhatsAppRecipient(contactID int, wabaID string) (string, error) {
 	var identifier string
-	if err := u.q.GetChannelIdentity.Get(&identifier, contactID, channel); err != nil {
+	if err := u.q.GetWhatsAppRecipient.Get(&identifier, contactID, wabaID); err != nil {
 		if err == sql.ErrNoRows {
 			return "", nil
 		}
-		u.lo.Error("error fetching channel identity", "contact_id", contactID, "channel", channel, "error", err)
-		return "", fmt.Errorf("fetching channel identity: %w", err)
+		return "", fmt.Errorf("fetching whatsapp recipient: %w", err)
 	}
 	return identifier, nil
+}
+
+// GetRetiredWhatsAppContact returns the previous owner for messages sent before a change, or zero.
+func (u *Manager) GetRetiredWhatsAppContact(identifiers []string, sentAt time.Time) (int, error) {
+	if sentAt.IsZero() {
+		return 0, nil
+	}
+	var id int
+	err := u.q.GetRetiredWhatsAppContact.Get(&id, pq.Array(identifiers), sentAt)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return id, err
+}
+
+// LinkWhatsAppReceipt associates a confirmed recipient with the contact that received the outgoing message.
+func (u *Manager) LinkWhatsAppReceipt(contactID int, identifier, wabaID string, at time.Time) error {
+	_, err := u.q.LinkWhatsAppReceipt.Exec(contactID, identifier, wabaID, null.NewTime(at, !at.IsZero()))
+	return err
+}
+
+// RegisterWhatsAppAccount records which business accounts have received this BSUID.
+func (u *Manager) RegisterWhatsAppAccount(contactID int, identifier, wabaID string) error {
+	_, err := u.q.RegisterWhatsAppAccount.Exec(contactID, identifier, wabaID, "" /** oldUserID **/)
+	return err
 }
 
 // UpdateContactNameIfDefault replaces the name only while it still equals defaultName, never over agent edits.

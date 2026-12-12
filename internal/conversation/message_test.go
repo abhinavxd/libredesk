@@ -19,6 +19,7 @@ import (
 	tmodels "github.com/abhinavxd/libredesk/internal/template/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/abhinavxd/libredesk/internal/whatsapp"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/lib/pq"
@@ -89,7 +90,9 @@ func TestReplyStatusIdentifiesPendingMessage(t *testing.T) {
 	if err := m.UpdateMessageStatus(&reply, models.MessageStatusSent); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.ApplyWhatsAppStatus(reply.SourceID.String, WhatsAppStatusFailed, time.Now() /** eventAt **/, "Rejected", 0 /** errorCode **/); err != nil {
+	if _, err := m.ApplyWhatsAppStatus(whatsapp.ParsedStatus{
+		MessageID: reply.SourceID.String, Status: WhatsAppStatusFailed, Timestamp: time.Now(), UserMsg: "Rejected",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, status := range []string{models.MessageStatusSent, models.MessageStatusFailed} {

@@ -88,6 +88,7 @@ type MessageStore interface {
 
 // UserStore defines methods for fetching user information.
 type UserStore interface {
+	GetWhatsAppRecipient(contactID int, wabaID string) (string, error)
 	GetAgent(id int, email string) (umodels.User, error)
 	IsEmailBlocked(email string) (bool, error)
 }
