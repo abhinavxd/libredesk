@@ -281,7 +281,7 @@ SELECT
    ct.availability_status as "contact.availability_status",
    ct.avatar_url as "contact.avatar_url",
    ct.phone_number as "contact.phone_number",
-   ct.whatsapp_username as "contact.whatsapp_username",
+   COALESCE(ct.meta->>'whatsapp_username', '') as "contact.whatsapp_username",
    ct.phone_number_country_code as "contact.phone_number_country_code",
    ct.country as "contact.country",
    ct.custom_attributes as "contact.custom_attributes",
