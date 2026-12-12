@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -205,7 +206,8 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !up.Load() || r.URL.Path != "/.well-known/openid-configuration" {
+		path, ok := strings.CutSuffix(r.URL.Path, "/.well-known/openid-configuration")
+		if !up.Load() || !ok || path == "/unavailable" {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -213,7 +215,7 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 			entered <- struct{}{}
 			<-release
 		}
-		issuer := "http://" + r.Host
+		issuer := "http://" + r.Host + path
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/jwks"})
 	}))
@@ -226,6 +228,7 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 	replaced, changedClient, rotatedSecret := provider, provider, provider
 	replaced.ID, changedClient.ID, rotatedSecret.ID = 5, 6, 7
 	rotatedSecret.ClientSecret = "old"
+	rotatedSecret.VerifyEmail = true
 	cfg := Config{Providers: []Provider{provider, tightened, removed, replaced, changedClient, rotatedSecret}}
 	a, err := New(cfg, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
 	if err != nil {
@@ -291,19 +294,32 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 	replaced.ProviderURL = server.URL + "/new"
 	changedClient.ClientID = "new"
 	rotatedSecret.ClientSecret = "new"
-	duringDiscovery(replaced.ID, func() {
-		unavailable := Provider{ID: 2, ProviderURL: server.URL + "/unavailable"}
-		if err := a.Reload(Config{Providers: []Provider{unavailable, replaced, changedClient, rotatedSecret}}); err == nil {
-			t.Error("expected failed discovery")
+	rotatedSecret.VerifyEmail = false
+	unavailable := Provider{ID: 2, ProviderURL: server.URL + "/unavailable"}
+	for _, updated := range []Provider{replaced, changedClient, rotatedSecret} {
+		duringDiscovery(updated.ID, func() {
+			if err := a.Reload(Config{Providers: []Provider{unavailable, updated}}); err == nil {
+				t.Error("expected failed discovery")
+			}
+		})
+		if _, ok := a.providers[updated.ID]; ok {
+			t.Errorf("provider %d stored obsolete discovery results", updated.ID)
 		}
-	})
-	if _, ok := a.providers[replaced.ID]; ok {
-		t.Error("discovery stored the replaced issuer")
+		loginURL, err := a.LoginURL(updated.ID, "state")
+		if err != nil {
+			t.Errorf("provider %d did not recover: %v", updated.ID, err)
+			continue
+		}
+		oauthCfg := a.oauthCfgs[updated.ID]
+		if !strings.HasPrefix(loginURL, updated.ProviderURL+"/authorize?") {
+			t.Errorf("provider %d redirected to the old issuer", updated.ID)
+		}
+		if oauthCfg.ClientID != updated.ClientID || oauthCfg.ClientSecret != updated.ClientSecret {
+			t.Errorf("provider %d recovered with obsolete credentials", updated.ID)
+		}
 	}
-	for _, id := range []int{replaced.ID, changedClient.ID, rotatedSecret.ID} {
-		if _, err := a.LoginURL(id, "state"); err == nil {
-			t.Errorf("provider %d accepted login with obsolete settings", id)
-		}
+	if !a.providers[rotatedSecret.ID].verifyEmail {
+		t.Error("failed reload disabled email verification after secret rotation")
 	}
 
 	a.RemoveProvider(1)

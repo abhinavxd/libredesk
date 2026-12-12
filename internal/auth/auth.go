@@ -154,7 +154,7 @@ func (a *Auth) Reload(cfg Config) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	// Apply stricter verification and invalidate stale retries even if discovery fails.
+	// Pending providers retry with the saved settings. Only a successful reload can relax verification.
 	for _, provider := range cfg.Providers {
 		if current, ok := a.providers[provider.ID]; ok {
 			if provider.VerifyEmail {
@@ -167,12 +167,8 @@ func (a *Auth) Reload(cfg Config) error {
 			if p.ID != provider.ID {
 				continue
 			}
-			if p.ProviderURL != provider.ProviderURL || p.ClientID != provider.ClientID || p.ClientSecret != provider.ClientSecret {
-				// Discovery already in progress checks this list before storing its result.
-				a.cfg.Providers = slices.Delete(a.cfg.Providers, i, i+1)
-			} else if provider.VerifyEmail {
-				a.cfg.Providers[i].VerifyEmail = true
-			}
+			provider.VerifyEmail = provider.VerifyEmail || p.VerifyEmail
+			a.cfg.Providers[i] = provider
 			break
 		}
 	}
@@ -268,6 +264,9 @@ func (a *Auth) ensureProvider(id int) {
 	// Reload, RemoveProvider or another request may have run during discovery.
 	current, configured := a.configuredProvider(id)
 	if _, ok := a.providers[id]; ok || !configured {
+		return
+	}
+	if current.ProviderURL != provider.ProviderURL || current.ClientID != provider.ClientID || current.ClientSecret != provider.ClientSecret {
 		return
 	}
 	// A failed Reload may have tightened email verification in the meantime.
