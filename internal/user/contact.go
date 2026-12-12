@@ -364,7 +364,7 @@ func (u *Manager) applyWhatsAppChange(tx *sqlx.Tx, change WhatsAppIdentityChange
 	knownPrevious := owner != 0
 	if !knownPrevious {
 		current := []string{change.NewPhone, change.NewUserID, change.NewParentUserID}
-		err := tx.Stmtx(u.q.GetWhatsAppReplacementOwner).Get(&owner, pq.Array(current))
+		err := tx.Stmtx(u.q.GetWhatsAppReplacementOwner).Get(&owner, pq.Array(current), at)
 		if err == sql.ErrNoRows {
 			// Another worker can deliver the change before the first message or a preceding change.
 			if change.OldPhone == "" && change.OldUserID == "" && change.OldParentUserID == "" {
