@@ -132,7 +132,7 @@ func handleWhatsAppWebhookEvent(r *fastglue.Request) error {
 func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload *whatsapp.WebhookPayload) error {
 	var errs []error
 
-	// Process messages in event order, with receipts first when an ID changes in the same second.
+	// Apply receipts before identity changes that share their timestamp.
 	messages := payload.ExtractMessages()
 	statuses := payload.ExtractStatuses()
 	slices.SortStableFunc(messages, func(a, b whatsapp.ParsedMessage) int {
@@ -188,27 +188,39 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 		}
 	}
 
+	// Only a change with no known owner needs another lookup after earlier messages establish the sender.
+	applyChange := func(msg whatsapp.ParsedMessage) (unknownOwner bool) {
+		ids := []string{msg.From, msg.SystemNewWAID, msg.SystemPreviousUserID, msg.SystemNewUserID,
+			msg.SystemPreviousParentUserID, msg.SystemNewParentUserID}
+		if deferIfRelated(ids...) {
+			return false
+		}
+		if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
+			if errors.Is(err, user.ErrUnknownChannelIdentity) {
+				return true
+			}
+			errs = append(errs, fmt.Errorf("applying whatsapp identity change: %w", err))
+			deferIDs(ids...)
+		}
+		return false
+	}
+
 	start := 0
 	for i, msg := range messages {
 		if msg.Type != "system" {
 			continue
 		}
-		// Either a receipt or an earlier message can first identify the owner of the old address.
 		for len(statuses) > 0 && !statuses[0].Timestamp.After(msg.Timestamp) {
 			applyReceipt(statuses[0])
 			statuses = statuses[1:]
 		}
+		// A known replacement can identify the old sender before a delayed text creates a duplicate.
+		unknownOwner := applyChange(msg)
 		ingestMessages(messages[start:i])
+		if unknownOwner && i > start {
+			applyChange(msg)
+		}
 		start = i + 1
-		ids := []string{msg.From, msg.SystemNewWAID, msg.SystemPreviousUserID, msg.SystemNewUserID,
-			msg.SystemPreviousParentUserID, msg.SystemNewParentUserID}
-		if deferIfRelated(ids...) {
-			continue
-		}
-		if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
-			errs = append(errs, fmt.Errorf("applying whatsapp identity change: %w", err))
-			deferIDs(ids...)
-		}
 	}
 	for _, st := range statuses {
 		applyReceipt(st)
@@ -591,8 +603,10 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 	}
 
 	// Route delayed messages to the previous owner without restoring retired IDs.
-	if id, err := app.user.GetRetiredChannelIdentityOwner(whatsappChannel.ChannelWhatsApp, identities, m.Timestamp); err != nil || id != 0 {
-		return id, err
+	if id, err := app.user.GetRetiredChannelIdentityOwner(whatsappChannel.ChannelWhatsApp, identities, m.Timestamp); err != nil {
+		return 0, err
+	} else if id != 0 {
+		return id, registerWhatsAppAccount(app, id, identities, wabaID)
 	}
 	first, last := splitName(m.ContactName)
 	contact := umodels.User{
@@ -635,13 +649,8 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 		}
 	}
 
-	for _, identifier := range identities {
-		if !whatsapp.IsBSUID(identifier) {
-			continue
-		}
-		if err := app.user.RegisterChannelAccount(id, whatsappChannel.ChannelWhatsApp, identifier, wabaID); err != nil {
-			return 0, err
-		}
+	if err := registerWhatsAppAccount(app, id, identities, wabaID); err != nil {
+		return 0, err
 	}
 
 	if m.ContactUsername != "" {
@@ -659,6 +668,19 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 		}
 	}
 	return id, nil
+}
+
+// Only identifiers still active on this contact can accept replies through the receiving account.
+func registerWhatsAppAccount(app *App, id int, identities []string, wabaID string) error {
+	for _, identifier := range identities {
+		if !whatsapp.IsBSUID(identifier) {
+			continue
+		}
+		if err := app.user.RegisterChannelAccount(id, whatsappChannel.ChannelWhatsApp, identifier, wabaID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func splitName(name string) (string, string) {

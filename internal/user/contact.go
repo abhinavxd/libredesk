@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 )
+
+var ErrUnknownChannelIdentity = errors.New("no known owner for channel identity change")
 
 type ChannelIdentityOwner struct {
 	ContactID  int    `db:"contact_id"`
@@ -326,7 +329,7 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 		current := []string{change.NewPhone, change.NewUserID, change.NewParentUserID}
 		err := tx.Stmtx(u.q.GetChannelReplacementOwner).Get(&owner, channel, pq.Array(current), at)
 		if err == sql.ErrNoRows {
-			return nil
+			return ErrUnknownChannelIdentity
 		}
 		if err != nil {
 			return err
