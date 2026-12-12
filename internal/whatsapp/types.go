@@ -123,7 +123,7 @@ type templateListResponse struct {
 }
 
 type ParsedMessage struct {
-	// From is the sender's phone number (wa_id). Meta omits it for users who don't share their number, leaving only business-scoped IDs.
+	// From is empty when the sender hides their phone number.
 	From string
 	// FromUserID is the sender's business-scoped user ID (BSUID).
 	FromUserID       string

@@ -1229,7 +1229,7 @@ func (m *Manager) MessageExists(messageID string) (bool, error) {
 	return true, nil
 }
 
-// AdvanceWhatsAppWindowForMessage reports a duplicate and repairs its reply window only for an enabled contact.
+// AdvanceWhatsAppWindowForMessage detects duplicates but only updates the reply window for enabled contacts.
 func (m *Manager) AdvanceWhatsAppWindowForMessage(messageID string, inboundAt time.Time) (bool, error) {
 	var conversationID int
 	var enabled bool

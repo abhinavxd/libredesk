@@ -53,7 +53,7 @@ type WebhookContact struct {
 		Username string `json:"username"`
 	} `json:"profile"`
 	WAID string `json:"wa_id"`
-	// UserID is the business-scoped user ID (BSUID). WAID is omitted when Meta does not share the user's phone number.
+	// UserID can identify the sender when Meta omits their phone number.
 	UserID       string `json:"user_id"`
 	ParentUserID string `json:"parent_user_id"`
 }
@@ -331,12 +331,12 @@ func VerifySignature(body []byte, signatureHeader, appSecret string) bool {
 	return hmac.Equal([]byte(expected), []byte(parts[1]))
 }
 
-// IsBSUID reports whether a WhatsApp identifier is a business-scoped user ID ("CO.1234...") rather than a phone number (wa_id), which is digits only.
+// IsBSUID checks for a country prefix such as "CO." followed by a nonempty ID.
 func IsBSUID(id string) bool {
 	return len(id) > 3 && id[2] == '.' && isUpperASCII(id[0]) && isUpperASCII(id[1])
 }
 
-// matchContact fills missing fields only from a matching profile or an unambiguous single-event payload.
+// matchContact rejects conflicting IDs and requires a shared ID unless there's one contact and one event.
 func matchContact(contacts []WebhookContact, phone, userID, parentID string, singleEvent bool) WebhookContact {
 	for _, ct := range contacts {
 		if (phone != "" && ct.WAID != "" && phone != ct.WAID) ||

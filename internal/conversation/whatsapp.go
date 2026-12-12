@@ -60,7 +60,7 @@ func (m *Manager) WhatsAppReadReceiptTarget(uuid string, userID int, messageUUID
 	return row.InboxID, row.SourceID, nil
 }
 
-// ApplyWhatsAppStatus returns the original recipient for successful receipts from the sending inbox.
+// ApplyWhatsAppStatus returns the contact ID only for successful receipts from the sending inbox.
 func (m *Manager) ApplyWhatsAppStatus(st whatsapp.ParsedStatus) (int, error) {
 	sourceID, metaStatus, eventAt := st.MessageID, st.Status, st.Timestamp
 	if sourceID == "" || metaStatus == "" {

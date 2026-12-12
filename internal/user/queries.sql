@@ -290,7 +290,7 @@ SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels A
 SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 AND retired_at IS NULL ORDER BY id;
 
 -- name: get-whatsapp-identity-owners
--- A blocked alias stays blocked. Prefer an open conversation, then resolved history, then sender address order.
+-- Check blocked contacts first, then prefer open conversations, resolved history and sender order.
 SELECT ci.contact_id, ci.identifier
 FROM contact_channel_identities ci
 JOIN users u ON u.id = ci.contact_id
@@ -302,14 +302,14 @@ ORDER BY u.enabled, (
 ) DESC NULLS LAST, array_position($1::text[], ci.identifier);
 
 -- name: get-whatsapp-recipient
--- A shared phone works across portfolios. A BSUID only works for accounts that received it.
+-- Phone numbers work across accounts. BSUIDs only work for accounts that received them.
 SELECT identifier FROM contact_channel_identities
 WHERE contact_id = $1 AND channel = 'whatsapp' AND retired_at IS NULL
     AND (identifier ~ '^[0-9]+$' OR $2 = ANY(channel_account_ids))
 ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIMIT 1;
 
 -- name: get-retired-whatsapp-contact
--- The first retirement after the message identifies the owner before any later reuse of the number.
+-- The first retirement after the message identifies its sender even if someone reused the number.
 SELECT contact_id FROM contact_channel_identities
 WHERE channel = 'whatsapp' AND identifier = ANY($1::text[]) AND retired_at >= $2
 ORDER BY retired_at, id LIMIT 1;
@@ -322,7 +322,7 @@ WHERE channel = 'whatsapp' AND identifier = $1 AND (retired_at IS NULL OR retire
 ORDER BY retired_at NULLS LAST LIMIT 1;
 
 -- name: get-whatsapp-replacement-owner
--- Prefer the first retirement after the change over a later owner of a recycled number.
+-- A recycled number may belong to someone else by the time the change arrives.
 SELECT MIN(contact_id) FROM (
     SELECT DISTINCT ON (identifier) contact_id
     FROM contact_channel_identities
@@ -333,7 +333,7 @@ SELECT MIN(contact_id) FROM (
 HAVING COUNT(DISTINCT contact_id) = 1;
 
 -- name: link-whatsapp-receipt
--- A read receipt can arrive long after a number change. Never reactivate a retired recipient.
+-- A delayed receipt must never reactivate a retired identifier.
 INSERT INTO contact_channel_identities (contact_id, channel, identifier, channel_account_ids, valid_from)
 SELECT $1, 'whatsapp', $2, ARRAY[$3::text], $4
 WHERE NOT EXISTS (
@@ -363,7 +363,7 @@ ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE SET updated
 RETURNING contact_id;
 
 -- name: activate-whatsapp-identity
--- An explicit replacement overrides a private retirement for this owner at the same event time.
+-- When two accounts report the same change, keep the replacement number even if one account omits it.
 INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, confirmed_at)
 SELECT $1, 'whatsapp', $2, $3, CASE WHEN $4 THEN $3::timestamptz END
 WHERE NOT EXISTS (

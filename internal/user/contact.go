@@ -273,7 +273,7 @@ func (u *Manager) LinkChannelIdentity(contactID int, channel, identifier string)
 	return linkedID, nil
 }
 
-// LinkWhatsAppIdentity records when an incoming message first supplied an additional identifier.
+// LinkWhatsAppIdentity records when the sender first used an additional identifier.
 func (u *Manager) LinkWhatsAppIdentity(contactID int, identifier string, sentAt time.Time) (int, error) {
 	var linkedID int
 	if err := u.q.ActivateWhatsAppIdentity.Get(&linkedID, contactID, identifier, null.NewTime(sentAt, !sentAt.IsZero()), false /** phone change **/); err != nil {
@@ -294,7 +294,6 @@ func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error 
 	}
 	defer tx.Rollback()
 
-	// Resolve each previous ID before changing any of them.
 	pairs := []struct {
 		oldID, newID string
 		contactID    int
@@ -335,7 +334,7 @@ func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error 
 		rotated = true
 		pair.contactID = cmp.Or(pair.contactID, owner)
 		var linkedID int
-		// A later change may already have retired the replacement. Still retire its predecessor.
+		// A later change may have retired the replacement before this event arrived.
 		err := tx.Stmtx(u.q.ActivateWhatsAppIdentity).Get(&linkedID, pair.contactID, pair.newID, at, pair.phone)
 		if err != nil && err != sql.ErrNoRows {
 			return fmt.Errorf("linking whatsapp identity: %w", err)
@@ -344,7 +343,6 @@ func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error 
 			u.lo.Warn("whatsapp identity already belongs to another contact", "user_id", pair.contactID, "other_user_id", linkedID)
 		}
 		if pair.phone {
-			// Never copy a number claimed by another contact into this profile.
 			phone := pair.newID
 			if linkedID != pair.contactID {
 				phone = ""
@@ -444,14 +442,14 @@ func (u *Manager) GetChannelIdentities(contactID int) ([]models.ChannelIdentity,
 	return out, nil
 }
 
-// GetWhatsAppIdentityOwners lists existing matches in the order used to route incoming messages.
+// GetWhatsAppIdentityOwners ranks blocked contacts first, then prefers open conversations in this inbox.
 func (u *Manager) GetWhatsAppIdentityOwners(identifiers []string, inboxID int) ([]WhatsAppIdentityOwner, error) {
 	var owners []WhatsAppIdentityOwner
 	err := u.q.GetWhatsAppIdentityOwners.Select(&owners, pq.Array(identifiers), inboxID)
 	return owners, err
 }
 
-// GetWhatsAppRecipient chooses an active phone or a BSUID known to the sending business account.
+// GetWhatsAppRecipient prefers an active phone number over a BSUID known to the sending account.
 func (u *Manager) GetWhatsAppRecipient(contactID int, wabaID string) (string, error) {
 	var identifier string
 	if err := u.q.GetWhatsAppRecipient.Get(&identifier, contactID, wabaID); err != nil {
@@ -476,7 +474,7 @@ func (u *Manager) GetRetiredWhatsAppContact(identifiers []string, sentAt time.Ti
 	return id, err
 }
 
-// LinkWhatsAppReceipt associates a confirmed recipient with the contact that received the outgoing message.
+// LinkWhatsAppReceipt links a receipt's BSUID without reactivating a retired identifier.
 func (u *Manager) LinkWhatsAppReceipt(contactID int, identifier, wabaID string, at time.Time) error {
 	_, err := u.q.LinkWhatsAppReceipt.Exec(contactID, identifier, wabaID, null.NewTime(at, !at.IsZero()))
 	return err
