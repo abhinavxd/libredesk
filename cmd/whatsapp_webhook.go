@@ -138,11 +138,21 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 	slices.SortStableFunc(messages, func(a, b whatsapp.ParsedMessage) int {
 		return a.Timestamp.Compare(b.Timestamp)
 	})
-	// A failed change defers later events that depend on its identifiers.
+
+	// Keep failed changes and their aliases together for the next delivery attempt.
 	deferred := make(map[string]bool)
-	waitsForChange := func(ids ...string) bool {
+	deferIDs := func(ids ...string) {
+		for _, id := range ids {
+			if id != "" {
+				deferred[id] = true
+			}
+		}
+	}
+	// A skipped event can introduce another address for the same sender.
+	deferIfRelated := func(ids ...string) bool {
 		for _, id := range ids {
 			if deferred[id] {
+				deferIDs(ids...)
 				return true
 			}
 		}
@@ -152,29 +162,19 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 		if msg.Type != "system" {
 			continue
 		}
-		ids := whatsAppChangeIdentifiers(msg)
-		if waitsForChange(ids...) {
+		ids := []string{msg.From, msg.SystemNewWAID, msg.SystemPreviousUserID, msg.SystemNewUserID,
+			msg.SystemPreviousParentUserID, msg.SystemNewParentUserID}
+		if deferIfRelated(ids...) {
 			continue
 		}
-		err := ingestWhatsAppMessage(ctx, app, inboxID, msg)
-		if err == nil {
-			continue
-		}
-		errs = append(errs, fmt.Errorf("applying whatsapp identity change: %w", err))
-
-		// A pending change or another event can connect the failed ID to a different sender address.
-		linked, err := app.user.GetDeferredWhatsAppIdentifiers(ids, whatsAppDeliveryIdentities(messages, statuses))
-		if err != nil {
-			errs = append(errs, fmt.Errorf("resolving pending whatsapp identifiers: %w", err))
-			return errors.Join(errs...)
-		}
-		for _, id := range linked {
-			deferred[id] = true
+		if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
+			errs = append(errs, fmt.Errorf("applying whatsapp identity change: %w", err))
+			deferIDs(ids...)
 		}
 	}
 
 	for _, st := range statuses {
-		if waitsForChange(st.RecipientUserID, st.RecipientParentUserID) {
+		if deferIfRelated(st.RecipientUserID, st.RecipientParentUserID) {
 			continue
 		}
 		if err := applyWhatsAppReceipt(app, st); err != nil {
@@ -188,7 +188,7 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 	}
 
 	for _, msg := range messages {
-		if msg.Type == "system" || waitsForChange(msg.From, msg.FromUserID, msg.FromParentUserID) {
+		if msg.Type == "system" || deferIfRelated(msg.From, msg.FromUserID, msg.FromParentUserID) {
 			continue
 		}
 		if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
@@ -227,29 +227,6 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 	return errors.Join(errs...)
 }
 
-func whatsAppChangeIdentifiers(m whatsapp.ParsedMessage) []string {
-	return []string{m.From, m.SystemNewWAID, m.SystemPreviousUserID, m.SystemNewUserID,
-		m.SystemPreviousParentUserID, m.SystemNewParentUserID}
-}
-
-// whatsAppDeliveryIdentities groups addresses that a single event can link to the same contact.
-func whatsAppDeliveryIdentities(messages []whatsapp.ParsedMessage, statuses []whatsapp.ParsedStatus) [][]string {
-	groups := make([][]string, 0, len(messages)+len(statuses))
-	for _, msg := range messages {
-		if msg.Type == "system" {
-			groups = append(groups, whatsAppChangeIdentifiers(msg))
-		} else if ids := whatsAppSenderIdentities(msg); len(ids) > 1 {
-			groups = append(groups, ids)
-		}
-	}
-	for _, st := range statuses {
-		if st.RecipientUserID != "" && st.RecipientParentUserID != "" {
-			groups = append(groups, []string{st.RecipientUserID, st.RecipientParentUserID})
-		}
-	}
-	return groups
-}
-
 // applyWhatsAppReceipt learns BSUIDs only for a known outgoing message in the sending business account.
 func applyWhatsAppReceipt(app *App, st whatsapp.ParsedStatus) error {
 	id, err := app.conversation.ApplyWhatsAppStatus(st)
@@ -267,7 +244,7 @@ func applyWhatsAppReceipt(app *App, st whatsapp.ParsedStatus) error {
 			}
 		}
 	}
-	return app.user.ApplyPendingWhatsAppChanges(id)
+	return nil
 }
 
 func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsapp.ParsedMessage) error {
@@ -415,7 +392,7 @@ func applyWhatsAppSystemEvent(app *App, m whatsapp.ParsedMessage) error {
 		return nil
 	}
 
-	// Reject the whole change before it can enter the pending table or fail a profile write.
+	// Reject oversized identifiers before a database constraint makes the whole delivery retry.
 	if len(oldPhone) > maxPhoneNumberLength || len(newPhone) > maxPhoneNumberLength {
 		app.lo.Warn("dropping whatsapp change with an oversized phone number", "wa_message_id", m.ID)
 		return nil
@@ -591,7 +568,7 @@ func whatsAppSenderIdentities(m whatsapp.ParsedMessage) []string {
 // upsertWhatsAppContact resolves the contact by any of its identities and links the ones it lacks, so a phone number that arrives after a BSUID-only message (or the reverse) lands on the same contact.
 func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, identities []string, wabaID string) (int, error) {
 	if ing := app.ingester(); ing != nil {
-		// Two messages on opposite sides of a pending change share no sender lock.
+		// An identity change can replace the sender address while the contact is being linked.
 		ing.identityMu.Lock()
 		defer ing.identityMu.Unlock()
 	}
@@ -664,7 +641,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 			app.lo.Error("error updating whatsapp contact name", "user_id", id, "error", err)
 		}
 	}
-	return id, app.user.ApplyPendingWhatsAppChanges(id)
+	return id, nil
 }
 
 func splitName(name string) (string, string) {
