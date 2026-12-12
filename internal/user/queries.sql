@@ -263,11 +263,16 @@ WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
     AND (whatsapp_username_seen_at IS NULL OR whatsapp_username_seen_at < $3);
 
 -- name: replace-whatsapp-phone
--- Preserve numbers entered separately by an agent.
+-- Preserve numbers entered by an agent or shared after the change.
 UPDATE users SET phone_number = NULLIF($3, ''), updated_at = now()
 WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
     AND COALESCE(phone_number_country_code, '') = ''
-    AND (COALESCE(phone_number, '') = '' OR phone_number = $2);
+    AND (COALESCE(phone_number, '') = '' OR phone_number = $2)
+    AND NOT EXISTS (
+        SELECT 1 FROM contact_channel_identities
+        WHERE contact_id = $1 AND channel = 'whatsapp' AND identifier = $2
+            AND retired_at IS NULL AND valid_from > $4
+    );
 
 -- name: update-contact-name-if-default
 UPDATE users SET first_name = $2, last_name = $3, updated_at = now()

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -434,6 +435,67 @@ func TestWhatsAppIdentityHistory(t *testing.T) {
 	}
 	if resolve("573001112233", "", "A", after) != second || resolve("573001112233", "", "A", before) != first {
 		t.Fatal("delayed messages went to the wrong owner after two changes")
+	}
+
+	// An older notice can find the first owner through the retired replacement number.
+	current := "573001112255"
+	if resolve(current, "CO.ANEW", "A", after) != first {
+		t.Fatal("new phone belongs to a different contact")
+	}
+	move.From, move.SystemNewWAID, move.Timestamp = current, "573001112233", before
+	if err := applyWhatsAppSystemEvent(app, move); err != nil {
+		t.Fatal(err)
+	}
+	contact, err := app.user.GetContactOrVisitor(first, "" /** email **/)
+	if err != nil || contact.PhoneNumber.String != current {
+		t.Fatalf("profile phone after delayed notice = %q, %v", contact.PhoneNumber.String, err)
+	}
+	if got, err := app.user.GetWhatsAppRecipient(first, "A"); err != nil || got != current {
+		t.Fatalf("recipient after delayed notice = %q, %v", got, err)
+	}
+}
+
+func TestWhatsAppIdentityChangeFailures(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+	inboxID, contactID, conversationID := newWhatsAppTestConversation(t, db)
+	if _, err := app.user.LinkWhatsAppIdentity(contactID, "US.A", time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, source_id)
+		VALUES ($1, $2, 'agent', 'outgoing', 'sent', 'wamid.other')`, conversationID, contactID)
+	payload, err := whatsapp.ParsePayload([]byte(fmt.Sprintf(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
+		"metadata":{"phone_number_id":"PN-A"},
+		"messages":[
+			{"type":"system","id":"wamid.long","timestamp":"200","system":{"type":"user_changed_user_id","previous_user_id":"US.A","user_id":"%s"}},
+			{"type":"system","id":"wamid.phone","timestamp":"201","from":"15550000001","system":{"type":"user_changed_number","wa_id":"%s"}},
+			{"type":"system","id":"wamid.change","timestamp":"300","system":{"type":"user_changed_user_id","previous_user_id":"US.A","user_id":"US.B"}},
+			{"type":"system","id":"wamid.next","timestamp":"400","system":{"type":"user_changed_user_id","previous_user_id":"US.B","user_id":"US.C"}}
+		],
+		"statuses":[{"id":"wamid.other","status":"delivered","timestamp":"500"}]
+	}}]}]}`, strings.Repeat("x", 1001), strings.Repeat("1", 21))))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Fail a valid change once to check that the receipt can proceed while the ID chain waits.
+	db.MustExec(`ALTER TABLE contact_channel_identities ADD CONSTRAINT reject_b CHECK (identifier <> 'US.B')`)
+	if err := processWhatsAppPayload(t.Context(), app, inboxID, payload); err == nil || !strings.Contains(err.Error(), "reject_b") {
+		t.Fatalf("expected the database failure for US.B, got %v", err)
+	}
+	var delivered bool
+	if err := db.Get(&delivered, `SELECT meta ? 'provider_delivered_at' FROM conversation_messages WHERE source_id = 'wamid.other'`); err != nil || !delivered {
+		t.Fatalf("unrelated receipt was skipped: %v", err)
+	}
+	var pending int
+	if err := db.Get(&pending, "SELECT count(*) FROM pending_whatsapp_identity_changes"); err != nil || pending != 0 {
+		t.Fatalf("unexpected pending changes: %d, %v", pending, err)
+	}
+	db.MustExec(`ALTER TABLE contact_channel_identities DROP CONSTRAINT reject_b`)
+	if err := processWhatsAppPayload(t.Context(), app, inboxID, payload); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := app.user.GetWhatsAppRecipient(contactID, "A"); err != nil || got != "US.C" {
+		t.Fatalf("recipient after retry = %q, %v", got, err)
 	}
 }
 

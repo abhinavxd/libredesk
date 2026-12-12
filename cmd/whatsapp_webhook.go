@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/abhinavxd/libredesk/internal/attachment"
 	"github.com/abhinavxd/libredesk/internal/conversation"
@@ -30,7 +31,8 @@ import (
 )
 
 const (
-	whatsAppDefaultContactName = "Contact"
+	whatsAppDefaultContactName  = "Contact"
+	whatsAppMaxIdentifierLength = 1000
 	// Retry window for a status whose message row is missing. Older events reference a wamid that will never exist locally.
 	// Must exceed whatsAppReclaimMinIdle, since the first retry only happens after that idle period.
 	whatsAppStatusNotFoundGrace = 30 * time.Minute
@@ -135,15 +137,40 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 	slices.SortStableFunc(messages, func(a, b whatsapp.ParsedMessage) int {
 		return a.Timestamp.Compare(b.Timestamp)
 	})
+	// A failed A to B change also defers B to C and messages from C until the delivery retries.
+	deferred := make(map[string]bool)
+	waitsForChange := func(ids ...string) bool {
+		for _, id := range ids {
+			if deferred[id] {
+				return true
+			}
+		}
+		return false
+	}
 	for _, msg := range messages {
-		if msg.Type == "system" {
-			if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
-				return fmt.Errorf("applying whatsapp identity change: %w", err)
+		if msg.Type != "system" {
+			continue
+		}
+		ids := []string{msg.From, msg.SystemNewWAID, msg.SystemPreviousUserID, msg.SystemNewUserID,
+			msg.SystemPreviousParentUserID, msg.SystemNewParentUserID}
+		if !waitsForChange(ids...) {
+			err := ingestWhatsAppMessage(ctx, app, inboxID, msg)
+			if err == nil {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("applying whatsapp identity change: %w", err))
+		}
+		for _, id := range ids {
+			if id != "" {
+				deferred[id] = true
 			}
 		}
 	}
 
 	for _, st := range payload.ExtractStatuses() {
+		if waitsForChange(st.RecipientUserID, st.RecipientParentUserID) {
+			continue
+		}
 		if err := applyWhatsAppReceipt(app, st); err != nil {
 			if errors.Is(err, conversation.ErrMessageNotFound) && time.Since(st.Timestamp) > whatsAppStatusNotFoundGrace {
 				app.lo.Warn("dropping whatsapp status for unknown message", "wa_message_id", st.MessageID, "status", st.Status, "event_at", st.Timestamp)
@@ -155,7 +182,7 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 	}
 
 	for _, msg := range messages {
-		if msg.Type == "system" {
+		if msg.Type == "system" || waitsForChange(msg.From, msg.FromUserID, msg.FromParentUserID) {
 			continue
 		}
 		if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
@@ -357,6 +384,18 @@ func applyWhatsAppSystemEvent(app *App, m whatsapp.ParsedMessage) error {
 		}
 	default:
 		return nil
+	}
+
+	// Reject the whole change before it can enter the pending table or fail a profile write.
+	if len(oldPhone) > maxPhoneNumberLength || len(newPhone) > maxPhoneNumberLength {
+		app.lo.Warn("dropping whatsapp change with an oversized phone number", "wa_message_id", m.ID)
+		return nil
+	}
+	for _, id := range []string{m.SystemPreviousUserID, m.SystemNewUserID, m.SystemPreviousParentUserID, m.SystemNewParentUserID} {
+		if utf8.RuneCountInString(id) > whatsAppMaxIdentifierLength {
+			app.lo.Warn("dropping whatsapp change with an oversized identifier", "wa_message_id", m.ID)
+			return nil
+		}
 	}
 
 	// A hidden phone cannot be locked by key. Exclude contact resolution during the change.
