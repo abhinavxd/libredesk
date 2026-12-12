@@ -1,6 +1,7 @@
 package user
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -455,8 +456,13 @@ func (u *Manager) GetChannelIdentityOwners(channel string, identifiers []string,
 
 // GetChannelRecipient prefers an active phone number over an identifier known to the sending account.
 func (u *Manager) GetChannelRecipient(contactID int, channel, accountID string) (string, error) {
+	return u.GetChannelRecipientContext(context.Background(), contactID, channel, accountID)
+}
+
+// GetChannelRecipientContext applies the send deadline while waiting for a connection and looking up the recipient.
+func (u *Manager) GetChannelRecipientContext(ctx context.Context, contactID int, channel, accountID string) (string, error) {
 	var identifier string
-	if err := u.q.GetChannelRecipient.Get(&identifier, contactID, channel, accountID); err != nil {
+	if err := u.q.GetChannelRecipient.GetContext(ctx, &identifier, contactID, channel, accountID); err != nil {
 		if err == sql.ErrNoRows {
 			return "", nil
 		}
