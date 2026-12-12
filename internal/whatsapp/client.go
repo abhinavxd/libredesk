@@ -342,7 +342,7 @@ func (c *Client) EditTemplate(ctx context.Context, acc Account, metaTemplateID s
 }
 
 func (c *Client) sendMessage(ctx context.Context, acc Account, payload map[string]any) (string, error) {
-	// A business-scoped user ID goes in "recipient". "to" only takes a phone number.
+	// Meta expects a BSUID in "recipient" and a phone number in "to".
 	if to, ok := payload["to"].(string); ok && IsBSUID(to) {
 		delete(payload, "to")
 		payload["recipient"] = to

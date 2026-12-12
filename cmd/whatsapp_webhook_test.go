@@ -135,7 +135,7 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A cancelled context stops ingestion right after the contact is resolved.
+	// Cancellation stops ingestion after contact matching.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	ingest := func(id, from, fromUserID string) {
@@ -205,7 +205,7 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 		t.Fatalf("replayed change removed the newly shared number from contact %d", contactID)
 	}
 
-	// The new phone can appear in a message before Meta delivers the number change.
+	// A message can reveal the new number before the change notice arrives.
 	ingest("wamid.bsuid.4", "573009998877", "CO.200")
 	if got, err := app.user.GetWhatsAppRecipient(contactID, "WABA-A"); err != nil || got != "573009998877" {
 		t.Fatalf("recipient before the change notice = %q, %v", got, err)
@@ -343,7 +343,7 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 		}
 	}
 
-	// A newer observation of the same username still rules out a delayed rename.
+	// Repeating the current username must advance its timestamp so older names cannot replace it.
 	for _, update := range []struct {
 		name string
 		at   int64
@@ -357,7 +357,7 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 		t.Fatalf("delayed message changed username to %q, %v", got.WhatsAppUsername, err)
 	}
 
-	// A parent ID can arrive before the change, even if we never saw the previous ID.
+	// The first message can reveal a new parent ID before the change notice arrives.
 	early := whatsapp.ParsedMessage{FromParentUserID: "US.ENT.3", Timestamp: time.Now()}
 	earlyID, err := upsertWhatsAppContact(app, inboxID, early, whatsAppSenderIdentities(early), "A")
 	if err != nil {
@@ -379,7 +379,7 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 		t.Fatalf("late message from the previous parent ID resolved to %d, %v, want %d", got, err, earlyID)
 	}
 
-	// A phone with no history in this inbox must not pull a reply away from the existing conversation.
+	// An open conversation takes priority over a phone match on another contact.
 	phone := whatsapp.ParsedMessage{From: "15554445555"}
 	other, err := upsertWhatsAppContact(app, inboxID, phone, whatsAppSenderIdentities(phone), "A")
 	if err != nil || other == contactID {
@@ -457,7 +457,7 @@ func TestWhatsAppIdentityHistory(t *testing.T) {
 		t.Fatal("delayed messages went to the wrong owner after two changes")
 	}
 
-	// An older notice can find the first owner through the retired replacement number.
+	// A delayed change can identify the original owner through a retired replacement number.
 	current := "573001112255"
 	if resolve(current, "CO.ANEW", "A", after) != first {
 		t.Fatal("new phone belongs to a different contact")
@@ -497,7 +497,7 @@ func TestWhatsAppIdentityChangeFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Fail a valid change once to check that the receipt can proceed while the ID chain waits.
+	// An unrelated receipt must still succeed when the first ID change fails.
 	db.MustExec(`ALTER TABLE contact_channel_identities ADD CONSTRAINT reject_b CHECK (identifier <> 'US.B')`)
 	if err := processWhatsAppPayload(t.Context(), app, inboxID, payload); err == nil || !strings.Contains(err.Error(), "reject_b") {
 		t.Fatalf("expected the database failure for US.B, got %v", err)
@@ -584,7 +584,7 @@ func TestWhatsAppIgnoresUnknownIdentityChanges(t *testing.T) {
 		t.Fatalf("unknown change created %d identities, %v", count, err)
 	}
 
-	// A later message establishes only the identifiers it actually carries.
+	// A later message must not inherit a phone number from an ignored change.
 	msg := whatsapp.ParsedMessage{FromUserID: change.NewUserID, Timestamp: time.Unix(300, 0)}
 	id, err := upsertWhatsAppContact(app, 0 /** inboxID **/, msg, whatsAppSenderIdentities(msg), change.WABAID)
 	if err != nil {
@@ -632,7 +632,7 @@ func TestWhatsAppReplacementArrivesFirst(t *testing.T) {
 		t.Error("the replacement phone and ID resolved to different contacts")
 	}
 
-	// The old number has a new owner by the time its previous change arrives.
+	// The number belongs to someone else by the time the change notice arrives.
 	reused := resolve("15550000001", "" /** bsuid **/, 600)
 	earlier := user.WhatsAppIdentityChange{OldPhone: "15550000000", NewPhone: "15550000001", WABAID: "A", ChangedAt: time.Unix(90, 0)}
 	if err := app.user.UpdateWhatsAppIdentities(earlier); err != nil {
@@ -642,7 +642,6 @@ func TestWhatsAppReplacementArrivesFirst(t *testing.T) {
 		t.Error("a recycled phone mixed the two owners' messages")
 	}
 
-	// A delayed change from the previous owner must leave the new owner's phone alone.
 	delayed := user.WhatsAppIdentityChange{OldPhone: "15550000001", NewPhone: "15550000005", WABAID: "A", ChangedAt: time.Unix(300, 0)}
 	if err := app.user.UpdateWhatsAppIdentities(delayed); err != nil {
 		t.Fatal(err)
@@ -709,14 +708,14 @@ func TestWhatsAppNumberChangeAcrossAccounts(t *testing.T) {
 		t.Fatalf("new phone linked to %d, %v, want %d", owner, err, original)
 	}
 
-	// Only one account sees the new phone. Both delivery orders must keep it active.
+	// Only one account sees the new number. It must stay active in either delivery order.
 	for _, privateFirst := range []bool{false, true} {
 		oldPhone, newPhone := "573000003333", "573000004444"
 		if privateFirst {
 			oldPhone, newPhone = "573000005555", "573000006666"
 		}
 		previous := create(whatsapp.ParsedMessage{From: oldPhone, FromUserID: "CO." + oldPhone, WABAID: "B", Timestamp: at.Add(-time.Hour)})
-		// The replacement phone was already linked before either account reported the change.
+		// The contact already had the new number before either notice arrived.
 		if _, err := app.user.LinkWhatsAppIdentity(previous, newPhone, at.Add(-time.Minute)); err != nil {
 			t.Fatal(err)
 		}
@@ -737,7 +736,7 @@ func TestWhatsAppNumberChangeAcrossAccounts(t *testing.T) {
 		}
 	}
 
-	// A phone shared after the change must survive a delayed notice from a different account.
+	// A delayed notice from another account must preserve a number shared after the change.
 	for _, account := range []string{"A", "B", "C"} {
 		create(whatsapp.ParsedMessage{From: "573000007777", FromUserID: "CO." + account + "7", WABAID: account, Timestamp: at.Add(-time.Hour)})
 	}
@@ -788,7 +787,6 @@ func TestWhatsAppRedeliveryAfterIdentityChange(t *testing.T) {
 	}
 }
 
-// Redelivering a message without an id or sender cannot fix it, so it must not keep the stream entry pending.
 func TestIngestWhatsAppMessageDropsMalformed(t *testing.T) {
 	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
 	app := &App{lo: &lo}
@@ -1069,7 +1067,6 @@ func newWhatsAppTestConversation(t *testing.T, db *sqlx.DB) (int, int, int) {
 	return inboxID, contactID, conversationID
 }
 
-// newWhatsAppIngestApp wires the user and conversation managers ingestWhatsAppMessage needs.
 func newWhatsAppIngestApp(t *testing.T) (*App, *sqlx.DB) {
 	t.Helper()
 	app, db := newInboxApp(t)

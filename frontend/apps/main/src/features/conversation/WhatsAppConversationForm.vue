@@ -256,7 +256,7 @@ const lastName = ref('')
 const phoneCountryCode = ref('')
 const phoneNumber = ref('')
 
-// Only the contact ID is submitted for a selected customer. The address identifies them in the picker.
+// The picker displays the address but submits only the contact ID.
 const contactAddress = (contact) =>
   contact?.phone_number || contact?.channel_identities?.find((id) => id.channel === 'whatsapp')?.identifier
 

@@ -207,7 +207,7 @@ func (w *WhatsApp) send(message models.OutboundMessage) error {
 		}
 	}
 
-	// A queue delay, upload or retry can span a number change. Never send to the saved address.
+	// Resolve the recipient after upload because the number may have changed since queuing.
 	recipient, err := w.userStore.GetWhatsAppRecipient(message.MessageReceiverID, w.config.WABAID)
 	if err != nil {
 		return fmt.Errorf("resolving whatsapp recipient: %w", err)

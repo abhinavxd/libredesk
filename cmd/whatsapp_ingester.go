@@ -84,7 +84,6 @@ func (i *WhatsAppIngester) Enqueue(inboxID int, body []byte) error {
 	return i.queue.Enqueue(ctx, data)
 }
 
-// lockSender blocks until the per-sender lock is held, returning the release func.
 func (i *WhatsAppIngester) lockSender(from string) func() {
 	return i.sourceLocks.lock(from)
 }

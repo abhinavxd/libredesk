@@ -132,14 +132,14 @@ func handleWhatsAppWebhookEvent(r *fastglue.Request) error {
 func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload *whatsapp.WebhookPayload) error {
 	var errs []error
 
-	// A message can precede its sender's ID change or delivery receipt in the same batch.
+	// Process identity changes and receipts first because they can identify senders in this batch.
 	messages := payload.ExtractMessages()
 	statuses := payload.ExtractStatuses()
 	slices.SortStableFunc(messages, func(a, b whatsapp.ParsedMessage) int {
 		return a.Timestamp.Compare(b.Timestamp)
 	})
 
-	// Keep failed changes and their aliases together for the next delivery attempt.
+	// Defer events linked to a failed change until the next delivery.
 	deferred := make(map[string]bool)
 	deferIDs := func(ids ...string) {
 		for _, id := range ids {
@@ -227,7 +227,7 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 	return errors.Join(errs...)
 }
 
-// applyWhatsAppReceipt learns BSUIDs only for a known outgoing message in the sending business account.
+// applyWhatsAppReceipt links BSUIDs only when the receipt matches the sending account and message.
 func applyWhatsAppReceipt(app *App, st whatsapp.ParsedStatus) error {
 	id, err := app.conversation.ApplyWhatsAppStatus(st)
 	if err != nil || id == 0 || st.WABAID == "" || (st.RecipientUserID == "" && st.RecipientParentUserID == "") {
@@ -248,7 +248,7 @@ func applyWhatsAppReceipt(app *App, st whatsapp.ParsedStatus) error {
 }
 
 func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsapp.ParsedMessage) error {
-	// A redelivery carries the same payload, so retrying a malformed message can never succeed.
+	// Retries cannot recover a missing message ID or sender.
 	if m.ID == "" {
 		app.lo.Warn("dropping whatsapp message without an id", "inbox_id", inboxID, "type", m.Type)
 		return nil
@@ -269,7 +269,7 @@ func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsap
 	}
 
 	if ing := app.ingester(); ing != nil {
-		// Lock in a stable order even when two payloads list the same IDs in different roles.
+		// Lock sender IDs in the same order across deliveries to avoid deadlocks.
 		keys := slices.Clone(identities)
 		slices.Sort(keys)
 		for _, identifier := range keys {
@@ -291,7 +291,7 @@ func ingestWhatsAppMessage(ctx context.Context, app *App, inboxID int, m whatsap
 
 	app.lo.Debug("ingesting whatsapp message", "wa_message_id", m.ID, "type", m.Type, "media_id", m.MediaID, "mime", m.MediaMimeType, "context_id", m.ContextID)
 
-	// A redelivery may carry retired identifiers. Repair the original conversation before resolving the sender.
+	// A duplicate may carry retired IDs, so repair the original reply window before matching the sender.
 	if exists, err := app.conversation.AdvanceWhatsAppWindowForMessage(m.ID, m.Timestamp); err != nil {
 		return fmt.Errorf("repairing duplicate: %w", err)
 	} else if exists {
@@ -392,7 +392,7 @@ func applyWhatsAppSystemEvent(app *App, m whatsapp.ParsedMessage) error {
 		return nil
 	}
 
-	// Reject oversized identifiers before a database constraint makes the whole delivery retry.
+	// Oversized identifiers would trigger a database error on every retry.
 	if len(oldPhone) > maxPhoneNumberLength || len(newPhone) > maxPhoneNumberLength {
 		app.lo.Warn("dropping whatsapp change with an oversized phone number", "wa_message_id", m.ID)
 		return nil
@@ -404,7 +404,7 @@ func applyWhatsAppSystemEvent(app *App, m whatsapp.ParsedMessage) error {
 		}
 	}
 
-	// A hidden phone cannot be locked by key. Exclude contact resolution during the change.
+	// A hidden number has no lock key, so pause contact matching during the change.
 	if ing := app.ingester(); ing != nil {
 		ing.identityMu.Lock()
 		defer ing.identityMu.Unlock()
@@ -554,7 +554,7 @@ func defaultMediaFilename(messageType, mime string) string {
 	return "attachment." + ext
 }
 
-// whatsAppSenderIdentities lists distinct addresses in phone, business ID and parent ID order.
+// whatsAppSenderIdentities lists each address once, in phone, BSUID and parent BSUID order.
 func whatsAppSenderIdentities(m whatsapp.ParsedMessage) []string {
 	var out []string
 	for _, id := range []string{m.From, m.FromUserID, m.FromParentUserID} {
@@ -565,15 +565,14 @@ func whatsAppSenderIdentities(m whatsapp.ParsedMessage) []string {
 	return out
 }
 
-// upsertWhatsAppContact resolves the contact by any of its identities and links the ones it lacks, so a phone number that arrives after a BSUID-only message (or the reverse) lands on the same contact.
+// upsertWhatsAppContact matches the sender by phone or BSUID and links any missing identifiers.
 func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, identities []string, wabaID string) (int, error) {
 	if ing := app.ingester(); ing != nil {
-		// An identity change can replace the sender address while the contact is being linked.
 		ing.identityMu.Lock()
 		defer ing.identityMu.Unlock()
 	}
 
-	// Resolve late deliveries without restoring an old identifier or changing a later owner's profile.
+	// Route delayed messages to the previous owner without restoring retired IDs.
 	if id, err := app.user.GetRetiredWhatsAppContact(identities, m.Timestamp); err != nil || id != 0 {
 		return id, err
 	}
@@ -600,7 +599,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 		id = owners[0].ContactID
 		for _, owner := range owners {
 			if owner.ContactID != id {
-				// Route the message without copying identifiers or profile data between contacts.
+				// Conflicting identifiers must stay on their original contacts.
 				app.lo.Warn("whatsapp identities belong to different contacts", "user_id", id, "other_user_id", owner.ContactID)
 				return id, nil
 			}
