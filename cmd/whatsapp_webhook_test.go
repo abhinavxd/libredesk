@@ -261,6 +261,26 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 	}
 }
 
+func TestWhatsAppUsernameMetadata(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+	_, contactID, conversationID := newWhatsAppTestConversation(t, db)
+	db.MustExec(`UPDATE users SET meta = '{"other":"kept"}' WHERE id = $1`, contactID)
+	if err := app.user.UpdateWhatsAppUsername(contactID, "alice", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.user.SaveCustomAttributes(contactID, map[string]any{"plan": "basic"}, true /** replace **/); err != nil {
+		t.Fatal(err)
+	}
+	var other string
+	if err := db.Get(&other, `SELECT meta->>'other' FROM users WHERE id = $1`, contactID); err != nil || other != "kept" {
+		t.Fatalf("unrelated metadata after username update: %q, %v", other, err)
+	}
+	conv, err := app.conversation.GetConversation(conversationID, "" /** uuid **/, "" /** refNum **/)
+	if err != nil || conv.Contact.WhatsAppUsername != "alice" {
+		t.Fatalf("conversation username after custom attribute edit: %q, %v", conv.Contact.WhatsAppUsername, err)
+	}
+}
+
 func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 	app, db := newWhatsAppIngestApp(t)
 	inboxID, contactID, conversationID := newWhatsAppTestConversation(t, db)
@@ -1038,8 +1058,8 @@ func newWhatsAppTestConversation(t *testing.T, db *sqlx.DB) (int, int, int) {
 		VALUES ('whatsapp', 'WhatsApp', '', '{"phone_number_id":"PN-A","waba_id":"A"}') RETURNING id`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Get(&contactID, `INSERT INTO users (type, first_name, phone_number, phone_number_country_code)
-		VALUES ('contact', 'Customer', '5552223333', 'US') RETURNING id`); err != nil {
+	if err := db.Get(&contactID, `INSERT INTO users (type, first_name, last_name, phone_number, phone_number_country_code)
+		VALUES ('contact', 'Customer', '', '5552223333', 'US') RETURNING id`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Get(&conversationID, `INSERT INTO conversations (contact_id, inbox_id, status_id)

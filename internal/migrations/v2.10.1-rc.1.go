@@ -9,8 +9,7 @@ import (
 func V2_10_1_RC1(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 	_, err := db.Exec(`
 		ALTER TABLE users
-			ADD COLUMN IF NOT EXISTS whatsapp_username TEXT NOT NULL DEFAULT '',
-			ADD COLUMN IF NOT EXISTS whatsapp_username_seen_at TIMESTAMPTZ;
+			ADD COLUMN IF NOT EXISTS meta JSONB DEFAULT '{}'::jsonb NOT NULL;
 		ALTER TABLE contact_channel_identities
 			ADD COLUMN IF NOT EXISTS valid_from TIMESTAMPTZ,
 			ADD COLUMN IF NOT EXISTS phone_confirmed_at TIMESTAMPTZ,

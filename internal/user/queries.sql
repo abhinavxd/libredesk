@@ -68,7 +68,7 @@ SELECT
     u.last_login_at,
     u.phone_number_country_code,
     u.phone_number,
-    u.whatsapp_username,
+    COALESCE(u.meta->>'whatsapp_username', '') AS whatsapp_username,
     u.country,
     u.api_key,
     u.api_key_last_used_at,
@@ -257,10 +257,11 @@ WHERE id = $1
   AND (phone_number IS NULL OR phone_number = '');
 
 -- name: update-whatsapp-username
-UPDATE users SET whatsapp_username = $2, whatsapp_username_seen_at = $3,
-    updated_at = CASE WHEN whatsapp_username <> $2 THEN now() ELSE updated_at END
+UPDATE users
+SET meta = meta || jsonb_build_object('whatsapp_username', $2::text, 'whatsapp_username_seen_at', $3::timestamptz),
+    updated_at = CASE WHEN meta->>'whatsapp_username' IS DISTINCT FROM $2 THEN now() ELSE updated_at END
 WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
-    AND (whatsapp_username_seen_at IS NULL OR whatsapp_username_seen_at < $3);
+    AND (meta->>'whatsapp_username_seen_at' IS NULL OR (meta->>'whatsapp_username_seen_at')::timestamptz < $3);
 
 -- name: replace-whatsapp-phone
 -- Preserve numbers entered by an agent or shared after the change.
