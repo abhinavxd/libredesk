@@ -34,14 +34,14 @@ func TestPasswordMismatchDoesNotLogApplicationError(t *testing.T) {
 	}
 }
 
-func TestVisitorWithoutWhatsAppUsername(t *testing.T) {
+func TestVisitorStartsWithEmptyMetadata(t *testing.T) {
 	u, _ := newTestManager(t)
 	visitor := &models.User{FirstName: "Visitor", CustomAttributes: []byte("{}")}
 	if err := u.CreateVisitor(visitor); err != nil {
 		t.Fatal(err)
 	}
-	if visitor.WhatsAppUsername != "" {
-		t.Fatalf("unexpected visitor username %q", visitor.WhatsAppUsername)
+	if string(visitor.Meta) != "{}" {
+		t.Fatalf("unexpected visitor metadata %s", visitor.Meta)
 	}
 }
 

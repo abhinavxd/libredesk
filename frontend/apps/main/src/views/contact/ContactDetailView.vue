@@ -82,9 +82,9 @@
               {{ contact.external_user_id }}
             </div>
 
-            <div v-if="contact?.whatsapp_username" class="flex items-center gap-1.5 text-xs text-muted-foreground break-all">
+            <div v-if="contact?.meta?.whatsapp_username" class="flex items-center gap-1.5 text-xs text-muted-foreground break-all">
               <WhatsAppIcon class="size-3.5 flex-shrink-0" />
-              @{{ contact.whatsapp_username }}
+              @{{ contact.meta.whatsapp_username }}
             </div>
             <div
               v-for="identity in contact.channel_identities"

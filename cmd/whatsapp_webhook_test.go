@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -271,13 +272,19 @@ func TestWhatsAppUsernameMetadata(t *testing.T) {
 	if err := app.user.SaveCustomAttributes(contactID, map[string]any{"plan": "basic"}, true /** replace **/); err != nil {
 		t.Fatal(err)
 	}
-	var other string
-	if err := db.Get(&other, `SELECT meta->>'other' FROM users WHERE id = $1`, contactID); err != nil || other != "kept" {
-		t.Fatalf("unrelated metadata after username update: %q, %v", other, err)
+	contact, err := app.user.GetContactOrVisitor(contactID, "" /** email **/)
+	if err != nil {
+		t.Fatal(err)
 	}
 	conv, err := app.conversation.GetConversation(conversationID, "" /** uuid **/, "" /** refNum **/)
-	if err != nil || conv.Contact.WhatsAppUsername != "alice" {
-		t.Fatalf("conversation username after custom attribute edit: %q, %v", conv.Contact.WhatsAppUsername, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for source, raw := range map[string]json.RawMessage{"contact": contact.Meta, "conversation": conv.Contact.Meta} {
+		meta := contactMetadata(t, raw)
+		if meta["other"] != "kept" || meta["whatsapp_username"] != "alice" || meta["whatsapp_username_seen_at"] == nil {
+			t.Errorf("%s returned incomplete contact metadata: %s", source, raw)
+		}
 	}
 }
 
@@ -329,8 +336,8 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	contact, err := app.user.GetContactOrVisitor(contactID, "" /** email **/)
-	if err != nil || contact.WhatsAppUsername != "alice" || contact.PhoneNumber.String != "5552223333" {
-		t.Fatalf("profile username %q, phone %q, %v", contact.WhatsAppUsername, contact.PhoneNumber.String, err)
+	if err != nil || contactMetadata(t, contact.Meta)["whatsapp_username"] != "alice" || contact.PhoneNumber.String != "5552223333" {
+		t.Fatalf("profile metadata %s, phone %q, %v", contact.Meta, contact.PhoneNumber.String, err)
 	}
 	for _, id := range []string{"US.1", "US.ENT.1"} {
 		if _, err := app.user.GetContactIDByChannelIdentity("whatsapp", id); err == nil {
@@ -353,8 +360,9 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, err := app.user.GetContactOrVisitor(contactID, "" /** email **/); err != nil || got.WhatsAppUsername != "alice" {
-		t.Fatalf("delayed message changed username to %q, %v", got.WhatsAppUsername, err)
+	contact, err = app.user.GetContactOrVisitor(contactID, "" /** email **/)
+	if err != nil || contactMetadata(t, contact.Meta)["whatsapp_username"] != "alice" {
+		t.Fatalf("profile metadata after delayed message: %s, %v", contact.Meta, err)
 	}
 
 	// The first message can reveal a new parent ID before the change notice arrives.
@@ -1047,6 +1055,15 @@ func testInboxAppWithRedis(t *testing.T, addr string) (*App, *sqlx.DB, *miniredi
 	app.redis = redis.NewClient(&redis.Options{Addr: addr})
 	t.Cleanup(func() { app.redis.Close() })
 	return app, db, mr
+}
+
+func contactMetadata(t *testing.T, raw json.RawMessage) map[string]any {
+	t.Helper()
+	var meta map[string]any
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	return meta
 }
 
 func newWhatsAppTestConversation(t *testing.T, db *sqlx.DB) (int, int, int) {

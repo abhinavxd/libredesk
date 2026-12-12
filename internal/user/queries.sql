@@ -68,12 +68,12 @@ SELECT
     u.last_login_at,
     u.phone_number_country_code,
     u.phone_number,
-    COALESCE(u.meta->>'whatsapp_username', '') AS whatsapp_username,
     u.country,
     u.api_key,
     u.api_key_last_used_at,
     u.external_user_id,
     u.api_secret,
+    u.meta,
     u.custom_attributes,
     array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL) AS roles,
     COALESCE(
