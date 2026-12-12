@@ -303,7 +303,9 @@ WHERE id = $1
 SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $2 AND retired_at IS NULL;
 
 -- name: get-channel-identities-by-contact
-SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 AND retired_at IS NULL ORDER BY id;
+SELECT channel, identifier, channel_account_ids FROM contact_channel_identities
+WHERE contact_id = $1 AND retired_at IS NULL
+ORDER BY valid_from DESC NULLS LAST, id DESC;
 
 -- name: get-channel-identity-owners
 -- Check blocked contacts first, then prefer open conversations, resolved history and sender order.

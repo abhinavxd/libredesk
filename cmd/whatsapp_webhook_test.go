@@ -516,18 +516,20 @@ func TestWhatsAppConflictingPreviousOwners(t *testing.T) {
 
 func TestWhatsAppNumberChangeWithoutFrom(t *testing.T) {
 	app, db := newWhatsAppIngestApp(t)
-	inboxID, agentContact, _ := newWhatsAppTestConversation(t, db)
+	inboxID, agentContact, conversationID := newWhatsAppTestConversation(t, db)
 	msg := whatsapp.ParsedMessage{From: "16505550001", FromUserID: "US.A", Timestamp: time.Unix(100, 0)}
 	id, err := upsertWhatsAppContact(app, inboxID, msg, whatsAppSenderIdentities(msg), "A")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, identifier := range []string{"15552223333", "US.ENT.A"} {
-		if _, err := app.user.ActivateChannelIdentity(agentContact, inbox.ChannelWhatsApp, identifier, msg.Timestamp); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := app.user.ActivateChannelIdentity(agentContact, inbox.ChannelWhatsApp, "15552223333", msg.Timestamp); err != nil {
+		t.Fatal(err)
 	}
-	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{"messages":[
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, source_id)
+		VALUES ($1, $2, 'agent', 'outgoing', 'sent', 'wamid.receipt')`, conversationID, agentContact)
+	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
+		"statuses":[{"id":"wamid.receipt","status":"delivered","timestamp":"150","recipient_parent_user_id":"US.ENT.A"}],
+		"messages":[
 		{"type":"system","id":"wamid.number","timestamp":"200","system":{"type":"user_changed_number",
 			"previous_user_id":"US.A","user_id":"US.B","wa_id":"16505550002"}},
 		{"type":"system","id":"wamid.parent","timestamp":"200","system":{"type":"user_changed_number",
@@ -539,6 +541,9 @@ func TestWhatsAppNumberChangeWithoutFrom(t *testing.T) {
 	for range 2 {
 		if err := processWhatsAppPayload(t.Context(), app, inboxID, payload); err != nil {
 			t.Fatal(err)
+		}
+		if got, err := app.user.GetChannelRecipient(agentContact, inbox.ChannelWhatsApp, "A"); err != nil || got != "15552224444" {
+			t.Fatalf("recipient after the receipt and number change = %q, %v", got, err)
 		}
 	}
 	for _, tc := range []struct {
@@ -650,6 +655,39 @@ func TestWhatsAppDefersRelatedMessages(t *testing.T) {
 	}
 	if got, err := app.user.GetChannelRecipient(contactID, inbox.ChannelWhatsApp, "A"); err != nil || got == "" {
 		t.Fatalf("original contact recipient after retry = %q, %v", got, err)
+	}
+}
+
+func TestWhatsAppReceiptBeforeSourceID(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+	inboxID, contactID, conversationID := newWhatsAppTestConversation(t, db)
+	now := time.Now().Unix()
+	payload, err := whatsapp.ParsePayload([]byte(fmt.Sprintf(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
+		"metadata":{"phone_number_id":"PN-A"},
+		"statuses":[{"id":"wamid.pending","status":"sent","timestamp":"%d","recipient_user_id":"US.A","recipient_parent_user_id":"US.P"}],
+		"messages":[
+			{"type":"text","id":"wamid.user","timestamp":"%d","from_user_id":"US.A"},
+			{"type":"text","id":"wamid.parent","timestamp":"%d","from_parent_user_id":"US.P"}
+		]
+	}}]}]}`, now, now+1, now+2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stop inbound messages after contact resolution.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := processWhatsAppPayload(ctx, app, inboxID, payload); !errors.Is(err, conversation.ErrMessageNotFound) || errors.Is(err, context.Canceled) {
+		t.Fatalf("expected only the missing receipt target, got %v", err)
+	}
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, source_id)
+		VALUES ($1, $2, 'agent', 'outgoing', 'sent', 'wamid.pending')`, conversationID, contactID)
+	if err := processWhatsAppPayload(ctx, app, inboxID, payload); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected inbound messages after retry, got %v", err)
+	}
+	for _, id := range []string{"US.A", "US.P"} {
+		if owner, err := app.user.GetContactIDByChannelIdentity(inbox.ChannelWhatsApp, id); err != nil || owner != contactID {
+			t.Fatalf("%s belongs to %d after retry, want %d, %v", id, owner, contactID, err)
+		}
 	}
 }
 

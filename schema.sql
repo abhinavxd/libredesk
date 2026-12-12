@@ -968,6 +968,7 @@ CREATE TABLE contact_channel_identities (
 	CONSTRAINT constraint_contact_channel_identities_on_identifier CHECK (length(identifier) <= 1000)
 );
 CREATE UNIQUE INDEX index_unique_active_contact_channel_identity ON contact_channel_identities (channel, identifier) WHERE retired_at IS NULL;
+CREATE INDEX index_retired_contact_channel_identity ON contact_channel_identities (channel, identifier, retired_at) WHERE retired_at IS NOT NULL;
 CREATE INDEX index_contact_channel_identities_on_contact_id ON contact_channel_identities (contact_id);
 
 DROP TABLE IF EXISTS activity_logs CASCADE;
