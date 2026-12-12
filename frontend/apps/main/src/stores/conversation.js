@@ -657,6 +657,7 @@ export const useConversationStore = defineStore('conversation', () => {
       if (generation !== messageCacheGeneration) return
       if (response?.data?.data) {
         const newMsg = response.data.data
+        heldMessageUpdates.delete(newMsg.uuid)
         messages.data.addMessage(conversationUUID, newMsg)
         messages.pending.delete(messageUUID)
         incrementMessageVersion()
@@ -1015,6 +1016,7 @@ export const useConversationStore = defineStore('conversation', () => {
         id: message.id,
         created_at: message.created_at
       })
+      recheckPendingStatus(message.conversation_uuid, message.uuid)
       return
     }
 
@@ -1108,7 +1110,7 @@ export const useConversationStore = defineStore('conversation', () => {
     if (messages.data.hasMessage(conversationUUID, realMessage.uuid)) {
       messages.data.removeMessage(conversationUUID, tempUUID)
     } else {
-      messages.data.updateMessage(conversationUUID, tempUUID, realMessage)
+      messages.data.updateMessage(conversationUUID, tempUUID, { ...realMessage, ...takeHeldMessageUpdate(realMessage.uuid) })
     }
     incrementMessageVersion()
   }
@@ -1124,9 +1126,64 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  // Updates for open-conversation messages not loaded yet, by message uuid.
+  const heldMessageUpdates = new Map()
+  const HELD_UPDATE_TTL_MS = 30000
+  const HELD_UPDATE_MAX = 100
+  const PENDING_RECHECK_MS = 5000
+  const PENDING_RECHECK_ATTEMPTS = 3
+  // Messages with a status read in flight, and whether a live update arrived during it.
+  const statusReadsInFlight = new Map()
+
+  function holdMessageUpdate (uuid, fields) {
+    const now = Date.now()
+    for (const [key, held] of heldMessageUpdates) {
+      if (now - held.at > HELD_UPDATE_TTL_MS) heldMessageUpdates.delete(key)
+    }
+    const previous = heldMessageUpdates.get(uuid)
+    heldMessageUpdates.delete(uuid)
+    if (heldMessageUpdates.size >= HELD_UPDATE_MAX) {
+      heldMessageUpdates.delete(heldMessageUpdates.keys().next().value)
+    }
+    heldMessageUpdates.set(uuid, { fields: { ...(previous?.fields || {}), ...fields }, at: now })
+  }
+
+  // Returns and forgets the held fields for a message, or null.
+  function takeHeldMessageUpdate (uuid) {
+    const held = heldMessageUpdates.get(uuid)
+    heldMessageUpdates.delete(uuid)
+    if (!held || Date.now() - held.at > HELD_UPDATE_TTL_MS) return null
+    return held.fields
+  }
+
+  // Reads the message's status from the server while it still shows pending.
+  function recheckPendingStatus (conversationUUID, messageUUID, attempt = 1) {
+    setTimeout(async () => {
+      const current = messages.data.getAllPagesMessages(conversationUUID).find(m => m.uuid === messageUUID)
+      if (current?.status !== 'pending') return
+      statusReadsInFlight.set(messageUUID, false)
+      const response = await api.getConversationMessage(conversationUUID, messageUUID).catch(() => null)
+      const updatedDuringRead = statusReadsInFlight.get(messageUUID)
+      statusReadsInFlight.delete(messageUUID)
+      const fresh = response?.data?.data
+      const latest = messages.data.getAllPagesMessages(conversationUUID).find(m => m.uuid === messageUUID)
+      if (latest?.status !== 'pending') return
+      if (!updatedDuringRead && fresh && fresh.status !== 'pending') {
+        messages.data.updateMessage(conversationUUID, messageUUID, { status: fresh.status, ...(fresh.meta ? { meta: fresh.meta } : {}) })
+        incrementMessageVersion()
+        return
+      }
+      if (attempt < PENDING_RECHECK_ATTEMPTS) recheckPendingStatus(conversationUUID, messageUUID, attempt + 1)
+    }, PENDING_RECHECK_MS)
+  }
+
   function mergeMessageUpdate (data) {
     const { conversation_uuid, uuid, ...fields } = data
-    if (!messages.data.hasMessage(conversation_uuid, uuid)) return
+    if (statusReadsInFlight.has(uuid)) statusReadsInFlight.set(uuid, true)
+    if (!messages.data.hasMessage(conversation_uuid, uuid)) {
+      if (conversation.data?.uuid === conversation_uuid) holdMessageUpdate(uuid, fields)
+      return
+    }
     messages.data.updateMessage(conversation_uuid, uuid, fields)
     incrementMessageVersion()
   }
