@@ -499,6 +499,62 @@ func TestWhatsAppIdentityChangeFailures(t *testing.T) {
 	}
 }
 
+func TestWhatsAppPendingIdentityChangeFailure(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+	inboxID, contactID, conversationID := newWhatsAppTestConversation(t, db)
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, source_id)
+		VALUES ($1, $2, 'agent', 'outgoing', 'sent', 'wamid.receipt')`, conversationID, contactID)
+	if _, err := app.user.LinkWhatsAppIdentity(contactID, "US.A", time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	change := user.WhatsAppIdentityChange{OldUserID: "US.B", NewUserID: "US.C", WABAID: "A", ChangedAt: time.Unix(300, 0)}
+	if err := app.user.UpdateWhatsAppIdentities(change); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
+		"metadata":{"phone_number_id":"PN-A"},
+		"messages":[
+			{"type":"system","id":"wamid.change","timestamp":"200","system":{"type":"user_changed_user_id","previous_user_id":"US.A","user_id":"US.B"}},
+			{"type":"text","id":"wamid.dependent","timestamp":"400","from_user_id":"US.C","text":{"body":"Hello"}},
+			{"type":"text","id":"wamid.parent","timestamp":"410","from_parent_user_id":"US.P","text":{"body":"Hi"}},
+			{"type":"text","id":"wamid.other","timestamp":"400","from_user_id":"US.X","text":{"body":"Hi"}}
+		],
+		"statuses":[{"id":"wamid.receipt","status":"delivered","timestamp":"350","recipient_user_id":"US.C","recipient_parent_user_id":"US.P"}]
+	}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stop each incoming message after contact resolution.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	db.MustExec(`ALTER TABLE contact_channel_identities ADD CONSTRAINT reject_b CHECK (identifier <> 'US.B')`)
+	if err := processWhatsAppPayload(ctx, app, inboxID, payload); err == nil || !strings.Contains(err.Error(), "reject_b") {
+		t.Fatalf("expected the database failure for US.B, got %v", err)
+	}
+	if owner, err := app.user.GetContactIDByChannelIdentity("whatsapp", "US.X"); err != nil || owner == contactID {
+		t.Fatalf("unrelated sender resolved to %d, %v", owner, err)
+	}
+	for _, id := range []string{"US.C", "US.P"} {
+		if owner, err := app.user.GetContactIDByChannelIdentity("whatsapp", id); err == nil {
+			t.Errorf("%s already belongs to contact %d", id, owner)
+		}
+	}
+
+	db.MustExec(`ALTER TABLE contact_channel_identities DROP CONSTRAINT reject_b`)
+	if err := processWhatsAppPayload(ctx, app, inboxID, payload); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"US.C", "US.P"} {
+		if owner, err := app.user.GetContactIDByChannelIdentity("whatsapp", id); err != nil || owner != contactID {
+			t.Fatalf("%s belongs to %d after retry, want %d, %v", id, owner, contactID, err)
+		}
+	}
+	if got, err := app.user.GetWhatsAppRecipient(contactID, "A"); err != nil || got == "" {
+		t.Fatalf("original contact recipient after retry = %q, %v", got, err)
+	}
+}
+
 func TestWhatsAppChangesBeforeFirstMessage(t *testing.T) {
 	app, db := newWhatsAppIngestApp(t)
 	inboxID, _, _ := newWhatsAppTestConversation(t, db)

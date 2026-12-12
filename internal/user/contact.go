@@ -3,6 +3,7 @@ package user
 import (
 	"cmp"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -304,6 +305,17 @@ func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error 
 		}
 	}
 	return tx.Commit()
+}
+
+// GetDeferredWhatsAppIdentifiers returns failed identifiers and those linked by pending changes or events in this delivery.
+func (u *Manager) GetDeferredWhatsAppIdentifiers(failed []string, groups [][]string) ([]string, error) {
+	delivery, err := json.Marshal(groups)
+	if err != nil {
+		return nil, err
+	}
+	var linked []string
+	err = u.q.GetDeferredWhatsAppIdentifiers.Select(&linked, pq.Array(failed), delivery)
+	return linked, err
 }
 
 // ApplyPendingWhatsAppChanges resolves earlier deliveries once a message or receipt establishes ownership.
