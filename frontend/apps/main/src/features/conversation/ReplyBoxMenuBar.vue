@@ -15,7 +15,7 @@
     >
       <EmojiPicker
         ref="emojiPickerRef"
-        :native="true"
+        @close="isEmojiPickerVisible = false"
         @select="onSelectEmoji"
         class="origin-bottom-left absolute bottom-14 left-0 md:left-14 z-20"
         v-if="isEmojiPickerVisible"
@@ -171,7 +171,7 @@ import { WHATSAPP_MEDIA_ACCEPT } from '@main/features/conversation/whatsappMedia
 import { MACROS_COMMAND, useCommandPalette } from '@main/features/command/useCommandPalette'
 
 const EmojiPicker = defineAsyncComponent(async () => {
-  const [mod] = await Promise.all([import('vue3-emoji-picker'), import('vue3-emoji-picker/css')])
+  const [mod] = await Promise.all([import('vue-emoji-lite'), import('vue-emoji-lite/style.css')])
   return mod.default
 })
 
@@ -239,6 +239,6 @@ const openTemplatePicker = () => {
 }
 
 function onSelectEmoji(emoji) {
-  emit('emojiSelect', emoji.i)
+  emit('emojiSelect', emoji)
 }
 </script>
