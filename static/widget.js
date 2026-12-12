@@ -71,6 +71,7 @@
             this.hideLauncher = config.hideLauncher || false;
             this.language = config.language || '';
             this.widgetLoaded = false;
+            this.identityGeneration = 0;
             this._onShowCallback = null;
             this._onHideCallback = null;
             this._onUnreadCountChangeCallback = null;
@@ -600,14 +601,47 @@
                 return;
             }
 
-            var sessionToken = this.getCookie(this.getCookieName('session'));
-            this.postToIframe({
-                type: 'SESSION_DATA',
-                sessionToken: sessionToken || '',
-                visitorToken: visitorToken || '',
-                    campaignBrowserKey: this.campaignBrowserKey,
-                    campaignSessionKey: this.campaignSessionKey
+            var self = this;
+            var generation = this.identityGeneration;
+            return this.resolveSessionToken(generation).then(function (sessionToken) {
+                if (generation !== self.identityGeneration || (self.config.sessionPath && sessionToken === null)) return;
+                self.postToIframe({
+                    type: 'SESSION_DATA',
+                    sessionToken: sessionToken || '',
+                    visitorToken: visitorToken || '',
+                    campaignBrowserKey: self.campaignBrowserKey,
+                    campaignSessionKey: self.campaignSessionKey
+                });
             });
+        }
+
+        // resolveSessionToken requires the portal identity when sessionPath is configured.
+        resolveSessionToken (generation) {
+            var cookieToken = this.getCookie(this.getCookieName('session'));
+            if (!this.config.sessionPath) {
+                return Promise.resolve(cookieToken);
+            }
+            var self = this;
+            var timer;
+            var signal;
+            if (typeof AbortSignal.timeout === 'function') {
+                signal = AbortSignal.timeout(5000);
+            } else {
+                var controller = new AbortController();
+                signal = controller.signal;
+                timer = setTimeout(function () { controller.abort(); }, 5000);
+            }
+            return fetch(new URL(this.config.sessionPath, window.location.origin).href, { credentials: 'same-origin', signal: signal })
+                .then(function (resp) { return resp.ok ? resp.json() : null; })
+                .then(function (body) {
+                    if (generation !== self.identityGeneration || signal.aborted) return null;
+                    var token = body && body.data && body.data.session_token;
+                    if (!token) return null;
+                    self.setCookie(self.getCookieName('session'), token);
+                    return token;
+                })
+                .catch(function () { return null; })
+                .finally(function () { clearTimeout(timer); });
         }
 
         handleWidgetLoaded () {
@@ -965,6 +999,7 @@
         }
 
         setUser (jwt) {
+            this.identityGeneration++;
             this.clearPreviews();
             this.postToIframe({ type: 'SET_JWT_TOKEN', jwt: jwt });
         }
@@ -977,6 +1012,7 @@
         }
 
         logout () {
+            this.identityGeneration++;
             this.clearPreviews();
             this.deleteCookie(this.getCookieName('session'));
             this.deleteCookie(this.getCookieName('visitor'));
@@ -986,6 +1022,7 @@
         }
 
         destroy () {
+            this.identityGeneration++;
             this.clearPreviews();
             clearInterval(this.campaignInterval);
             this.stopPageTracking();

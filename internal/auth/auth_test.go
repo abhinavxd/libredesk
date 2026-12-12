@@ -67,6 +67,7 @@ func TestOIDCEmailVerification(t *testing.T) {
 		email         string
 		verified      any
 		verifyEmail   bool
+		portal        bool
 		reload        bool
 		failReload    bool
 		failureFirst  bool
@@ -75,6 +76,9 @@ func TestOIDCEmailVerification(t *testing.T) {
 		want          bool
 		wantUserInfo  bool
 	}{
+		{name: "portal uses verified userinfo", portal: true, email: "customer@example.com", userInfo: map[string]any{"sub": "test-user", "email": "customer@example.com", "email_verified": true}, want: true, wantUserInfo: true},
+		{name: "portal rejects different unverified userinfo email", portal: true, email: "customer@example.com", userInfo: map[string]any{"sub": "test-user", "email": "other@example.com", "email_verified": false}, wantUserInfo: true},
+		{name: "portal rejects userinfo subject mismatch", portal: true, email: "customer@example.com", userInfo: map[string]any{"sub": "other-user", "email": "customer@example.com", "email_verified": true}, wantUserInfo: true},
 		{name: "verified", reload: true, email: "agent@example.com", verified: true, verifyEmail: true, want: true},
 		{name: "unverified", reload: true, email: "agent@example.com", verified: false, verifyEmail: true},
 		{name: "unverified cannot use userinfo", email: "agent@example.com", verified: false, verifyEmail: true, userInfo: map[string]any{"sub": "test-user", "email": "agent@example.com", "email_verified": true}},
@@ -107,6 +111,9 @@ func TestOIDCEmailVerification(t *testing.T) {
 					issuer := "http://" + r.Host
 					json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "userinfo_endpoint": issuer + "/userinfo", "jwks_uri": issuer + "/jwks"})
 				case "/token":
+					if r.FormValue("code_verifier") != "test-verifier" {
+						t.Error("PKCE verifier was not sent")
+					}
 					json.NewEncoder(w).Encode(map[string]any{"access_token": "test-token", "token_type": "Bearer", "id_token": token})
 				case "/userinfo":
 					userInfoCalls++
@@ -125,7 +132,7 @@ func TestOIDCEmailVerification(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			claims := map[string]any{"iss": server.URL, "aud": "desk", "sub": "test-user", "exp": time.Now().Add(time.Hour).Unix(), "email": tt.email}
+			claims := map[string]any{"iss": server.URL, "aud": "desk", "sub": "test-user", "exp": time.Now().Add(time.Hour).Unix(), "email": tt.email, "nonce": "test-nonce"}
 			if tt.verified != nil {
 				claims["email_verified"] = tt.verified
 			}
@@ -163,7 +170,11 @@ func TestOIDCEmailVerification(t *testing.T) {
 			provider := a.providers[1]
 			provider.verifier = oidc.NewVerifier(server.URL, testOIDCKeys{payload}, &oidc.Config{ClientID: "desk"})
 			a.providers[1] = provider
-			_, _, err = a.ExchangeOIDCToken(t.Context(), 1, "test-code")
+			exchange := a.ExchangeOIDCToken
+			if tt.portal {
+				exchange = a.ExchangePortalOIDCToken
+			}
+			_, _, err = exchange(t.Context(), 1, "test-code", "test-verifier", "test-nonce")
 			if (err == nil) != tt.want {
 				t.Fatalf("exchange err = %v, want success %v", err, tt.want)
 			}
@@ -184,17 +195,17 @@ func TestRemovedProviderStaysDisabledWhenReloadFails(t *testing.T) {
 		providers:    map[int]oidcProvider{1: {}},
 		redirectURLs: map[int]func() (string, error){1: func() (string, error) { return "https://app.example.com/finish", nil }},
 	}
-	if _, err := a.LoginURL(1, "state"); err != nil {
+	if _, err := a.LoginURL(1, "state", "nonce", "verifier"); err != nil {
 		t.Fatal(err)
 	}
 	a.RemoveProvider(1)
 	if err := a.Reload(Config{Providers: []Provider{{ID: 2, ProviderURL: ":invalid"}}}); err == nil {
 		t.Fatal("expected failed discovery")
 	}
-	if _, err := a.LoginURL(1, "state"); err == nil {
+	if _, err := a.LoginURL(1, "state", "nonce", "verifier"); err == nil {
 		t.Fatal("removed provider still accepts logins")
 	}
-	if _, _, err := a.ExchangeOIDCToken(t.Context(), 1, "code"); err == nil {
+	if _, _, err := a.ExchangeOIDCToken(t.Context(), 1, "code", "" /** code_verifier **/, "" /** nonce **/); err == nil {
 		t.Fatal("removed provider still accepts callbacks")
 	}
 }

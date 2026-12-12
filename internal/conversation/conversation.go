@@ -349,6 +349,9 @@ type queries struct {
 	GetConversations                    string     `query:"get-conversations"`
 	GetConversationsPageBase            string     `query:"get-conversations-page-base"`
 	GetContactChatConversations         *sqlx.Stmt `query:"get-contact-chat-conversations"`
+	GetContactPortalConversations       *sqlx.Stmt `query:"get-contact-portal-conversations"`
+	MarkPortalConversationRead          *sqlx.Stmt `query:"mark-portal-conversation-read"`
+	GetPortalReplyCC                    *sqlx.Stmt `query:"get-portal-reply-cc"`
 	GetChatConversation                 *sqlx.Stmt `query:"get-chat-conversation"`
 	GetContactPreviousConversations     *sqlx.Stmt `query:"get-contact-previous-conversations"`
 	GetContactConversationsForAI        *sqlx.Stmt `query:"get-contact-conversations-for-ai"`
@@ -371,6 +374,8 @@ type queries struct {
 	UpdateConversationStatus            *sqlx.Stmt `query:"update-conversation-status"`
 	UpdateConversationLastMessage       *sqlx.Stmt `query:"update-conversation-last-message"`
 	InsertConversationParticipant       *sqlx.Stmt `query:"insert-conversation-participant"`
+	CheckConversationCap                *sqlx.Stmt `query:"check-conversation-cap"`
+	LockCappedConversationContact       *sqlx.Stmt `query:"lock-capped-conversation-contact"`
 	InsertConversation                  *sqlx.Stmt `query:"insert-conversation"`
 	AddConversationTags                 *sqlx.Stmt `query:"add-conversation-tags"`
 	SetConversationTags                 *sqlx.Stmt `query:"set-conversation-tags"`
@@ -435,9 +440,68 @@ type queries struct {
 	GetConversationUUIDsByContactInbox *sqlx.Stmt `query:"get-conversation-uuids-by-contact-inbox"`
 }
 
-// CreateConversation creates a new conversation. If maxConversations > 0, the insert is
-// atomically rejected when the contact already has >= maxConversations in the given window.
+// CreateConversation atomically enforces the contact's conversation cap when maxConversations is positive.
 func (c *Manager) CreateConversation(contactID, inboxID int, lastMessage string, lastMessageAt time.Time, subject string, appendRefNumToSubject bool, meta, customAttributes map[string]any, maxConversations int, rateLimitWindow time.Duration) (int, string, error) {
+	stmt := c.q.InsertConversation
+	var tx *sqlx.Tx
+	if maxConversations > 0 {
+		var err error
+		tx, err = c.db.Beginx()
+		if err != nil {
+			return 0, "", err
+		}
+		defer tx.Rollback()
+		if err := c.lockCappedConversationContact(tx, contactID, maxConversations); err != nil {
+			return 0, "", err
+		}
+		stmt = tx.Stmtx(stmt)
+	}
+	id, uuid, err := c.insertConversation(stmt, contactID, inboxID, lastMessage, lastMessageAt, subject, appendRefNumToSubject, meta, customAttributes, maxConversations, rateLimitWindow)
+	if err != nil {
+		return 0, "", err
+	}
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return 0, "", err
+		}
+	}
+	if item, err := c.GetConversationListItem(uuid); err == nil {
+		c.BroadcastNewConversation(&item)
+	} else {
+		c.lo.Error("error fetching conversation list item for broadcast", "uuid", uuid, "error", err)
+	}
+	return id, uuid, nil
+}
+
+// checkConversationCap rejects an already exhausted cap before uploading attachments.
+func (c *Manager) checkConversationCap(contactID, maxConversations int, rateWindow time.Duration) error {
+	if maxConversations <= 0 {
+		return nil
+	}
+	var allowed bool
+	if err := c.q.CheckConversationCap.Get(&allowed, contactID, time.Now().Add(-rateWindow), maxConversations); err != nil {
+		return fmt.Errorf("checking conversation cap: %w", err)
+	}
+	if !allowed {
+		return envelope.NewError(envelope.RateLimitError, c.i18n.T("globals.messages.tooManyRequests"), nil /** data **/)
+	}
+	return nil
+}
+
+// lockCappedConversationContact serializes the count and insert for one contact until the transaction ends.
+func (c *Manager) lockCappedConversationContact(tx *sqlx.Tx, contactID, maxConversations int) error {
+	if maxConversations <= 0 {
+		return nil
+	}
+	var id int
+	if err := tx.Stmtx(c.q.LockCappedConversationContact).Get(&id, contactID); err != nil {
+		return fmt.Errorf("locking contact for conversation cap: %w", err)
+	}
+	return nil
+}
+
+// insertConversation stores conversation metadata through the caller's statement, including its rate limit.
+func (c *Manager) insertConversation(stmt *sqlx.Stmt, contactID, inboxID int, lastMessage string, lastMessageAt time.Time, subject string, appendRefNumToSubject bool, meta, customAttributes map[string]any, maxConversations int, rateLimitWindow time.Duration) (int, string, error) {
 	var (
 		id     int
 		uuid   string
@@ -467,17 +531,12 @@ func (c *Manager) CreateConversation(contactID, inboxID int, lastMessage string,
 		since = time.Now().Add(-rateLimitWindow)
 	}
 
-	if err := c.q.InsertConversation.QueryRow(contactID, models.StatusOpen, inboxID, lastMessage, lastMessageAt, subject, prefix, appendRefNumToSubject, metaJSON, customAttrsJSON, since, maxConversations, c.subjectRefFormat).Scan(&id, &uuid); err != nil {
+	if err := stmt.QueryRow(contactID, models.StatusOpen, inboxID, lastMessage, lastMessageAt, subject, prefix, appendRefNumToSubject, metaJSON, customAttrsJSON, since, maxConversations, c.subjectRefFormat).Scan(&id, &uuid); err != nil {
 		if err == sql.ErrNoRows {
 			return 0, "", envelope.NewError(envelope.RateLimitError, c.i18n.T("globals.messages.tooManyRequests"), nil)
 		}
 		c.lo.Error("error inserting new conversation into the DB", "error", err)
 		return 0, "", err
-	}
-	if item, err := c.GetConversationListItem(uuid); err == nil {
-		c.BroadcastNewConversation(&item)
-	} else {
-		c.lo.Error("error fetching conversation list item for broadcast", "uuid", uuid, "error", err)
 	}
 	return id, uuid, nil
 }
@@ -560,6 +619,47 @@ func (c *Manager) GetContactChatConversations(contactID, inboxID int) ([]models.
 		c.SignAttachmentURLs(conversations[i].LastChatMessage.Attachments)
 	}
 	return conversations, nil
+}
+
+// GetPortalReplyCC preserves the latest human email CC list, skipping portal replies without recipient metadata.
+func (c *Manager) GetPortalReplyCC(conversationID int) ([]string, error) {
+	cc := pq.StringArray{}
+	if err := c.q.GetPortalReplyCC.Get(&cc, conversationID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		c.lo.Error("error fetching portal reply CC", "conversation_id", conversationID, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil /** data **/)
+	}
+	return cc, nil
+}
+
+// GetContactPortalConversations returns one page of a contact's conversations and the total row count.
+func (c *Manager) GetContactPortalConversations(contactID int, statusFilter string, page, pageSize int) ([]models.PortalConversation, int, error) {
+	var conversations = make([]models.PortalConversation, 0)
+	if page < 1 {
+		page = 1
+	}
+	if err := c.q.GetContactPortalConversations.Select(&conversations, contactID, statusFilter, pageSize, (page-1)*pageSize); err != nil {
+		c.lo.Error("error fetching portal conversations", "contact_id", contactID, "error", err)
+		return nil, 0, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	total := 0
+	if len(conversations) > 0 {
+		total = conversations[0].Total
+	}
+	return conversations, total, nil
+}
+
+// MarkPortalConversationRead advances the owning contact's read position through the latest displayed message.
+func (c *Manager) MarkPortalConversationRead(conversationUUID string, contactID int, readAt time.Time) error {
+	var lastSeenAt time.Time
+	if err := c.q.MarkPortalConversationRead.Get(&lastSeenAt, conversationUUID, contactID, readAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		c.lo.Error("error marking portal conversation read", "conversation_uuid", conversationUUID, "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil /** data **/)
+	}
+	c.BroadcastConversationUpdate(conversationUUID, map[string]any{"contact_last_seen_at": lastSeenAt.Format(time.RFC3339Nano)})
+	return nil
 }
 
 func (c *Manager) GetContactUnreadPreviewMessages(contactID, inboxID, limit int) ([]models.ChatMessage, error) {

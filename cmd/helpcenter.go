@@ -1903,6 +1903,17 @@ func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCente
 		customCSS = template.CSS(hc.CustomCSS)
 		customJS = template.JS(hc.CustomJS)
 	}
+	widgetInboxUUID := livechatWidgetInboxUUID(app, hc)
+	portalPath, newTicketPath, widgetSessionPath := "", "", ""
+	if consts := app.consts.Load().(*constants); consts.PortalEnabled && consts.PortalHelpCenterID == hc.ID {
+		portalPath = "/portal"
+		if portalTicketInboxReady(app) {
+			newTicketPath = "/portal/tickets/new"
+		}
+		if widgetInboxUUID != "" {
+			widgetSessionPath = portalWidgetSessionPath
+		}
+	}
 	return map[string]interface{}{
 		"Slug":              hc.Slug,
 		"Name":              hc.Name,
@@ -1932,8 +1943,11 @@ func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCente
 		"AnnouncementHTML":  template.HTML(helpcenter.RenderInlineMarkdown(theme.Announcement.Text)),
 		"CustomCSS":         customCSS,
 		"CustomJS":          customJS,
-		"WidgetInboxUUID":   livechatWidgetInboxUUID(app, hc),
+		"WidgetInboxUUID":   widgetInboxUUID,
 		"WidgetRootURL":     helpCenterRootURL(app),
+		"WidgetSessionPath": widgetSessionPath,
+		"PortalPath":        portalPath,
+		"NewTicketPath":     newTicketPath,
 		"Embed":             embed,
 		"Dark":              scheme.dark,
 	}

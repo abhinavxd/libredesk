@@ -1,0 +1,49 @@
+{{ define "portal-tickets" }}
+{{ template "portal-header" . }}
+<div class="pt-wrap pt-tickets">
+    <div class="pt-page-head">
+        <h1>{{ .L.Tc "globals.terms.myTicket" 2 }}</h1>
+        {{ if and .Data.CanCreate .Data.Tickets }}<a class="pt-btn" href="/portal/tickets/new">{{ LucideIcon "plus" }}{{ .L.T "globals.messages.newTicket" }}</a>{{ end }}
+    </div>
+    <nav class="pt-filters" aria-label="{{ .L.Tc "globals.terms.status" 1 }}">
+        <a href="/portal"{{ if eq .Data.StatusFilter "" }} aria-current="page"{{ end }}>{{ .L.T "globals.messages.all" }}</a>
+        <a href="/portal?status=open"{{ if eq .Data.StatusFilter "open" }} aria-current="page"{{ end }}>{{ .L.T "globals.terms.open" }}</a>
+        <a href="/portal?status=resolved"{{ if eq .Data.StatusFilter "resolved" }} aria-current="page"{{ end }}>{{ .L.T "globals.terms.resolved" }}</a>
+    </nav>
+    {{ if .Data.Tickets }}
+    <ul class="pt-ticket-list" aria-label="{{ .L.Tc "globals.terms.myTicket" 2 }}">
+        {{ range .Data.Tickets }}
+        <li>
+            <a class="pt-ticket-link{{ if gt .UnreadCount 0 }} pt-ticket-unread{{ end }}" href="/portal/tickets/{{ .ReferenceNumber }}">
+                <span class="pt-ref">#{{ .ReferenceNumber }}</span>
+                <span class="pt-row-heading">
+                    <span class="pt-row-subject">{{ .Subject }}</span>
+                    {{ if gt .UnreadCount 0 }}<span class="pt-unread">{{ .UnreadLabel }}</span>{{ end }}
+                </span>
+                {{ template "portal-status-badge" . }}
+                <span class="pt-replies">{{ .ReplyLabel }}</span>
+                <span class="pt-row-updated">
+                    <span class="hc-sr-only">{{ $.L.T "globals.terms.lastActivity" }} </span>
+                    <time datetime="{{ .LastActivityAtISO }}" title="{{ .LastActivityAt }}">{{ .LastActivityDate }}</time>
+                </span>
+                {{ template "hc-arrow-icon" }}
+            </a>
+        </li>
+        {{ end }}
+    </ul>
+    {{ if gt .Data.TotalPages 1 }}
+    <nav class="pt-pager" aria-label="{{ .L.T "globals.terms.pagination" }}">
+        {{ if gt .Data.Page 1 }}<a href="/portal?status={{ .Data.StatusFilter }}&amp;page={{ .Data.PrevPage }}">{{ .L.T "globals.messages.previousPage" }}</a>{{ end }}
+        <span>{{ .Data.Page }} / {{ .Data.TotalPages }}</span>
+        {{ if lt .Data.Page .Data.TotalPages }}<a href="/portal?status={{ .Data.StatusFilter }}&amp;page={{ .Data.NextPage }}">{{ .L.T "globals.messages.nextPage" }}</a>{{ end }}
+    </nav>
+    {{ end }}
+    {{ else }}
+    <div class="pt-empty">
+        <p>{{ if .Data.StatusFilter }}{{ .L.T "globals.messages.noResultsFound" }}{{ else }}{{ .L.T "portal.noTickets" }}{{ end }}</p>
+        {{ if .Data.CanCreate }}<a class="pt-btn" href="/portal/tickets/new">{{ LucideIcon "plus" }}{{ .L.T "globals.messages.newTicket" }}</a>{{ end }}
+    </div>
+    {{ end }}
+</div>
+{{ template "portal-footer" . }}
+{{ end }}

@@ -144,23 +144,28 @@
               </div>
             </div>
 
-            <div v-if="availableCustomAttributes.length > 0" class="space-y-3">
+            <div class="space-y-3">
               <h5 class="ui-subheading">
                 {{ $t('admin.inbox.livechat.prechatForm.availableFields') }}
               </h5>
+              <p class="text-sm text-muted-foreground">
+                {{ $t('admin.customAttributes.customerWritable.formHint') }}
+              </p>
               <div class="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
-                <div
+                <Button
                   v-for="attr in availableCustomAttributes"
                   :key="attr.id"
-                  class="flex items-center space-x-2 p-2 border rounded-md cursor-pointer hover:bg-accent"
+                  type="button"
+                  variant="outline"
+                  class="h-auto justify-start gap-2 p-2 text-left"
                   @click="addCustomAttributeToForm(attr)"
                 >
-                  <div class="flex-1">
-                    <div class="font-medium text-sm">{{ attr.name }}</div>
-                    <div class="text-xs text-muted-foreground">{{ attr.data_type }}</div>
-                  </div>
-                  <Plus class="w-4 h-4 text-muted-foreground" />
-                </div>
+                  <span class="flex-1">
+                    <span class="block font-medium text-sm">{{ attr.name }}</span>
+                    <span class="block text-xs text-muted-foreground">{{ attr.data_type }}</span>
+                  </span>
+                  <Plus class="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+                </Button>
               </div>
             </div>
           </div>
@@ -255,7 +260,9 @@ const availableCustomAttributes = computed(() => {
     .filter((field) => field.custom_attribute_id)
     .map((field) => field.custom_attribute_id)
 
-  return customAttributes.value.filter((attr) => !usedIds.includes(attr.id))
+  return customAttributes.value.filter(
+    (attr) => attr.customer_writable && !usedIds.includes(attr.id)
+  )
 })
 
 const draggableFields = computed({

@@ -59,7 +59,7 @@ func TestQueueWhatsAppReplyVariables(t *testing.T) {
 	m := &Manager{
 		db: db, lo: &lo, i18n: lang, inboxStore: inboxes, userStore: users,
 		template: &template.Manager{}, mediaStore: whatsAppReplyMedia{},
-		webhookStore: whatsAppReplyWebhook{}, wsHub: ws.NewHub(&lo, nil /** userStore **/),
+		webhookStore: whatsAppReplyWebhook{}, wsHub: ws.NewHub(&lo, nil /** userStore **/), settingsStore: stubSettingsStore{},
 	}
 	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 		t.Fatal(err)

@@ -136,6 +136,7 @@ type queries struct {
 	UpdateAPISecretHash  *sqlx.Stmt `query:"update-api-secret-hash"`
 	UpdateAPIKeyLastUsed *sqlx.Stmt `query:"update-api-key-last-used"`
 
+	LockVisitorForMerge   *sqlx.Stmt `query:"lock-visitor-for-merge"`
 	MergeVisitorToContact *sqlx.Stmt `query:"merge-visitor-to-contact"`
 	DeleteContact         *sqlx.Stmt `query:"delete-contact"`
 	ExportContactData     *sqlx.Stmt `query:"export-contact-data"`
@@ -509,11 +510,23 @@ func (u *Manager) RevokeAPIKey(userID int) error {
 
 // MergeVisitorToContact transfers conversations from visitor to contact and deletes the visitor.
 func (u *Manager) MergeVisitorToContact(visitorID, contactID int) error {
-	if _, err := u.q.MergeVisitorToContact.Exec(visitorID, contactID); err != nil {
+	tx, err := u.db.Beginx()
+	if err != nil {
+		return fmt.Errorf("starting visitor merge: %w", err)
+	}
+	defer tx.Rollback()
+	var lockedID int
+	if err := tx.Stmtx(u.q.LockVisitorForMerge).Get(&lockedID, visitorID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("locking visitor for merge: %w", err)
+	}
+	if _, err := tx.Stmtx(u.q.MergeVisitorToContact).Exec(visitorID, contactID); err != nil {
 		u.lo.Error("error merging visitor to contact", "visitor_id", visitorID, "contact_id", contactID, "error", err)
 		return fmt.Errorf("merging visitor to contact: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (u *Manager) GetUserIDsByRole(roleID int) ([]int, error) {

@@ -162,14 +162,18 @@ const { pause, resume } = useIntervalFn(
   120_000,
   { immediate: false }
 )
-watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
-  if (visible === 'visible' && inbox) {
-    conversationStore.fetchSidebarCounts()
-    resume()
-  } else {
-    pause()
-  }
-}, { immediate: true })
+watch(
+  [visibility, () => isInboxRoute(route.path)],
+  ([visible, inbox]) => {
+    if (visible === 'visible' && inbox) {
+      conversationStore.fetchSidebarCounts()
+      resume()
+    } else {
+      pause()
+    }
+  },
+  { immediate: true }
+)
 </script>
 
 <template>

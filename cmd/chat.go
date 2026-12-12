@@ -50,6 +50,8 @@ const (
 	phoneCountryCodeSuffix          = "_country_code"
 )
 
+var errWidgetSessionNotFound = errors.New("widget session not found or expired")
+
 // WidgetSession holds session data stored in Redis.
 type WidgetSession struct {
 	UserID         int
@@ -82,6 +84,7 @@ type customAttributeWidget struct {
 	Values   []string `json:"values"`
 	Name     string   `json:"-"`
 	DataType string   `json:"-"`
+	Key      string   `json:"-"`
 }
 
 type chatInitReq struct {
@@ -422,7 +425,7 @@ func handleAuthExchange(r *fastglue.Request) error {
 	}
 
 	ctx := context.Background()
-	reverseKey := fmt.Sprintf("widget_user:%d:%d", inbox.ID, contactID)
+	reverseKey := widgetUserKey(inbox.ID, contactID)
 	sessionTTL := getSessionDuration(config)
 
 	sendSession := func(token string) error {
@@ -1044,6 +1047,10 @@ func verifyStandardJWT(jwtToken string, inboxSecret string) (Claims, error) {
 	return *claims, nil
 }
 
+func widgetUserKey(inboxID, contactID int) string {
+	return fmt.Sprintf("widget_user:%d:%d", inboxID, contactID)
+}
+
 func normalizeChatSubject(subject string) string {
 	return stringutil.TruncateRunes(strings.Join(strings.Fields(subject), " "), maxChatSubjectLength)
 }
@@ -1085,7 +1092,7 @@ func loadSession(app *App, token string, config livechat.Config) (*WidgetSession
 		return nil, fmt.Errorf("looking up session: %w", err)
 	}
 	if len(data) == 0 {
-		return nil, fmt.Errorf("session not found or expired")
+		return nil, errWidgetSessionNotFound
 	}
 
 	userID, _ := strconv.Atoi(data["user_id"])
@@ -1205,6 +1212,9 @@ func validateCustomAttributes(formData map[string]any, config livechat.Config, a
 		attr, err := app.customAttribute.Get(field.CustomAttributeID)
 		if err != nil {
 			app.lo.Warn("custom attribute not found", "custom_attribute_id", field.CustomAttributeID, "error", err)
+			continue
+		}
+		if !attr.CustomerWritable || attr.Key != field.Key {
 			continue
 		}
 
@@ -1382,7 +1392,7 @@ func filterPreChatFormFields(fields []livechat.PreChatFormField, app *App) ([]li
 	existingCustomAttrs := make(map[int]customAttributeWidget)
 	for id := range customAttrIDs {
 		attr, err := app.customAttribute.Get(id)
-		if err != nil {
+		if err != nil || !attr.CustomerWritable {
 			continue
 		}
 		existingCustomAttrs[id] = customAttributeWidget{
@@ -1390,6 +1400,7 @@ func filterPreChatFormFields(fields []livechat.PreChatFormField, app *App) ([]li
 			Values:   attr.Values,
 			Name:     attr.Name,
 			DataType: attr.DataType,
+			Key:      attr.Key,
 		}
 	}
 
@@ -1403,7 +1414,7 @@ func filterPreChatFormFields(fields []livechat.PreChatFormField, app *App) ([]li
 		}
 
 		// Only keep custom fields if their custom attribute exists
-		if attr, exists := existingCustomAttrs[field.CustomAttributeID]; exists {
+		if attr, exists := existingCustomAttrs[field.CustomAttributeID]; exists && attr.Key == field.Key {
 			// Sync label and type from the current custom attribute definition.
 			field.Label = attr.Name
 			field.Type = attr.DataType

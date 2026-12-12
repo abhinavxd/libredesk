@@ -33,5 +33,6 @@ export const createFormSchema = (t) =>
       .min(1, { message: t('globals.messages.required') }),
     redirect_uri: z.string().readonly().optional(),
     enabled: z.boolean().default(true),
-    verify_email: z.boolean().default(true)
+    verify_email: z.boolean().default(true),
+    enabled_for_portal: z.boolean().default(false)
   })
