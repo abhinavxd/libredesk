@@ -309,8 +309,8 @@ func TestContactSearchMatchesName(t *testing.T) {
 		('visitor', 'visitor@example.com', 'Solo', NULL, NULL, NULL);
 		INSERT INTO contact_channel_identities (contact_id, channel, identifier, retired_at)
 		SELECT id, 'whatsapp', 'US.OLD', now() FROM users WHERE first_name = 'Nameonly';
-		INSERT INTO contact_channel_identities (contact_id, channel, identifier)
-		SELECT id, 'whatsapp', 'US.NEW' FROM users WHERE first_name = 'Nameonly'
+		INSERT INTO contact_channel_identities (contact_id, channel, identifier, channel_account_ids)
+		SELECT id, 'whatsapp', 'US.NEW', ARRAY['A'] FROM users WHERE first_name = 'Nameonly'
 	`); err != nil {
 		t.Fatalf("inserting contacts: %v", err)
 	}
@@ -335,7 +335,8 @@ func TestContactSearchMatchesName(t *testing.T) {
 				t.Fatalf("contact search for %q returned %+v, want only %s", term, results, want)
 			}
 			if want == "Nameonly" {
-				if ids := results[0].ChannelIdentities; len(ids) != 1 || ids[0].Identifier != "US.NEW" {
+				if ids := results[0].ChannelIdentities; len(ids) != 1 || ids[0].Identifier != "US.NEW" ||
+					len(ids[0].ChannelAccountIDs) != 1 || ids[0].ChannelAccountIDs[0] != "A" {
 					t.Fatalf("expected only the active WhatsApp identity, got %+v", ids)
 				}
 			}

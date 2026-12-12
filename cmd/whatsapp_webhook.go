@@ -138,8 +138,11 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 	slices.SortStableFunc(messages, func(a, b whatsapp.ParsedMessage) int {
 		return a.Timestamp.Compare(b.Timestamp)
 	})
+	slices.SortStableFunc(statuses, func(a, b whatsapp.ParsedStatus) int {
+		return a.Timestamp.Compare(b.Timestamp)
+	})
 
-	// Defer events linked to a failed change until the next delivery.
+	// Defer events linked to a failed change or receipt until the next delivery.
 	deferred := make(map[string]bool)
 	deferIDs := func(ids ...string) {
 		for _, id := range ids {
@@ -158,9 +161,29 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 		}
 		return false
 	}
+	applyReceipt := func(st whatsapp.ParsedStatus) {
+		if deferIfRelated(st.RecipientUserID, st.RecipientParentUserID) {
+			return
+		}
+		if err := applyWhatsAppReceipt(app, st); err != nil {
+			if errors.Is(err, conversation.ErrMessageNotFound) && time.Since(st.Timestamp) > whatsAppStatusNotFoundGrace {
+				app.lo.Warn("dropping whatsapp status for unknown message", "wa_message_id", st.MessageID, "status", st.Status, "event_at", st.Timestamp)
+			} else {
+				app.lo.Error("error applying whatsapp status update", "wa_message_id", st.MessageID, "status", st.Status, "error", err)
+				errs = append(errs, err)
+				deferIDs(st.RecipientUserID, st.RecipientParentUserID)
+			}
+		}
+	}
+
 	for _, msg := range messages {
 		if msg.Type != "system" {
 			continue
+		}
+		// An earlier receipt can be the first link between a contact and the ID being replaced.
+		for len(statuses) > 0 && statuses[0].Timestamp.Before(msg.Timestamp) {
+			applyReceipt(statuses[0])
+			statuses = statuses[1:]
 		}
 		ids := []string{msg.From, msg.SystemNewWAID, msg.SystemPreviousUserID, msg.SystemNewUserID,
 			msg.SystemPreviousParentUserID, msg.SystemNewParentUserID}
@@ -172,19 +195,8 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 			deferIDs(ids...)
 		}
 	}
-
 	for _, st := range statuses {
-		if deferIfRelated(st.RecipientUserID, st.RecipientParentUserID) {
-			continue
-		}
-		if err := applyWhatsAppReceipt(app, st); err != nil {
-			if errors.Is(err, conversation.ErrMessageNotFound) && time.Since(st.Timestamp) > whatsAppStatusNotFoundGrace {
-				app.lo.Warn("dropping whatsapp status for unknown message", "wa_message_id", st.MessageID, "status", st.Status, "event_at", st.Timestamp)
-			} else {
-				app.lo.Error("error applying whatsapp status update", "wa_message_id", st.MessageID, "status", st.Status, "error", err)
-				errs = append(errs, err)
-			}
-		}
+		applyReceipt(st)
 	}
 
 	for _, msg := range messages {

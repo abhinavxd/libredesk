@@ -131,7 +131,8 @@ SELECT
     phone_number,
     phone_number_country_code,
     external_user_id,
-    (SELECT json_agg(json_build_object('channel', ci.channel, 'identifier', ci.identifier) ORDER BY ci.valid_from DESC NULLS LAST, ci.id DESC)
+    (SELECT json_agg(json_build_object('channel', ci.channel, 'identifier', ci.identifier, 'channel_account_ids', ci.channel_account_ids)
+        ORDER BY ci.valid_from DESC NULLS LAST, ci.id DESC)
      FROM contact_channel_identities ci
      WHERE ci.contact_id = users.id AND ci.channel = 'whatsapp' AND ci.retired_at IS NULL) AS channel_identities
 FROM users

@@ -24,7 +24,7 @@
       <div :class="ROW_CLASS">
         <div class="flex items-center gap-2">
           <span :class="ROW_LABEL_CLASS">{{ $t('globals.terms.to') }}</span>
-          <div v-if="!selectedContact || selectedContact.phone_number" class="w-fit shrink-0">
+          <div v-if="!selectedContact || phoneCountryCode" class="w-fit shrink-0">
             <ComboBox
               v-model="phoneCountryCode"
               :items="allCountries"
@@ -256,21 +256,36 @@ const lastName = ref('')
 const phoneCountryCode = ref('')
 const phoneNumber = ref('')
 
-// The picker displays the address but submits only the contact ID.
-const contactAddress = (contact) =>
-  contact?.phone_number || contact?.channel_identities?.find((id) => id.channel === 'whatsapp')?.identifier
+const accountId = computed(() =>
+  inboxStore.inboxes.find((inbox) => String(inbox.id) === inboxId.value)?.config?.waba_id
+)
+
+// WhatsApp numbers work across accounts. User IDs must belong to the sending account.
+const contactAddress = (contact) => {
+  const ids = contact?.channel_identities?.filter((id) => id.channel === 'whatsapp')
+  if (!ids?.length) return contact?.phone_number
+  const phone = ids.find((id) => /^\d+$/.test(id.identifier))
+  if (phone) return phone.identifier
+  return ids.find((id) => !inboxId.value || id.channel_account_ids?.includes(accountId.value))?.identifier
+}
+
+const contactCountryCode = (contact, address) =>
+  address === contact.phone_number ? contact.phone_number_country_code || '' : ''
+
+const setContact = (contact) => {
+  const address = contactAddress(contact)
+  selectedContact.value = address ? contact : null
+  phoneNumber.value = address || ''
+  phoneCountryCode.value = address ? contactCountryCode(contact, address) : ''
+  firstName.value = selectedContact.value?.first_name || ''
+  lastName.value = selectedContact.value?.last_name || ''
+}
 
 const { searchResults, highlightedIndex, handleSearchContacts, handleSearchKeydown, selectContact, clearSearchResults } =
   useContactSearch({
     getQuery: () => phoneNumber.value,
     filterResults: contactAddress,
-    onSelect: (contact) => {
-      selectedContact.value = contact
-      phoneNumber.value = contactAddress(contact)
-      phoneCountryCode.value = contact.phone_number_country_code || ''
-      firstName.value = contact.first_name || ''
-      lastName.value = contact.last_name || ''
-    }
+    onSelect: setContact
   })
 
 const draft = useNewConversationDraft('whatsapp')
@@ -284,12 +299,14 @@ onMounted(() => {
       if (key in draft.value) field.value = draft.value[key]
     })
   }
-  if (contactAddress(props.initialContact)) selectContact(props.initialContact)
+  if (props.initialContact) selectContact(props.initialContact)
 })
 
 defineExpose({ focus: () => phoneInputRef.value?.$el?.focus() })
 
 watch(inboxId, (id) => {
+  clearSearchResults()
+  if (selectedContact.value) setContact(selectedContact.value)
   const selection = templateDraft?.inboxId === id
     ? { templateId: templateDraft.templateId, params: templateDraft.templateParams }
     : {}
@@ -313,7 +330,7 @@ watch([selectedContact, ...Object.values(DRAFT_FIELDS), selectedTemplate, templa
 watch(
   () => props.initialContact,
   (contact) => {
-    if (contactAddress(contact)) selectContact(contact)
+    if (contact) selectContact(contact)
   }
 )
 
@@ -366,11 +383,9 @@ const canSubmit = computed(
 )
 
 watch([phoneNumber, phoneCountryCode], ([num, code]) => {
-  if (!selectedContact.value) return
-  if (
-    num !== contactAddress(selectedContact.value) ||
-    code !== (selectedContact.value.phone_number_country_code || '')
-  ) {
+  const contact = selectedContact.value
+  if (!contact) return
+  if (num !== contactAddress(contact) || code !== contactCountryCode(contact, num)) {
     selectedContact.value = null
     firstName.value = ''
     lastName.value = ''
