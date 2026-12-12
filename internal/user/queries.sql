@@ -305,7 +305,7 @@ ORDER BY u.enabled, (
 -- A shared phone works across portfolios. A BSUID only works for accounts that received it.
 SELECT identifier FROM contact_channel_identities
 WHERE contact_id = $1 AND channel = 'whatsapp' AND retired_at IS NULL
-    AND (identifier ~ '^[0-9]+$' OR $2 = ANY(whatsapp_account_ids))
+    AND (identifier ~ '^[0-9]+$' OR $2 = ANY(channel_account_ids))
 ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIMIT 1;
 
 -- name: get-retired-whatsapp-contact
@@ -334,27 +334,27 @@ HAVING COUNT(DISTINCT contact_id) = 1;
 
 -- name: link-whatsapp-receipt
 -- A read receipt can arrive long after a number change. Never reactivate a retired recipient.
-INSERT INTO contact_channel_identities (contact_id, channel, identifier, whatsapp_account_ids, valid_from)
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, channel_account_ids, valid_from)
 SELECT $1, 'whatsapp', $2, ARRAY[$3::text], $4
 WHERE NOT EXISTS (
     SELECT 1 FROM contact_channel_identities
     WHERE channel = 'whatsapp' AND identifier = $2 AND retired_at IS NOT NULL
 )
 ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
-SET whatsapp_account_ids = array_append(contact_channel_identities.whatsapp_account_ids, $3)
-WHERE contact_channel_identities.contact_id = $1 AND NOT ($3 = ANY(contact_channel_identities.whatsapp_account_ids));
+SET channel_account_ids = array_append(contact_channel_identities.channel_account_ids, $3)
+WHERE contact_channel_identities.contact_id = $1 AND NOT ($3 = ANY(contact_channel_identities.channel_account_ids));
 
 -- name: register-whatsapp-account
 UPDATE contact_channel_identities current_id
-SET whatsapp_account_ids = ARRAY(
-    SELECT DISTINCT unnest(current_id.whatsapp_account_ids || ARRAY[$3::text] || COALESCE((
-        SELECT previous.whatsapp_account_ids FROM contact_channel_identities previous
+SET channel_account_ids = ARRAY(
+    SELECT DISTINCT unnest(current_id.channel_account_ids || ARRAY[$3::text] || COALESCE((
+        SELECT previous.channel_account_ids FROM contact_channel_identities previous
         WHERE previous.contact_id = $1 AND previous.channel = 'whatsapp'
             AND previous.identifier = $4 AND previous.retired_at IS NULL
     ), '{}'::text[]))
 )
 WHERE contact_id = $1 AND channel = 'whatsapp' AND identifier = $2 AND retired_at IS NULL
-    AND ($4 <> '' OR NOT ($3 = ANY(whatsapp_account_ids)));
+    AND ($4 != '' OR NOT ($3 = ANY(channel_account_ids)));
 
 -- name: insert-channel-identity
 INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
@@ -364,7 +364,7 @@ RETURNING contact_id;
 
 -- name: activate-whatsapp-identity
 -- An explicit replacement overrides a private retirement for this owner at the same event time.
-INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, phone_confirmed_at)
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, confirmed_at)
 SELECT $1, 'whatsapp', $2, $3, CASE WHEN $4 THEN $3::timestamptz END
 WHERE NOT EXISTS (
     SELECT 1 FROM contact_channel_identities
@@ -375,9 +375,9 @@ ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
 SET valid_from = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
     THEN LEAST(contact_channel_identities.valid_from, EXCLUDED.valid_from)
     ELSE contact_channel_identities.valid_from END,
-    phone_confirmed_at = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
-    THEN GREATEST(contact_channel_identities.phone_confirmed_at, EXCLUDED.phone_confirmed_at)
-    ELSE contact_channel_identities.phone_confirmed_at END
+    confirmed_at = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
+    THEN GREATEST(contact_channel_identities.confirmed_at, EXCLUDED.confirmed_at)
+    ELSE contact_channel_identities.confirmed_at END
 RETURNING contact_id;
 
 -- name: retire-whatsapp-phones
@@ -385,7 +385,7 @@ WITH retired AS (
     UPDATE contact_channel_identities SET retired_at = $2
     WHERE contact_id = $1 AND channel = 'whatsapp' AND identifier ~ '^[0-9]+$' AND retired_at IS NULL
         AND (valid_from IS NULL OR valid_from < $2)
-        AND (phone_confirmed_at IS NULL OR phone_confirmed_at < $2)
+        AND (confirmed_at IS NULL OR confirmed_at < $2)
     RETURNING identifier
 )
 UPDATE users SET phone_number = NULL, updated_at = now()
