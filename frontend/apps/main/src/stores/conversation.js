@@ -1009,7 +1009,7 @@ export const useConversationStore = defineStore('conversation', () => {
     }
 
     const echoId = message.echo_id
-    if (echoId && messages.data.hasMessage(message.conversation_uuid, echoId)) {
+    if (hasPendingReply(message.conversation_uuid, echoId)) {
       replacePendingMessage(message.conversation_uuid, echoId, {
         uuid: message.uuid,
         id: message.id,
@@ -1104,6 +1104,10 @@ export const useConversationStore = defineStore('conversation', () => {
     return pendingMessage.uuid
   }
 
+  function hasPendingReply (conversationUUID, echoId) {
+    return echoId?.startsWith('pending-') && messages.data.hasMessage(conversationUUID, echoId)
+  }
+
   function replacePendingMessage (conversationUUID, tempUUID, realMessage) {
     if (messages.data.hasMessage(conversationUUID, realMessage.uuid)) {
       messages.data.removeMessage(conversationUUID, tempUUID)
@@ -1125,10 +1129,13 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   function mergeMessageUpdate (data) {
-    const { conversation_uuid, uuid, ...fields } = data
-    if (!messages.data.hasMessage(conversation_uuid, uuid)) return
-    messages.data.updateMessage(conversation_uuid, uuid, fields)
-    incrementMessageVersion()
+    const { conversation_uuid, uuid, echo_id, ...fields } = data
+    if (messages.data.hasMessage(conversation_uuid, uuid)) {
+      messages.data.updateMessage(conversation_uuid, uuid, fields)
+      incrementMessageVersion()
+    } else if (hasPendingReply(conversation_uuid, echo_id)) {
+      replacePendingMessage(conversation_uuid, echo_id, { uuid, ...fields })
+    }
   }
 
   function canPushInsert (conv) {

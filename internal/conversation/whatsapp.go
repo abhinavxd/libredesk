@@ -97,12 +97,7 @@ func (m *Manager) ApplyWhatsAppStatus(sourceID, metaStatus string, eventAt time.
 		dbStatus = models.MessageStatusFailed
 	}
 
-	var row struct {
-		UUID             string          `db:"uuid"`
-		ConversationUUID string          `db:"conversation_uuid"`
-		Status           string          `db:"status"`
-		Meta             json.RawMessage `db:"meta"`
-	}
+	var row models.Message
 	if err := m.q.ApplyWhatsAppMessageStatus.Get(&row, sourceID, dbStatus, patchBytes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("status update for source_id=%s status=%s: %w", sourceID, metaStatus, ErrMessageNotFound)
@@ -113,7 +108,7 @@ func (m *Manager) ApplyWhatsAppStatus(sourceID, metaStatus string, eventAt time.
 	if metaStatus == WhatsAppStatusFailed {
 		m.lo.Error("whatsapp message delivery failed", "conversation_uuid", row.ConversationUUID, "message_uuid", row.UUID, "source_id", sourceID, "provider_status", metaStatus, "provider_error_code", errorCode)
 	}
-	m.BroadcastMessageUpdate(row.ConversationUUID, row.UUID, map[string]any{"status": row.Status, "meta": stripCSATUUID(row.Meta)})
+	m.broadcastReplyUpdate(&row, map[string]any{"status": row.Status, "meta": stripCSATUUID(row.Meta)})
 	return nil
 }
 
@@ -135,11 +130,7 @@ func (m *Manager) mergeWhatsAppMeta(stmt *sqlx.Stmt, key string, patch map[strin
 	if err != nil {
 		return err
 	}
-	var row struct {
-		UUID             string          `db:"uuid"`
-		ConversationUUID string          `db:"conversation_uuid"`
-		Meta             json.RawMessage `db:"meta"`
-	}
+	var row models.Message
 	if err := stmt.Get(&row, key, patchBytes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -147,7 +138,7 @@ func (m *Manager) mergeWhatsAppMeta(stmt *sqlx.Stmt, key string, patch map[strin
 		m.lo.Error("error merging whatsapp meta", "key", key, "error", err)
 		return err
 	}
-	m.BroadcastMessageUpdate(row.ConversationUUID, row.UUID, map[string]any{"meta": stripCSATUUID(row.Meta)})
+	m.broadcastReplyUpdate(&row, map[string]any{"meta": stripCSATUUID(row.Meta)})
 	return nil
 }
 

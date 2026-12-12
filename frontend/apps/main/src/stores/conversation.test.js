@@ -47,6 +47,51 @@ const setup = () => {
   return store
 }
 
+describe('reply status updates', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it.each(['sent', 'failed'])('applies %s before the new message arrives', async (status) => {
+    const store = setup()
+    const echoId = store.addPendingMessage(reply.conversation_uuid, 'My reply', false /* isPrivate */, { id: 7 })
+    const { conversation_uuid, uuid, id, created_at } = reply
+    const identity = { conversation_uuid, uuid, id, created_at, echo_id: echoId }
+
+    store.mergeMessageUpdate({ ...identity, status })
+    expect(store.conversationMessages[1]).toMatchObject({ uuid, id, created_at, status, render_key: echoId })
+
+    await store.updateConversationMessage({ ...identity, type: 'outgoing' })
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(store.conversationMessages).toHaveLength(2)
+    expect(store.conversationMessages[1]).toMatchObject({ uuid, status, content: 'My reply' })
+    expect(api.getConversationMessage).not.toHaveBeenCalled()
+  })
+
+  it('matches later updates by server UUID even when another reply is pending', async () => {
+    const store = setup()
+    const first = store.addPendingMessage(reply.conversation_uuid, 'First', false /* isPrivate */, { id: 7 })
+    const second = store.addPendingMessage(reply.conversation_uuid, 'Second', false /* isPrivate */, { id: 7 })
+    await store.updateConversationMessage({ ...reply, type: 'outgoing', echo_id: first })
+    store.mergeMessageUpdate({ conversation_uuid: reply.conversation_uuid, uuid: reply.uuid, echo_id: first, status: 'sent' })
+
+    expect(store.conversationMessages[1]).toMatchObject({ uuid: reply.uuid, status: 'sent' })
+    expect(store.conversationMessages[2]).toMatchObject({ uuid: second, status: 'pending' })
+  })
+
+  it('uses the latest status from history after reconnecting', async () => {
+    const store = setup()
+    const echoId = store.addPendingMessage(reply.conversation_uuid, 'My reply', false /* isPrivate */, { id: 7 })
+    const sent = { ...reply, type: 'outgoing', status: 'sent', echo_id: echoId }
+    store.mergeMessageUpdate(sent)
+    await store.updateConversationMessage(sent)
+    const failed = { ...sent, status: 'failed' }
+    api.getConversationMessages.mockResolvedValueOnce({ data: { data: { results: [oldMessage, failed], page: 1, total_pages: 1 } } })
+
+    await store.refreshMessagesAfterReconnect()
+    expect(store.conversationMessages).toEqual([oldMessage, failed])
+  })
+})
+
 describe('message recovery after reconnect', () => {
   beforeEach(() => vi.useFakeTimers())
 
