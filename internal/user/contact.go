@@ -401,7 +401,7 @@ func (u *Manager) applyWhatsAppChange(tx *sqlx.Tx, change WhatsAppIdentityChange
 			if linkedID != pair.contactID {
 				phone = ""
 			}
-			if _, err := tx.Stmtx(u.q.ReplaceWhatsAppPhone).Exec(pair.contactID, pair.oldID, phone); err != nil {
+			if _, err := tx.Stmtx(u.q.ReplaceWhatsAppPhone).Exec(pair.contactID, pair.oldID, phone, at); err != nil {
 				return 0, fmt.Errorf("updating whatsapp phone: %w", err)
 			}
 		} else if linkedID == pair.contactID {
