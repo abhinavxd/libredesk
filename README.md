@@ -63,6 +63,14 @@ The fastest way to get a libredesk instance running. Railway provisions the app,
 
 __________________
 
+### Appdonia (1-click deploy)
+
+Deploys libredesk on your own server.
+
+[![Deploy on Appdonia](https://appdonia.com/images/badges/deploy-on-appdonia.svg)](https://appdonia.com/self-host/libredesk)
+
+__________________
+
 ### Docker
 
 The latest image is available on DockerHub at [`libredesk/libredesk:latest`](https://hub.docker.com/r/libredesk/libredesk/tags?page=1&ordering=last_updated&name=latest)
