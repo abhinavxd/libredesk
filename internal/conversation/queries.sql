@@ -283,13 +283,14 @@ SELECT
    ct.phone_number as "contact.phone_number",
    ct.phone_number_country_code as "contact.phone_number_country_code",
    ct.country as "contact.country",
+   ct.meta as "contact.meta",
    ct.custom_attributes as "contact.custom_attributes",
    ct.enabled as "contact.enabled",
    ct.last_active_at as "contact.last_active_at",
    ct.last_login_at as "contact.last_login_at",
    ct.external_user_id as "contact.external_user_id",
    (SELECT json_agg(json_build_object('channel', cci.channel, 'identifier', cci.identifier))
-      FROM contact_channel_identities cci WHERE cci.contact_id = ct.id) as "contact.channel_identities",
+      FROM contact_channel_identities cci WHERE cci.contact_id = ct.id AND cci.retired_at IS NULL) as "contact.channel_identities",
    as_latest.first_response_deadline_at,
    as_latest.resolution_deadline_at,
    as_latest.id as applied_sla_id,
@@ -559,7 +560,12 @@ LIMIT 200;
 SELECT uuid from conversations where id = $1;
 
 -- name: get-conversation-inbox-contact
-SELECT inbox_id, contact_id FROM conversations WHERE uuid = $1;
+SELECT c.inbox_id, c.contact_id, COALESCE(i.config->>'waba_id', '') AS waba_id, EXISTS (
+    SELECT 1 FROM contact_channel_identities
+    WHERE contact_id = c.contact_id AND channel = 'whatsapp'
+) AS has_whatsapp_history
+FROM conversations c JOIN inboxes i ON i.id = c.inbox_id
+WHERE c.uuid = $1;
 
 -- name: update-conversation-assigned-user
 UPDATE conversations
@@ -1116,6 +1122,13 @@ SELECT conversation_id
 FROM conversation_messages
 WHERE source_id = ANY($1::text []);
 
+-- name: get-whatsapp-inbound-message
+SELECT m.conversation_id, u.enabled
+FROM conversation_messages m
+JOIN conversations c ON c.id = m.conversation_id
+JOIN users u ON u.id = c.contact_id
+WHERE m.source_id = $1 AND m.type = 'incoming';
+
 -- name: update-message-status
 UPDATE conversation_messages SET status = $1::message_status, updated_at = NOW()
 WHERE uuid = $2 AND NOT ($1 = 'sent' AND status = 'failed');
@@ -1170,9 +1183,12 @@ SET status = CASE WHEN m.status != 'failed' THEN $2::message_status ELSE m.statu
     END,
     updated_at = NOW()
 FROM conversations c
-WHERE m.source_id = $1
-  AND c.id = m.conversation_id
-RETURNING m.uuid, c.uuid AS conversation_uuid, m.status, m.meta;
+JOIN inboxes i ON i.id = c.inbox_id
+WHERE m.source_id = $1 AND m.type = 'outgoing'
+  AND c.id = m.conversation_id AND i.channel = 'whatsapp'
+  AND ($4 = '' OR i.config->>'waba_id' = $4)
+  AND ($5 = '' OR i.config->>'phone_number_id' = $5)
+RETURNING m.uuid, c.uuid AS conversation_uuid, m.status, m.meta, c.contact_id;
 
 -- name: get-whatsapp-read-receipt-target
 SELECT cm.source_id, c.inbox_id

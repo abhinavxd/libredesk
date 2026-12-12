@@ -193,7 +193,7 @@ type userStore interface {
 	GetSystemUser() (umodels.User, error)
 	ResolveContact(user *umodels.User, policy umodels.ContactPolicy) error
 	UpgradeVisitorToContact(visitorID int) error
-	GetChannelIdentity(contactID int, channel string) (string, error)
+	GetChannelRecipient(contactID int, channel, accountID string) (string, error)
 	LinkChannelIdentity(contactID int, channel, identifier string) (int, error)
 }
 
@@ -409,6 +409,7 @@ type queries struct {
 	UpdateMessageSourceIDByUUID        *sqlx.Stmt `query:"update-message-source-id-by-uuid"`
 	ApplyWhatsAppMessageStatus         *sqlx.Stmt `query:"apply-whatsapp-message-status"`
 	MergeMessageMetaByUUID             *sqlx.Stmt `query:"merge-message-meta-by-uuid"`
+	GetWhatsAppInboundMessage          *sqlx.Stmt `query:"get-whatsapp-inbound-message"`
 	GetWhatsAppReadReceiptTarget       *sqlx.Stmt `query:"get-whatsapp-read-receipt-target"`
 	UpdateConversationLastInboundAt    *sqlx.Stmt `query:"update-conversation-last-inbound-at"`
 	GetContactWindowInboundAt          *sqlx.Stmt `query:"get-contact-window-inbound-at"`

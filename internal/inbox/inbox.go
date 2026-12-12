@@ -88,6 +88,7 @@ type MessageStore interface {
 
 // UserStore defines methods for fetching user information.
 type UserStore interface {
+	GetChannelRecipient(contactID int, channel, accountID string) (string, error)
 	GetAgent(id int, email string) (umodels.User, error)
 	IsEmailBlocked(email string) (bool, error)
 }

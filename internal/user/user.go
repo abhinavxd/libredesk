@@ -115,12 +115,22 @@ type queries struct {
 	IsEmailBlocked                   *sqlx.Stmt `query:"is-email-blocked"`
 	SetExternalUserID                *sqlx.Stmt `query:"set-external-user-id"`
 	SetContactPhoneIfMissing         *sqlx.Stmt `query:"set-contact-phone-if-missing"`
+	UpdateChannelUsername            *sqlx.Stmt `query:"update-channel-username"`
+	ReplaceChannelPhone              *sqlx.Stmt `query:"replace-channel-phone"`
 	UpdateContactNameIfDefault       *sqlx.Stmt `query:"update-contact-name-if-default"`
 	GetContactIDByChannelIdentity    *sqlx.Stmt `query:"get-contact-id-by-channel-identity"`
 	GetChannelIdentitiesByContact    *sqlx.Stmt `query:"get-channel-identities-by-contact"`
-	GetChannelIdentity               *sqlx.Stmt `query:"get-channel-identity"`
+	GetChannelIdentityOwners         *sqlx.Stmt `query:"get-channel-identity-owners"`
+	GetChannelRecipient              *sqlx.Stmt `query:"get-channel-recipient"`
 	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
-	UpdateChannelIdentity            *sqlx.Stmt `query:"update-channel-identity"`
+	GetChannelReplacementOwner       *sqlx.Stmt `query:"get-channel-replacement-owner"`
+	GetChannelOwnerAtChange          *sqlx.Stmt `query:"get-channel-owner-at-change"`
+	GetRetiredChannelIdentityOwner   *sqlx.Stmt `query:"get-retired-channel-identity-owner"`
+	LinkChannelReceipt               *sqlx.Stmt `query:"link-channel-receipt"`
+	RegisterChannelAccount           *sqlx.Stmt `query:"register-channel-account"`
+	ActivateChannelIdentity          *sqlx.Stmt `query:"activate-channel-identity"`
+	RetireChannelPhones              *sqlx.Stmt `query:"retire-channel-phones"`
+	RetireChannelIdentity            *sqlx.Stmt `query:"retire-channel-identity"`
 	UpsertContactWithChannelIdentity *sqlx.Stmt `query:"upsert-contact-with-channel-identity"`
 	DeleteOrphanedContact            *sqlx.Stmt `query:"delete-orphaned-contact"`
 	InsertNote                       *sqlx.Stmt `query:"insert-note"`

@@ -24,7 +24,7 @@
       <div :class="ROW_CLASS">
         <div class="flex items-center gap-2">
           <span :class="ROW_LABEL_CLASS">{{ $t('globals.terms.to') }}</span>
-          <div class="w-fit shrink-0">
+          <div v-if="!selectedContact || selectedContact.phone_number" class="w-fit shrink-0">
             <ComboBox
               v-model="phoneCountryCode"
               :items="allCountries"
@@ -54,7 +54,6 @@
             type="tel"
             v-model="phoneNumber"
             :class="ROW_INPUT_CLASS"
-            inputmode="numeric"
             :aria-label="t('globals.terms.phoneNumber')"
             :placeholder="t('globals.messages.searchOrEnterNumber')"
             @input="handleSearchContacts"
@@ -72,8 +71,8 @@
           <template #default="{ contact }">
             <div class="min-w-0">
               <p class="font-medium">{{ contact.first_name }} {{ contact.last_name }}</p>
-              <p v-if="contact.phone_number" class="text-xs text-muted-foreground truncate">
-                {{ contact.phone_number }}
+              <p class="text-xs text-muted-foreground truncate">
+                {{ contactAddress(contact) }}
               </p>
               <p v-if="contact.email" class="text-xs text-muted-foreground truncate">
                 {{ contact.email }}
@@ -257,13 +256,17 @@ const lastName = ref('')
 const phoneCountryCode = ref('')
 const phoneNumber = ref('')
 
+// The picker displays the address but submits only the contact ID.
+const contactAddress = (contact) =>
+  contact?.phone_number || contact?.channel_identities?.find((id) => id.channel === 'whatsapp')?.identifier
+
 const { searchResults, highlightedIndex, handleSearchContacts, handleSearchKeydown, selectContact, clearSearchResults } =
   useContactSearch({
     getQuery: () => phoneNumber.value,
-    filterResults: (c) => c.phone_number,
+    filterResults: contactAddress,
     onSelect: (contact) => {
       selectedContact.value = contact
-      phoneNumber.value = contact.phone_number || ''
+      phoneNumber.value = contactAddress(contact)
       phoneCountryCode.value = contact.phone_number_country_code || ''
       firstName.value = contact.first_name || ''
       lastName.value = contact.last_name || ''
@@ -281,7 +284,7 @@ onMounted(() => {
       if (key in draft.value) field.value = draft.value[key]
     })
   }
-  if (props.initialContact?.phone_number) selectContact(props.initialContact)
+  if (contactAddress(props.initialContact)) selectContact(props.initialContact)
 })
 
 defineExpose({ focus: () => phoneInputRef.value?.$el?.focus() })
@@ -310,7 +313,7 @@ watch([selectedContact, ...Object.values(DRAFT_FIELDS), selectedTemplate, templa
 watch(
   () => props.initialContact,
   (contact) => {
-    if (contact?.phone_number) selectContact(contact)
+    if (contactAddress(contact)) selectContact(contact)
   }
 )
 
@@ -365,7 +368,7 @@ const canSubmit = computed(
 watch([phoneNumber, phoneCountryCode], ([num, code]) => {
   if (!selectedContact.value) return
   if (
-    num !== (selectedContact.value.phone_number || '') ||
+    num !== contactAddress(selectedContact.value) ||
     code !== (selectedContact.value.phone_number_country_code || '')
   ) {
     selectedContact.value = null

@@ -811,14 +811,14 @@ func initLiveChatInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, u
 }
 
 // initWhatsAppInbox initializes a WhatsApp Cloud API inbox.
-func initWhatsAppInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, client *whatsappapi.Client, sourceUpdater whatsappChannel.SourceIDUpdater) (inbox.Inbox, error) {
+func initWhatsAppInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrStore inbox.UserStore, client *whatsappapi.Client, sourceUpdater whatsappChannel.SourceIDUpdater) (inbox.Inbox, error) {
 	lo := initLogger("whatsapp_inbox")
 	var config whatsappChannel.Config
 	if err := json.Unmarshal(inboxRecord.Config, &config); err != nil {
 		return nil, fmt.Errorf("unmarshalling whatsapp config for inbox %q: %w", inboxRecord.Name, err)
 	}
 
-	inb, err := whatsappChannel.New(msgStore, whatsappChannel.Opts{
+	inb, err := whatsappChannel.New(msgStore, usrStore, whatsappChannel.Opts{
 		ID:            inboxRecord.ID,
 		Name:          inboxRecord.Name,
 		Config:        config,
@@ -843,7 +843,7 @@ func makeInboxInitializer(mgr *inbox.Manager, signAvatarURL func(*null.String), 
 		case inbox.ChannelLiveChat:
 			return initLiveChatInbox(inboxR, msgStore, usrStore, signAvatarURL)
 		case inbox.ChannelWhatsApp:
-			return initWhatsAppInbox(inboxR, msgStore, waClient, sourceUpdater)
+			return initWhatsAppInbox(inboxR, msgStore, usrStore, waClient, sourceUpdater)
 		default:
 			return nil, fmt.Errorf("unknown inbox channel: %s", inboxR.Channel)
 		}

@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -48,16 +49,22 @@ type WebhookMetadata struct {
 
 type WebhookContact struct {
 	Profile struct {
-		Name string `json:"name"`
+		Name     string `json:"name"`
+		Username string `json:"username"`
 	} `json:"profile"`
 	WAID string `json:"wa_id"`
+	// UserID can identify the sender when Meta omits their phone number.
+	UserID       string `json:"user_id"`
+	ParentUserID string `json:"parent_user_id"`
 }
 
 type WebhookMessage struct {
-	From      string `json:"from"`
-	ID        string `json:"id"`
-	Timestamp string `json:"timestamp"`
-	Type      string `json:"type"`
+	From             string `json:"from"`
+	FromUserID       string `json:"from_user_id"`
+	FromParentUserID string `json:"from_parent_user_id"`
+	ID               string `json:"id"`
+	Timestamp        string `json:"timestamp"`
+	Type             string `json:"type"`
 
 	Text *struct {
 		Body string `json:"body"`
@@ -111,6 +118,11 @@ type WebhookMessage struct {
 		WAID     string `json:"wa_id,omitempty"`
 		NewWAID  string `json:"new_wa_id,omitempty"`
 		Customer string `json:"customer,omitempty"`
+
+		UserID               string `json:"user_id,omitempty"`
+		PreviousUserID       string `json:"previous_user_id,omitempty"`
+		ParentUserID         string `json:"parent_user_id,omitempty"`
+		PreviousParentUserID string `json:"previous_parent_user_id,omitempty"`
 	} `json:"system,omitempty"`
 
 	Context *struct {
@@ -129,13 +141,15 @@ type WebhookMedia struct {
 }
 
 type WebhookStatus struct {
-	ID           string         `json:"id"`
-	Status       string         `json:"status"`
-	Timestamp    string         `json:"timestamp"`
-	RecipientID  string         `json:"recipient_id"`
-	Errors       []WebhookError `json:"errors,omitempty"`
-	Conversation any            `json:"conversation,omitempty"`
-	Pricing      any            `json:"pricing,omitempty"`
+	ID                    string         `json:"id"`
+	Status                string         `json:"status"`
+	Timestamp             string         `json:"timestamp"`
+	RecipientID           string         `json:"recipient_id"`
+	RecipientUserID       string         `json:"recipient_user_id"`
+	RecipientParentUserID string         `json:"recipient_parent_user_id"`
+	Errors                []WebhookError `json:"errors,omitempty"`
+	Conversation          any            `json:"conversation,omitempty"`
+	Pricing               any            `json:"pricing,omitempty"`
 }
 
 type WebhookError struct {
@@ -167,22 +181,22 @@ func (p *WebhookPayload) ExtractMessages() []ParsedMessage {
 			if c.Field != "messages" {
 				continue
 			}
-			namesByWAID := make(map[string]string, len(c.Value.Contacts))
-			for _, ct := range c.Value.Contacts {
-				namesByWAID[ct.WAID] = ct.Profile.Name
-			}
 			for _, m := range c.Value.Messages {
-				contactName, ok := namesByWAID[m.From]
-				if !ok && len(c.Value.Contacts) == 1 {
-					contactName = c.Value.Contacts[0].Profile.Name
+				var ct WebhookContact
+				if m.Type != "system" {
+					ct = matchContact(c.Value.Contacts, m.From, m.FromUserID, m.FromParentUserID, len(c.Value.Messages)+len(c.Value.Statuses) == 1)
 				}
 				pm := ParsedMessage{
-					From:          m.From,
-					ID:            m.ID,
-					Timestamp:     parseUnixSeconds(m.Timestamp),
-					Type:          m.Type,
-					ContactName:   contactName,
-					PhoneNumberID: c.Value.Metadata.PhoneNumberID,
+					From:             cmp.Or(m.From, ct.WAID),
+					FromUserID:       cmp.Or(m.FromUserID, ct.UserID),
+					FromParentUserID: cmp.Or(m.FromParentUserID, ct.ParentUserID),
+					WABAID:           e.ID,
+					ID:               m.ID,
+					Timestamp:        parseUnixSeconds(m.Timestamp),
+					Type:             m.Type,
+					ContactName:      ct.Profile.Name,
+					ContactUsername:  strings.TrimPrefix(strings.TrimSpace(ct.Profile.Username), "@"),
+					PhoneNumberID:    c.Value.Metadata.PhoneNumberID,
 				}
 				if m.Context != nil {
 					pm.ContextID = m.Context.ID
@@ -238,6 +252,10 @@ func (p *WebhookPayload) ExtractMessages() []ParsedMessage {
 					if m.System != nil {
 						pm.SystemType = m.System.Type
 						pm.SystemNewWAID = firstNonEmptyStr(m.System.NewWAID, m.System.WAID)
+						pm.SystemNewUserID = m.System.UserID
+						pm.SystemPreviousUserID = m.System.PreviousUserID
+						pm.SystemNewParentUserID = m.System.ParentUserID
+						pm.SystemPreviousParentUserID = m.System.PreviousParentUserID
 						pm.Text = m.System.Body
 					}
 				}
@@ -256,10 +274,15 @@ func (p *WebhookPayload) ExtractStatuses() []ParsedStatus {
 				continue
 			}
 			for _, s := range c.Value.Statuses {
+				ct := matchContact(c.Value.Contacts, s.RecipientID, s.RecipientUserID, s.RecipientParentUserID, len(c.Value.Messages)+len(c.Value.Statuses) == 1)
 				ps := ParsedStatus{
-					MessageID: s.ID,
-					Status:    s.Status,
-					Timestamp: parseUnixSeconds(s.Timestamp),
+					WABAID:                e.ID,
+					PhoneNumberID:         c.Value.Metadata.PhoneNumberID,
+					RecipientUserID:       cmp.Or(s.RecipientUserID, ct.UserID),
+					RecipientParentUserID: cmp.Or(s.RecipientParentUserID, ct.ParentUserID),
+					MessageID:             s.ID,
+					Status:                s.Status,
+					Timestamp:             parseUnixSeconds(s.Timestamp),
 				}
 				if len(s.Errors) > 0 {
 					err := s.Errors[0]
@@ -307,6 +330,29 @@ func VerifySignature(body []byte, signatureHeader, appSecret string) bool {
 	expected := hex.EncodeToString(mac.Sum(nil))
 	return hmac.Equal([]byte(expected), []byte(parts[1]))
 }
+
+// IsBSUID checks for a country prefix such as "CO." followed by a nonempty ID.
+func IsBSUID(id string) bool {
+	return len(id) > 3 && id[2] == '.' && isUpperASCII(id[0]) && isUpperASCII(id[1])
+}
+
+// matchContact rejects conflicting IDs and requires a shared ID unless there's one contact and one event.
+func matchContact(contacts []WebhookContact, phone, userID, parentID string, singleEvent bool) WebhookContact {
+	for _, ct := range contacts {
+		if (phone != "" && ct.WAID != "" && phone != ct.WAID) ||
+			(userID != "" && ct.UserID != "" && userID != ct.UserID) ||
+			(parentID != "" && ct.ParentUserID != "" && parentID != ct.ParentUserID) {
+			continue
+		}
+		if (phone != "" && phone == ct.WAID) || (userID != "" && userID == ct.UserID) ||
+			(parentID != "" && parentID == ct.ParentUserID) || (singleEvent && len(contacts) == 1) {
+			return ct
+		}
+	}
+	return WebhookContact{}
+}
+
+func isUpperASCII(b byte) bool { return b >= 'A' && b <= 'Z' }
 
 func applyMedia(pm *ParsedMessage, m *WebhookMedia) {
 	if m == nil {

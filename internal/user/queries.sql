@@ -73,6 +73,7 @@ SELECT
     u.api_key_last_used_at,
     u.external_user_id,
     u.api_secret,
+    u.meta,
     u.custom_attributes,
     array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL) AS roles,
     COALESCE(
@@ -255,6 +256,26 @@ WHERE id = $1
   AND deleted_at IS NULL
   AND (phone_number IS NULL OR phone_number = '');
 
+-- name: update-channel-username
+UPDATE users
+SET meta = meta || jsonb_build_object(keys.username, $3::text, keys.seen_at, $4::timestamptz),
+    updated_at = CASE WHEN meta->>keys.username IS DISTINCT FROM $3 THEN now() ELSE updated_at END
+FROM (SELECT $2::channels::text || '_username' AS username, $2::channels::text || '_username_seen_at' AS seen_at) keys
+WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
+    AND (meta->>keys.seen_at IS NULL OR (meta->>keys.seen_at)::timestamptz < $4);
+
+-- name: replace-channel-phone
+-- Preserve numbers entered by an agent or shared after the change.
+UPDATE users SET phone_number = NULLIF($4, ''), updated_at = now()
+WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
+    AND COALESCE(phone_number_country_code, '') = ''
+    AND (COALESCE(phone_number, '') = '' OR phone_number = $3)
+    AND NOT EXISTS (
+        SELECT 1 FROM contact_channel_identities
+        WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3
+            AND retired_at IS NULL AND valid_from > $5
+    );
+
 -- name: update-contact-name-if-default
 UPDATE users SET first_name = $2, last_name = $3, updated_at = now()
 WHERE id = $1
@@ -264,35 +285,137 @@ WHERE id = $1
   AND COALESCE(last_name, '') = '';
 
 -- name: get-contact-id-by-channel-identity
-SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $2;
+SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $2 AND retired_at IS NULL;
 
 -- name: get-channel-identities-by-contact
-SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 ORDER BY id;
+SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 AND retired_at IS NULL ORDER BY id;
 
--- name: get-channel-identity
-SELECT identifier FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels ORDER BY id LIMIT 1;
+-- name: get-channel-identity-owners
+-- Check blocked contacts first, then prefer open conversations, resolved history and sender order.
+SELECT ci.contact_id, ci.identifier
+FROM contact_channel_identities ci
+JOIN users u ON u.id = ci.contact_id
+WHERE ci.channel = $1::channels AND ci.retired_at IS NULL AND ci.identifier = ANY($2::text[])
+ORDER BY u.enabled, (
+    SELECT bool_or(s.category != 'resolved')
+    FROM conversations c JOIN conversation_statuses s ON s.id = c.status_id
+    WHERE c.contact_id = ci.contact_id AND c.inbox_id = $3
+) DESC NULLS LAST, array_position($2::text[], ci.identifier);
+
+-- name: get-channel-recipient
+-- Phone numbers work across accounts. Other identifiers require a matching account.
+SELECT identifier FROM contact_channel_identities
+WHERE contact_id = $1 AND channel = $2::channels AND retired_at IS NULL
+    AND (identifier ~ '^[0-9]+$' OR $3 = ANY(channel_account_ids))
+ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIMIT 1;
+
+-- name: get-retired-channel-identity-owner
+-- The first retirement after the message identifies its sender even if someone reused the number.
+SELECT contact_id FROM contact_channel_identities
+WHERE channel = $1::channels AND identifier = ANY($2::text[]) AND retired_at >= $3
+ORDER BY retired_at, id LIMIT 1;
+
+-- name: get-channel-owner-at-change
+-- Another account may already have retired the same number at the event timestamp.
+SELECT contact_id FROM contact_channel_identities
+WHERE channel = $1::channels AND identifier = $2 AND (retired_at IS NULL OR retired_at = $3)
+    AND (valid_from IS NULL OR valid_from <= $3)
+ORDER BY retired_at NULLS LAST LIMIT 1;
+
+-- name: get-channel-replacement-owner
+-- A recycled number may belong to someone else by the time the change arrives.
+SELECT MIN(contact_id) FROM (
+    SELECT DISTINCT ON (identifier) contact_id
+    FROM contact_channel_identities
+    WHERE channel = $1::channels AND identifier = ANY($2::text[])
+        AND (retired_at IS NULL OR retired_at > $3)
+    ORDER BY identifier, retired_at NULLS LAST, id
+) owners
+HAVING COUNT(DISTINCT contact_id) = 1;
+
+-- name: link-channel-receipt
+-- A delayed receipt must never reactivate a retired identifier.
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, channel_account_ids, valid_from)
+SELECT $1, $2::channels, $3, ARRAY[$4::text], $5
+WHERE NOT EXISTS (
+    SELECT 1 FROM contact_channel_identities
+    WHERE channel = $2::channels AND identifier = $3 AND retired_at IS NOT NULL
+)
+ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
+SET channel_account_ids = array_append(contact_channel_identities.channel_account_ids, $4)
+WHERE contact_channel_identities.contact_id = $1 AND NOT ($4 = ANY(contact_channel_identities.channel_account_ids));
+
+-- name: register-channel-account
+UPDATE contact_channel_identities current_id
+SET channel_account_ids = ARRAY(
+    SELECT DISTINCT unnest(current_id.channel_account_ids || ARRAY[$4::text] || COALESCE((
+        SELECT previous.channel_account_ids FROM contact_channel_identities previous
+        WHERE previous.contact_id = $1 AND previous.channel = $2::channels
+            AND previous.identifier = $5 AND previous.retired_at IS NULL
+    ), '{}'::text[]))
+)
+WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3 AND retired_at IS NULL
+    AND ($5 != '' OR NOT ($4 = ANY(channel_account_ids)));
 
 -- name: insert-channel-identity
-INSERT INTO contact_channel_identities (contact_id, channel, identifier)
-VALUES ($1, $2::channels, $3)
-ON CONFLICT (channel, identifier) DO UPDATE SET updated_at = now()
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
+VALUES ($1, $2::channels, $3, date_trunc('second', now()))
+ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE SET updated_at = now()
 RETURNING contact_id;
 
--- name: update-channel-identity
--- $1=channel, $2=old identifier, $3=new identifier. No-op when the new identifier already belongs to a contact.
-UPDATE contact_channel_identities SET identifier = $3, updated_at = now()
-WHERE channel = $1::channels AND identifier = $2
-AND NOT EXISTS (
-    SELECT 1 FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $3
+-- name: activate-channel-identity
+-- When two accounts report the same change, keep the replacement number even if one account omits it.
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, confirmed_at)
+SELECT $1, $2::channels, $3, $4, CASE WHEN $5 THEN $4::timestamptz END
+WHERE NOT EXISTS (
+    SELECT 1 FROM contact_channel_identities
+    WHERE channel = $2::channels AND identifier = $3 AND retired_at >= $4
+        AND NOT ($5 AND contact_id = $1 AND retired_at = $4)
 )
+ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
+SET valid_from = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
+    THEN LEAST(contact_channel_identities.valid_from, EXCLUDED.valid_from)
+    ELSE contact_channel_identities.valid_from END,
+    confirmed_at = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
+    THEN GREATEST(contact_channel_identities.confirmed_at, EXCLUDED.confirmed_at)
+    ELSE contact_channel_identities.confirmed_at END
 RETURNING contact_id;
+
+-- name: retire-channel-phones
+WITH retired AS (
+    UPDATE contact_channel_identities SET retired_at = $3
+    WHERE contact_id = $1 AND channel = $2::channels AND identifier ~ '^[0-9]+$' AND retired_at IS NULL
+        AND (valid_from IS NULL OR valid_from < $3)
+        AND (confirmed_at IS NULL OR confirmed_at < $3)
+    RETURNING identifier
+)
+UPDATE users SET phone_number = NULL, updated_at = now()
+WHERE id = $1 AND COALESCE(phone_number_country_code, '') = ''
+    AND phone_number IN (SELECT identifier FROM retired);
+
+-- name: retire-channel-identity
+-- A channel can disclose an old identifier for the first time in the change event.
+WITH retired AS (
+    UPDATE contact_channel_identities SET retired_at = $4
+    WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3 AND retired_at IS NULL
+        AND (valid_from IS NULL OR valid_from <= $4)
+    RETURNING id
+)
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, retired_at)
+SELECT $1, $2::channels, $3, $4
+WHERE NOT EXISTS (SELECT 1 FROM retired)
+    AND NOT EXISTS (
+        SELECT 1 FROM contact_channel_identities
+        WHERE channel = $2::channels AND identifier = $3
+            AND ((retired_at IS NULL AND (valid_from IS NULL OR valid_from <= $4)) OR retired_at >= $4)
+    );
 
 -- name: upsert-contact-with-channel-identity
 -- Atomic: a contact with no email and no ext_id has no uniqueness key, so a separate insert + link would orphan user rows on retry.
--- $1=email, $2=first_name, $3=last_name, $4=password, $5=avatar_url, $6=channel, $7=identifier
+-- $1=email, $2=first_name, $3=last_name, $4=password, $5=avatar_url, $6=channel, $7=identifier, $8=valid from
 WITH existing AS (
     SELECT contact_id FROM contact_channel_identities
-    WHERE channel = $6::channels AND identifier = $7
+    WHERE channel = $6::channels AND identifier = $7 AND retired_at IS NULL
 ),
 new_contact AS (
     INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id)
@@ -301,9 +424,9 @@ new_contact AS (
     RETURNING id
 ),
 new_identity AS (
-    INSERT INTO contact_channel_identities (contact_id, channel, identifier)
-    SELECT id, $6::channels, $7 FROM new_contact
-    ON CONFLICT (channel, identifier) DO UPDATE SET updated_at = now()
+    INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
+    SELECT id, $6::channels, $7, $8 FROM new_contact
+    ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE SET updated_at = now()
     RETURNING contact_id
 )
 SELECT COALESCE(

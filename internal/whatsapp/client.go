@@ -341,7 +341,12 @@ func (c *Client) EditTemplate(ctx context.Context, acc Account, metaTemplateID s
 	return err
 }
 
-func (c *Client) sendMessage(ctx context.Context, acc Account, payload any) (string, error) {
+func (c *Client) sendMessage(ctx context.Context, acc Account, payload map[string]any) (string, error) {
+	// Meta expects a BSUID in "recipient" and a phone number in "to".
+	if to, ok := payload["to"].(string); ok && IsBSUID(to) {
+		delete(payload, "to")
+		payload["recipient"] = to
+	}
 	endpoint := fmt.Sprintf("%s/%s/%s/messages", c.baseURL, acc.Version(), acc.PhoneNumberID)
 	body, err := c.doRequest(ctx, http.MethodPost, endpoint, payload, acc)
 	if err != nil {

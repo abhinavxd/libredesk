@@ -18,6 +18,14 @@ import (
 	"github.com/zerodha/logf"
 )
 
+type testIdentityStore struct {
+	identifier string
+}
+
+func (s *testIdentityStore) GetChannelRecipient(int, string, string) (string, error) {
+	return s.identifier, nil
+}
+
 func TestConfigAccount(t *testing.T) {
 	cfg := Config{
 		PhoneNumberID: "PN1",
@@ -66,7 +74,7 @@ func TestNew(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := New(nil, tc.opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			if _, err := New(nil /** store **/, nil /** users **/, tc.opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("expected %q, got %v", tc.wantErr, err)
 			}
 		})
@@ -126,6 +134,36 @@ func TestSendText(t *testing.T) {
 	// The Meta message id is what later status webhooks are matched on.
 	if updater.uuid != "msg-uuid" || updater.sourceID != "wamid.OUT1" {
 		t.Fatalf("unexpected source id update: %+v", updater)
+	}
+}
+
+func TestSendResolvesCurrentWhatsAppIdentity(t *testing.T) {
+	var recipients []string
+	inb := testInbox(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		decodeBody(t, r, &body)
+		if _, ok := body["to"]; ok {
+			t.Error("sent to the retired phone")
+		}
+		recipients = append(recipients, body["recipient"].(string))
+		writeSendResponse(w, "wamid.retry")
+	}, nil /** updater **/)
+	store := &testIdentityStore{}
+	inb.userStore = store
+	message := textMessage("hello")
+	message.MessageReceiverID = 42
+	for _, id := range []string{"CO.100", "CO.200"} {
+		store.identifier = id
+		if err := inb.Send(message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.identifier = ""
+	if err := inb.Send(message); err == nil {
+		t.Fatal("sent without a current recipient")
+	}
+	if got := strings.Join(recipients, ","); got != "CO.100,CO.200" {
+		t.Fatalf("unexpected recipients %q", got)
 	}
 }
 
@@ -265,11 +303,6 @@ func TestSendRejectsUnusableMessages(t *testing.T) {
 		message     models.OutboundMessage
 		wantErrPart string
 	}{
-		{
-			name:        "no recipient",
-			message:     models.OutboundMessage{UUID: "u", TextContent: "hi"},
-			wantErrPart: "missing recipient phone number",
-		},
 		{
 			name:        "malformed meta",
 			message:     models.OutboundMessage{UUID: "u", Meta: json.RawMessage(`{"whatsapp":"not an object"}`)},
@@ -495,7 +528,7 @@ func testInbox(t *testing.T, handler http.HandlerFunc, updater SourceIDUpdater) 
 	client := whatsapp.New(testLogger())
 	client.SetBaseURL(srv.URL)
 
-	inb, err := New(nil, Opts{
+	inb, err := New(nil /** store **/, &testIdentityStore{identifier: "919876543210"}, Opts{
 		ID:            7,
 		Name:          "WA Inbox",
 		Config:        Config{PhoneNumberID: "PN1", WABAID: "WABA1", AccessToken: "TOKEN", APIVersion: "v26.0"},

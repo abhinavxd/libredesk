@@ -56,6 +56,8 @@ func (f *fakeMessageStore) EnqueueIncoming(m models.IncomingMessage) error {
 
 func (fakeUserStore) GetAgent(int, string) (umodels.User, error) { return umodels.User{}, nil }
 
+func (fakeUserStore) GetChannelRecipient(int, string, string) (string, error) { return "", nil }
+
 func (fakeUserStore) IsEmailBlocked(string) (bool, error) { return false, nil }
 
 func (s *failingFetchSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet, options *imap.FetchOptions) error {

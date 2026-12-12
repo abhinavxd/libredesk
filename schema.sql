@@ -204,6 +204,7 @@ CREATE TABLE users (
 	api_key TEXT NULL,
 	api_secret TEXT NULL,
 	api_key_last_used_at TIMESTAMPTZ NULL,
+	meta JSONB DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT constraint_users_on_country CHECK (LENGTH(country) <= 140),
     CONSTRAINT constraint_users_on_phone_number CHECK (LENGTH(phone_number) <= 20),
 	CONSTRAINT constraint_users_on_phone_number_country_code CHECK (LENGTH(phone_number_country_code) <= 10),
@@ -960,9 +961,13 @@ CREATE TABLE contact_channel_identities (
 	contact_id BIGINT REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE NOT NULL,
 	channel channels NOT NULL,
 	identifier TEXT NOT NULL,
+	valid_from TIMESTAMPTZ,
+	confirmed_at TIMESTAMPTZ,
+	retired_at TIMESTAMPTZ,
+	channel_account_ids TEXT[] NOT NULL DEFAULT '{}',
 	CONSTRAINT constraint_contact_channel_identities_on_identifier CHECK (length(identifier) <= 1000)
 );
-CREATE UNIQUE INDEX index_unique_contact_channel_identities_on_channel_identifier ON contact_channel_identities (channel, identifier);
+CREATE UNIQUE INDEX index_unique_active_contact_channel_identity ON contact_channel_identities (channel, identifier) WHERE retired_at IS NULL;
 CREATE INDEX index_contact_channel_identities_on_contact_id ON contact_channel_identities (contact_id);
 
 DROP TABLE IF EXISTS activity_logs CASCADE;
