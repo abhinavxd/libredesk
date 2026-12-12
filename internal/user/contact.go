@@ -1,7 +1,6 @@
 package user
 
 import (
-	"cmp"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -282,7 +281,7 @@ func (u *Manager) LinkWhatsAppIdentity(contactID int, identifier string, sentAt 
 	return linkedID, nil
 }
 
-// UpdateWhatsAppIdentities applies a change only when an old or new identifier matches a contact.
+// UpdateWhatsAppIdentities skips changes whose previous identifiers belong to different contacts.
 func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error {
 	at := change.ChangedAt
 	if at.IsZero() {
@@ -296,7 +295,6 @@ func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error 
 
 	pairs := []struct {
 		oldID, newID string
-		contactID    int
 		phone        bool
 	}{
 		{oldID: change.OldPhone, newID: change.NewPhone, phone: true},
@@ -304,15 +302,23 @@ func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error 
 		{oldID: change.OldParentUserID, newID: change.NewParentUserID},
 	}
 	var owner int
-	for i, pair := range pairs {
+	for _, pair := range pairs {
 		if pair.oldID == "" {
 			continue
 		}
-		err := tx.Stmtx(u.q.GetWhatsAppOwnerAtChange).Get(&pairs[i].contactID, pair.oldID, at)
-		if err != nil && err != sql.ErrNoRows {
+		var id int
+		err := tx.Stmtx(u.q.GetWhatsAppOwnerAtChange).Get(&id, pair.oldID, at)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
 			return err
 		}
-		owner = cmp.Or(owner, pairs[i].contactID)
+		if owner != 0 && owner != id {
+			u.lo.Warn("skipping whatsapp identity change with conflicting owners", "user_id", owner, "other_user_id", id)
+			return nil
+		}
+		owner = id
 	}
 	knownPrevious := owner != 0
 	if !knownPrevious {
@@ -327,45 +333,43 @@ func (u *Manager) UpdateWhatsAppIdentities(change WhatsAppIdentityChange) error 
 	}
 
 	var rotated bool
+	var replacementPhone string
 	for _, pair := range pairs {
 		if pair.newID == "" || pair.newID == pair.oldID {
 			continue
 		}
 		rotated = true
-		pair.contactID = cmp.Or(pair.contactID, owner)
 		var linkedID int
 		// A later change may have retired the replacement before this event arrived.
-		err := tx.Stmtx(u.q.ActivateWhatsAppIdentity).Get(&linkedID, pair.contactID, pair.newID, at, pair.phone)
+		err := tx.Stmtx(u.q.ActivateWhatsAppIdentity).Get(&linkedID, owner, pair.newID, at, pair.phone)
 		if err != nil && err != sql.ErrNoRows {
 			return fmt.Errorf("linking whatsapp identity: %w", err)
 		}
-		if linkedID != 0 && linkedID != pair.contactID {
-			u.lo.Warn("whatsapp identity already belongs to another contact", "user_id", pair.contactID, "other_user_id", linkedID)
-		}
-		if pair.phone {
-			phone := pair.newID
-			if linkedID != pair.contactID {
-				phone = ""
-			}
-			if _, err := tx.Stmtx(u.q.ReplaceWhatsAppPhone).Exec(pair.contactID, pair.oldID, phone, at); err != nil {
-				return fmt.Errorf("updating whatsapp phone: %w", err)
-			}
-		} else if linkedID == pair.contactID {
+		if linkedID != 0 && linkedID != owner {
+			u.lo.Warn("whatsapp identity already belongs to another contact", "user_id", owner, "other_user_id", linkedID)
+		} else if linkedID == owner && pair.phone {
+			replacementPhone = pair.newID
+		} else if linkedID == owner {
 			if _, err := tx.Stmtx(u.q.RegisterWhatsAppAccount).Exec(linkedID, pair.newID, change.WABAID, pair.oldID); err != nil {
 				return fmt.Errorf("registering whatsapp account: %w", err)
 			}
 		}
 		if pair.oldID != "" {
-			if _, err := tx.Stmtx(u.q.RetireWhatsAppIdentity).Exec(pair.contactID, pair.oldID, at); err != nil {
+			if _, err := tx.Stmtx(u.q.RetireWhatsAppIdentity).Exec(owner, pair.oldID, at); err != nil {
 				return fmt.Errorf("retiring whatsapp identity: %w", err)
 			}
 		}
 	}
 
-	// Meta regenerates the BSUID even when it withholds the replacement phone number.
-	if knownPrevious && rotated && change.NewPhone == "" {
+	// When either number is hidden, retire older phones after confirming any replacement.
+	if knownPrevious && rotated && (change.OldPhone == "" || change.NewPhone == "") {
 		if _, err := tx.Stmtx(u.q.RetireWhatsAppPhones).Exec(owner, at); err != nil {
 			return fmt.Errorf("retiring whatsapp phone: %w", err)
+		}
+	}
+	if change.NewPhone != "" && change.NewPhone != change.OldPhone {
+		if _, err := tx.Stmtx(u.q.ReplaceWhatsAppPhone).Exec(owner, change.OldPhone, replacementPhone, at); err != nil {
+			return fmt.Errorf("updating whatsapp phone: %w", err)
 		}
 	}
 	return tx.Commit()

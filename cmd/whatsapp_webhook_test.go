@@ -483,6 +483,83 @@ func TestWhatsAppIdentityHistory(t *testing.T) {
 	}
 }
 
+func TestWhatsAppConflictingPreviousOwners(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+	_, first, _ := newWhatsAppTestConversation(t, db)
+	_, second, _ := newWhatsAppTestConversation(t, db)
+	previous := map[string]int{"15550000001": first, "US.A": first, "US.ENT.A": second}
+	for identifier, id := range previous {
+		if _, err := app.user.LinkWhatsAppIdentity(id, identifier, time.Unix(100, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change := whatsapp.ParsedMessage{
+		SystemType: "user_changed_number", WABAID: "A", Timestamp: time.Unix(200, 0),
+		From: "15550000001", SystemNewWAID: "15550000002",
+		SystemPreviousUserID: "US.A", SystemNewUserID: "US.B",
+		SystemPreviousParentUserID: "US.ENT.A", SystemNewParentUserID: "US.ENT.B",
+	}
+	if err := applyWhatsAppSystemEvent(app, change); err != nil {
+		t.Fatal(err)
+	}
+	for identifier, want := range previous {
+		if got, err := app.user.GetContactIDByChannelIdentity("whatsapp", identifier); err != nil || got != want {
+			t.Errorf("previous identifier %s belongs to %d, want %d, %v", identifier, got, want, err)
+		}
+	}
+	for _, identifier := range []string{change.SystemNewWAID, change.SystemNewUserID, change.SystemNewParentUserID} {
+		if got, err := app.user.GetContactIDByChannelIdentity("whatsapp", identifier); err == nil {
+			t.Errorf("conflicting change linked %s to %d", identifier, got)
+		}
+	}
+}
+
+func TestWhatsAppNumberChangeWithoutFrom(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+	inboxID, agentContact, _ := newWhatsAppTestConversation(t, db)
+	msg := whatsapp.ParsedMessage{From: "16505550001", FromUserID: "US.A", Timestamp: time.Unix(100, 0)}
+	id, err := upsertWhatsAppContact(app, inboxID, msg, whatsAppSenderIdentities(msg), "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, identifier := range []string{"15552223333", "US.ENT.A"} {
+		if _, err := app.user.LinkWhatsAppIdentity(agentContact, identifier, msg.Timestamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{"messages":[
+		{"type":"system","id":"wamid.number","timestamp":"200","system":{"type":"user_changed_number",
+			"previous_user_id":"US.A","user_id":"US.B","wa_id":"16505550002"}},
+		{"type":"system","id":"wamid.parent","timestamp":"200","system":{"type":"user_changed_number",
+			"previous_parent_user_id":"US.ENT.A","parent_user_id":"US.ENT.B","wa_id":"15552224444"}}
+	]}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := processWhatsAppPayload(t.Context(), app, inboxID, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		contactID                   int
+		oldPhone, newPhone, profile string
+	}{
+		{id, msg.From, "16505550002", "16505550002"},
+		{agentContact, "15552223333", "15552224444", "5552223333"},
+	} {
+		if got, err := app.user.GetContactIDByChannelIdentity("whatsapp", tc.oldPhone); err == nil {
+			t.Errorf("old number %s still routes to %d", tc.oldPhone, got)
+		}
+		if got, err := app.user.GetWhatsAppRecipient(tc.contactID, "A"); err != nil || got != tc.newPhone {
+			t.Errorf("recipient = %q, want %q, %v", got, tc.newPhone, err)
+		}
+		if got, err := app.user.GetContactOrVisitor(tc.contactID, "" /** email **/); err != nil || got.PhoneNumber.String != tc.profile {
+			t.Errorf("profile phone = %q, want %q, %v", got.PhoneNumber.String, tc.profile, err)
+		}
+	}
+}
+
 func TestWhatsAppIdentityChangeFailures(t *testing.T) {
 	app, db := newWhatsAppIngestApp(t)
 	inboxID, contactID, conversationID := newWhatsAppTestConversation(t, db)
