@@ -447,11 +447,11 @@ func TestWhatsAppIdentityHistory(t *testing.T) {
 	// A phone first seen after this message must not override its known sender.
 	earlier := before.Add(-time.Hour)
 	sender := resolve("" /** phone **/, "CO.PREV", "A", earlier)
-	if got := resolve("573001112233", "CO.PREV", "A", earlier); got != sender {
+	if got := resolve("573001112233", "CO.PREV", "A2", earlier); got != sender {
 		t.Fatalf("delayed message went to %d, want %d", got, sender)
 	}
-	if got, err := app.user.GetChannelRecipient(sender, inbox.ChannelWhatsApp, "A"); err != nil || got != "CO.PREV" {
-		t.Fatalf("delayed message restored the retired phone: %q, %v", got, err)
+	if got, err := app.user.GetChannelRecipient(sender, inbox.ChannelWhatsApp, "A2"); err != nil || got != "CO.PREV" {
+		t.Fatalf("reply recipient through the receiving account = %q, %v", got, err)
 	}
 	second := resolve("573001112233", "CO.NEWOWNER", "A", after)
 	if second == first || resolve("573001112233", "", "A", before) != first {
@@ -524,8 +524,6 @@ func TestWhatsAppConflictingPreviousOwners(t *testing.T) {
 }
 
 func TestWhatsAppFirstMessageBeforeNumberChange(t *testing.T) {
-	app, db := newWhatsAppIngestApp(t)
-	inboxID, _, _ := newWhatsAppTestConversation(t, db)
 	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
 		"metadata":{"phone_number_id":"PN-A"},
 		"messages":[
@@ -537,19 +535,31 @@ func TestWhatsAppFirstMessageBeforeNumberChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Stop after contact resolution so the test only needs the identity and inbox stores.
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := processWhatsAppPayload(ctx, app, inboxID, payload); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	id, err := app.user.GetContactIDByChannelIdentity(inbox.ChannelWhatsApp, "15550000002")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, err := app.user.GetRetiredChannelIdentityOwner(inbox.ChannelWhatsApp, []string{"15550000001"}, time.Unix(100, 0))
-	if err != nil || old != id {
-		t.Fatalf("old number belongs to %d, want %d, %v", old, id, err)
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprintf("known replacement %t", known), func(t *testing.T) {
+			app, db := newWhatsAppIngestApp(t)
+			inboxID, _, _ := newWhatsAppTestConversation(t, db)
+			if known {
+				msg := whatsapp.ParsedMessage{From: "15550000002", Timestamp: time.Unix(300, 0)}
+				if _, err := upsertWhatsAppContact(app, inboxID, msg, whatsAppSenderIdentities(msg), "A"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Stop after contact resolution so the test only needs the identity and inbox stores.
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := processWhatsAppPayload(ctx, app, inboxID, payload); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			id, err := app.user.GetContactIDByChannelIdentity(inbox.ChannelWhatsApp, "15550000002")
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, err := app.user.GetRetiredChannelIdentityOwner(inbox.ChannelWhatsApp, []string{"15550000001"}, time.Unix(100, 0))
+			if err != nil || old != id {
+				t.Fatalf("old number belongs to %d, want %d, %v", old, id, err)
+			}
+		})
 	}
 }
 
@@ -737,8 +747,8 @@ func TestWhatsAppIgnoresUnknownIdentityChanges(t *testing.T) {
 		AccountID: "A", ChangedAt: time.Unix(200, 0),
 	}
 	for range 2 {
-		if err := app.user.UpdateChannelIdentities(inbox.ChannelWhatsApp, change); err != nil {
-			t.Fatal(err)
+		if err := app.user.UpdateChannelIdentities(inbox.ChannelWhatsApp, change); !errors.Is(err, user.ErrUnknownChannelIdentity) {
+			t.Fatalf("unexpected result for an unknown change: %v", err)
 		}
 	}
 	var count int
@@ -805,8 +815,8 @@ func TestWhatsAppReplacementArrivesFirst(t *testing.T) {
 	}
 
 	delayed := user.ChannelIdentityChange{OldPhone: "15550000001", NewPhone: "15550000005", AccountID: "A", ChangedAt: time.Unix(300, 0)}
-	if err := app.user.UpdateChannelIdentities(inbox.ChannelWhatsApp, delayed); err != nil {
-		t.Fatal(err)
+	if err := app.user.UpdateChannelIdentities(inbox.ChannelWhatsApp, delayed); !errors.Is(err, user.ErrUnknownChannelIdentity) {
+		t.Fatalf("expected no owner at the time of the change, got %v", err)
 	}
 	if got, err := app.user.GetChannelRecipient(reused, inbox.ChannelWhatsApp, "A"); err != nil || got != delayed.OldPhone {
 		t.Fatalf("recycled phone redirected to %q, %v", got, err)
