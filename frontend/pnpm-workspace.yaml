@@ -3,3 +3,5 @@ allowBuilds:
   cypress: true
   esbuild: true
   vue-demi: true
+minimumReleaseAgeExclude:
+  - vue-emoji-lite@0.1.0

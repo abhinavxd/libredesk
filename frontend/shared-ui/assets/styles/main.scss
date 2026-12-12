@@ -439,25 +439,15 @@
 }
 
 // Emoji picker theme
-.v3-emoji-picker {
-  --v3-picker-bg: hsl(var(--popover)) !important;
-  --v3-picker-fg: hsl(var(--popover-foreground)) !important;
-  --v3-picker-border: hsl(var(--border)) !important;
-  --v3-picker-input-bg: hsl(var(--input)) !important;
-  --v3-picker-input-border: hsl(var(--border)) !important;
-  --v3-picker-input-focus-border: hsl(var(--ring)) !important;
-  --v3-picker-emoji-hover: hsl(var(--muted)) !important;
-}
+.ep {
+  --ep-background: hsl(var(--popover));
+  --ep-color: hsl(var(--popover-foreground));
+  --ep-border: hsl(var(--border));
+  --ep-hover: hsl(var(--muted));
+  --ep-accent: hsl(var(--ring));
 
-.dark .v3-emoji-picker {
-  --v3-group-image-filter: invert(1) !important;
-}
-
-// The picker's ~350px default overflows off-screen right on a 390px viewport.
-@media (max-width: 767px) {
-  .v3-emoji-picker {
-    width: min(20rem, calc(100vw - 2rem)) !important;
-  }
+  --ep-width: min(20rem, calc(100vw - 2rem));
+  @apply shadow-md;
 }
 
 // Hide number input spinners.

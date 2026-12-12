@@ -51,7 +51,7 @@
         <EmojiPicker
           v-if="isEmojiPickerVisible && emojiEnabled"
           ref="emojiPickerRef"
-          :native="true"
+          @close="isEmojiPickerVisible = false"
           @select="onSelectEmoji"
           class="origin-bottom-left absolute bottom-12 left-0 z-50"
         />
@@ -67,7 +67,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import { Smile, Paperclip } from 'lucide-vue-next'
 
 const EmojiPicker = defineAsyncComponent(async () => {
-  const [mod] = await Promise.all([import('vue3-emoji-picker'), import('vue3-emoji-picker/css')])
+  const [mod] = await Promise.all([import('vue-emoji-lite'), import('vue-emoji-lite/style.css')])
   return mod.default
 })
 
@@ -130,7 +130,7 @@ const toggleEmojiPicker = (event) => {
 }
 
 const onSelectEmoji = (emoji) => {
-  emit('emojiSelect', emoji.i)
+  emit('emojiSelect', emoji)
   isEmojiPickerVisible.value = false
 }
 </script>
