@@ -98,6 +98,8 @@ watch(selectedIndex, () => {
 
 defineExpose({
   onKeyDown: ({ event }) => {
+    // With no matches there is nothing to select, so let the editor handle the key (e.g. Enter inserts a newline).
+    if (!props.items.length) return false
     if (event.key === 'ArrowUp') {
       upHandler()
       return true
