@@ -486,10 +486,6 @@ func TestWhatsAppIdentityChangeFailures(t *testing.T) {
 	if err := db.Get(&delivered, `SELECT meta ? 'provider_delivered_at' FROM conversation_messages WHERE source_id = 'wamid.other'`); err != nil || !delivered {
 		t.Fatalf("unrelated receipt was skipped: %v", err)
 	}
-	var pending int
-	if err := db.Get(&pending, "SELECT count(*) FROM pending_whatsapp_identity_changes"); err != nil || pending != 0 {
-		t.Fatalf("unexpected pending changes: %d, %v", pending, err)
-	}
 	db.MustExec(`ALTER TABLE contact_channel_identities DROP CONSTRAINT reject_b`)
 	if err := processWhatsAppPayload(t.Context(), app, inboxID, payload); err != nil {
 		t.Fatal(err)
@@ -499,7 +495,7 @@ func TestWhatsAppIdentityChangeFailures(t *testing.T) {
 	}
 }
 
-func TestWhatsAppPendingIdentityChangeFailure(t *testing.T) {
+func TestWhatsAppDefersRelatedMessages(t *testing.T) {
 	app, db := newWhatsAppIngestApp(t)
 	inboxID, contactID, conversationID := newWhatsAppTestConversation(t, db)
 	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, source_id)
@@ -507,14 +503,11 @@ func TestWhatsAppPendingIdentityChangeFailure(t *testing.T) {
 	if _, err := app.user.LinkWhatsAppIdentity(contactID, "US.A", time.Unix(100, 0)); err != nil {
 		t.Fatal(err)
 	}
-	change := user.WhatsAppIdentityChange{OldUserID: "US.B", NewUserID: "US.C", WABAID: "A", ChangedAt: time.Unix(300, 0)}
-	if err := app.user.UpdateWhatsAppIdentities(change); err != nil {
-		t.Fatal(err)
-	}
 	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
 		"metadata":{"phone_number_id":"PN-A"},
 		"messages":[
 			{"type":"system","id":"wamid.change","timestamp":"200","system":{"type":"user_changed_user_id","previous_user_id":"US.A","user_id":"US.B"}},
+			{"type":"system","id":"wamid.next","timestamp":"300","system":{"type":"user_changed_user_id","previous_user_id":"US.B","user_id":"US.C"}},
 			{"type":"text","id":"wamid.dependent","timestamp":"400","from_user_id":"US.C","text":{"body":"Hello"}},
 			{"type":"text","id":"wamid.parent","timestamp":"410","from_parent_user_id":"US.P","text":{"body":"Hi"}},
 			{"type":"text","id":"wamid.other","timestamp":"400","from_user_id":"US.X","text":{"body":"Hi"}}
@@ -555,83 +548,38 @@ func TestWhatsAppPendingIdentityChangeFailure(t *testing.T) {
 	}
 }
 
-func TestWhatsAppChangesBeforeFirstMessage(t *testing.T) {
+func TestWhatsAppIgnoresUnknownIdentityChanges(t *testing.T) {
 	app, db := newWhatsAppIngestApp(t)
-	inboxID, _, _ := newWhatsAppTestConversation(t, db)
-	later := whatsapp.ParsedMessage{
-		ID: "wamid.later", Type: "system", WABAID: "A", SystemType: "user_changed_number",
-		From: "15550000002", SystemNewWAID: "15550000003", SystemPreviousUserID: "US.B", SystemNewUserID: "US.C",
-		Timestamp: time.Unix(300, 0),
+	change := user.WhatsAppIdentityChange{
+		OldPhone: "15550000001", NewPhone: "15550000002", OldUserID: "US.A", NewUserID: "US.B",
+		WABAID: "A", ChangedAt: time.Unix(200, 0),
 	}
 	for range 2 {
-		if err := ingestWhatsAppMessage(t.Context(), app, inboxID, later); err != nil {
+		if err := app.user.UpdateWhatsAppIdentities(change); err != nil {
 			t.Fatal(err)
 		}
 	}
+	var count int
+	if err := db.Get(&count, "SELECT count(*) FROM contact_channel_identities"); err != nil || count != 0 {
+		t.Fatalf("unknown change created %d identities, %v", count, err)
+	}
 
-	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
-		"metadata":{"phone_number_id":"PN-A"},
-		"messages":[
-			{"type":"text","id":"wamid.first","timestamp":"100","from":"15550000001","from_user_id":"US.A","text":{"body":"Hi"}},
-			{"type":"system","id":"wamid.earlier","timestamp":"200","from":"15550000001","system":{
-				"type":"user_changed_number","wa_id":"15550000002","previous_user_id":"US.A","user_id":"US.B"}}
-		]}}]}]}`))
+	// A later message establishes only the identifiers it actually carries.
+	msg := whatsapp.ParsedMessage{FromUserID: change.NewUserID, Timestamp: time.Unix(300, 0)}
+	id, err := upsertWhatsAppContact(app, 0 /** inboxID **/, msg, whatsAppSenderIdentities(msg), change.WABAID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := processWhatsAppPayload(ctx, app, inboxID, payload); !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected cancellation after contact resolution, got %v", err)
+	if got, err := app.user.GetWhatsAppRecipient(id, change.WABAID); err != nil || got != change.NewUserID {
+		t.Fatalf("unknown change supplied a phone to a later message: %q, %v", got, err)
 	}
-	id, err := app.user.GetRetiredWhatsAppContact([]string{"US.A"}, time.Unix(100, 0))
-	if err != nil || id == 0 {
-		t.Fatalf("original sender = %d, %v", id, err)
-	}
-	if got, err := app.user.GetWhatsAppRecipient(id, "A"); err != nil || got != "15550000003" {
-		t.Fatalf("recipient after both changes = %q, %v", got, err)
-	}
-	if got, err := app.user.GetContactIDByChannelIdentity("whatsapp", "US.C"); err != nil || got != id {
-		t.Fatalf("latest identity belongs to %d, %v, want %d", got, err, id)
-	}
-	var pending int
-	if err := db.Get(&pending, "SELECT count(*) FROM pending_whatsapp_identity_changes"); err != nil || pending != 0 {
-		t.Fatalf("pending changes = %d, %v", pending, err)
-	}
-
-	// A new sender may first appear under the replacement ID after the notice arrived.
-	change := user.WhatsAppIdentityChange{OldUserID: "US.OLD", NewUserID: "US.NEW", NewPhone: "15550000009", WABAID: "A", ChangedAt: time.Unix(400, 0)}
-	if err := app.user.UpdateWhatsAppIdentities(change); err != nil {
-		t.Fatal(err)
-	}
-	first := whatsapp.ParsedMessage{FromUserID: change.NewUserID, Timestamp: time.Unix(500, 0)}
-	replacement, err := upsertWhatsAppContact(app, inboxID, first, whatsAppSenderIdentities(first), "A")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := app.user.GetWhatsAppRecipient(replacement, "A"); err != nil || got != change.NewPhone {
-		t.Fatalf("replacement ID failed to link the shared phone, got %q, %v", got, err)
-	}
-
-	// An older notice must not redirect the new owner of a recycled phone.
-	msg := whatsapp.ParsedMessage{From: "15550000004", FromUserID: "US.D", Timestamp: time.Unix(500, 0)}
-	current, err := upsertWhatsAppContact(app, inboxID, msg, whatsAppSenderIdentities(msg), "A")
-	if err != nil {
-		t.Fatal(err)
-	}
-	later.From, later.SystemNewWAID = msg.From, "15550000005"
-	later.SystemPreviousUserID, later.SystemNewUserID = "US.PREV", "US.NEXT"
-	later.ID = "wamid.delayed"
-	if err := ingestWhatsAppMessage(t.Context(), app, inboxID, later); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := app.user.GetWhatsAppRecipient(current, "A"); err != nil || got != msg.From {
-		t.Fatalf("recycled phone redirected to %q, %v", got, err)
+	if old, err := app.user.GetRetiredWhatsAppContact([]string{change.OldUserID}, time.Unix(100, 0)); err != nil || old != 0 {
+		t.Fatalf("unknown change created identity history for contact %d, %v", old, err)
 	}
 }
 
 func TestWhatsAppReplacementArrivesFirst(t *testing.T) {
-	app, db := newWhatsAppIngestApp(t)
+	app, _ := newWhatsAppIngestApp(t)
 	resolve := func(phone, bsuid string, timestamp int64) int {
 		t.Helper()
 		msg := whatsapp.ParsedMessage{From: phone, FromUserID: bsuid, Timestamp: time.Unix(timestamp, 0)}
@@ -641,9 +589,11 @@ func TestWhatsAppReplacementArrivesFirst(t *testing.T) {
 		}
 		return id
 	}
+	latest := resolve("" /** phone **/, "US.C", 400)
+	phone := resolve("15550000002", "" /** bsuid **/, 400)
 	for _, change := range []user.WhatsAppIdentityChange{
-		{OldUserID: "US.A", NewUserID: "US.B", WABAID: "A", ChangedAt: time.Unix(200, 0)},
 		{OldUserID: "US.B", NewUserID: "US.C", WABAID: "A", ChangedAt: time.Unix(300, 0)},
+		{OldUserID: "US.A", NewUserID: "US.B", WABAID: "A", ChangedAt: time.Unix(200, 0)},
 		{OldPhone: "15550000001", NewPhone: "15550000002", OldUserID: "US.D", NewUserID: "US.E", WABAID: "A", ChangedAt: time.Unix(200, 0)},
 	} {
 		if err := app.user.UpdateWhatsAppIdentities(change); err != nil {
@@ -651,7 +601,6 @@ func TestWhatsAppReplacementArrivesFirst(t *testing.T) {
 		}
 	}
 
-	latest := resolve("" /** phone **/, "US.C", 400)
 	if resolve("" /** phone **/, "US.A", 100) != latest || resolve("" /** phone **/, "US.B", 250) != latest {
 		t.Error("a delayed message split the ID chain across contacts")
 	}
@@ -659,7 +608,6 @@ func TestWhatsAppReplacementArrivesFirst(t *testing.T) {
 		t.Errorf("recipient after delayed messages = %q, %v", got, err)
 	}
 
-	phone := resolve("15550000002", "" /** bsuid **/, 400)
 	if resolve("" /** phone **/, "US.E", 500) != phone || resolve("15550000001", "" /** bsuid **/, 100) != phone {
 		t.Error("the replacement phone and ID resolved to different contacts")
 	}
@@ -673,9 +621,14 @@ func TestWhatsAppReplacementArrivesFirst(t *testing.T) {
 	if reused == phone || resolve(earlier.OldPhone, "" /** bsuid **/, 80) != phone {
 		t.Error("a recycled phone mixed the two owners' messages")
 	}
-	var pending int
-	if err := db.Get(&pending, "SELECT count(*) FROM pending_whatsapp_identity_changes"); err != nil || pending != 0 {
-		t.Fatalf("pending changes = %d, %v", pending, err)
+
+	// A delayed change from the previous owner must leave the new owner's phone alone.
+	delayed := user.WhatsAppIdentityChange{OldPhone: "15550000001", NewPhone: "15550000005", WABAID: "A", ChangedAt: time.Unix(300, 0)}
+	if err := app.user.UpdateWhatsAppIdentities(delayed); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := app.user.GetWhatsAppRecipient(reused, "A"); err != nil || got != delayed.OldPhone {
+		t.Fatalf("recycled phone redirected to %q, %v", got, err)
 	}
 }
 
@@ -683,6 +636,10 @@ func TestWhatsAppConcurrentIdentityChange(t *testing.T) {
 	app, _ := newWhatsAppIngestApp(t)
 	at := time.Now().UTC().Truncate(time.Second)
 	change := user.WhatsAppIdentityChange{OldUserID: "US.OLD", NewUserID: "US.NEW", WABAID: "A", ChangedAt: at}
+	original := whatsapp.ParsedMessage{FromUserID: change.OldUserID, Timestamp: at.Add(-time.Minute)}
+	if _, err := upsertWhatsAppContact(app, 0 /** inboxID **/, original, whatsAppSenderIdentities(original), change.WABAID); err != nil {
+		t.Fatal(err)
+	}
 	if err := app.user.UpdateWhatsAppIdentities(change); err != nil {
 		t.Fatal(err)
 	}

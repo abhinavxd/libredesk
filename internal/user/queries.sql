@@ -320,44 +320,6 @@ WHERE channel = 'whatsapp' AND identifier = $1 AND (retired_at IS NULL OR retire
     AND (valid_from IS NULL OR valid_from <= $2)
 ORDER BY retired_at NULLS LAST LIMIT 1;
 
--- name: save-pending-whatsapp-change
-INSERT INTO pending_whatsapp_identity_changes
-    (old_phone, new_phone, old_user_id, new_user_id, old_parent_user_id, new_parent_user_id, waba_id, changed_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT DO NOTHING;
-
--- name: get-deferred-whatsapp-identifiers
--- Either side can trigger replay. UNION stops cycles and empty fields must never connect unrelated changes.
-WITH RECURSIVE identity_groups AS (
-    SELECT ARRAY[old_phone, new_phone, old_user_id, new_user_id, old_parent_user_id, new_parent_user_id] AS ids
-    FROM pending_whatsapp_identity_changes
-    UNION ALL
-    SELECT ARRAY(SELECT jsonb_array_elements_text(value)) FROM jsonb_array_elements($2::jsonb)
-), linked(identifier) AS (
-    SELECT unnest($1::text[])
-    UNION
-    SELECT unnest(p.ids)
-    FROM linked l JOIN identity_groups p ON l.identifier = ANY(p.ids)
-    WHERE l.identifier <> ''
-)
-SELECT identifier FROM linked WHERE identifier <> '';
-
--- name: take-pending-whatsapp-change
--- A later change may have already retired the replacement before its predecessor can be resolved.
-DELETE FROM pending_whatsapp_identity_changes
-WHERE (waba_id, changed_at, old_phone, old_user_id, old_parent_user_id) = (
-    SELECT p.waba_id, p.changed_at, p.old_phone, p.old_user_id, p.old_parent_user_id
-    FROM pending_whatsapp_identity_changes p
-    JOIN contact_channel_identities ci ON ci.contact_id = $1 AND ci.channel = 'whatsapp'
-    WHERE (ci.identifier IN (p.old_phone, p.old_user_id, p.old_parent_user_id)
-           AND ci.retired_at IS NULL
-           AND (ci.valid_from IS NULL OR ci.valid_from <= p.changed_at))
-       OR (ci.identifier IN (p.new_phone, p.new_user_id, p.new_parent_user_id)
-           AND (ci.retired_at IS NULL OR ci.retired_at > p.changed_at))
-    ORDER BY p.changed_at LIMIT 1
-)
-RETURNING *;
-
 -- name: get-whatsapp-replacement-owner
 -- Prefer the first retirement after the change over a later owner of a recycled number.
 SELECT MIN(contact_id) FROM (
