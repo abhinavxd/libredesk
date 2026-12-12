@@ -243,7 +243,7 @@ func (m *Manager) prepareWhatsAppOutbound(inboxRecord imodels.Inbox, conversatio
 	}
 
 	// The channel identity is the wa_id Meta routes by. The phone columns are display data an agent may edit freely.
-	toPhone, err := m.userStore.GetWhatsAppRecipient(conv.ContactID, conv.WABAID)
+	toPhone, err := m.userStore.GetChannelRecipient(conv.ContactID, whatsappChannel.ChannelWhatsApp, conv.WABAID)
 	if err != nil {
 		return content, err
 	}
