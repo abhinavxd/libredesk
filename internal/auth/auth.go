@@ -133,7 +133,7 @@ func New(cfg Config, i18n *i18n.I18n, rd *redis.Client, logger *logf.Logger, dia
 		rd:           rd,
 		oidcClient:   oidcClient,
 	}
-	// A provider that fails here stays in cfg.Providers and is initialized on first use.
+	// Login retries discovery for providers that were unavailable at startup.
 	for _, provider := range cfg.Providers {
 		a.initProvider(provider, oauthCfgs, providers, redirectURLs)
 	}
@@ -155,7 +155,7 @@ func (a *Auth) Reload(cfg Config) error {
 	a.providerMu.Lock()
 	defer a.providerMu.Unlock()
 
-	// Pending providers retry with the saved settings. Only a successful reload can relax verification.
+	// A failed reload updates retry settings but cannot relax email verification.
 	for _, provider := range cfg.Providers {
 		if current, ok := a.providers[provider.ID]; ok {
 			if provider.VerifyEmail {
@@ -192,7 +192,7 @@ func (a *Auth) Reload(cfg Config) error {
 	return nil
 }
 
-// RemoveProvider forgets a provider that was disabled or deleted, from the live maps and from the stored config, so it cannot be initialized again on first use.
+// RemoveProvider clears the saved settings so login cannot reactivate a disabled or deleted provider.
 func (a *Auth) RemoveProvider(id int) {
 	a.providerMu.Lock()
 	defer a.providerMu.Unlock()
@@ -202,7 +202,6 @@ func (a *Auth) RemoveProvider(id int) {
 	a.cfg.Providers = slices.DeleteFunc(a.cfg.Providers, func(p Provider) bool { return p.ID == id })
 }
 
-// initProvider runs OIDC discovery for the provider and adds it to the given maps.
 func (a *Auth) initProvider(provider Provider, oauthCfgs map[int]oauth2.Config, providers map[int]oidcProvider, redirectURLs map[int]func() (string, error)) error {
 	oauthCfg, oidcProv, err := a.buildProvider(provider)
 	if err != nil {
@@ -234,7 +233,7 @@ func (a *Auth) buildProvider(provider Provider) (oauth2.Config, oidcProvider, er
 	return oauthCfg, oidcProvider{provider: oidcProv, verifier: verifier, verifyEmail: provider.VerifyEmail}, nil
 }
 
-// configuredProvider looks up the saved configuration while the caller holds providerMu.
+// configuredProvider requires the caller to hold providerMu.
 func (a *Auth) configuredProvider(id int) (Provider, bool) {
 	for _, provider := range a.cfg.Providers {
 		if provider.ID == id {
@@ -244,8 +243,7 @@ func (a *Auth) configuredProvider(id int) (Provider, bool) {
 	return Provider{}, false
 }
 
-// ensureProvider initializes a configured provider whose discovery failed earlier, e.g. because the identity provider started after Libredesk.
-// Discovery runs without the lock, so an unreachable identity provider does not block other requests.
+// ensureProvider retries discovery only for configured providers that failed to initialize.
 func (a *Auth) ensureProvider(id int) {
 	a.providerMu.RLock()
 	_, ok := a.providers[id]
@@ -262,7 +260,7 @@ func (a *Auth) ensureProvider(id int) {
 
 	a.providerMu.Lock()
 	defer a.providerMu.Unlock()
-	// Reload, RemoveProvider or another request may have run during discovery.
+	// Discovery runs without the lock, so recheck the provider before saving.
 	current, configured := a.configuredProvider(id)
 	if _, ok := a.providers[id]; ok || !configured {
 		return

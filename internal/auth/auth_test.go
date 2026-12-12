@@ -250,7 +250,7 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 		t.Fatal("failed reload did not enforce verification for the provider initialized on first use")
 	}
 
-	// Discovery on first use runs without the lock, and what changed meanwhile wins.
+	// Pause discovery to check that concurrent configuration changes take effect.
 	duringDiscovery := func(id int, change func()) {
 		hold.Store(true)
 		done := make(chan struct{})
