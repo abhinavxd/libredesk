@@ -203,47 +203,11 @@ func TestSendMediaAsReply(t *testing.T) {
 		decode(t, r, &body)
 		writeJSON(w, 200, sendResponse("wamid.4"))
 	})
-	if _, err := c.SendMedia(context.Background(), testAccount(), "919876543210", "image", "MEDIA1", "", "", "wamid.orig"); err != nil {
+	if _, err := c.SendMedia(context.Background(), testAccount(), "CO.100", "image", "MEDIA1", "" /** caption **/, "" /** filename **/, "wamid.orig"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if body["context"] == nil {
-		t.Fatal("expected a reply context")
-	}
-}
-
-// Meta takes a business-scoped user ID in "recipient", never in "to".
-func TestSendToBSUIDUsesRecipient(t *testing.T) {
-	var body map[string]any
-	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		body = nil
-		decode(t, r, &body)
-		writeJSON(w, 200, sendResponse("wamid.3"))
-	})
-	const bsuid = "CO.13491208655302741918"
-	sends := map[string]func() error{
-		"text": func() error {
-			_, err := c.SendText(context.Background(), testAccount(), bsuid, "hello", "")
-			return err
-		},
-		"media": func() error {
-			_, err := c.SendMedia(context.Background(), testAccount(), bsuid, "image", "media-1", "", "", "")
-			return err
-		},
-		"template": func() error {
-			_, err := c.SendTemplate(context.Background(), testAccount(), bsuid, "order_update", "en_US", nil)
-			return err
-		},
-	}
-	for name, send := range sends {
-		if err := send(); err != nil {
-			t.Fatalf("%s: unexpected error: %v", name, err)
-		}
-		if body["recipient"] != bsuid || body["recipient_type"] != "individual" {
-			t.Fatalf("%s: expected the BSUID in recipient: %v", name, body)
-		}
-		if _, ok := body["to"]; ok {
-			t.Fatalf("%s: to must be omitted for a BSUID: %v", name, body)
-		}
+	if _, ok := body["to"]; ok || body["recipient"] != "CO.100" || body["context"] == nil {
+		t.Fatalf("unexpected media reply: %v", body)
 	}
 }
 
@@ -275,8 +239,11 @@ func TestSendTemplateWithoutComponents(t *testing.T) {
 		decode(t, r, &body)
 		writeJSON(w, 200, sendResponse("wamid.6"))
 	})
-	if _, err := c.SendTemplate(context.Background(), testAccount(), "919876543210", "hello_world", "en_US", nil); err != nil {
+	if _, err := c.SendTemplate(context.Background(), testAccount(), "US.ENT.100", "hello_world", "en_US", nil /** components **/); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, ok := body["to"]; ok || body["recipient"] != "US.ENT.100" {
+		t.Fatalf("unexpected parent BSUID recipient: %v", body)
 	}
 	if _, ok := body["template"].(map[string]any)["components"]; ok {
 		t.Fatal("expected no components key")

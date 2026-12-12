@@ -249,6 +249,7 @@ type ConversationContact struct {
 	Type                   string          `db:"type" json:"type"`
 	AvailabilityStatus     string          `db:"availability_status" json:"availability_status"`
 	AvatarURL              null.String     `db:"avatar_url" json:"avatar_url"`
+	WhatsAppUsername       string          `db:"whatsapp_username" json:"whatsapp_username,omitempty"`
 	PhoneNumber            null.String     `db:"phone_number" json:"phone_number"`
 	PhoneNumberCountryCode null.String     `db:"phone_number_country_code" json:"phone_number_country_code"`
 	Country                null.String     `db:"country" json:"country"`

@@ -102,7 +102,12 @@ type SourceIDUpdater interface {
 	UpdateMessageSourceID(messageUUID, sourceID string) error
 }
 
+type IdentityStore interface {
+	GetWhatsAppRecipient(contactID int, wabaID string) (string, error)
+}
+
 type WhatsApp struct {
+	userStore     IdentityStore
 	id            int
 	name          string
 	config        Config
@@ -122,7 +127,7 @@ type Opts struct {
 	SourceUpdater SourceIDUpdater
 }
 
-func New(store inbox.MessageStore, opts Opts) (*WhatsApp, error) {
+func New(store inbox.MessageStore, users IdentityStore, opts Opts) (*WhatsApp, error) {
 	if opts.Client == nil {
 		return nil, fmt.Errorf("whatsapp client is required")
 	}
@@ -132,7 +137,11 @@ func New(store inbox.MessageStore, opts Opts) (*WhatsApp, error) {
 	if opts.Lo == nil {
 		return nil, fmt.Errorf("logger is required")
 	}
+	if users == nil {
+		return nil, fmt.Errorf("whatsapp identity store is required")
+	}
 	return &WhatsApp{
+		userStore:     users,
 		id:            opts.ID,
 		name:          opts.Name,
 		config:        opts.Config,
@@ -182,10 +191,6 @@ func (w *WhatsApp) send(message models.OutboundMessage) error {
 	if err != nil {
 		return fmt.Errorf("parsing whatsapp send meta: %w", err)
 	}
-	if meta.ToPhone == "" {
-		return fmt.Errorf("missing recipient phone number on outbound message")
-	}
-
 	timeout := MetaCallTimeout
 	if len(message.Attachments) > 0 {
 		timeout = attachmentSendTimeout
@@ -194,7 +199,22 @@ func (w *WhatsApp) send(message models.OutboundMessage) error {
 	defer cancel()
 
 	acc := w.config.Account()
-	var sourceID string
+	var sourceID, mediaID string
+	if meta.TemplateName == "" && len(message.Attachments) > 0 {
+		mediaID, err = w.uploadAttachment(ctx, acc, message)
+		if err != nil {
+			return err
+		}
+	}
+
+	// A queue delay, upload or retry can span a number change. Never send to the saved address.
+	recipient, err := w.userStore.GetWhatsAppRecipient(message.MessageReceiverID, w.config.WABAID)
+	if err != nil {
+		return fmt.Errorf("resolving whatsapp recipient: %w", err)
+	}
+	if recipient == "" {
+		return fmt.Errorf("missing whatsapp recipient for contact %d", message.MessageReceiverID)
+	}
 
 	switch {
 	case meta.TemplateName != "":
@@ -205,13 +225,14 @@ func (w *WhatsApp) send(message models.OutboundMessage) error {
 			Buttons:       meta.TemplateButtons,
 			Params:        meta.TemplateParams,
 		})
-		sourceID, err = w.client.SendTemplate(ctx, acc, meta.ToPhone, meta.TemplateName, meta.TemplateLanguage, components)
+		sourceID, err = w.client.SendTemplate(ctx, acc, recipient, meta.TemplateName, meta.TemplateLanguage, components)
 
 	case len(message.Attachments) > 0:
-		sourceID, err = w.sendAttachment(ctx, acc, meta, message)
+		att := message.Attachments[0]
+		sourceID, err = w.client.SendMedia(ctx, acc, recipient, mediaTypeForAttachment(att), mediaID, strings.TrimSpace(textBody(message)), att.Name, meta.ReplyToWAMessageID)
 
 	case strings.TrimSpace(textBody(message)) != "":
-		sourceID, err = w.client.SendText(ctx, acc, meta.ToPhone, textBody(message), meta.ReplyToWAMessageID)
+		sourceID, err = w.client.SendText(ctx, acc, recipient, textBody(message), meta.ReplyToWAMessageID)
 
 	default:
 		return fmt.Errorf("outbound message has no content")
@@ -225,8 +246,8 @@ func (w *WhatsApp) send(message models.OutboundMessage) error {
 	return err
 }
 
-// sendAttachment uploads and sends one attachment. Meta accepts only one media per message.
-func (w *WhatsApp) sendAttachment(ctx context.Context, acc whatsapp.Account, meta SendMeta, message models.OutboundMessage) (string, error) {
+// uploadAttachment validates and uploads the single attachment allowed by Meta.
+func (w *WhatsApp) uploadAttachment(ctx context.Context, acc whatsapp.Account, message models.OutboundMessage) (string, error) {
 	if len(message.Attachments) > 1 {
 		return "", fmt.Errorf("whatsapp accepts one attachment per message, got %d", len(message.Attachments))
 	}
@@ -239,7 +260,7 @@ func (w *WhatsApp) sendAttachment(ctx context.Context, acc whatsapp.Account, met
 	if err != nil {
 		return "", fmt.Errorf("uploading attachment to meta: %w", err)
 	}
-	return w.client.SendMedia(ctx, acc, meta.ToPhone, mediaTypeForAttachment(att), mediaID, strings.TrimSpace(textBody(message)), att.Name, meta.ReplyToWAMessageID)
+	return mediaID, nil
 }
 
 // SupportsCaption reports whether media of this content type can carry a caption. Audio can't.

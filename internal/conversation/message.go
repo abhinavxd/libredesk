@@ -1229,18 +1229,21 @@ func (m *Manager) MessageExists(messageID string) (bool, error) {
 	return true, nil
 }
 
+// AdvanceWhatsAppWindowForMessage reports a duplicate and repairs its reply window only for an enabled contact.
 func (m *Manager) AdvanceWhatsAppWindowForMessage(messageID string, inboundAt time.Time) (bool, error) {
-	conversationID, err := m.messageExistsBySourceID([]string{messageID})
-	if errors.Is(err, errConversationNotFound) {
+	var conversationID int
+	var enabled bool
+	err := m.q.GetWhatsAppInboundMessage.QueryRow(messageID).Scan(&conversationID, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if err := m.UpdateConversationLastInboundAt(conversationID, inboundAt); err != nil {
-		return true, err
+	if !enabled {
+		return true, nil
 	}
-	return true, nil
+	return true, m.UpdateConversationLastInboundAt(conversationID, inboundAt)
 }
 
 // EnqueueIncoming enqueues an incoming message for inserting in db.

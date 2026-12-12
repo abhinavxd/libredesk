@@ -115,13 +115,22 @@ type queries struct {
 	IsEmailBlocked                   *sqlx.Stmt `query:"is-email-blocked"`
 	SetExternalUserID                *sqlx.Stmt `query:"set-external-user-id"`
 	SetContactPhoneIfMissing         *sqlx.Stmt `query:"set-contact-phone-if-missing"`
+	UpdateWhatsAppUsername           *sqlx.Stmt `query:"update-whatsapp-username"`
+	ReplaceWhatsAppPhone             *sqlx.Stmt `query:"replace-whatsapp-phone"`
 	UpdateContactNameIfDefault       *sqlx.Stmt `query:"update-contact-name-if-default"`
 	GetContactIDByChannelIdentity    *sqlx.Stmt `query:"get-contact-id-by-channel-identity"`
 	GetChannelIdentitiesByContact    *sqlx.Stmt `query:"get-channel-identities-by-contact"`
-	GetChannelIdentity               *sqlx.Stmt `query:"get-channel-identity"`
+	GetWhatsAppIdentityOwners        *sqlx.Stmt `query:"get-whatsapp-identity-owners"`
+	GetWhatsAppRecipient             *sqlx.Stmt `query:"get-whatsapp-recipient"`
 	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
-	UpdateChannelIdentity            *sqlx.Stmt `query:"update-channel-identity"`
-	DeleteChannelIdentity            *sqlx.Stmt `query:"delete-channel-identity"`
+	GetWhatsAppReplacementOwner      *sqlx.Stmt `query:"get-whatsapp-replacement-owner"`
+	GetWhatsAppOwnerAtChange         *sqlx.Stmt `query:"get-whatsapp-owner-at-change"`
+	GetRetiredWhatsAppContact        *sqlx.Stmt `query:"get-retired-whatsapp-contact"`
+	LinkWhatsAppReceipt              *sqlx.Stmt `query:"link-whatsapp-receipt"`
+	RegisterWhatsAppAccount          *sqlx.Stmt `query:"register-whatsapp-account"`
+	ActivateWhatsAppIdentity         *sqlx.Stmt `query:"activate-whatsapp-identity"`
+	RetireWhatsAppPhones             *sqlx.Stmt `query:"retire-whatsapp-phones"`
+	RetireWhatsAppIdentity           *sqlx.Stmt `query:"retire-whatsapp-identity"`
 	UpsertContactWithChannelIdentity *sqlx.Stmt `query:"upsert-contact-with-channel-identity"`
 	DeleteOrphanedContact            *sqlx.Stmt `query:"delete-orphaned-contact"`
 	InsertNote                       *sqlx.Stmt `query:"insert-note"`

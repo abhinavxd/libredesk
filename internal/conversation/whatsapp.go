@@ -60,9 +60,11 @@ func (m *Manager) WhatsAppReadReceiptTarget(uuid string, userID int, messageUUID
 	return row.InboxID, row.SourceID, nil
 }
 
-func (m *Manager) ApplyWhatsAppStatus(sourceID, metaStatus string, eventAt time.Time, errorMsg string, errorCode int) error {
+// ApplyWhatsAppStatus returns the original recipient for successful receipts from the sending inbox.
+func (m *Manager) ApplyWhatsAppStatus(st whatsapp.ParsedStatus) (int, error) {
+	sourceID, metaStatus, eventAt := st.MessageID, st.Status, st.Timestamp
 	if sourceID == "" || metaStatus == "" {
-		return nil
+		return 0, nil
 	}
 	if eventAt.IsZero() {
 		eventAt = time.Now().UTC()
@@ -82,13 +84,13 @@ func (m *Manager) ApplyWhatsAppStatus(sourceID, metaStatus string, eventAt time.
 		patch["provider_read_at"] = ts
 	case WhatsAppStatusFailed:
 		patch["provider_failed_at"] = ts
-		if errorMsg != "" {
-			patch["provider_failure_reason"] = errorMsg
+		if st.UserMsg != "" {
+			patch["provider_failure_reason"] = st.UserMsg
 		}
 	}
 	patchBytes, err := json.Marshal(patch)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	// The message_status enum collapses delivered/read into sent. The full lifecycle lives in meta.
@@ -98,23 +100,31 @@ func (m *Manager) ApplyWhatsAppStatus(sourceID, metaStatus string, eventAt time.
 	}
 
 	var row struct {
+		ContactID        int             `db:"contact_id"`
 		UUID             string          `db:"uuid"`
 		ConversationUUID string          `db:"conversation_uuid"`
 		Status           string          `db:"status"`
 		Meta             json.RawMessage `db:"meta"`
 	}
-	if err := m.q.ApplyWhatsAppMessageStatus.Get(&row, sourceID, dbStatus, patchBytes); err != nil {
+	if err := m.q.ApplyWhatsAppMessageStatus.Get(&row, sourceID, dbStatus, patchBytes, st.WABAID, st.PhoneNumberID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("status update for source_id=%s status=%s: %w", sourceID, metaStatus, ErrMessageNotFound)
+			return 0, fmt.Errorf("status update for source_id=%s status=%s: %w", sourceID, metaStatus, ErrMessageNotFound)
 		}
 		m.lo.Error("error applying whatsapp message status", "source_id", sourceID, "error", err)
-		return err
+		return 0, err
 	}
 	if metaStatus == WhatsAppStatusFailed {
-		m.lo.Error("whatsapp message delivery failed", "conversation_uuid", row.ConversationUUID, "message_uuid", row.UUID, "source_id", sourceID, "provider_status", metaStatus, "provider_error_code", errorCode)
+		m.lo.Error("whatsapp message delivery failed", "conversation_uuid", row.ConversationUUID, "message_uuid", row.UUID, "source_id", sourceID, "provider_status", metaStatus, "provider_error_code", st.ErrorCode)
 	}
 	m.BroadcastMessageUpdate(row.ConversationUUID, row.UUID, map[string]any{"status": row.Status, "meta": stripCSATUUID(row.Meta)})
-	return nil
+	if row.Status == models.MessageStatusFailed {
+		return 0, nil
+	}
+	switch metaStatus {
+	case WhatsAppStatusSent, WhatsAppStatusDelivered, WhatsAppStatusRead:
+		return row.ContactID, nil
+	}
+	return 0, nil
 }
 
 func (m *Manager) RecordWhatsAppSendFailure(messageUUID, errorMsg string) error {
@@ -219,8 +229,10 @@ func (m *Manager) whatsAppWindowOpen(contactID, inboxID int) bool {
 // prepareWhatsAppOutbound writes channel fields into metaMap and returns the rendered template body, or free-form content unchanged.
 func (m *Manager) prepareWhatsAppOutbound(inboxRecord imodels.Inbox, conversationUUID string, content string, hasAttachments bool, metaMap map[string]any) (string, error) {
 	var conv struct {
-		InboxID   int `db:"inbox_id"`
-		ContactID int `db:"contact_id"`
+		InboxID            int    `db:"inbox_id"`
+		ContactID          int    `db:"contact_id"`
+		WABAID             string `db:"waba_id"`
+		HasWhatsAppHistory bool   `db:"has_whatsapp_history"`
 	}
 	if err := m.q.GetConversationInboxContact.Get(&conv, conversationUUID); err != nil {
 		m.lo.Error("error fetching conversation inbox and contact", "conversation_uuid", conversationUUID, "error", err)
@@ -231,11 +243,15 @@ func (m *Manager) prepareWhatsAppOutbound(inboxRecord imodels.Inbox, conversatio
 	}
 
 	// The channel identity is the wa_id Meta routes by. The phone columns are display data an agent may edit freely.
-	toPhone, err := m.userStore.GetChannelIdentity(conv.ContactID, whatsappChannel.ChannelWhatsApp)
+	toPhone, err := m.userStore.GetWhatsAppRecipient(conv.ContactID, conv.WABAID)
 	if err != nil {
 		return content, err
 	}
 	if toPhone == "" {
+		// Only the first outbound message can establish a route from a profile phone.
+		if conv.HasWhatsAppHistory {
+			return content, envelope.NewError(envelope.ConflictError, m.i18n.T("conversation.whatsapp.error.numberLinkedToAnotherContact"), nil)
+		}
 		contact, err := m.userStore.Get(conv.ContactID, "", nil)
 		if err != nil {
 			return content, err

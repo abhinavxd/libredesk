@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/zerodha/logf"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -30,6 +31,17 @@ func TestPasswordMismatchDoesNotLogApplicationError(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "level=error") {
 		t.Fatal("corrupt stored hash has no application error log")
+	}
+}
+
+func TestVisitorWithoutWhatsAppUsername(t *testing.T) {
+	u, _ := newTestManager(t)
+	visitor := &models.User{FirstName: "Visitor", CustomAttributes: []byte("{}")}
+	if err := u.CreateVisitor(visitor); err != nil {
+		t.Fatal(err)
+	}
+	if visitor.WhatsAppUsername != "" {
+		t.Fatalf("unexpected visitor username %q", visitor.WhatsAppUsername)
 	}
 }
 
