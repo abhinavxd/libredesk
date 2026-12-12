@@ -103,7 +103,7 @@ type SourceIDUpdater interface {
 }
 
 type IdentityStore interface {
-	GetChannelRecipient(contactID int, channel, accountID string) (string, error)
+	GetChannelRecipientContext(ctx context.Context, contactID int, channel, accountID string) (string, error)
 }
 
 type WhatsApp struct {
@@ -208,7 +208,7 @@ func (w *WhatsApp) send(message models.OutboundMessage) error {
 	}
 
 	// Resolve the recipient after upload because the number may have changed since queuing.
-	recipient, err := w.userStore.GetChannelRecipient(message.MessageReceiverID, ChannelWhatsApp, w.config.WABAID)
+	recipient, err := w.userStore.GetChannelRecipientContext(ctx, message.MessageReceiverID, ChannelWhatsApp, w.config.WABAID)
 	if err != nil {
 		return fmt.Errorf("resolving whatsapp recipient: %w", err)
 	}

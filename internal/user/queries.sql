@@ -327,10 +327,15 @@ WHERE contact_id = $1 AND channel = $2::channels AND retired_at IS NULL
 ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIMIT 1;
 
 -- name: get-retired-channel-identity-owner
--- The first retirement after the message identifies its sender even if someone reused the number.
+-- Prefer an owner known at send time over a later phone owner, without restoring retired addresses.
 SELECT contact_id FROM contact_channel_identities
-WHERE channel = $1::channels AND identifier = ANY($2::text[]) AND retired_at >= $3
-ORDER BY retired_at, id LIMIT 1;
+WHERE channel = $1::channels AND identifier = ANY($2::text[])
+    AND (retired_at >= $3 OR retired_at IS NULL)
+    AND EXISTS (
+        SELECT 1 FROM contact_channel_identities
+        WHERE channel = $1::channels AND identifier = ANY($2::text[]) AND retired_at >= $3
+    )
+ORDER BY (valid_from IS NULL OR valid_from <= $3) DESC, retired_at NULLS LAST, id LIMIT 1;
 
 -- name: get-channel-owner-at-change
 -- Another account may already have retired the same number at the event timestamp.

@@ -22,7 +22,10 @@ type testIdentityStore struct {
 	identifier string
 }
 
-func (s *testIdentityStore) GetChannelRecipient(int, string, string) (string, error) {
+func (s *testIdentityStore) GetChannelRecipientContext(ctx context.Context, _ int, _, _ string) (string, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return "", errors.New("missing send deadline for recipient lookup")
+	}
 	return s.identifier, nil
 }
 

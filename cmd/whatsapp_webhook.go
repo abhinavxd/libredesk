@@ -132,7 +132,7 @@ func handleWhatsAppWebhookEvent(r *fastglue.Request) error {
 func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload *whatsapp.WebhookPayload) error {
 	var errs []error
 
-	// Process identity changes and receipts first because they can identify senders in this batch.
+	// Process messages in event order, with receipts first when an ID changes in the same second.
 	messages := payload.ExtractMessages()
 	statuses := payload.ExtractStatuses()
 	slices.SortStableFunc(messages, func(a, b whatsapp.ParsedMessage) int {
@@ -176,15 +176,30 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 		}
 	}
 
-	for _, msg := range messages {
+	ingestMessages := func(messages []whatsapp.ParsedMessage) {
+		for _, msg := range messages {
+			if deferIfRelated(msg.From, msg.FromUserID, msg.FromParentUserID) {
+				continue
+			}
+			if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
+				app.lo.Error("error ingesting whatsapp message", "inbox_id", inboxID, "wa_message_id", msg.ID, "error", err)
+				errs = append(errs, err)
+			}
+		}
+	}
+
+	start := 0
+	for i, msg := range messages {
 		if msg.Type != "system" {
 			continue
 		}
-		// An earlier receipt can be the first link between a contact and the ID being replaced.
-		for len(statuses) > 0 && statuses[0].Timestamp.Before(msg.Timestamp) {
+		// Either a receipt or an earlier message can first identify the owner of the old address.
+		for len(statuses) > 0 && !statuses[0].Timestamp.After(msg.Timestamp) {
 			applyReceipt(statuses[0])
 			statuses = statuses[1:]
 		}
+		ingestMessages(messages[start:i])
+		start = i + 1
 		ids := []string{msg.From, msg.SystemNewWAID, msg.SystemPreviousUserID, msg.SystemNewUserID,
 			msg.SystemPreviousParentUserID, msg.SystemNewParentUserID}
 		if deferIfRelated(ids...) {
@@ -198,16 +213,7 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 	for _, st := range statuses {
 		applyReceipt(st)
 	}
-
-	for _, msg := range messages {
-		if msg.Type == "system" || deferIfRelated(msg.From, msg.FromUserID, msg.FromParentUserID) {
-			continue
-		}
-		if err := ingestWhatsAppMessage(ctx, app, inboxID, msg); err != nil {
-			app.lo.Error("error ingesting whatsapp message", "inbox_id", inboxID, "wa_message_id", msg.ID, "error", err)
-			errs = append(errs, err)
-		}
-	}
+	ingestMessages(messages[start:])
 
 	templateUpdates := payload.ExtractTemplateStatusUpdates()
 	if app.whatsappTemplate != nil && len(templateUpdates) > 0 {

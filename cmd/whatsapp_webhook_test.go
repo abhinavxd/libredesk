@@ -444,6 +444,15 @@ func TestWhatsAppIdentityHistory(t *testing.T) {
 	if _, err := app.user.GetContactIDByChannelIdentity("whatsapp", "573001112233"); err == nil {
 		t.Fatal("late delivery reactivated the old phone")
 	}
+	// A phone first seen after this message must not override its known sender.
+	earlier := before.Add(-time.Hour)
+	sender := resolve("" /** phone **/, "CO.PREV", "A", earlier)
+	if got := resolve("573001112233", "CO.PREV", "A", earlier); got != sender {
+		t.Fatalf("delayed message went to %d, want %d", got, sender)
+	}
+	if got, err := app.user.GetChannelRecipient(sender, inbox.ChannelWhatsApp, "A"); err != nil || got != "CO.PREV" {
+		t.Fatalf("delayed message restored the retired phone: %q, %v", got, err)
+	}
 	second := resolve("573001112233", "CO.NEWOWNER", "A", after)
 	if second == first || resolve("573001112233", "", "A", before) != first {
 		t.Fatal("phone reuse mixed customer histories")
@@ -514,6 +523,36 @@ func TestWhatsAppConflictingPreviousOwners(t *testing.T) {
 	}
 }
 
+func TestWhatsAppFirstMessageBeforeNumberChange(t *testing.T) {
+	app, db := newWhatsAppIngestApp(t)
+	inboxID, _, _ := newWhatsAppTestConversation(t, db)
+	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
+		"metadata":{"phone_number_id":"PN-A"},
+		"messages":[
+			{"type":"text","id":"wamid.new","timestamp":"300","from":"15550000002"},
+			{"type":"system","id":"wamid.move","timestamp":"200","from":"15550000001","system":{"type":"user_changed_number","wa_id":"15550000002"}},
+			{"type":"text","id":"wamid.old","timestamp":"100","from":"15550000001"}
+		]
+	}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stop after contact resolution so the test only needs the identity and inbox stores.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := processWhatsAppPayload(ctx, app, inboxID, payload); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	id, err := app.user.GetContactIDByChannelIdentity(inbox.ChannelWhatsApp, "15550000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := app.user.GetRetiredChannelIdentityOwner(inbox.ChannelWhatsApp, []string{"15550000001"}, time.Unix(100, 0))
+	if err != nil || old != id {
+		t.Fatalf("old number belongs to %d, want %d, %v", old, id, err)
+	}
+}
+
 func TestWhatsAppNumberChangeWithoutFrom(t *testing.T) {
 	app, db := newWhatsAppIngestApp(t)
 	inboxID, agentContact, conversationID := newWhatsAppTestConversation(t, db)
@@ -528,7 +567,7 @@ func TestWhatsAppNumberChangeWithoutFrom(t *testing.T) {
 	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, source_id)
 		VALUES ($1, $2, 'agent', 'outgoing', 'sent', 'wamid.receipt')`, conversationID, agentContact)
 	payload, err := whatsapp.ParsePayload([]byte(`{"entry":[{"id":"A","changes":[{"field":"messages","value":{
-		"statuses":[{"id":"wamid.receipt","status":"delivered","timestamp":"150","recipient_parent_user_id":"US.ENT.A"}],
+		"statuses":[{"id":"wamid.receipt","status":"delivered","timestamp":"200","recipient_parent_user_id":"US.ENT.A"}],
 		"messages":[
 		{"type":"system","id":"wamid.number","timestamp":"200","system":{"type":"user_changed_number",
 			"previous_user_id":"US.A","user_id":"US.B","wa_id":"16505550002"}},
