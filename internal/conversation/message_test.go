@@ -1049,6 +1049,7 @@ func TestOutgoingEmailRendering(t *testing.T) {
 	}
 	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content_type, text_content, private, meta)
 		VALUES ($1, $2, 'contact', 'incoming', 'received', 'text', $3, false, '{}'),
+		       ($1, $2, 'contact', 'incoming', 'received', 'text', '   ', false, '{}'),
 		       ($1, $4, 'agent', 'outgoing', 'sent', 'text', 'Earlier & public', false, '{"to":["sam@example.com"]}'),
 		       ($1, $4, 'agent', 'outgoing', 'sent', 'text', 'Private note', true, '{"to":["sam@example.com"]}')`,
 		conv.ID, conv.ContactID, "One & two\n<em>Three</em>\n\nOn Tue wrote:\n> Old reply", agent.ID)
@@ -1094,6 +1095,55 @@ func TestOutgoingEmailRendering(t *testing.T) {
 		continuity.Meta = json.RawMessage(`{"continuity_email":true}`)
 		render(t, continuity, header+wantReply+footer)
 	})
+	t.Run("missing conversation preserves the draft and stops email delivery", func(t *testing.T) {
+		missing := msg
+		missing.ConversationUUID = testUUID
+		if got := m.RenderStaffTemplate(missing.ConversationUUID, agent.ID, editor); got != editor {
+			t.Fatalf("draft changed to %q", got)
+		}
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &missing); err == nil || missing.Content != reply {
+			t.Fatalf("missing conversation returned %q, %v", missing.Content, err)
+		}
+	})
+	t.Run("missing sender", func(t *testing.T) {
+		unavailable := errors.New("sender unavailable")
+		withoutSender := &Manager{q: m.q, lo: &lo, i18n: lang, userStore: replyUserStore{err: unavailable}}
+		if _, err := withoutSender.BuildTemplateData(conv.UUID, agent.ID); !errors.Is(err, unavailable) {
+			t.Fatalf("expected sender error, got %v", err)
+		}
+	})
+	t.Run("layout without a visible reply stops delivery", func(t *testing.T) {
+		const hidden = `{{ if .IsContinuityEmail }}{{ template "content" . }}{{ end }}`
+		db.MustExec(`UPDATE templates SET body = $1 WHERE is_default`, hidden)
+		t.Cleanup(func() { db.MustExec(`UPDATE templates SET body = $1 WHERE is_default`, layout) })
+		hiddenReply := msg
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &hiddenReply); err == nil || hiddenReply.Content != "" {
+			t.Fatalf("hidden reply returned %q, %v", hiddenReply.Content, err)
+		}
+	})
+	t.Run("missing history still sends the reply", func(t *testing.T) {
+		if err := m.q.GetPreviousMessages.Close(); err != nil {
+			t.Fatal(err)
+		}
+		render(t, msg, header+wantReply+footer)
+	})
+}
+
+func TestMessageRenderingOutsideEmail(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo}
+	for _, channel := range []string{inbox.ChannelLiveChat, inbox.ChannelWhatsApp} {
+		t.Run(channel, func(t *testing.T) {
+			const reply = "Thanks for your message"
+			msg := models.Message{Content: reply}
+			if err := m.RenderMessageInTemplate(channel, &msg); err != nil || msg.Content != reply {
+				t.Fatalf("chat reply = %q, %v", msg.Content, err)
+			}
+		})
+	}
+	if err := m.RenderMessageInTemplate("unknown", &models.Message{}); err == nil {
+		t.Fatal("accepted unknown inbox channel")
+	}
 }
 
 func TestEmailTemplateArticleReferences(t *testing.T) {

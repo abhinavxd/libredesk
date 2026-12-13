@@ -35,6 +35,12 @@ const (
 	TmplContent = "content"
 )
 
+type emailTemplatePart struct {
+	name  string
+	body  string
+	funcs template.FuncMap
+}
+
 // RenderString escapes interpolated values in staff HTML and preserves the original content on error.
 func (m *Manager) RenderString(data any, content string) string {
 	rendered, _ := renderString(data, content, m.funcMap)
@@ -69,21 +75,20 @@ func (m *Manager) RenderEmailWithTemplate(data any, content string) (string, err
 		defaultTmpl.Body = `{{ template "content" . }}`
 	}
 
-	baseTemplate, err := template.New(TmplBase).Funcs(m.funcMap).Parse(defaultTmpl.Body)
-	if err != nil {
-		return "", fmt.Errorf("parsing base template: %w", err)
-	}
-
-	// The reply is already rendered HTML. Only the surrounding layout needs template evaluation.
+	// Only the reply placeholder can call the function that returns formatted HTML.
 	replyRendered := false
-	baseTemplate.Funcs(template.FuncMap{
+	replyFuncs := template.FuncMap{
 		"_libredeskReplyContent": func() template.HTML {
 			replyRendered = true
 			return template.HTML(content)
 		},
-	})
-	if _, err := baseTemplate.New(TmplContent).Parse(`{{_libredeskReplyContent}}`); err != nil {
-		return "", fmt.Errorf("parsing content template: %w", err)
+	}
+	baseTemplate, err := parseEmailTemplates(template.New(TmplBase).Funcs(m.funcMap),
+		emailTemplatePart{name: TmplBase, body: defaultTmpl.Body},
+		emailTemplatePart{name: TmplContent, body: `{{_libredeskReplyContent}}`, funcs: replyFuncs},
+	)
+	if err != nil {
+		return "", err
 	}
 
 	var rendered strings.Builder
@@ -167,13 +172,12 @@ func (m *Manager) RenderNotificationEmail(content string, data any) (string, err
 	if err != nil {
 		return "", fmt.Errorf("cloning notification templates: %w", err)
 	}
-	tmpl.Funcs(m.funcMap)
-	if _, err := tmpl.New(TmplContent).Parse(content); err != nil {
-		return "", fmt.Errorf("parsing notification content: %w", err)
-	}
-	tmpl, err = tmpl.New(TmplBase).Parse(`{{ template "header" . }}{{ template "content" . }}{{ template "footer" . }}`)
+	tmpl, err = parseEmailTemplates(tmpl.Funcs(m.funcMap),
+		emailTemplatePart{name: TmplContent, body: content},
+		emailTemplatePart{name: TmplBase, body: `{{ template "header" . }}{{ template "content" . }}{{ template "footer" . }}`},
+	)
 	if err != nil {
-		return "", fmt.Errorf("parsing notification layout: %w", err)
+		return "", err
 	}
 	var rendered strings.Builder
 	if err := tmpl.ExecuteTemplate(&rendered, TmplBase, data); err != nil {
@@ -221,9 +225,26 @@ func personData(person umodels.User) map[string]any {
 	}
 }
 
+// parseEmailTemplates adds each part in order so later definitions replace any earlier template with the same name.
+func parseEmailTemplates(tmpl *template.Template, parts ...emailTemplatePart) (*template.Template, error) {
+	for _, part := range parts {
+		next, err := tmpl.New(part.name).Funcs(part.funcs).Parse(part.body)
+		if err != nil {
+			return nil, fmt.Errorf("parsing %s template: %w", part.name, err)
+		}
+		tmpl = next
+	}
+	return tmpl, nil
+}
+
 // checkOutgoingTemplate checks the reply placeholder and HTML contexts without running the layout.
 func checkOutgoingTemplate(body string, funcs template.FuncMap) error {
-	tmpl, err := template.New(TmplBase).Funcs(funcs).Parse(body)
+	// html/template checks both branches before execution, even when the condition is false.
+	tmpl, err := parseEmailTemplates(template.New(TmplBase).Funcs(funcs),
+		emailTemplatePart{name: TmplBase, body: body},
+		emailTemplatePart{name: TmplContent, body: `{{ . }}`},
+		emailTemplatePart{name: "check", body: `{{ if false }}{{ template "base" . }}{{ end }}`},
+	)
 	if err != nil {
 		return err
 	}
@@ -234,16 +255,7 @@ func checkOutgoingTemplate(body string, funcs template.FuncMap) error {
 	if count == 0 {
 		return fmt.Errorf("outgoing template contains no reply template")
 	}
-	if _, err := tmpl.New(TmplContent).Parse(`{{ . }}`); err != nil {
-		return err
-	}
-
-	// html/template checks both branches before execution, even when the condition is false.
-	check, err := tmpl.New("check").Parse(`{{ if false }}{{ template "base" . }}{{ end }}`)
-	if err != nil {
-		return err
-	}
-	return check.Execute(io.Discard, nil /** data **/)
+	return tmpl.Execute(io.Discard, nil /** data **/)
 }
 
 func countContentTemplates(node parse.Node) int {
