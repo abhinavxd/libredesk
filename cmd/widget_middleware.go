@@ -9,7 +9,6 @@ import (
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
-	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -107,12 +106,6 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 
 		// Verify session belongs to this inbox.
 		if session.InboxID != inbox.ID {
-			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
-		}
-
-		// Verify user exists, is enabled, and is a contact or visitor.
-		u, err := app.user.Get(session.UserID, "", []string{umodels.UserTypeContact, umodels.UserTypeVisitor})
-		if err != nil || !u.Enabled {
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
 		}
 

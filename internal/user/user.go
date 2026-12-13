@@ -126,6 +126,7 @@ type queries struct {
 	InsertNote                       *sqlx.Stmt `query:"insert-note"`
 	InsertVisitor                    *sqlx.Stmt `query:"insert-visitor"`
 	GetVisitorByEmail                *sqlx.Stmt `query:"get-visitor-by-email"`
+	UpdateVisitorEmail               *sqlx.Stmt `query:"update-visitor-email"`
 	UpgradeVisitorToContact          *sqlx.Stmt `query:"upgrade-visitor-to-contact"`
 	ToggleEnable                     *sqlx.Stmt `query:"toggle-enable"`
 
@@ -291,6 +292,12 @@ func (u *Manager) GetVisitorByEmail(email string) (models.User, error) {
 		return user, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return user, nil
+}
+
+// UpdateVisitorEmail rejects changes if the visitor became a contact during an assistant run.
+func (u *Manager) UpdateVisitorEmail(id int, email string) error {
+	var updatedID int
+	return u.q.UpdateVisitorEmail.Get(&updatedID, id, email)
 }
 
 // UpgradeVisitorToContact changes a visitor's type to contact.

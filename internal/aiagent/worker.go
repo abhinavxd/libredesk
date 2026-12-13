@@ -17,6 +17,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/attachment"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	statusmodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	imageutil "github.com/abhinavxd/libredesk/internal/image"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
@@ -309,7 +310,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 	// them. set_contact_email is visitor-only, so a self-claimed email can be corrected in chat; a
 	// known contact's email is never swappable this way.
 	needsVerification := m.assistantHasVerifiedTool(assistant)
-	if needsVerification && (conv.InboxChannel == channelEmail || conv.Contact.Type != umodels.UserTypeContact) {
+	if needsVerification && !isChannelVerified(conv) {
 		offerSetEmail := conv.Contact.Type == umodels.UserTypeVisitor
 		tools = append(tools, &sendEmailVerificationTool{m: m, conv: &conv})
 		tools = append(tools, &checkEmailVerificationTool{m: m, conv: &conv})
@@ -465,29 +466,18 @@ func (m *Manager) postReply(conv cmodels.Conversation, assistant models.Assistan
 	return nil
 }
 
-func (m *Manager) CompleteHandoff(conv cmodels.Conversation) error {
+// CompleteHandoff transfers the conversation only after the pending form has been saved once.
+func (m *Manager) CompleteHandoff(conv cmodels.Conversation, form cmodels.HandoffForm) error {
 	if !conv.AssignedUserID.Valid {
-		return fmt.Errorf("conversation has no assigned assistant")
+		return envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
 	}
 	assistant, err := m.GetAssistantByUserID(int(conv.AssignedUserID.Int))
 	if err != nil {
+		m.lo.Error("error loading handoff assistant", "conversation_uuid", conv.UUID, "error", err)
+		return envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
+	}
+	if err := m.convo.SubmitHandoffForm(conv, form); err != nil {
 		return err
-	}
-	private := false
-	messages, _, err := m.convo.GetConversationMessages(conv.UUID, 1, 1, &private, []string{cmodels.MessageOutgoing})
-	if err != nil {
-		return err
-	}
-	if len(messages) == 0 || !messageMetaBool(messages[0].Meta, "handoff_form_pending") {
-		return fmt.Errorf("conversation has no pending handoff form")
-	}
-	// A refresh re-shows the form from the saved flag, and two submits racing must hand off only once.
-	cleared, err := m.convo.ClearHandoffFormPending(messages[0].UUID)
-	if err != nil {
-		return err
-	}
-	if !cleared {
-		return fmt.Errorf("conversation has no pending handoff form")
 	}
 	m.handoff(conv, assistant, "")
 	return nil
@@ -881,15 +871,6 @@ func suggestedRepliesMeta(suggestions []string) map[string]any {
 		meta["suggested_replies"] = suggestions
 	}
 	return meta
-}
-
-func messageMetaBool(raw json.RawMessage, key string) bool {
-	var meta map[string]any
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return false
-	}
-	value, _ := meta[key].(bool)
-	return value
 }
 
 // previousReplyFirst moves AI replies posted after prevSeen above the other messages that arrived since.

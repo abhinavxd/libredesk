@@ -11,6 +11,34 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+func TestVisitorUpdatesAfterUpgrade(t *testing.T) {
+	m, db := newTestManager(t)
+	source := insertVisitor(t, db, "sam@example.com")
+	target := insertVisitor(t, db, "other@example.com")
+	if err := m.UpgradeVisitorToContact(target); err != nil {
+		t.Fatal(err)
+	}
+	var id int
+	if err := db.Get(&id, `WITH inbox AS (INSERT INTO inboxes (name, channel) VALUES ('Chat', 'livechat') RETURNING id)
+		INSERT INTO conversations (inbox_id, contact_id, status_id)
+		SELECT id, $1, (SELECT id FROM conversation_statuses LIMIT 1) FROM inbox RETURNING id`, source); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpgradeVisitorToContact(source); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpdateVisitorEmail(source, "changed@example.com"); err == nil {
+		t.Fatal("visitor update changed a contact's email")
+	}
+	if err := m.MergeVisitorToContact(source, target); err != nil {
+		t.Fatal(err)
+	}
+	var owner int
+	if err := db.Get(&owner, `SELECT contact_id FROM conversations WHERE id = $1`, id); err != nil || owner != source {
+		t.Fatalf("expected the original contact to keep the conversation, got %d, %v", owner, err)
+	}
+}
+
 func TestPasswordMismatchDoesNotLogApplicationError(t *testing.T) {
 	var logs bytes.Buffer
 	lo := logf.New(logf.Opts{Writer: &logs})

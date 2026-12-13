@@ -239,6 +239,15 @@ type Conversation struct {
 	IncomingTo                []string               `db:"-" json:"-"`
 }
 
+type HandoffForm struct {
+	Name                   string
+	Email                  string
+	Phone                  string
+	PhoneCountryCode       string
+	ContactAttributes      map[string]any
+	ConversationAttributes map[string]any
+}
+
 type ConversationContact struct {
 	ID                     int             `db:"id" json:"id"`
 	CreatedAt              time.Time       `db:"created_at" json:"created_at"`

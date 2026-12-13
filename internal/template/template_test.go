@@ -246,6 +246,19 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	if err != nil || !strings.Contains(got, contactText) {
 		t.Fatalf("reply text was run as a template: %q, %v", got, err)
 	}
+
+	t.Run("escape customer fields once", func(t *testing.T) {
+		const layout = `Hi {{ .Recipient.FirstName }} {{ template "content" . }}`
+		db.MustExec(`UPDATE templates SET body = $1 WHERE id = $2`, layout, saved.ID)
+		conv := cmodels.Conversation{Subject: null.StringFrom("A & <b>B</b>")}
+		data := BuildConversationData(conv, umodels.User{FirstName: "<i>Sam</i>"}, umodels.User{})
+		reply := m.RenderString(data, "<p>{{ .Conversation.Subject }}</p>")
+		got, err := m.RenderEmailWithTemplate(data, reply)
+		const want = "Hi &lt;i&gt;Sam&lt;/i&gt; <p>A &amp; &lt;b&gt;B&lt;/b&gt;</p>"
+		if err != nil || got != want {
+			t.Fatalf("outgoing email = %q, want %q, error = %v", got, want, err)
+		}
+	})
 }
 
 func TestRenderNotificationEmailUsesSystemLayout(t *testing.T) {

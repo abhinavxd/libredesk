@@ -5,9 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"html"
+	htmltemplate "html/template"
 	"net/mail"
 	"path/filepath"
 	"regexp"
@@ -56,13 +58,13 @@ type fromNameAgent struct{ FirstName, LastName, FullName string }
 
 type fromNameInbox struct{ Name string }
 
-// previousMessage is one earlier message exposed to the outgoing email template. String fields are HTML-escaped.
+// previousMessage is one earlier message exposed to the outgoing email template. Only the body contains formatted HTML.
 type previousMessage struct {
 	SenderName  string
 	SenderEmail string
 	CreatedAt   time.Time
 	IsIncoming  bool
-	Content     string
+	Content     htmltemplate.HTML
 }
 
 type previousMessageRow struct {
@@ -375,11 +377,11 @@ func (m *Manager) previousMessagesData(conversationID, messageID int) []previous
 		}
 		sender := umodels.User{FirstName: r.FirstName, LastName: r.LastName}
 		out = append(out, previousMessage{
-			SenderName:  html.EscapeString(strings.TrimSpace(sender.FullName())),
-			SenderEmail: html.EscapeString(r.Email),
+			SenderName:  strings.TrimSpace(sender.FullName()),
+			SenderEmail: r.Email,
 			CreatedAt:   r.CreatedAt,
 			IsIncoming:  r.IsIncoming,
-			Content:     strings.ReplaceAll(html.EscapeString(text), "\n", "<br>"),
+			Content:     htmltemplate.HTML(strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")),
 		})
 	}
 	return out
@@ -549,15 +551,30 @@ func (m *Manager) MarkMessageAsPending(uuid string) error {
 	return nil
 }
 
-// ClearHandoffFormPending clears the handoff form flag on a message and reports whether it was set.
-func (m *Manager) ClearHandoffFormPending(messageUUID string) (bool, error) {
-	res, err := m.q.ClearMessageHandoffFormPending.Exec(messageUUID)
+// SubmitHandoffForm saves the fields and consumes the latest pending form in one statement.
+func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.HandoffForm) error {
+	contactAttrs, err := jsonv2.Marshal(form.ContactAttributes)
 	if err != nil {
-		m.lo.Error("error clearing handoff form flag", "message_uuid", messageUUID, "error", err)
-		return false, err
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	conversationAttrs, err := jsonv2.Marshal(form.ConversationAttributes)
+	if err != nil {
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	var merged json.RawMessage
+	err = m.q.SubmitHandoffForm.Get(&merged, conv.ID, conv.ContactID, conv.AssignedUserID, conv.Contact.Type,
+		form.Name, strings.ToLower(strings.TrimSpace(form.Email)), form.Phone, form.PhoneCountryCode, contactAttrs, conversationAttrs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
+	}
+	if err != nil {
+		m.lo.Error("error saving handoff form", "conversation_uuid", conv.UUID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if len(form.ConversationAttributes) > 0 {
+		m.BroadcastConversationUpdate(conv.UUID, map[string]any{"custom_attributes": merged})
+	}
+	return nil
 }
 
 // RenderStaffTemplate fills template variables in text written by staff. Returns content unchanged on any error.
