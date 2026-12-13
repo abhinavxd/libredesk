@@ -234,3 +234,30 @@ func TestNormalizeOTPEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestReserveAddressOTPSendCapsEveryConversation(t *testing.T) {
+	m, mr := newOTPTestManager(t)
+	reserve := func(email string) bool {
+		t.Helper()
+		ok, err := m.reserveAddressOTPSend(email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	for i := range otpMaxAddressSends {
+		if !reserve("Victim@Example.com ") {
+			t.Fatalf("send %d was refused before reaching the cap", i+1)
+		}
+	}
+	if reserve("victim@example.com") {
+		t.Fatal("send past the cap was allowed for the same address in another case")
+	}
+	if !reserve("other@example.com") {
+		t.Fatal("a different address shared the capped budget")
+	}
+	mr.FastForward(otpAddressSendWindow)
+	if !reserve("victim@example.com") {
+		t.Fatal("the address stayed blocked after the window ended")
+	}
+}

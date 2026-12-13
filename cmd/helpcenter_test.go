@@ -431,13 +431,14 @@ func TestHelpCenterPageCacheKeysPerQueryAndSurvivesRename(t *testing.T) {
 }
 
 func TestHelpCenterPageCacheReportsHitOrMiss(t *testing.T) {
-	app := &App{fc: newTestFastCache(t)}
+	app := newValidatorTestApp(t)
+	app.fc = newTestFastCache(t)
 	handler := cachedHCPage(func(r *fastglue.Request) error {
 		r.RequestCtx.Response.SetBodyString("<h1>page</h1>")
 		return nil
 	})
 
-	const uri = "/hc/support/en/articles/refunds"
+	const uri = testAppBaseURL + "/hc/support/en/articles/refunds"
 	run := func(ifNoneMatch string) *fasthttp.RequestCtx {
 		req := request(uri, ifNoneMatch)
 		req.Context = app
@@ -467,7 +468,8 @@ func TestHelpCenterPageCacheReportsHitOrMiss(t *testing.T) {
 }
 
 func TestHelpCenterPageCacheKeepsNoIndexOnHits(t *testing.T) {
-	app := &App{fc: newTestFastCache(t)}
+	app := newValidatorTestApp(t)
+	app.fc = newTestFastCache(t)
 	body := func(r *fastglue.Request) error {
 		r.RequestCtx.Response.SetBodyString("raw markdown")
 		return nil
@@ -488,7 +490,7 @@ func TestHelpCenterPageCacheKeepsNoIndexOnHits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			want := tc.slug != "refunds"
 			for _, pass := range []string{"miss", "hit"} {
-				req := request(tc.uri, "")
+				req := request(testAppBaseURL+tc.uri, "")
 				req.Context = app
 				if tc.slug != "" {
 					req.RequestCtx.SetUserValue("article_slug", tc.slug)
@@ -502,6 +504,58 @@ func TestHelpCenterPageCacheKeepsNoIndexOnHits(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHelpCenterPageCacheSkipsVisitorChosenKeys(t *testing.T) {
+	app := newValidatorTestApp(t)
+	app.fc = newTestFastCache(t)
+	handler := cachedHCPage(func(r *fastglue.Request) error {
+		r.RequestCtx.Response.SetBodyString("<h1>page</h1>")
+		return nil
+	})
+	xCache := func(uri string, rewritten bool) string {
+		req := request(uri, "")
+		req.Context = app
+		if rewritten {
+			req.RequestCtx.SetUserValue(hcHostRewriteKey, true)
+		}
+		if err := handler(req); err != nil {
+			t.Fatalf("%s: %v", uri, err)
+		}
+		return string(req.RequestCtx.Response.Header.Peek("X-Cache"))
+	}
+
+	cases := []struct {
+		uri       string
+		rewritten bool
+		cached    bool
+	}{
+		{testAppBaseURL + "/hc/support/en", false, true},
+		{testAppBaseURL + "/hc/support/en?embed=1&theme=dark", false, true},
+		{"https://DESK.example.com/hc/support/en?theme=light", false, true},
+		{"https://help.example.com/hc/support/en", true, true},
+		{testAppBaseURL + "/hc/support/en?x=1", false, false},
+		{testAppBaseURL + "/hc/support/en?embed=1&embed=1", false, false},
+		{testAppBaseURL + "/hc/support/en?theme=blue", false, false},
+		{testAppBaseURL + "/hc/support/en#top", false, false},
+		{testAppBaseURL + "/hc/support/en/search?q=refund", false, false},
+		{"https://other.example.com/hc/support/en", false, false},
+		{"https://desk.example.com:8443/hc/support/en", false, false},
+		{"https://help.example.com:8443/hc/support/en", true, false},
+	}
+	for _, tc := range cases {
+		xCache(tc.uri, tc.rewritten)
+		if got := xCache(tc.uri, tc.rewritten) == "HIT"; got != tc.cached {
+			t.Errorf("%s: cached = %v, want %v", tc.uri, got, tc.cached)
+		}
+	}
+
+	if got := xCache(testAppBaseURL+"/hc/support/en?%65mbed=1", false); got != "MISS" {
+		t.Fatalf("first encoded request X-Cache = %q, want MISS", got)
+	}
+	if got := xCache(testAppBaseURL+"/hc/support/en?embed=1", false); got != "HIT" {
+		t.Errorf("a percent-encoded query made its own cache entry, X-Cache = %q", got)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,16 +108,19 @@ func handleUpdateContact(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	// The avatar changes only through an upload or an explicit remove_avatar flag.
+	removeAvatar := slices.Contains(form.Value["remove_avatar"], "true")
+	contactToUpdate.AvatarURL = contact.AvatarURL
+	if removeAvatar {
+		contactToUpdate.AvatarURL = null.String{}
+	}
 	if err := app.user.UpdateContact(id, contactToUpdate); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// Delete avatar?
-	if !contactToUpdate.AvatarURL.Valid && contact.AvatarURL.Valid {
-		fileName := filepath.Base(contact.AvatarURL.String)
-		app.media.Delete(fileName)
-		contact.AvatarURL.Valid = false
-		contact.AvatarURL.String = ""
+	if removeAvatar && contact.AvatarURL.Valid {
+		app.media.Delete(filepath.Base(contact.AvatarURL.String))
+		contact.AvatarURL = null.String{}
 	}
 
 	// Upload avatar?
@@ -360,7 +364,6 @@ func contactFromForm(r *fastglue.Request) (models.User, *multipart.Form, error) 
 		FirstName:              firstName,
 		LastName:               value("last_name"),
 		Email:                  optional("email"),
-		AvatarURL:              optional("avatar_url"),
 		PhoneNumber:            optional("phone_number"),
 		PhoneNumberCountryCode: optional("phone_number_country_code"),
 		Country:                optional("country"),

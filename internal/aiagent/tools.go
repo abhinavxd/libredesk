@@ -256,6 +256,13 @@ func (t *sendEmailVerificationTool) Execute(ctx context.Context, args string) (s
 	if err != nil {
 		return "", err
 	}
+	if !capReached {
+		allowed, err := t.m.reserveAddressOTPSend(email)
+		if err != nil {
+			return "", err
+		}
+		capReached = !allowed
+	}
 	if capReached {
 		t.m.lo.Debug("ai agent verification resend cap reached", "conversation_uuid", t.conv.UUID)
 		return "The verification code has already been sent several times. Ask the customer to check their inbox and spam folder, or hand off to a human if they cannot find it.", nil

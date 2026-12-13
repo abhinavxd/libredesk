@@ -18,6 +18,7 @@ const (
 	otpPendingKeyPrefix  = "ai:otp:pending:"
 	otpVerifiedKeyPrefix = "ai:otp:verified:"
 	otpSendsKeyPrefix    = "ai:otp:sends:"
+	otpAddressKeyPrefix  = "ai:otp:address-sends:"
 
 	otpPendingTTL  = 10 * time.Minute
 	otpVerifiedTTL = 30 * time.Minute
@@ -27,6 +28,10 @@ const (
 	// conversation, since set_contact_email lets the customer switch to a fresh address at will.
 	otpMaxSends     = 3
 	otpMaxConvSends = 6
+
+	// otpMaxAddressSends caps codes per address across all conversations, because each new chat gets a fresh conversation budget.
+	otpMaxAddressSends   = 5
+	otpAddressSendWindow = time.Hour
 )
 
 // checkOTPScript matches the pending code and, on match, stores the attested email as the verified
@@ -146,6 +151,18 @@ func (m *Manager) incrOTPSends(convUUID, email string) error {
 		return err
 	}
 	return incrOTPSendsScript.Run(ctx, m.redis, []string{otpConvSendsKey(convUUID)}, ttl).Err()
+}
+
+// reserveAddressOTPSend atomically counts a send against the address's hourly budget before mailing and reports whether it fits.
+func (m *Manager) reserveAddressOTPSend(email string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	key := otpAddressKeyPrefix + normalizeOTPEmail(email)
+	n, err := incrOTPSendsScript.Run(ctx, m.redis, []string{key}, int(otpAddressSendWindow.Seconds())).Int()
+	if err != nil {
+		return false, err
+	}
+	return n <= otpMaxAddressSends, nil
 }
 
 func (m *Manager) storePendingOTP(convUUID, code, email string) error {

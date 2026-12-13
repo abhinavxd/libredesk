@@ -89,6 +89,12 @@ var (
 		Logger:             log.New(io.Discard, "", 0),
 	}
 
+	// hcCacheableQueryValues lists the only query parameters and values a cached help center page may carry. Any other query is rendered uncached.
+	hcCacheableQueryValues = map[string][]string{
+		"embed": {"1"},
+		"theme": {hcmodels.ColorSchemeLight, hcmodels.ColorSchemeDark},
+	}
+
 	// crawlerUARe matches search and preview bots, whose hits must not count as reader views.
 	crawlerUARe = regexp.MustCompile(`(?i)bot\b|bot/|crawler|spider|crawling|slurp|facebookexternalhit|preview|headlesschrome|lighthouse|feedfetcher|python-requests|curl/|wget/`)
 
@@ -1262,7 +1268,12 @@ func cacheHCPage(h fastglue.FastRequestHandler, noIndex bool) fastglue.FastReque
 			miss = true
 			return h(r)
 		}
-		err := app.fc.Cached(rendered, helpCenterCacheOpts, helpCenterCacheGroup)(r)
+		var err error
+		if hcPageCacheable(app, r) {
+			err = app.fc.Cached(rendered, helpCenterCacheOpts, helpCenterCacheGroup)(r)
+		} else {
+			err = rendered(r)
+		}
 		switch r.RequestCtx.Response.StatusCode() {
 		case fasthttp.StatusOK, fasthttp.StatusNotModified:
 			r.RequestCtx.Response.Header.Set("Cache-Control", helpCenterCacheControl)
@@ -1284,6 +1295,37 @@ func cacheHCPage(h fastglue.FastRequestHandler, noIndex bool) fastglue.FastReque
 		}
 		return err
 	}
+}
+
+// hcPageCacheable caches only the root or matched custom-domain host with no fragment or unknown query value, so the cache holds a fixed set of pages.
+func hcPageCacheable(app *App, r *fastglue.Request) bool {
+	uri := r.RequestCtx.URI()
+	if len(uri.Hash()) > 0 {
+		return false
+	}
+	host := string(uri.Host())
+	if r.RequestCtx.UserValue(hcHostRewriteKey) != nil {
+		// The rewrite matched the hostname, so only a port could vary.
+		if strings.Contains(host, ":") {
+			return false
+		}
+	} else {
+		root, err := url.Parse(helpCenterRootURL(app))
+		if err != nil || (!strings.EqualFold(host, root.Host) && !strings.EqualFold(host, root.Hostname())) {
+			return false
+		}
+	}
+	// Parsing the query here makes fasthttp re-encode it in the cache key, so percent-encoded variants share one entry.
+	cacheable := true
+	seen := make(map[string]bool, len(hcCacheableQueryValues))
+	r.RequestCtx.QueryArgs().VisitAll(func(key, value []byte) {
+		k := string(key)
+		if seen[k] || !slices.Contains(hcCacheableQueryValues[k], string(value)) {
+			cacheable = false
+		}
+		seen[k] = true
+	})
+	return cacheable
 }
 
 // isEmbedRequest reports whether the page is framed by the chat widget.
