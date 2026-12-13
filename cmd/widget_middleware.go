@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	ctxWidgetContactID = "widget_contact_id"
-	ctxWidgetIsVisitor = "widget_is_visitor"
-	ctxWidgetInbox     = "widget_inbox"
-	ctxWidgetConfig    = "widget_config"
+	ctxWidgetSession = "widget_session"
+	ctxWidgetInbox   = "widget_inbox"
+	ctxWidgetConfig  = "widget_config"
 
 	hdrWidgetInboxID      = "X-Libredesk-Inbox-ID"
 	hdrWidgetVisitorToken = "X-Libredesk-Visitor-Token"
@@ -109,8 +108,7 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
 		}
 
-		r.RequestCtx.SetUserValue(ctxWidgetContactID, session.UserID)
-		r.RequestCtx.SetUserValue(ctxWidgetIsVisitor, session.IsVisitor)
+		r.RequestCtx.SetUserValue(ctxWidgetSession, session)
 
 		// Merge visitor to contact if visitor token is provided.
 		visitorToken := string(r.RequestCtx.Request.Header.Peek(hdrWidgetVisitorToken))
@@ -131,30 +129,25 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 	})
 }
 
-// getWidgetContactID extracts contact ID from request context.
-func getWidgetContactID(r *fastglue.Request) (int, error) {
-	val := r.RequestCtx.UserValue(ctxWidgetContactID)
-	if val == nil {
-		return 0, fmt.Errorf("widget middleware not applied: missing contact ID in context")
+// Requests without a session use visitor settings until the widget creates a visitor.
+func getWidgetSession(r *fastglue.Request) WidgetSession {
+	session, _ := r.RequestCtx.UserValue(ctxWidgetSession).(*WidgetSession)
+	if session == nil {
+		return WidgetSession{IsVisitor: true}
 	}
-	contactID, ok := val.(int)
-	if !ok {
-		return 0, fmt.Errorf("invalid contact ID type in context")
-	}
-	return contactID, nil
+	return *session
 }
 
-// getWidgetIsVisitor extracts the visitor flag from request context.
+func getWidgetContactID(r *fastglue.Request) (int, error) {
+	id := getWidgetSession(r).UserID
+	if id == 0 {
+		return 0, fmt.Errorf("widget middleware not applied: missing contact ID in context")
+	}
+	return id, nil
+}
+
 func getWidgetIsVisitor(r *fastglue.Request) bool {
-	val := r.RequestCtx.UserValue(ctxWidgetIsVisitor)
-	if val == nil {
-		return true
-	}
-	v, ok := val.(bool)
-	if !ok {
-		return true
-	}
-	return v
+	return getWidgetSession(r).IsVisitor
 }
 
 // getWidgetInbox extracts inbox model from request context.

@@ -33,7 +33,7 @@
 
     <!-- Message input (only when pre-chat form is not shown) -->
     <MessageInput
-      v-if="!showPreChatForm && !isConversationClosed && !hasPendingHandoffForm"
+      v-if="!showPreChatForm && !isConversationClosed && !chatStore.pendingHandoffMessageUUID"
       ref="messageInput"
       @error="handleError"
     />
@@ -106,9 +106,6 @@ const isConversationClosed = computed(() => {
 
   const settingsKey = userStore.isVisitor ? 'visitors' : 'users'
   return config.value?.[settingsKey]?.prevent_reply_to_closed_conversation ?? false
-})
-const hasPendingHandoffForm = computed(() => {
-  return !!chatStore.getCurrentConversationLastMessage?.meta?.handoff_form_pending
 })
 
 const goBack = () => {

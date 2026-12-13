@@ -30,6 +30,12 @@ export const useChatStore = defineStore('chat', () => {
   const getCurrentConversationLastMessage = computed(
     () => getCurrentConversationMessages.value.at(-1) || null
   )
+  const pendingHandoffMessageUUID = computed(() => {
+    const message = getCurrentConversationLastMessage.value
+    const assigneeID = currentConversation.value?.assignee?.id
+    if (!assigneeID || message?.author?.id !== assigneeID) return ''
+    return message.meta?.handoff_form_pending ? message.uuid : ''
+  })
   const hasConversations = computed(() => conversations.value?.length > 0)
   const getConversations = computed(() => {
     if (conversations.value) {
@@ -278,6 +284,7 @@ export const useChatStore = defineStore('chat', () => {
 
     getCurrentConversationMessages,
     getCurrentConversationLastMessage,
+    pendingHandoffMessageUUID,
     hasConversations,
     getConversations,
 

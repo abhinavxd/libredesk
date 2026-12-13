@@ -1,16 +1,83 @@
 package main
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	bh "github.com/abhinavxd/libredesk/internal/business_hours"
 	bhmodels "github.com/abhinavxd/libredesk/internal/business_hours/models"
+	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
+	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
+	"github.com/abhinavxd/libredesk/internal/setting"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx/types"
+	"github.com/valyala/fasthttp"
 	"github.com/volatiletech/null/v9"
+	"github.com/zerodha/fastglue"
 )
+
+func TestCampaignAudienceAfterVisitorUpgrade(t *testing.T) {
+	db := testutil.NewDB(t, "campaign_audience")
+	app := newValidatorTestApp(t)
+	var err error
+	app.user, err = user.New(app.i18n, user.Opts{DB: db, Lo: app.lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.setting, err = setting.New(setting.Opts{DB: db, Lo: app.lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.proactive, err = proactive.New(proactive.Opts{DB: db, Lo: app.lo, I18n: app.i18n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var session WidgetSession
+	var senderID int
+	if err := db.Get(&session.InboxID, `INSERT INTO inboxes (name, channel) VALUES ('Chat', 'livechat') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&session.UserID, `INSERT INTO users (type, first_name) VALUES ('contact', 'Sam') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&senderID, `INSERT INTO users (type, first_name, email) VALUES ('agent', 'Alex', 'alex@example.com') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	config := livechat.Config{CampaignCooldown: "0s"}
+	config.Users.AllowStartConversation = true
+	for _, audience := range []string{"users", "visitors"} {
+		config.Campaigns = append(config.Campaigns, proactive.Campaign{
+			ID: uuid.NewString(), Audience: audience, Message: audience, SenderID: senderID,
+			Enabled: true, Desktop: true, BusinessHours: "any",
+		})
+	}
+	check := func(want string) {
+		t.Helper()
+		ctx := &fasthttp.RequestCtx{}
+		ctx.SetUserValue(ctxWidgetSession, &session)
+		ctx.SetUserValue(ctxWidgetInbox, imodels.Inbox{ID: session.InboxID})
+		ctx.SetUserValue(ctxWidgetConfig, config)
+		ctx.Request.Header.SetContentType("application/json")
+		ctx.Request.SetBodyString(`{"browser_key":"00000000-0000-4000-8000-000000000001","session_key":"00000000-0000-4000-8000-000000000002"}`)
+		if err := handleWidgetCampaign(&fastglue.Request{RequestCtx: ctx, Context: app}); err != nil {
+			t.Fatal(err)
+		}
+		var response struct{ Data proactive.Delivery }
+		if err := json.Unmarshal(ctx.Response.Body(), &response); err != nil || response.Data.CampaignID != want {
+			t.Fatalf("expected campaign %s, got %s", want, ctx.Response.Body())
+		}
+	}
+	check(config.Campaigns[1].ID)
+	session.ExternalUserID = "customer"
+	if updated, err := app.user.SetExternalUserID(session.UserID, session.ExternalUserID); err != nil || !updated {
+		t.Fatalf("linking login: %v, %v", updated, err)
+	}
+	check(config.Campaigns[0].ID)
+}
 
 func TestWithinWorkingHours(t *testing.T) {
 	tests := []struct {
