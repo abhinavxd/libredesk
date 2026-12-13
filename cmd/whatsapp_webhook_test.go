@@ -423,9 +423,12 @@ func TestWhatsAppIdentityHistory(t *testing.T) {
 	}
 	before := at.Add(-time.Hour)
 	after := at.Add(time.Hour)
-	first := resolve("573001112233", "" /** bsuid **/, "A", before)
-	if resolve("573001112233", "CO.A", "A", before) != first ||
-		resolve("573001112233", "CO.B", "B", before) != first || resolve("" /** phone **/, "CO.A", "A2", before) != first {
+	first := resolve("573001112233", "" /** bsuid **/, "A", after)
+	// The delayed message establishes who owned both identifiers when the change took effect.
+	if resolve("573001112233", "CO.A", "A", after) != first ||
+		resolve("573001112233", "CO.A", "A", before) != first ||
+		resolve("573001112233", "CO.B", "B", before) != first ||
+		resolve("" /** phone **/, "CO.A", "A2", before) != first {
 		t.Fatal("shared identifiers split the contact")
 	}
 	change := whatsapp.ParsedMessage{Type: "system", SystemType: "user_changed_user_id", WABAID: "A",

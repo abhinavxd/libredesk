@@ -18,8 +18,9 @@ import (
 var ErrUnknownChannelIdentity = errors.New("no known owner for channel identity change")
 
 type ChannelIdentityOwner struct {
-	ContactID  int    `db:"contact_id"`
-	Identifier string `db:"identifier"`
+	ContactID  int       `db:"contact_id"`
+	Identifier string    `db:"identifier"`
+	ValidFrom  null.Time `db:"valid_from"`
 }
 
 type ChannelIdentityChange struct {

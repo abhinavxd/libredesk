@@ -620,13 +620,13 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 		return 0, err
 	}
 	var id int
-	missing := slices.Clone(identities)
+	known := make(map[string]bool, len(identities))
 	if len(owners) == 0 {
-		id, err = app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, missing[0], &contact, m.Timestamp)
+		id, err = app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, identities[0], &contact, m.Timestamp)
 		if err != nil {
 			return 0, err
 		}
-		missing = missing[1:]
+		known[identities[0]] = true
 	} else {
 		id = owners[0].ContactID
 		for _, owner := range owners {
@@ -635,11 +635,14 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 				app.lo.Warn("whatsapp identities belong to different contacts", "user_id", id, "other_user_id", owner.ContactID)
 				return id, nil
 			}
-			i := slices.Index(missing, owner.Identifier)
-			missing = slices.Delete(missing, i, i+1)
+			// An earlier message can establish ownership before a delayed number change.
+			known[owner.Identifier] = m.Timestamp.IsZero() || !owner.ValidFrom.Time.After(m.Timestamp)
 		}
 	}
-	for _, identifier := range missing {
+	for _, identifier := range identities {
+		if known[identifier] {
+			continue
+		}
 		linkedID, err := app.user.ActivateChannelIdentity(id, whatsappChannel.ChannelWhatsApp, identifier, m.Timestamp)
 		if err != nil {
 			return 0, err

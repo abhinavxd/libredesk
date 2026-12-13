@@ -309,7 +309,7 @@ ORDER BY valid_from DESC NULLS LAST, id DESC;
 
 -- name: get-channel-identity-owners
 -- Check blocked contacts first, then prefer open conversations, resolved history and sender order.
-SELECT ci.contact_id, ci.identifier
+SELECT ci.contact_id, ci.identifier, ci.valid_from
 FROM contact_channel_identities ci
 JOIN users u ON u.id = ci.contact_id
 WHERE ci.channel = $1::channels AND ci.retired_at IS NULL AND ci.identifier = ANY($2::text[])
