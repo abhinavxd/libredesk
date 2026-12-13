@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	htmltemplate "html/template"
 	"net/mail"
 	"path/filepath"
 	"regexp"
@@ -56,13 +57,13 @@ type fromNameAgent struct{ FirstName, LastName, FullName string }
 
 type fromNameInbox struct{ Name string }
 
-// previousMessage is one earlier message exposed to the outgoing email template. String fields are HTML-escaped.
+// previousMessage is one earlier message exposed to the outgoing email template. Only the body contains formatted HTML.
 type previousMessage struct {
 	SenderName  string
 	SenderEmail string
 	CreatedAt   time.Time
 	IsIncoming  bool
-	Content     string
+	Content     htmltemplate.HTML
 }
 
 type previousMessageRow struct {
@@ -375,11 +376,11 @@ func (m *Manager) previousMessagesData(conversationID, messageID int) []previous
 		}
 		sender := umodels.User{FirstName: r.FirstName, LastName: r.LastName}
 		out = append(out, previousMessage{
-			SenderName:  html.EscapeString(strings.TrimSpace(sender.FullName())),
-			SenderEmail: html.EscapeString(r.Email),
+			SenderName:  strings.TrimSpace(sender.FullName()),
+			SenderEmail: r.Email,
 			CreatedAt:   r.CreatedAt,
 			IsIncoming:  r.IsIncoming,
-			Content:     strings.ReplaceAll(html.EscapeString(text), "\n", "<br>"),
+			Content:     htmltemplate.HTML(strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")),
 		})
 	}
 	return out
