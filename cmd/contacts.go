@@ -108,13 +108,8 @@ func handleUpdateContact(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// The avatar changes only through an upload or an explicit remove_avatar flag.
 	removeAvatar := slices.Contains(form.Value["remove_avatar"], "true")
-	contactToUpdate.AvatarURL = contact.AvatarURL
-	if removeAvatar {
-		contactToUpdate.AvatarURL = null.String{}
-	}
-	if err := app.user.UpdateContact(id, contactToUpdate); err != nil {
+	if err := app.user.UpdateContact(id, contactToUpdate, removeAvatar); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 

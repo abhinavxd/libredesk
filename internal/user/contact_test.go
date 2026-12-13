@@ -418,6 +418,47 @@ func TestResolveContactConcurrent(t *testing.T) {
 	race(models.ContactSync, "race-sync-ext@example.com", "ext-race-sync")
 }
 
+func TestUpdateContactPreservesConcurrentAvatarChanges(t *testing.T) {
+	u, _ := newTestManager(t)
+	contact := newContact("alice@example.com", "", "Alice", "Original")
+	resolve(t, u, contact, models.ContactReuse)
+	if err := u.UpdateAvatar(contact.ID, "/uploads/first"); err != nil {
+		t.Fatal(err)
+	}
+	edit, err := u.GetContactOrVisitor(contact.ID, "" /** email **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.LastName = "Updated"
+
+	for _, tc := range []struct {
+		name         string
+		current      string
+		removeAvatar bool
+		want         null.String
+	}{
+		{"keep replacement", "/uploads/second", false, null.StringFrom("/uploads/second")},
+		{"explicit removal", "/uploads/first", true, null.String{}},
+		{"keep removed", "", false, null.String{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := u.UpdateAvatar(contact.ID, tc.current); err != nil {
+				t.Fatal(err)
+			}
+			if err := u.UpdateContact(contact.ID, edit, tc.removeAvatar); err != nil {
+				t.Fatal(err)
+			}
+			got, err := u.GetContactOrVisitor(contact.ID, "" /** email **/)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.LastName != edit.LastName || got.AvatarURL != tc.want {
+				t.Fatalf("last name = %q, avatar = %v, want %q and %v", got.LastName, got.AvatarURL, edit.LastName, tc.want)
+			}
+		})
+	}
+}
+
 func TestContactListSearch(t *testing.T) {
 	u, db := newTestManager(t)
 	if _, err := db.Exec(`
