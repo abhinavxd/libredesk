@@ -252,31 +252,13 @@ func (t *sendEmailVerificationTool) Execute(ctx context.Context, args string) (s
 	if email == "" {
 		return "The customer has no email yet. Ask them for their email and call set_contact_email first.", nil
 	}
-	capReached, err := t.m.otpSendCapReached(t.conv.UUID, email)
-	if err != nil {
-		return "", err
-	}
-	if !capReached {
-		allowed, err := t.m.reserveAddressOTPSend(email)
-		if err != nil {
-			return "", err
-		}
-		capReached = !allowed
-	}
-	if capReached {
-		t.m.lo.Debug("ai agent verification resend cap reached", "conversation_uuid", t.conv.UUID)
-		return "The verification code has already been sent several times. Ask the customer to check their inbox and spam folder, or hand off to a human if they cannot find it.", nil
-	}
 	code, err := generateOTP()
 	if err != nil {
 		return "", err
 	}
-	if err := t.m.storePendingOTP(t.conv.UUID, code, email); err != nil {
-		return "", err
-	}
 	body := t.m.i18n.Ts("ai.agent.verificationEmailBody", "code", code)
 	// Livechat inboxes can't send email, so those fall back to the notification email channel.
-	var sendErr error
+	var send func() error
 	if t.conv.InboxChannel == channelEmail {
 		// Reuse the conversation's subject so the code threads into the same email thread instead of
 		// landing in a separate one the customer might reply to.
@@ -284,7 +266,10 @@ func (t *sendEmailVerificationTool) Execute(ctx context.Context, args string) (s
 		if subject == "" {
 			subject = t.m.i18n.T("ai.agent.verificationEmailSubject")
 		}
-		sendErr = t.m.convo.SendTransientEmail(t.conv.InboxID, t.conv.ID, t.conv.UUID, []string{email}, subject, body)
+		send, err = t.m.convo.PrepareTransientEmail(t.conv.InboxID, t.conv.ID, t.conv.UUID, []string{email}, subject, body)
+		if err != nil {
+			return "", err
+		}
 	} else {
 		msg := notifier.Message{
 			RecipientEmails: []string{email},
@@ -301,9 +286,16 @@ func (t *sendEmailVerificationTool) Execute(ctx context.Context, args string) (s
 			t.m.lo.Warn("no-reply address unavailable, sending verification email without reply-to guard; check notification.email.email_address setting", "conversation_uuid", t.conv.UUID)
 		}
 		// SendSync, not Send: a queued send returns nil even when SMTP later fails.
-		sendErr = t.m.notifier.SendSync(msg)
+		send = func() error { return t.m.notifier.SendSync(msg) }
 	}
-	if sendErr != nil {
+	if err := t.m.storePendingOTP(t.conv.UUID, code, email); err == errOTPSendLimit {
+		t.m.lo.Debug("ai agent verification resend cap reached", "conversation_uuid", t.conv.UUID)
+		return "The verification code has already been sent several times. Ask the customer to check their inbox and spam folder, or hand off to a human if they cannot find it.", nil
+	} else if err != nil {
+		return "", err
+	}
+	// A transport error can follow delivery, so the address attempt still counts.
+	if sendErr := send(); sendErr != nil {
 		t.m.lo.Error("error sending verification code email", "conversation_uuid", t.conv.UUID, "error", sendErr)
 		return "", sendErr
 	}
