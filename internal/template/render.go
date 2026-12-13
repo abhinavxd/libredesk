@@ -35,12 +35,6 @@ const (
 	TmplContent = "content"
 )
 
-type emailTemplatePart struct {
-	name  string
-	body  string
-	funcs template.FuncMap
-}
-
 // RenderString escapes interpolated values in staff HTML and preserves the original content on error.
 func (m *Manager) RenderString(data any, content string) string {
 	rendered, _ := renderString(data, content, m.funcMap)
@@ -72,31 +66,30 @@ func (m *Manager) RenderEmailWithTemplate(data any, content string) (string, err
 	}
 
 	if defaultTmpl.Body == "" {
-		defaultTmpl.Body = `{{ template "content" . }}`
+		return content, nil
 	}
 
-	// Only the reply placeholder can call the function that returns formatted HTML.
+	baseTemplate, err := template.New(TmplBase).Funcs(m.funcMap).Parse(defaultTmpl.Body)
+	if err != nil {
+		return "", fmt.Errorf("parsing base template: %w", err)
+	}
+
+	// Register the reply after parsing the layout so only the content placeholder can call it.
 	replyRendered := false
-	replyFuncs := template.FuncMap{
+	baseTemplate.Funcs(template.FuncMap{
 		"_libredeskReplyContent": func() template.HTML {
 			replyRendered = true
 			return template.HTML(content)
 		},
-	}
-	baseTemplate, err := parseEmailTemplates(template.New(TmplBase).Funcs(m.funcMap),
-		emailTemplatePart{name: TmplBase, body: defaultTmpl.Body},
-		emailTemplatePart{name: TmplContent, body: `{{_libredeskReplyContent}}`, funcs: replyFuncs},
-	)
-	if err != nil {
-		return "", err
-	}
+	})
+	template.Must(baseTemplate.New(TmplContent).Parse(`{{_libredeskReplyContent}}`))
 
 	var rendered strings.Builder
 	if err := baseTemplate.ExecuteTemplate(&rendered, TmplBase, data); err != nil {
 		return "", fmt.Errorf("executing base template: %w", err)
 	}
 
-	if !replyRendered {
+	if !replyRendered || !strings.Contains(rendered.String(), content) {
 		return "", fmt.Errorf("outgoing template did not render the reply")
 	}
 	return rendered.String(), nil
@@ -113,7 +106,7 @@ func (m *Manager) RenderStoredEmailTemplate(name string, data any) (string, stri
 
 	executeSubjectTemplate := func(subject string) (string, error) {
 		var sb strings.Builder
-		subjectTmpl, err := texttemplate.New("subject").Funcs(texttemplate.FuncMap(m.funcMap)).Parse(subject)
+		subjectTmpl, err := texttemplate.New("subject").Funcs(m.funcMap).Parse(subject)
 		if err != nil {
 			return "", fmt.Errorf("parsing subject template: %w", err)
 		}
@@ -172,13 +165,11 @@ func (m *Manager) RenderNotificationEmail(content string, data any) (string, err
 	if err != nil {
 		return "", fmt.Errorf("cloning notification templates: %w", err)
 	}
-	tmpl, err = parseEmailTemplates(tmpl.Funcs(m.funcMap),
-		emailTemplatePart{name: TmplContent, body: content},
-		emailTemplatePart{name: TmplBase, body: `{{ template "header" . }}{{ template "content" . }}{{ template "footer" . }}`},
-	)
-	if err != nil {
-		return "", err
+	tmpl.Funcs(m.funcMap)
+	if _, err := tmpl.New(TmplContent).Parse(content); err != nil {
+		return "", fmt.Errorf("parsing notification content: %w", err)
 	}
+	tmpl = template.Must(tmpl.New(TmplBase).Parse(`{{ template "header" . }}{{ template "content" . }}{{ template "footer" . }}`))
 	var rendered strings.Builder
 	if err := tmpl.ExecuteTemplate(&rendered, TmplBase, data); err != nil {
 		return "", fmt.Errorf("rendering notification email: %w", err)
@@ -225,29 +216,13 @@ func personData(person umodels.User) map[string]any {
 	}
 }
 
-// parseEmailTemplates adds each part in order so later definitions replace any earlier template with the same name.
-func parseEmailTemplates(tmpl *template.Template, parts ...emailTemplatePart) (*template.Template, error) {
-	for _, part := range parts {
-		next, err := tmpl.New(part.name).Funcs(part.funcs).Parse(part.body)
-		if err != nil {
-			return nil, fmt.Errorf("parsing %s template: %w", part.name, err)
-		}
-		tmpl = next
-	}
-	return tmpl, nil
-}
-
-// checkOutgoingTemplate checks the reply placeholder and HTML contexts without running the layout.
+// checkOutgoingTemplate checks for a reply placeholder and valid HTML contexts without running the layout.
 func checkOutgoingTemplate(body string, funcs template.FuncMap) error {
-	// html/template checks both branches before execution, even when the condition is false.
-	tmpl, err := parseEmailTemplates(template.New(TmplBase).Funcs(funcs),
-		emailTemplatePart{name: TmplBase, body: body},
-		emailTemplatePart{name: TmplContent, body: `{{ . }}`},
-		emailTemplatePart{name: "check", body: `{{ if false }}{{ template "base" . }}{{ end }}`},
-	)
+	tmpl, err := template.New(TmplBase).Funcs(funcs).Parse(body)
 	if err != nil {
 		return err
 	}
+	template.Must(tmpl.New(TmplContent).Parse(`{{ . }}`))
 	count := 0
 	for _, part := range tmpl.Templates() {
 		count += countContentTemplates(part.Tree.Root)
@@ -255,7 +230,14 @@ func checkOutgoingTemplate(body string, funcs template.FuncMap) error {
 	if count == 0 {
 		return fmt.Errorf("outgoing template contains no reply template")
 	}
-	return tmpl.Execute(io.Discard, nil /** data **/)
+
+	// Go checks both branches for escaping errors even when the layout never executes.
+	name := "check"
+	for tmpl.Lookup(name) != nil {
+		name += "_"
+	}
+	check := template.Must(tmpl.New(name).Parse(`{{ if false }}{{ template "base" . }}{{ end }}`))
+	return check.Execute(io.Discard, nil /** data **/)
 }
 
 func countContentTemplates(node parse.Node) int {

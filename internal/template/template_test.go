@@ -129,6 +129,7 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 		{"with alternatives", `{{ with .Author }}{{ template "content" . }}{{ else }}{{ template "content" . }}{{ end }}`, true},
 		{"duplicate with alternatives", `{{ template "content" . }}{{ with .Author }}{{ template "content" . }}{{ else }}{{ template "content" . }}{{ end }}`, true},
 		{"unused definition", `{{ define "unused" }}{{ template "content" . }}{{ end }}{{ template "content" . }}`, true},
+		{"wrapper named check", `{{ define "check" }}{{ template "content" . }}{{ end }}{{ template "check" . }}`, true},
 		{"single wrapper", `{{ define "wrapper" }}{{ template "content" . }}{{ end }}{{ template "wrapper" . }}`, true},
 		{"repeated wrapper", `{{ define "wrapper" }}{{ template "content" . }}{{ end }}{{ template "wrapper" . }}{{ template "wrapper" . }}`, true},
 		{"previous messages", `{{ template "content" . }}{{ range .PreviousMessages }}{{ .Content }}{{ end }}`, true},
@@ -346,7 +347,7 @@ func TestStoredTemplateErrors(t *testing.T) {
 		subject string
 		wantErr string
 	}{
-		{"broken body", "Hello {{", "Notice", "parsing content template"},
+		{"broken body", "Hello {{", "Notice", "parsing notification content"},
 		{"broken subject", "Hello", "Notice {{", "parsing subject template"},
 		{"invalid subject field", "Hello", "Notice {{ .Name.Unknown }}", "executing subject template"},
 	} {
@@ -519,6 +520,7 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		{`{{ define "wrapper" }}{{ template "content" . }}{{ end }}{{ template "wrapper" . }}{{ template "wrapper" . }}`, nil, 2},
 		{`<p>Previously saved layout without a reply</p>`, nil, 0},
 		{`<header>{{`, nil, 0},
+		{`<!--[if mso]>{{ template "content" . }}<![endif]-->`, nil, 0},
 		{`{{ template "content" . }}{{ .Name.Unknown }}`, map[string]any{"Name": "Alex"}, 0},
 	} {
 		t.Run("render "+tc.body+fmt.Sprint(tc.data), func(t *testing.T) {
