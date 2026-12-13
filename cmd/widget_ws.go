@@ -251,12 +251,6 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 		return nil, nil, "", 0, fmt.Errorf("session does not belong to this inbox")
 	}
 
-	// Verify user exists and is enabled.
-	user, err := app.user.Get(session.UserID, "", []string{})
-	if err != nil || !user.Enabled {
-		return nil, nil, "", 0, fmt.Errorf("user not found or disabled")
-	}
-
 	lcInbox, err := app.inbox.Get(inbox.ID)
 	if err != nil {
 		return nil, nil, "", 0, fmt.Errorf("live chat inbox not found: %w", err)
@@ -267,7 +261,7 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 		return nil, nil, "", 0, fmt.Errorf("inbox is not a live chat inbox")
 	}
 
-	userIDStr := fmt.Sprintf("%d", user.ID)
+	userIDStr := fmt.Sprintf("%d", session.UserID)
 	// fasthttp makes Close a no-op on a hijacked conn; expiring the read deadline is what drops it.
 	client, err := liveChat.AddClient(userIDStr, func() {
 		sc.conn.SetReadDeadline(time.Now())
@@ -301,7 +295,7 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 
 	app.lo.Debug("widget client joined live chat", "user_id", userIDStr, "inbox_uuid", joinData.InboxID)
 
-	return client, liveChat, joinData.InboxID, user.ID, nil
+	return client, liveChat, joinData.InboxID, session.UserID, nil
 }
 
 func handleWidgetTyping(app *App, data json.RawMessage, userID int) {

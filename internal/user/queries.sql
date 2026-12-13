@@ -470,7 +470,7 @@ SELECT
     u.enabled,
     u.avatar_url,
     u.first_name,
-    u.last_name,
+    COALESCE(u.last_name, '') AS last_name,
     u.availability_status,
     u.last_active_at,
     u.last_login_at,
@@ -508,14 +508,21 @@ LIMIT 1;
 UPDATE users SET type = 'contact', updated_at = now()
 WHERE id = $1 AND type = 'visitor';
 
+-- name: update-visitor-email
+UPDATE users SET email = $2, updated_at = NOW()
+WHERE id = $1 AND type = 'visitor' AND deleted_at IS NULL
+RETURNING id;
+
 -- name: merge-visitor-to-contact
-WITH transfer_campaigns AS (
-    UPDATE widget_campaign_deliveries SET contact_id = $2 WHERE contact_id = $1
+WITH visitor AS (
+    SELECT id FROM users WHERE id = $1 AND type = 'visitor' AND enabled AND deleted_at IS NULL FOR UPDATE
+), transfer_campaigns AS (
+    UPDATE widget_campaign_deliveries SET contact_id = $2 WHERE contact_id = (SELECT id FROM visitor)
     RETURNING id
 ), transfer_conversations AS (
     UPDATE conversations
     SET contact_id = $2, updated_at = now()
-    WHERE contact_id = $1
+    WHERE contact_id = (SELECT id FROM visitor)
     RETURNING id
 ),
 transfer_messages AS (
@@ -527,31 +534,28 @@ transfer_messages AS (
 transfer_participants AS (
     UPDATE conversation_participants
     SET user_id = $2
-    WHERE user_id = $1 AND NOT EXISTS (
+    WHERE user_id = (SELECT id FROM visitor) AND NOT EXISTS (
         SELECT 1 FROM conversation_participants WHERE user_id = $2 AND conversation_id = conversation_participants.conversation_id
     )
     RETURNING id
 ),
 delete_remaining_participants AS (
     DELETE FROM conversation_participants
-    WHERE user_id = $1
+    WHERE user_id = (SELECT id FROM visitor)
     RETURNING id
 ),
 transfer_notes AS (
     UPDATE contact_notes
     SET contact_id = $2
-    WHERE contact_id = $1
+    WHERE contact_id = (SELECT id FROM visitor)
     RETURNING id
 ),
 delete_visitor AS (
     DELETE FROM users
-    WHERE id = $1 AND type = 'visitor'
+    WHERE id = (SELECT id FROM visitor)
     RETURNING id
 )
-SELECT
-    (SELECT COUNT(*) FROM transfer_conversations) as conversations_transferred,
-    (SELECT COUNT(*) FROM transfer_messages) as messages_transferred,
-    (SELECT COUNT(*) FROM delete_visitor) as visitor_deleted;
+SELECT EXISTS (SELECT 1 FROM delete_visitor);
 
 -- name: get-user-ids-by-role
 SELECT user_id FROM user_roles WHERE role_id = $1;

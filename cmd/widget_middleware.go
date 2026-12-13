@@ -9,7 +9,6 @@ import (
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
-	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -110,12 +109,6 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
 		}
 
-		// Verify user exists, is enabled, and is a contact or visitor.
-		u, err := app.user.Get(session.UserID, "", []string{umodels.UserTypeContact, umodels.UserTypeVisitor})
-		if err != nil || !u.Enabled {
-			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
-		}
-
 		r.RequestCtx.SetUserValue(ctxWidgetContactID, session.UserID)
 		r.RequestCtx.SetUserValue(ctxWidgetIsVisitor, session.IsVisitor)
 
@@ -124,9 +117,9 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 		if visitorToken != "" && session.ExternalUserID != "" && session.UserID > 0 {
 			visitorSession, vErr := loadSession(app, visitorToken, config)
 			if vErr == nil && visitorSession.IsVisitor && visitorSession.UserID > 0 && visitorSession.UserID != session.UserID && visitorSession.InboxID == inbox.ID {
-				if err := app.user.MergeVisitorToContact(visitorSession.UserID, session.UserID); err != nil {
+				if merged, err := app.user.MergeVisitorToContact(visitorSession.UserID, session.UserID); err != nil {
 					app.lo.Error("error merging visitor to contact", "visitor_id", visitorSession.UserID, "contact_id", session.UserID, "error", err)
-				} else {
+				} else if merged {
 					app.lo.Info("merged visitor to contact", "visitor_id", visitorSession.UserID, "contact_id", session.UserID)
 					deleteSessionToken(app, visitorToken)
 					r.RequestCtx.Response.Header.Set(hdrClearVisitorToken, "true")

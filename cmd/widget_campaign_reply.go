@@ -50,7 +50,7 @@ func handleWidgetCampaignReply(r *fastglue.Request, req chatInitReq, inbox imode
 			if contact.Type != "visitor" {
 				return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("widget.conversationNotPermitted"), nil))
 			}
-			sessionToken, err = generateSessionToken(app, contact.ID, inbox.ID, true, "", defaultSessionTTL)
+			sessionToken, err = generateSessionToken(app, contact.ID, inbox.ID, "" /** externalUserID **/, defaultSessionTTL)
 			if err != nil {
 				return sendErrorEnvelope(r, err)
 			}

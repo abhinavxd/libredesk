@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"html"
@@ -550,15 +551,30 @@ func (m *Manager) MarkMessageAsPending(uuid string) error {
 	return nil
 }
 
-// ClearHandoffFormPending clears the handoff form flag on a message and reports whether it was set.
-func (m *Manager) ClearHandoffFormPending(messageUUID string) (bool, error) {
-	res, err := m.q.ClearMessageHandoffFormPending.Exec(messageUUID)
+// SubmitHandoffForm saves the fields and consumes the latest pending form in one statement.
+func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.HandoffForm) error {
+	contactAttrs, err := jsonv2.Marshal(form.ContactAttributes)
 	if err != nil {
-		m.lo.Error("error clearing handoff form flag", "message_uuid", messageUUID, "error", err)
-		return false, err
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	conversationAttrs, err := jsonv2.Marshal(form.ConversationAttributes)
+	if err != nil {
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	var merged json.RawMessage
+	err = m.q.SubmitHandoffForm.Get(&merged, conv.ID, conv.ContactID, conv.AssignedUserID, conv.Contact.Type,
+		form.Name, strings.ToLower(strings.TrimSpace(form.Email)), form.Phone, form.PhoneCountryCode, contactAttrs, conversationAttrs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
+	}
+	if err != nil {
+		m.lo.Error("error saving handoff form", "conversation_uuid", conv.UUID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if len(form.ConversationAttributes) > 0 {
+		m.BroadcastConversationUpdate(conv.UUID, map[string]any{"custom_attributes": merged})
+	}
+	return nil
 }
 
 // RenderStaffTemplate fills template variables in text written by staff. Returns content unchanged on any error.

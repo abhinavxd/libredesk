@@ -1221,10 +1221,39 @@ WHERE contact_id = $1
 ORDER BY last_resolved_at DESC
 LIMIT 1;
 
--- name: clear-message-handoff-form-pending
-UPDATE conversation_messages
-SET meta = meta || '{"handoff_form_pending": false}'::jsonb, updated_at = NOW()
-WHERE uuid = $1 AND COALESCE((meta->>'handoff_form_pending')::boolean, false);
+-- name: submit-handoff-form
+-- Reject a stale form if the visitor became a contact or the conversation changed hands.
+WITH pending AS (
+    UPDATE conversation_messages
+    SET meta = meta || '{"handoff_form_pending": false}'::jsonb, updated_at = NOW()
+    WHERE id = (
+        SELECT m.id
+        FROM conversation_messages m
+        JOIN conversations c ON c.id = m.conversation_id
+        JOIN users u ON u.id = c.contact_id
+        WHERE c.id = $1 AND c.contact_id = $2 AND c.assigned_user_id = $3 AND u.type = $4
+          AND m.type IN ('incoming', 'outgoing') AND NOT m.private
+          AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
+        ORDER BY m.created_at DESC, m.id DESC
+        LIMIT 1
+        FOR UPDATE OF c, u
+    )
+    AND sender_id = $3 AND meta @> '{"handoff_form_pending": true}'
+    RETURNING conversation_id
+), saved_contact AS (
+    UPDATE users
+    SET first_name = COALESCE(NULLIF($5, ''), first_name),
+        email = CASE WHEN type = 'visitor' THEN COALESCE(NULLIF($6, ''), email) ELSE email END,
+        phone_number = COALESCE(NULLIF($7, ''), phone_number),
+        phone_number_country_code = COALESCE(NULLIF($8, ''), phone_number_country_code),
+        custom_attributes = custom_attributes || $9::jsonb,
+        updated_at = NOW()
+    WHERE id = $2 AND EXISTS (SELECT 1 FROM pending)
+)
+UPDATE conversations
+SET custom_attributes = custom_attributes || $10::jsonb, updated_at = NOW()
+WHERE id = (SELECT conversation_id FROM pending)
+RETURNING custom_attributes;
 
 -- name: get-offline-livechat-conversations
 SELECT

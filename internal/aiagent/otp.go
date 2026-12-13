@@ -9,6 +9,7 @@ import (
 	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/redis/go-redis/v9"
@@ -110,10 +111,9 @@ func otpSendsKey(convUUID, email string) string {
 
 func otpConvSendsKey(convUUID string) string { return otpSendsKeyPrefix + convUUID }
 
-// isContactVerified reports whether the customer on this conversation has proven their identity: a
-// JWT livechat contact is trusted by login, everyone else only within an OTP verification window.
+// isContactVerified accepts channel verification or a current OTP for this conversation and email.
 func (m *Manager) isContactVerified(conv cmodels.Conversation) bool {
-	if conv.InboxChannel != channelEmail && conv.Contact.Type == umodels.UserTypeContact {
+	if isChannelVerified(conv) {
 		return true
 	}
 	return m.isConversationVerified(conv.UUID, conv.Contact.Email.String)
@@ -202,6 +202,15 @@ func (m *Manager) checkPendingOTP(convUUID, code string) (bool, error) {
 	default:
 		return false, nil
 	}
+}
+
+// WhatsApp identifies contacts by phone. Livechat requires a signed login, even after a visitor becomes a contact.
+func isChannelVerified(conv cmodels.Conversation) bool {
+	if conv.Contact.Type != umodels.UserTypeContact {
+		return false
+	}
+	return conv.InboxChannel == inbox.ChannelWhatsApp ||
+		(conv.InboxChannel == inbox.ChannelLiveChat && conv.Contact.ExternalUserID.String != "")
 }
 
 // generateOTP returns a random 6-digit numeric code.

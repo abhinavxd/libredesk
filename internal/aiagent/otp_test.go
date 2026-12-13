@@ -5,8 +5,12 @@ import (
 	"testing"
 	"time"
 
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/inbox"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
@@ -154,25 +158,33 @@ func TestClearConversationVerified(t *testing.T) {
 	}
 }
 
-// The cross-conversation rebind: verified on conversation A must not survive the shared
-// contact's email being rewritten from a sibling conversation.
 func TestVerifiedDoesNotSurviveEmailRebind(t *testing.T) {
 	m, _ := newOTPTestManager(t)
-	const convA, attacker, victim = "conv-a", "attacker@evil.com", "victim@example.com"
-
-	if err := m.storePendingOTP(convA, "123456", attacker); err != nil {
+	conv := cmodels.Conversation{UUID: "conv-a", InboxChannel: inbox.ChannelLiveChat}
+	conv.Contact.Type = umodels.UserTypeContact
+	conv.Contact.Email = null.StringFrom("sam@example.com")
+	if err := m.storePendingOTP(conv.UUID, "123456", conv.Contact.Email.String); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := m.checkPendingOTP(convA, "123456"); !ok {
-		t.Fatal("verification must succeed for the attested email")
-	}
-	if !m.isConversationVerified(convA, attacker) {
-		t.Fatal("conversation A must be verified for the attested email")
+	if ok, _ := m.checkPendingOTP(conv.UUID, "123456"); !ok || !m.isContactVerified(conv) {
+		t.Fatal("the verified email was rejected")
 	}
 
-	// Sibling conversation B rewrites the shared contact row; A's Redis keys are untouched.
-	if m.isConversationVerified(convA, victim) {
-		t.Error("conversation A must not stay verified once the contact email is rebound")
+	conv.Contact.Email = null.StringFrom("changed@example.com")
+	if m.isContactVerified(conv) {
+		t.Fatal("an upgraded visitor kept verification after changing email")
+	}
+	conv.Contact.ExternalUserID = null.StringFrom("customer")
+	if !m.isContactVerified(conv) {
+		t.Fatal("signed livechat login should verify the contact")
+	}
+}
+
+func TestWhatsAppContactWithoutEmail(t *testing.T) {
+	conv := cmodels.Conversation{InboxChannel: inbox.ChannelWhatsApp}
+	conv.Contact.Type = umodels.UserTypeContact
+	if !isChannelVerified(conv) {
+		t.Fatal("WhatsApp contact unexpectedly needs an email code")
 	}
 }
 
