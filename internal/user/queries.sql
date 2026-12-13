@@ -506,7 +506,8 @@ LIMIT 1;
 
 -- name: upgrade-visitor-to-contact
 UPDATE users SET type = 'contact', updated_at = now()
-WHERE id = $1 AND type = 'visitor';
+WHERE id = $1 AND type = 'visitor' AND deleted_at IS NULL
+    AND email <> '' AND LOWER(email) = LOWER($2);
 
 -- name: update-visitor-email
 UPDATE users SET email = $2, updated_at = NOW()

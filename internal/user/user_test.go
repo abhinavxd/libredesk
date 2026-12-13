@@ -15,8 +15,8 @@ func TestVisitorUpdatesAfterUpgrade(t *testing.T) {
 	m, db := newTestManager(t)
 	source := insertVisitor(t, db, "sam@example.com")
 	target := insertVisitor(t, db, "other@example.com")
-	if err := m.UpgradeVisitorToContact(target); err != nil {
-		t.Fatal(err)
+	if upgraded, err := m.UpgradeVisitorToContact(target, "other@example.com"); err != nil || !upgraded {
+		t.Fatalf("expected target upgrade, got %v, %v", upgraded, err)
 	}
 	var id int
 	if err := db.Get(&id, `WITH inbox AS (INSERT INTO inboxes (name, channel) VALUES ('Chat', 'livechat') RETURNING id)
@@ -24,8 +24,14 @@ func TestVisitorUpdatesAfterUpgrade(t *testing.T) {
 		SELECT id, $1, (SELECT id FROM conversation_statuses LIMIT 1) FROM inbox RETURNING id`, source); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.UpgradeVisitorToContact(source); err != nil {
+	if err := m.UpdateVisitorEmail(source, "corrected@example.com"); err != nil {
 		t.Fatal(err)
+	}
+	if upgraded, err := m.UpgradeVisitorToContact(source, "sam@example.com"); err != nil || upgraded {
+		t.Fatalf("expected to skip the old reply address, got %v, %v", upgraded, err)
+	}
+	if upgraded, err := m.UpgradeVisitorToContact(source, "Corrected@example.com"); err != nil || !upgraded {
+		t.Fatalf("expected upgrade with the current address, got %v, %v", upgraded, err)
 	}
 	if err := m.UpdateVisitorEmail(source, "changed@example.com"); err == nil {
 		t.Fatal("visitor update changed a contact's email")

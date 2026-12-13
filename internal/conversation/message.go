@@ -1152,9 +1152,12 @@ func (m *Manager) resolveByPlusAddress(in *models.IncomingMessage) (senderID, co
 		return 0, conversationID, conversationUUID, nil
 	}
 
-	// Upgrade visitor as no contact exist with this email.
-	if err := m.userStore.UpgradeVisitorToContact(conversation.Contact.ID); err != nil {
+	upgraded, err := m.userStore.UpgradeVisitorToContact(conversation.Contact.ID, in.Contact.Email.String)
+	if err != nil {
 		return 0, 0, "", fmt.Errorf("upgrading visitor to contact: %w", err)
+	}
+	if !upgraded {
+		return 0, conversationID, conversationUUID, nil
 	}
 
 	m.lo.Debug("upgraded visitor to contact", "conversation_uuid", conversation.UUID, "contact_id", conversation.Contact.ID)

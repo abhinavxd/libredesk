@@ -300,13 +300,18 @@ func (u *Manager) UpdateVisitorEmail(id int, email string) error {
 	return u.q.UpdateVisitorEmail.Get(&updatedID, id, email)
 }
 
-// UpgradeVisitorToContact changes a visitor's type to contact.
-func (u *Manager) UpgradeVisitorToContact(visitorID int) error {
-	if _, err := u.q.UpgradeVisitorToContact.Exec(visitorID); err != nil {
+// UpgradeVisitorToContact reports whether the visitor still matched the reply address and was upgraded.
+func (u *Manager) UpgradeVisitorToContact(visitorID int, email string) (bool, error) {
+	res, err := u.q.UpgradeVisitorToContact.Exec(visitorID, email)
+	if err != nil {
 		u.lo.Error("error upgrading visitor to contact", "visitor_id", visitorID, "error", err)
-		return fmt.Errorf("upgrading visitor to contact: %w", err)
+		return false, fmt.Errorf("upgrading visitor to contact: %w", err)
 	}
-	return nil
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("upgrading visitor to contact: %w", err)
+	}
+	return rows > 0, nil
 }
 
 // SetExternalUserID sets the external_user_id on an existing contact, reporting whether a row was updated.

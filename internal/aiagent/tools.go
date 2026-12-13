@@ -248,7 +248,13 @@ func (t *sendEmailVerificationTool) Description() string {
 func (t *sendEmailVerificationTool) Parameters() types.JSONText { return emptyParams }
 
 func (t *sendEmailVerificationTool) Execute(ctx context.Context, args string) (string, error) {
-	email := strings.TrimSpace(t.conv.Contact.Email.String)
+	// Another conversation may have corrected the address since this run started.
+	contact, err := t.m.user.GetContactOrVisitor(t.conv.ContactID, "" /** email **/)
+	if err != nil {
+		return "", err
+	}
+	t.conv.Contact.Email = contact.Email
+	email := strings.TrimSpace(contact.Email.String)
 	if email == "" {
 		return "The customer has no email yet. Ask them for their email and call set_contact_email first.", nil
 	}

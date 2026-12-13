@@ -117,15 +117,15 @@ func TestWidgetSessionAfterContactUpgrade(t *testing.T) {
 	app.redis = redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	t.Cleanup(func() { app.redis.Close() })
 	var id int
-	if err := db.Get(&id, `INSERT INTO users (type, first_name) VALUES ('visitor', 'Sam') RETURNING id`); err != nil {
+	if err := db.Get(&id, `INSERT INTO users (type, first_name, email) VALUES ('visitor', 'Sam', 'sam@example.com') RETURNING id`); err != nil {
 		t.Fatal(err)
 	}
 	token, err := generateSessionToken(app, id, 1 /** inboxID **/, "" /** externalUserID **/, defaultSessionTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.user.UpgradeVisitorToContact(id); err != nil {
-		t.Fatal(err)
+	if upgraded, err := app.user.UpgradeVisitorToContact(id, "sam@example.com"); err != nil || !upgraded {
+		t.Fatalf("expected visitor upgrade, got %v, %v", upgraded, err)
 	}
 	if session, err := loadSession(app, token, livechat.Config{}); err != nil || session.IsVisitor {
 		t.Fatalf("expected an upgraded contact session, got %v, %v", session, err)
