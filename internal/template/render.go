@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"strings"
 	texttemplate "text/template"
 	"text/template/parse"
@@ -220,20 +221,29 @@ func personData(person umodels.User) map[string]any {
 	}
 }
 
-// parseOutgoingTemplate checks syntax and requires a reply placeholder. Rendering checks that the reply actually appears.
-func parseOutgoingTemplate(body string, funcs template.FuncMap) (*template.Template, error) {
+// checkOutgoingTemplate checks the reply placeholder and HTML contexts without running the layout.
+func checkOutgoingTemplate(body string, funcs template.FuncMap) error {
 	tmpl, err := template.New(TmplBase).Funcs(funcs).Parse(body)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	count := 0
 	for _, part := range tmpl.Templates() {
 		count += countContentTemplates(part.Tree.Root)
 	}
 	if count == 0 {
-		return nil, fmt.Errorf("outgoing template contains no reply template")
+		return fmt.Errorf("outgoing template contains no reply template")
 	}
-	return tmpl, nil
+	if _, err := tmpl.New(TmplContent).Parse(`{{ . }}`); err != nil {
+		return err
+	}
+
+	// html/template checks both branches before execution, even when the condition is false.
+	check, err := tmpl.New("check").Parse(`{{ if false }}{{ template "base" . }}{{ end }}`)
+	if err != nil {
+		return err
+	}
+	return check.Execute(io.Discard, nil /** data **/)
 }
 
 func countContentTemplates(node parse.Node) int {

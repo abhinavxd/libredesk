@@ -514,13 +514,13 @@ func (u *Manager) RevokeAPIKey(userID int) error {
 	return nil
 }
 
-// MergeVisitorToContact transfers conversations from visitor to contact and deletes the visitor.
-func (u *Manager) MergeVisitorToContact(visitorID, contactID int) error {
-	if _, err := u.q.MergeVisitorToContact.Exec(visitorID, contactID); err != nil {
-		u.lo.Error("error merging visitor to contact", "visitor_id", visitorID, "contact_id", contactID, "error", err)
-		return fmt.Errorf("merging visitor to contact: %w", err)
+// MergeVisitorToContact reports whether an active visitor was merged into the contact.
+func (u *Manager) MergeVisitorToContact(visitorID, contactID int) (bool, error) {
+	var merged bool
+	if err := u.q.MergeVisitorToContact.Get(&merged, visitorID, contactID); err != nil {
+		return false, fmt.Errorf("merging visitor to contact: %w", err)
 	}
-	return nil
+	return merged, nil
 }
 
 func (u *Manager) GetUserIDsByRole(roleID int) ([]int, error) {

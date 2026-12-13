@@ -159,6 +159,7 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		"<p>Support header</p>",
 		`{{/* template "content" . */}}`,
 		`{{ template "content" .`,
+		`{{ if .Recipient.FirstName }}<a href="{{ else }}<a title="{{ end }}x">Link</a>{{ template "content" . }}`,
 	} {
 		t.Run("reject "+body, func(t *testing.T) {
 			candidate := valid

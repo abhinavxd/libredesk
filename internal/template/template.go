@@ -211,7 +211,7 @@ func (m *Manager) validateOutgoingTemplate(t models.Template) error {
 	}
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
-	if _, err := parseOutgoingTemplate(t.Body, m.funcMap); err != nil {
+	if err := checkOutgoingTemplate(t.Body, m.funcMap); err != nil {
 		return envelope.NewError(envelope.InputError, m.i18n.Ts("template.invalidOutgoingTemplate", "content", `{{ template "content" . }}`), nil /** data **/)
 	}
 	return nil

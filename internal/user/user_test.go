@@ -30,12 +30,17 @@ func TestVisitorUpdatesAfterUpgrade(t *testing.T) {
 	if err := m.UpdateVisitorEmail(source, "changed@example.com"); err == nil {
 		t.Fatal("visitor update changed a contact's email")
 	}
-	if err := m.MergeVisitorToContact(source, target); err != nil {
-		t.Fatal(err)
+	if merged, err := m.MergeVisitorToContact(source, target); err != nil || merged {
+		t.Fatalf("expected to skip upgraded visitor, got %v, %v", merged, err)
 	}
 	var owner int
 	if err := db.Get(&owner, `SELECT contact_id FROM conversations WHERE id = $1`, id); err != nil || owner != source {
 		t.Fatalf("expected the original contact to keep the conversation, got %d, %v", owner, err)
+	}
+
+	visitor := insertVisitor(t, db, "visitor@example.com")
+	if merged, err := m.MergeVisitorToContact(visitor, target); err != nil || !merged {
+		t.Fatalf("expected to merge active visitor, got %v, %v", merged, err)
 	}
 }
 
