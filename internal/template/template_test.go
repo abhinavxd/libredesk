@@ -142,6 +142,126 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 	}
 }
 
+func TestRenderString(t *testing.T) {
+	m := &Manager{}
+	conv := cmodels.Conversation{
+		Contact: cmodels.ConversationContact{FirstName: "<i>Sam</i>", LastName: `O'Neil "Jr" & Co`},
+		Subject: null.StringFrom("Café & 日本語 {{ .Author.FirstName }}"),
+	}
+	data := BuildConversationData(conv, umodels.User{}, umodels.User{FirstName: "Alex"})
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			"editor formatting and customer markup",
+			`<p>Hello <strong>{{ .Contact.FirstName }}</strong></p>`,
+			`<p>Hello <strong>&lt;i&gt;Sam&lt;/i&gt;</strong></p>`,
+		},
+		{
+			"subject with literal template syntax",
+			`<p>Regarding {{ .Conversation.Subject }}</p>`,
+			`<p>Regarding Café &amp; 日本語 {{ .Author.FirstName }}</p>`,
+		},
+		{
+			"quoted attribute and formatted link",
+			`<a href="https://example.com/help" title="{{ .Contact.LastName }}"><em>Help</em></a>`,
+			`<a href="https://example.com/help" title="O&#39;Neil &#34;Jr&#34; &amp; Co"><em>Help</em></a>`,
+		},
+		{
+			"same value in URL and link text",
+			`<a href="/search?q={{ .Contact.FirstName }}">{{ .Contact.FirstName }}</a>`,
+			`<a href="/search?q=%3ci%3eSam%3c%2fi%3e">&lt;i&gt;Sam&lt;/i&gt;</a>`,
+		},
+		{
+			"missing email uses fallback",
+			`{{ if .Contact.Email }}{{ .Contact.Email }}{{ else }}Hello {{ .Author.FirstName }}{{ end }}`,
+			"Hello Alex",
+		},
+		{
+			"editor entities remain intact",
+			`<p>A &amp; B<br>{{ .Contact.FirstName }}</p>`,
+			`<p>A &amp; B<br>&lt;i&gt;Sam&lt;/i&gt;</p>`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := m.RenderString(data, tc.body); got != tc.want {
+				t.Fatalf("reply = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("preserve original on parse or execution error", func(t *testing.T) {
+		for _, body := range []string{`<p>{{ .Contact.FirstName</p>`, `{{ .Contact.FirstName }} {{ index .Contact.FirstName 1000 }}`} {
+			if got := m.RenderString(data, body); got != body {
+				t.Fatalf("reply = %q, want original %q", got, body)
+			}
+		}
+	})
+}
+
+func TestStoredEmailSubjectAndBody(t *testing.T) {
+	db := testutil.NewDB(t, "stored_email_subject_body")
+	lo := logf.New(logf.Opts{})
+	layout := template.Must(template.New("base").Parse(`{{ define "header" }}<html>{{ end }}{{ define "footer" }}</html>{{ end }}`))
+	m, err := New(&lo, db, nil /** webTpls **/, layout, nil /** funcMap **/, testutil.NewI18n(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := m.Create(models.Template{
+		Name: "Subject and body", Type: TypeEmailNotification,
+		Subject: null.StringFrom("Re: {{ .Conversation.Subject }}"),
+		Body:    "<p>{{ .Conversation.Subject }}</p>",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := cmodels.Conversation{Subject: null.StringFrom("A & <b>B</b>")}
+	data := BuildConversationData(conv, umodels.User{}, umodels.User{})
+	body, subject, err := m.RenderStoredEmailTemplate(saved.Name, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject != "Re: A & <b>B</b>" || body != "<html><p>A &amp; &lt;b&gt;B&lt;/b&gt;</p></html>" {
+		t.Fatalf("unexpected subject %q or body %q", subject, body)
+	}
+}
+
+func TestStoredSurveyLink(t *testing.T) {
+	db := testutil.NewDB(t, "stored_survey_link")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := m.Create(models.Template{
+		Name: "Survey link", Type: TypeEmailNotification,
+		Body: `<a href="{{ .CSATLink }}?rating=5">Rate {{ .Recipient.FirstName }}</a>`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		link string
+		want string
+	}{
+		{"survey URL", "https://example.com/survey/42", "https://example.com/survey/42?rating=5"},
+		{"unsupported scheme", "custom:survey", "#ZgotmplZ?rating=5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := BuildConversationData(cmodels.Conversation{}, umodels.User{FirstName: "A & B"}, umodels.User{})
+			data["CSATLink"] = tc.link
+			got, err := m.RenderStoredTemplate(saved.Name, data)
+			want := `<a href="` + tc.want + `">Rate A &amp; B</a>`
+			if err != nil || got != want {
+				t.Fatalf("survey = %q, want %q, error = %v", got, want, err)
+			}
+		})
+	}
+}
+
 func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	db := testutil.NewDB(t, "outgoing_template_content")
 	lo := logf.New(logf.Opts{})
