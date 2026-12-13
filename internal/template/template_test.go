@@ -520,7 +520,6 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		{`{{ define "wrapper" }}{{ template "content" . }}{{ end }}{{ template "wrapper" . }}{{ template "wrapper" . }}`, nil, 2},
 		{`<p>Previously saved layout without a reply</p>`, nil, 0},
 		{`<header>{{`, nil, 0},
-		{`<!--[if mso]>{{ template "content" . }}<![endif]-->`, nil, 0},
 		{`{{ template "content" . }}{{ .Name.Unknown }}`, map[string]any{"Name": "Alex"}, 0},
 	} {
 		t.Run("render "+tc.body+fmt.Sprint(tc.data), func(t *testing.T) {
@@ -538,6 +537,21 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("reject hidden or escaped reply placeholders", func(t *testing.T) {
+		for _, layout := range []string{
+			`<!--[if mso]>{{ template "content" . }}<![endif]--><footer>Yesterday</footer>`,
+			`<span title="{{ template "content" . }}">Support</span>`,
+			`<title>{{ template "content" . }}</title>`,
+			`<title>{{ template "content" . }}</title><p>{{ template "content" . }}</p>`,
+		} {
+			db.MustExec(`UPDATE templates SET body = $1 WHERE id = $2`, layout, saved.ID)
+			if got, err := m.RenderEmailWithTemplate(nil /** data **/, "Yes"); err == nil || got != "" {
+				t.Errorf("layout %q returned %q, %v", layout, got, err)
+			}
+		}
+	})
+
 	if _, err := db.Exec(`UPDATE templates SET body = $1 WHERE id = $2`, valid.Body, saved.ID); err != nil {
 		t.Fatal(err)
 	}

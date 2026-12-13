@@ -2,6 +2,7 @@ package template
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"html/template"
@@ -74,25 +75,25 @@ func (m *Manager) RenderEmailWithTemplate(data any, content string) (string, err
 		return "", fmt.Errorf("parsing base template: %w", err)
 	}
 
-	// Register the reply after parsing the layout so only the content placeholder can call it.
-	replyRendered := false
+	// Only a placeholder in HTML text preserves the complete comment for substitution.
+	markerID := rand.Text()
+	marker := "<!--reply-" + markerID + "-->"
 	baseTemplate.Funcs(template.FuncMap{
-		"_libredeskReplyContent": func() template.HTML {
-			replyRendered = true
-			return template.HTML(content)
-		},
+		"_libredeskReplyMarker": func() template.HTML { return template.HTML(marker) },
 	})
-	template.Must(baseTemplate.New(TmplContent).Parse(`{{_libredeskReplyContent}}`))
+	template.Must(baseTemplate.New(TmplContent).Parse(`{{_libredeskReplyMarker}}`))
 
 	var rendered strings.Builder
 	if err := baseTemplate.ExecuteTemplate(&rendered, TmplBase, data); err != nil {
 		return "", fmt.Errorf("executing base template: %w", err)
 	}
 
-	if !replyRendered || !strings.Contains(rendered.String(), content) {
+	// Reject missing placeholders and any escaped copies that would expose the marker.
+	body := strings.ReplaceAll(rendered.String(), marker, content)
+	if body == rendered.String() || strings.Contains(body, markerID) {
 		return "", fmt.Errorf("outgoing template did not render the reply")
 	}
-	return rendered.String(), nil
+	return body, nil
 }
 
 func (m *Manager) RenderStoredEmailTemplate(name string, data any) (string, string, error) {
