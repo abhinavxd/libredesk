@@ -1,6 +1,7 @@
 package aiagent
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -232,5 +233,59 @@ func TestNormalizeOTPEmail(t *testing.T) {
 		if got := normalizeOTPEmail(in); got != want {
 			t.Errorf("normalizeOTPEmail(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPendingOTPAddressLimitAcrossChats(t *testing.T) {
+	m, mr := newOTPTestManager(t)
+	const email = "reader@example.com"
+	for i := range otpMaxAddressSends {
+		if err := m.storePendingOTP(fmt.Sprintf("chat-%d", i), "123456", " Reader@Example.com "); err != nil {
+			t.Fatalf("send %d: %v", i+1, err)
+		}
+	}
+	mr.FastForward(otpAddressSendWindow / 2)
+	for _, chat := range []string{"new-chat", "new-chat", "chat-1"} {
+		if err := m.storePendingOTP(chat, "654321", email); err != errOTPSendLimit {
+			t.Fatalf("send past the address limit: %v", err)
+		}
+	}
+	if mr.Exists(otpPendingKey("new-chat")) {
+		t.Fatal("blocked send stored a code")
+	}
+	if err := m.storePendingOTP("new-chat", "123456", "other@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	mr.FastForward(otpAddressSendWindow / 2)
+	if err := m.storePendingOTP("new-chat", "123456", email); err != nil {
+		t.Fatalf("blocked requests extended the window: %v", err)
+	}
+}
+
+func TestPendingOTPConversationLimits(t *testing.T) {
+	const chat, email = "chat", "reader@example.com"
+	for _, tc := range []struct {
+		key   string
+		limit int
+	}{
+		{otpSendsKey(chat, email), otpMaxSends},
+		{otpConvSendsKey(chat), otpMaxConvSends},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			m, mr := newOTPTestManager(t)
+			if err := m.storePendingOTP(chat, "123456", email); err != nil {
+				t.Fatal(err)
+			}
+			mr.Set(tc.key, fmt.Sprint(tc.limit))
+			if err := m.storePendingOTP(chat, "654321", email); err != errOTPSendLimit {
+				t.Fatalf("send past the chat limit: %v", err)
+			}
+			if got, _ := mr.Get(otpAddressKeyPrefix + email); got != "1" {
+				t.Errorf("blocked send changed the address count to %q", got)
+			}
+			if ok, err := m.checkPendingOTP(chat, "123456"); err != nil || !ok {
+				t.Fatalf("blocked send replaced the previous code: %v", err)
+			}
+		})
 	}
 }

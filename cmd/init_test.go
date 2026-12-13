@@ -47,7 +47,7 @@ func TestInboxConfigCannotChangeAppPolicy(t *testing.T) {
 						t.Fatalf("config %q changed application settings", payload)
 					}
 					app := newValidatorTestApp(t)
-					if got := helpCenterCustomCodeAllowed(app, request(testAppBaseURL+"/hc/docs/en", "" /** ifNoneMatch **/), hcmodels.HelpCenter{Slug: "docs"}); got != allow {
+					if got := helpCenterCustomCodeAllowed(app, request(testAppBaseURL+"/hc/docs/en"), hcmodels.HelpCenter{Slug: "docs"}); got != allow {
 						t.Fatalf("custom code allowed = %v, want startup policy %v", got, allow)
 					}
 				}

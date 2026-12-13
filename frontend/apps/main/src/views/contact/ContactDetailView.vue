@@ -328,7 +328,8 @@ async function onUpload(file) {
   try {
     formLoading.value = true
     const formData = new FormData()
-    formData.append('files', file)
+    if (file) formData.append('files', file)
+    else formData.append('remove_avatar', 'true')
     formData.append('first_name', form.values.first_name)
     formData.append('last_name', form.values.last_name)
     formData.append('email', form.values.email)

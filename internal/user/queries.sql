@@ -344,7 +344,7 @@ UPDATE users
 SET first_name = COALESCE($2, first_name),
     last_name = COALESCE($3, last_name),
     email = COALESCE($4, email),
-    avatar_url = $5,
+    avatar_url = CASE WHEN $5 THEN NULL ELSE avatar_url END,
     phone_number = $6,
     phone_number_country_code = $7,
     country = $8,

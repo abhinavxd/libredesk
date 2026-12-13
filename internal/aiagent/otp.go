@@ -3,8 +3,8 @@ package aiagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +18,7 @@ const (
 	otpPendingKeyPrefix  = "ai:otp:pending:"
 	otpVerifiedKeyPrefix = "ai:otp:verified:"
 	otpSendsKeyPrefix    = "ai:otp:sends:"
+	otpAddressKeyPrefix  = "ai:otp:address-sends:"
 
 	otpPendingTTL  = 10 * time.Minute
 	otpVerifiedTTL = 30 * time.Minute
@@ -27,7 +28,27 @@ const (
 	// conversation, since set_contact_email lets the customer switch to a fresh address at will.
 	otpMaxSends     = 3
 	otpMaxConvSends = 6
+
+	// otpMaxAddressSends caps codes per address across all conversations, because each new chat gets a fresh conversation budget.
+	otpMaxAddressSends   = 5
+	otpAddressSendWindow = time.Hour
 )
+
+var errOTPSendLimit = errors.New("verification email limit reached")
+
+// storePendingOTPScript keeps the previous code when any limit is reached and counts an address attempt only after saving the new code.
+var storePendingOTPScript = redis.NewScript(`
+for i = 1, 3 do
+	if tonumber(redis.call('GET', KEYS[i]) or '0') >= tonumber(ARGV[i]) then
+		return 0
+	end
+end
+redis.call('SET', KEYS[4], ARGV[4], 'EX', ARGV[5])
+if redis.call('INCR', KEYS[3]) == 1 then
+	redis.call('EXPIRE', KEYS[3], ARGV[6])
+end
+return 1
+`)
 
 // checkOTPScript matches the pending code and, on match, stores the attested email as the verified
 // value, all in one step. Returns 1 on match, 0 on miss/expiry, -1 on corrupt data (key cleared).
@@ -126,17 +147,6 @@ func (m *Manager) clearConversationVerified(convUUID string) error {
 	return m.redis.Del(ctx, otpVerifiedKey(convUUID), otpPendingKey(convUUID)).Err()
 }
 
-// otpSendCapReached reports whether this address or the conversation as a whole is out of sends.
-func (m *Manager) otpSendCapReached(convUUID, email string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	counts, err := m.redis.MGet(ctx, otpSendsKey(convUUID, email), otpConvSendsKey(convUUID)).Result()
-	if err != nil {
-		return false, err
-	}
-	return otpCount(counts[0]) >= otpMaxSends || otpCount(counts[1]) >= otpMaxConvSends, nil
-}
-
 // incrOTPSends records a code that was actually emailed against both the address and conversation budgets.
 func (m *Manager) incrOTPSends(convUUID, email string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -148,6 +158,7 @@ func (m *Manager) incrOTPSends(convUUID, email string) error {
 	return incrOTPSendsScript.Run(ctx, m.redis, []string{otpConvSendsKey(convUUID)}, ttl).Err()
 }
 
+// storePendingOTP reserves one attempt across chats immediately before handing a prepared email to the transport.
 func (m *Manager) storePendingOTP(convUUID, code, email string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -155,7 +166,21 @@ func (m *Manager) storePendingOTP(convUUID, code, email string) error {
 	if err != nil {
 		return err
 	}
-	return m.redis.Set(ctx, otpPendingKey(convUUID), b, otpPendingTTL).Err()
+	keys := []string{
+		otpSendsKey(convUUID, email),
+		otpConvSendsKey(convUUID),
+		otpAddressKeyPrefix + normalizeOTPEmail(email),
+		otpPendingKey(convUUID),
+	}
+	stored, err := storePendingOTPScript.Run(ctx, m.redis, keys,
+		otpMaxSends, otpMaxConvSends, otpMaxAddressSends, b, int(otpPendingTTL.Seconds()), int(otpAddressSendWindow.Seconds())).Int()
+	if err != nil {
+		return err
+	}
+	if stored == 0 {
+		return errOTPSendLimit
+	}
+	return nil
 }
 
 // checkPendingOTP matches code against the pending code and, on match, marks the conversation
@@ -182,17 +207,4 @@ func (m *Manager) checkPendingOTP(convUUID, code string) (bool, error) {
 // generateOTP returns a random 6-digit numeric code.
 func generateOTP() (string, error) {
 	return stringutil.RandomNumeric(6)
-}
-
-// otpCount reads one counter out of an MGet result, treating a missing or unparseable key as zero.
-func otpCount(v any) int64 {
-	s, ok := v.(string)
-	if !ok {
-		return 0
-	}
-	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
-		return 0
-	}
-	return n
 }
