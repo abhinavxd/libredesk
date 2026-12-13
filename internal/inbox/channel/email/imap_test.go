@@ -653,6 +653,13 @@ func TestCollectAttachments_Fixtures(t *testing.T) {
 			},
 		},
 		{
+			// The alternative body parts are dropped; the separate inline text footer is kept.
+			fixture: "mixed-inline-text-footer.eml",
+			want: []want{
+				{name: partToAttachment(&enmime.Part{ContentType: "text/plain"}, "").Name, contentType: "text/plain", disposition: attachment.DispositionAttachment},
+			},
+		},
+		{
 			fixture: "mixed-attachments.eml",
 			want: []want{
 				{name: "logo.png", contentID: "logo@example.com", contentType: "image/png", disposition: attachment.DispositionInline},

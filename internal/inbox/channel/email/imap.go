@@ -627,12 +627,19 @@ func collectAttachments(envelope *enmime.Envelope) []attachment.Attachment {
 }
 
 // isInlineBodyPart reports whether an inline part is a text or HTML body part (some clients, e.g. Spark, mark body parts
-// inline) rather than an attachment.
+// inline) rather than an attachment. HTML parts are always in the body; a text part only if it is the text version of
+// the HTML body, so a separate text section (e.g. a mailing list footer) is still kept as an attachment.
 func isInlineBodyPart(part *enmime.Part) bool {
 	if part.FileName != "" || part.ContentID != "" {
 		return false
 	}
-	return part.ContentType == "text/plain" || part.ContentType == "text/html"
+	switch part.ContentType {
+	case "text/html":
+		return true
+	case "text/plain":
+		return part.Parent != nil && part.Parent.ContentType == "multipart/alternative"
+	}
+	return false
 }
 
 // dispositionForPart returns inline for parts that have a ContentID, attachment otherwise.
