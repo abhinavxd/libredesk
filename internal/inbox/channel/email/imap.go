@@ -1,12 +1,16 @@
 package email
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"net"
 	"strings"
 	"time"
 
@@ -26,6 +30,9 @@ const (
 	defaultReadInterval      = time.Duration(5 * time.Minute)
 	defaultScanInboxSince    = time.Duration(48 * time.Hour)
 	aliasVerificationTimeout = 10 * time.Minute
+	imapDialTimeout          = 30 * time.Second
+	imapGreetingTimeout      = 30 * time.Second
+	maxIMAPGreetingBytes     = 8192
 )
 
 // Direct recipient headers come first, then the headers MTAs add when forwarding.
@@ -103,7 +110,7 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 	case "none":
 		client, err = imapclient.DialInsecure(address, imapOptions)
 	case "starttls":
-		client, err = imapclient.DialStartTLS(address, imapOptions)
+		client, err = dialStartTLSAfterGreeting(address, imapOptions)
 	case "tls":
 		client, err = imapclient.DialTLS(address, imapOptions)
 	default:
@@ -113,29 +120,42 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 		return fmt.Errorf("failed to connect to IMAP server: %w", err)
 	}
 
-	defer client.Logout()
+	// Wait for the server greeting before sending commands: some servers silently
+	// drop commands sent prior to the greeting, and the greeting sets the initial
+	// connection state (OK / PREAUTH / BYE).
+	if err := client.WaitGreeting(); err != nil {
+		_ = client.Close()
+		return fmt.Errorf("error waiting for IMAP greeting: %w", err)
+	}
 
-	// Authenticate based on auth type
-	if e.authType == imodels.AuthTypeOAuth2 && e.oauth != nil {
-		// Refresh OAuth token if needed
-		oauthConfig, _, err := e.refreshOAuthIfNeeded()
-		if err != nil {
-			return err
-		}
+	defer func() {
+		_ = client.Logout().Wait()
+		_ = client.Close()
+	}()
 
-		// Use XOAUTH2 authentication
-		saslClient := &xoauth2IMAPClient{
-			username: cfg.Username,
-			token:    oauthConfig.AccessToken,
-		}
-		if err := client.Authenticate(saslClient); err != nil {
-			e.flagAuthError()
-			return fmt.Errorf("error authenticating with OAuth to IMAP server: %w", err)
-		}
-	} else {
-		if err := client.Login(cfg.Username, cfg.Password).Wait(); err != nil {
-			e.flagAuthError()
-			return fmt.Errorf("error logging in to the IMAP server: %w", err)
+	// Authenticate only when the greeting left the connection unauthenticated.
+	if client.State() == imap.ConnStateNotAuthenticated {
+		if e.authType == imodels.AuthTypeOAuth2 && e.oauth != nil {
+			// Refresh OAuth token if needed
+			oauthConfig, _, err := e.refreshOAuthIfNeeded()
+			if err != nil {
+				return err
+			}
+
+			// Use XOAUTH2 authentication
+			saslClient := &xoauth2IMAPClient{
+				username: cfg.Username,
+				token:    oauthConfig.AccessToken,
+			}
+			if err := client.Authenticate(saslClient); err != nil {
+				e.flagAuthError()
+				return fmt.Errorf("error authenticating with OAuth to IMAP server: %w", err)
+			}
+		} else {
+			if err := client.Login(cfg.Username, cfg.Password).Wait(); err != nil {
+				e.flagAuthError()
+				return fmt.Errorf("error logging in to the IMAP server: %w", err)
+			}
 		}
 	}
 	e.clearAuthError()
@@ -160,6 +180,93 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 		return err
 	}
 	return e.expireAliasVerifications(ctx, scanStarted.Add(-aliasVerificationTimeout))
+}
+
+// replayConn replays already-read greeting bytes before delegating reads to the underlying connection.
+type replayConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *replayConn) Read(p []byte) (int, error) {
+	return c.r.Read(p)
+}
+
+// parseIMAPGreetingKind returns the normalized greeting status token (e.g. "OK", "PREAUTH", "BYE")
+// from an untagged IMAP greeting line, or "" if the line is not an untagged greeting.
+func parseIMAPGreetingKind(line []byte) string {
+	fields := strings.Fields(string(line))
+	if len(fields) < 2 || fields[0] != "*" {
+		return ""
+	}
+	return strings.ToUpper(fields[1])
+}
+
+// dialStartTLSAfterGreeting connects to an IMAP server, waits for an OK greeting before sending
+// STARTTLS, and then upgrades the connection with imapclient.NewStartTLS.
+// go-imap's DialStartTLS pipelines STARTTLS immediately without waiting for the greeting, which
+// causes servers that drop pre-greeting commands to hang.
+func dialStartTLSAfterGreeting(address string, options *imapclient.Options) (*imapclient.Client, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+
+	conn, err := (&net.Dialer{Timeout: imapDialTimeout}).Dial("tcp", address)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := conn.SetReadDeadline(time.Now().Add(imapGreetingTimeout)); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	br := bufio.NewReaderSize(conn, maxIMAPGreetingBytes)
+	line, err := br.ReadSlice('\n')
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("error reading IMAP greeting: %w", err)
+	}
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+
+	greeting := append([]byte(nil), line...)
+	switch parseIMAPGreetingKind(greeting) {
+	case "OK":
+		// Proceed with STARTTLS below.
+	case "PREAUTH":
+		_ = conn.Close()
+		return nil, fmt.Errorf("server sent PREAUTH on unencrypted connection")
+	case "BYE":
+		_ = conn.Close()
+		return nil, fmt.Errorf("server rejected IMAP connection: %s", strings.TrimSpace(string(greeting)))
+	default:
+		_ = conn.Close()
+		return nil, fmt.Errorf("unexpected IMAP greeting: %s", strings.TrimSpace(string(greeting)))
+	}
+
+	var newOptions imapclient.Options
+	if options != nil {
+		newOptions = *options
+	}
+	var tlsConfig *tls.Config
+	if newOptions.TLSConfig != nil {
+		tlsConfig = newOptions.TLSConfig.Clone()
+	} else {
+		tlsConfig = new(tls.Config)
+	}
+	if tlsConfig.ServerName == "" {
+		tlsConfig.ServerName = host
+	}
+	newOptions.TLSConfig = tlsConfig
+
+	wrapped := &replayConn{
+		Conn: conn,
+		r:    io.MultiReader(bytes.NewReader(greeting), br),
+	}
+	return imapclient.NewStartTLS(wrapped, &newOptions)
 }
 
 // searchMessages searches for messages in the specified time range.

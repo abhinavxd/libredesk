@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -1538,4 +1541,392 @@ func serveEncodedSenderEnvelope(listener net.Listener, from string) error {
 		}
 	}
 	return nil
+}
+
+func testIMAPTLSConfig(t *testing.T) *tls.Config {
+	t.Helper()
+	certificateServer := httptest.NewTLSServer(http.NotFoundHandler())
+	tlsConfig := certificateServer.TLS.Clone()
+	tlsConfig.NextProtos = []string{"imap"}
+	certificateServer.Close()
+	return tlsConfig
+}
+
+// assertNoClientDataBefore verifies the client does not write bytes during wait.
+func assertNoClientDataBefore(conn net.Conn, wait time.Duration) error {
+	if err := conn.SetReadDeadline(time.Now().Add(wait)); err != nil {
+		return err
+	}
+	buf := make([]byte, 128)
+	n, err := conn.Read(buf)
+	if clearErr := conn.SetReadDeadline(time.Time{}); clearErr != nil {
+		return clearErr
+	}
+	if n > 0 {
+		return fmt.Errorf("client sent unexpected data before greeting/close: %q", string(buf[:n]))
+	}
+	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func TestProcessMailboxWaitsForGreetingBeforeCommands(t *testing.T) {
+	for _, tlsMode := range []string{"none", "tls", "starttls"} {
+		t.Run(tlsMode, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			var tlsConfig *tls.Config
+			if tlsMode != "none" {
+				tlsConfig = testIMAPTLSConfig(t)
+				if tlsMode == "tls" {
+					listener = tls.NewListener(listener, tlsConfig)
+				}
+			}
+			t.Cleanup(func() { listener.Close() })
+
+			serverErr := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					serverErr <- err
+					return
+				}
+				defer conn.Close()
+
+				if tlsConn, ok := conn.(*tls.Conn); ok {
+					if err := tlsConn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+						serverErr <- err
+						return
+					}
+					if err := tlsConn.Handshake(); err != nil {
+						serverErr <- err
+						return
+					}
+					if err := tlsConn.SetDeadline(time.Time{}); err != nil {
+						serverErr <- err
+						return
+					}
+				}
+
+				if err := assertNoClientDataBefore(conn, 80*time.Millisecond); err != nil {
+					serverErr <- err
+					return
+				}
+
+				if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					serverErr <- err
+					return
+				}
+
+				greeting := "* OK [CAPABILITY IMAP4rev1] ready\r\n"
+				if tlsMode == "starttls" {
+					greeting = "* OK [CAPABILITY IMAP4rev1 STARTTLS] ready\r\n"
+				}
+				if _, err := io.WriteString(conn, greeting); err != nil {
+					serverErr <- err
+					return
+				}
+
+				reader := bufio.NewReader(conn)
+				loggedIn := false
+				selected := false
+				for {
+					line, err := reader.ReadString('\n')
+					if err != nil {
+						serverErr <- err
+						return
+					}
+					tag, rest, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+					if !ok {
+						serverErr <- fmt.Errorf("malformed IMAP command: %q", line)
+						return
+					}
+					cmd, _, _ := strings.Cut(rest, " ")
+					switch strings.ToUpper(cmd) {
+					case "STARTTLS":
+						if tlsMode != "starttls" {
+							serverErr <- fmt.Errorf("unexpected STARTTLS in mode %s", tlsMode)
+							return
+						}
+						if _, err := io.WriteString(conn, tag+" OK begin TLS\r\n"); err != nil {
+							serverErr <- err
+							return
+						}
+						tlsConn := tls.Server(conn, tlsConfig)
+						if err := tlsConn.Handshake(); err != nil {
+							serverErr <- err
+							return
+						}
+						conn = tlsConn
+						reader = bufio.NewReader(conn)
+					case "CAPABILITY":
+						if _, err := io.WriteString(conn, "* CAPABILITY IMAP4rev1\r\n"+tag+" OK capability\r\n"); err != nil {
+							serverErr <- err
+							return
+						}
+					case "LOGIN":
+						if tlsMode == "starttls" {
+							if _, ok := conn.(*tls.Conn); !ok {
+								serverErr <- fmt.Errorf("LOGIN sent before STARTTLS completed")
+								return
+							}
+						}
+						loggedIn = true
+						if _, err := io.WriteString(conn, tag+" OK [CAPABILITY IMAP4rev1] logged in\r\n"); err != nil {
+							serverErr <- err
+							return
+						}
+					case "SELECT":
+						if !loggedIn {
+							serverErr <- fmt.Errorf("SELECT sent before LOGIN")
+							return
+						}
+						selected = true
+						if _, err := io.WriteString(conn, "* 0 EXISTS\r\n* OK [UIDVALIDITY 1] valid\r\n"+tag+" OK [READ-WRITE] selected\r\n"); err != nil {
+							serverErr <- err
+							return
+						}
+					case "SEARCH":
+						if !selected {
+							serverErr <- fmt.Errorf("SEARCH sent before SELECT")
+							return
+						}
+						if _, err := io.WriteString(conn, "* SEARCH\r\n"+tag+" OK searched\r\n"); err != nil {
+							serverErr <- err
+							return
+						}
+					case "LOGOUT":
+						if _, err := io.WriteString(conn, "* BYE closing\r\n"+tag+" OK logged out\r\n"); err != nil {
+							serverErr <- err
+							return
+						}
+						serverErr <- nil
+						return
+					default:
+						serverErr <- fmt.Errorf("unexpected IMAP command: %q", line)
+						return
+					}
+				}
+			}()
+
+			logger := logf.New(logf.Opts{Writer: io.Discard})
+			e := &Email{
+				primary:      "support@example.com",
+				uuid:         "inbox-uuid",
+				lo:           &logger,
+				messageStore: &fakeMessageStore{},
+				userStore:    fakeUserStore{},
+			}
+			host, portText, err := net.SplitHostPort(listener.Addr().String())
+			require.NoError(t, err)
+			portNum, err := strconv.Atoi(portText)
+			require.NoError(t, err)
+			cfg := imodels.IMAPConfig{
+				Host:          host,
+				Port:          portNum,
+				Username:      "test",
+				Password:      "secret",
+				Mailbox:       "INBOX",
+				TLSType:       tlsMode,
+				TLSSkipVerify: tlsMode != "none",
+			}
+
+			require.NoError(t, e.processMailbox(t.Context(), time.Hour, cfg))
+			require.NoError(t, <-serverErr)
+		})
+	}
+}
+
+func TestProcessMailboxSkipsLoginOnPreAuthGreeting(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { listener.Close() })
+
+	serverErr := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer conn.Close()
+
+		if err := assertNoClientDataBefore(conn, 80*time.Millisecond); err != nil {
+			serverErr <- err
+			return
+		}
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			serverErr <- err
+			return
+		}
+		if _, err := io.WriteString(conn, "* PREAUTH [CAPABILITY IMAP4rev1] authenticated\r\n"); err != nil {
+			serverErr <- err
+			return
+		}
+
+		reader := bufio.NewReader(conn)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			tag, rest, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+			if !ok {
+				serverErr <- fmt.Errorf("malformed IMAP command: %q", line)
+				return
+			}
+			cmd, _, _ := strings.Cut(rest, " ")
+			switch strings.ToUpper(cmd) {
+			case "LOGIN", "AUTHENTICATE":
+				serverErr <- fmt.Errorf("unexpected auth command after PREAUTH greeting: %q", line)
+				return
+			case "CAPABILITY":
+				if _, err := io.WriteString(conn, "* CAPABILITY IMAP4rev1\r\n"+tag+" OK capability\r\n"); err != nil {
+					serverErr <- err
+					return
+				}
+			case "SELECT":
+				if _, err := io.WriteString(conn, "* 0 EXISTS\r\n* OK [UIDVALIDITY 1] valid\r\n"+tag+" OK [READ-WRITE] selected\r\n"); err != nil {
+					serverErr <- err
+					return
+				}
+			case "SEARCH":
+				if _, err := io.WriteString(conn, "* SEARCH\r\n"+tag+" OK searched\r\n"); err != nil {
+					serverErr <- err
+					return
+				}
+			case "LOGOUT":
+				if _, err := io.WriteString(conn, "* BYE closing\r\n"+tag+" OK logged out\r\n"); err != nil {
+					serverErr <- err
+					return
+				}
+				serverErr <- nil
+				return
+			default:
+				serverErr <- fmt.Errorf("unexpected IMAP command: %q", line)
+				return
+			}
+		}
+	}()
+
+	logger := logf.New(logf.Opts{Writer: io.Discard})
+	e := &Email{
+		primary:      "support@example.com",
+		uuid:         "inbox-uuid",
+		lo:           &logger,
+		messageStore: &fakeMessageStore{},
+		userStore:    fakeUserStore{},
+	}
+	host, portText, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	portNum, err := strconv.Atoi(portText)
+	require.NoError(t, err)
+	cfg := imodels.IMAPConfig{
+		Host: host, Port: portNum, Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none",
+	}
+
+	require.NoError(t, e.processMailbox(t.Context(), time.Hour, cfg))
+	require.NoError(t, <-serverErr)
+}
+
+func TestProcessMailboxRejectsByeAndStartTLSPreAuthWithoutCommands(t *testing.T) {
+	cases := []struct {
+		name     string
+		tlsMode  string
+		greeting string
+	}{
+		{name: "none-bye", tlsMode: "none", greeting: "* BYE server busy\r\n"},
+		{name: "tls-bye", tlsMode: "tls", greeting: "* BYE server busy\r\n"},
+		{name: "starttls-bye", tlsMode: "starttls", greeting: "* BYE server busy\r\n"},
+		{name: "starttls-preauth", tlsMode: "starttls", greeting: "* PREAUTH [CAPABILITY IMAP4rev1] already authenticated\r\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			if tc.tlsMode == "tls" {
+				listener = tls.NewListener(listener, testIMAPTLSConfig(t))
+			}
+			t.Cleanup(func() { listener.Close() })
+
+			serverErr := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					serverErr <- err
+					return
+				}
+				defer conn.Close()
+
+				if tlsConn, ok := conn.(*tls.Conn); ok {
+					if err := tlsConn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+						serverErr <- err
+						return
+					}
+					if err := tlsConn.Handshake(); err != nil {
+						serverErr <- err
+						return
+					}
+					if err := tlsConn.SetDeadline(time.Time{}); err != nil {
+						serverErr <- err
+						return
+					}
+				}
+
+				if err := assertNoClientDataBefore(conn, 50*time.Millisecond); err != nil {
+					serverErr <- err
+					return
+				}
+				if _, err := io.WriteString(conn, tc.greeting); err != nil {
+					serverErr <- err
+					return
+				}
+				// Verify no command (LOGIN, STARTTLS, LOGOUT, CAPABILITY) is written after the rejected greeting.
+				serverErr <- assertNoClientDataBefore(conn, 80*time.Millisecond)
+			}()
+
+			authFailed := false
+			logger := logf.New(logf.Opts{Writer: io.Discard})
+			e := &Email{
+				primary:      "support@example.com",
+				uuid:         "inbox-uuid",
+				lo:           &logger,
+				messageStore: &fakeMessageStore{},
+				userStore:    fakeUserStore{},
+				authStatusCallback: func(_ int, ok bool) {
+					if !ok {
+						authFailed = true
+					}
+				},
+			}
+			host, portText, err := net.SplitHostPort(listener.Addr().String())
+			require.NoError(t, err)
+			portNum, err := strconv.Atoi(portText)
+			require.NoError(t, err)
+			cfg := imodels.IMAPConfig{
+				Host:          host,
+				Port:          portNum,
+				Username:      "test",
+				Password:      "secret",
+				Mailbox:       "INBOX",
+				TLSType:       tc.tlsMode,
+				TLSSkipVerify: tc.tlsMode != "none",
+			}
+
+			err = e.processMailbox(t.Context(), time.Hour, cfg)
+			require.Error(t, err)
+			require.False(t, authFailed, "rejected greeting should not flag auth credentials as invalid")
+			require.NoError(t, <-serverErr)
+		})
+	}
 }
