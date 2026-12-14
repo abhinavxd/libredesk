@@ -55,4 +55,35 @@ func TestSendEmailVerificationUsesCurrentEmail(t *testing.T) {
 	if !slices.Equal(mailer.recipients, []string{current}) || conv.Contact.Email.String != current {
 		t.Fatalf("sent to %v, assistant has %q, want %q", mailer.recipients, conv.Contact.Email.String, current)
 	}
+
+	if err := m.user.UpdateVisitorEmail(conv.ContactID, "other@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	set := setContactEmailTool{m: m, conv: &conv}
+	if _, err := set.Execute(t.Context(), `{"email":"new@example.com"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tool.Execute(t.Context(), "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(mailer.recipients, []string{current, current}) {
+		t.Fatalf("verification after email correction went to %v", mailer.recipients)
+	}
+
+	if err := m.storePendingOTP(conv.UUID, "123456", current); err != nil {
+		t.Fatal(err)
+	}
+	if upgraded, err := m.user.UpgradeVisitorToContact(conv.ContactID, current); err != nil || !upgraded {
+		t.Fatalf("expected visitor upgrade, got %v, %v", upgraded, err)
+	}
+	if _, err := set.Execute(t.Context(), `{"email":"other@example.com"}`); err != nil {
+		t.Fatal(err)
+	}
+	check := checkEmailVerificationTool{m: m, conv: &conv}
+	if _, err := check.Execute(t.Context(), `{"code":"123456"}`); err != nil || !m.isConversationVerified(conv.UUID, current) {
+		t.Fatalf("rejected email change invalidated the pending code: %v", err)
+	}
+	if _, err := set.Execute(t.Context(), `{"email":"other@example.com"}`); err != nil || !m.isConversationVerified(conv.UUID, current) {
+		t.Fatalf("rejected email change cleared verification: %v", err)
+	}
 }

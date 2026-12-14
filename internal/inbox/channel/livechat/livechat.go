@@ -539,26 +539,25 @@ func (lc *LiveChat) AddClient(userID string, disconnect func()) (*Client, error)
 	return client, nil
 }
 
-// RemoveClient removes a client from the live chat session.
-func (lc *LiveChat) RemoveClient(c *Client) {
+// RemoveClient closes the channel and reports whether this client was still registered.
+func (lc *LiveChat) RemoveClient(c *Client) bool {
 	lc.clientsMutex.Lock()
 	defer lc.clientsMutex.Unlock()
-	if clients, exists := lc.clients[c.ID]; exists {
-		for i, client := range clients {
-			if client == c {
-				// Remove the client from the slice
-				lc.clients[c.ID] = append(clients[:i], clients[i+1:]...)
-
-				// If no more clients for this user, remove the entry entirely
-				if len(lc.clients[c.ID]) == 0 {
-					delete(lc.clients, c.ID)
-				}
-
-				lc.lo.Debug("client removed from live chat", "client_id", c.ID)
-				return
-			}
+	clients := lc.clients[c.ID]
+	for i, client := range clients {
+		if client != c {
+			continue
 		}
+		c.CloseChannel()
+		if len(clients) == 1 {
+			delete(lc.clients, c.ID)
+		} else {
+			lc.clients[c.ID] = append(clients[:i], clients[i+1:]...)
+		}
+		lc.lo.Debug("client removed from live chat", "client_id", c.ID)
+		return true
 	}
+	return false
 }
 
 // BroadcastTypingToClients broadcasts typing status to specific widget clients for a conversation.

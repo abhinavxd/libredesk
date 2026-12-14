@@ -37,12 +37,8 @@ func handleWidgetCampaign(r *fastglue.Request) error {
 	}
 	ctx.Now = time.Now()
 	// An email reply can turn a visitor into a contact without signing them in.
-	session := getWidgetSession(r)
-	ctx.Visitor = session.ExternalUserID == ""
-	contact, err := widgetContact(r)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
+	contact := widgetContact(r)
+	ctx.Visitor = contact.ExternalUserID.String == ""
 	ctx.ContactID = contact.ID
 	inbox, err := getWidgetInbox(r)
 	if err != nil {
@@ -56,7 +52,7 @@ func handleWidgetCampaign(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, campaignInputError(app))
 	}
-	if err := checkConversationPermissions(app, config, session.IsVisitor, contact.ID, inbox.ID); err != nil {
+	if err := checkConversationPermissions(app, config, getWidgetIsVisitor(r), contact.ID, inbox.ID); err != nil {
 		return r.SendEnvelope(nil)
 	}
 	loc, err := time.LoadLocation(app.setting.GetAppTimezone())

@@ -45,8 +45,19 @@ func TestVisitorUpdatesAfterUpgrade(t *testing.T) {
 	}
 
 	visitor := insertVisitor(t, db, "visitor@example.com")
+	db.MustExec(`INSERT INTO conversation_participants (conversation_id, user_id) VALUES ($1, $2)`, id, target)
+	var chatID int
+	if err := db.Get(&chatID, `INSERT INTO conversations (inbox_id, contact_id, status_id)
+		SELECT inbox_id, $1, status_id FROM conversations WHERE id = $2 RETURNING id`, visitor, id); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO conversation_participants (conversation_id, user_id) VALUES ($1, $3), ($2, $3)`, id, chatID, visitor)
 	if merged, err := m.MergeVisitorToContact(visitor, target); err != nil || !merged {
 		t.Fatalf("expected to merge active visitor, got %v, %v", merged, err)
+	}
+	var chats []int
+	if err := db.Select(&chats, `SELECT conversation_id FROM conversation_participants WHERE user_id = $1 ORDER BY conversation_id`, target); err != nil || !slices.Equal(chats, []int{id, chatID}) {
+		t.Fatalf("expected the contact in both conversations, got %v, %v", chats, err)
 	}
 }
 

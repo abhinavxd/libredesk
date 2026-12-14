@@ -88,11 +88,15 @@ func (sc *safeConn) WriteJSON(v any) error {
 	return nil
 }
 
-func (sc *safeConn) WriteMessage(msgType int, data []byte) error {
+// A rejoin closes the old client, but its channel can still contain queued messages.
+func (sc *safeConn) WriteMessage(client *livechat.Client, data []byte) error {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	if client.IsClosed() {
+		return nil
+	}
 	sc.conn.SetWriteDeadline(time.Now().Add(wsWriteDeadline))
-	if err := sc.conn.WriteMessage(msgType, data); err != nil {
+	if err := sc.conn.WriteMessage(websocket.TextMessage, data); err != nil {
 		sc.conn.Close()
 		return err
 	}
@@ -124,18 +128,17 @@ func handleWidgetWS(r *fastglue.Request) error {
 		sc := &safeConn{conn: conn}
 
 		var (
-			client       *livechat.Client
-			liveChat     *livechat.LiveChat
-			inboxUUID    string
-			userID       int
-			joinAttempts int
+			client         *livechat.Client
+			liveChat       *livechat.LiveChat
+			externalUserID string
+			userID         int
+			joinAttempts   int
 		)
 
 		defer func() {
 			conn.Close()
 			if client != nil && liveChat != nil {
 				liveChat.RemoveClient(client)
-				client.CloseChannel()
 			}
 		}()
 
@@ -164,11 +167,10 @@ func handleWidgetWS(r *fastglue.Request) error {
 				// Clean up previous client on re-join.
 				if client != nil && liveChat != nil {
 					liveChat.RemoveClient(client)
-					client.CloseChannel()
 				}
-				client, liveChat, inboxUUID, userID = nil, nil, "", 0
+				client, liveChat, externalUserID, userID = nil, nil, "", 0
 
-				joinedClient, joinedLiveChat, joinedInboxUUID, joinedUserID, err := handleInboxJoin(app, sc, msg.Data, msg.Token, clientIP)
+				joinedClient, joinedLiveChat, joinedExternalUserID, joinedUserID, err := handleInboxJoin(app, sc, msg.Data, msg.Token, clientIP)
 				if err != nil {
 					app.lo.Debug("error handling widget join", "error", err)
 					sendWidgetError(sc, "Failed to join conversation")
@@ -176,27 +178,37 @@ func handleWidgetWS(r *fastglue.Request) error {
 				}
 				client = joinedClient
 				liveChat = joinedLiveChat
-				inboxUUID = joinedInboxUUID
+				externalUserID = joinedExternalUserID
 				userID = joinedUserID
-
+				continue
 			case WidgetMsgTypeTyping:
-				if userID == 0 || inboxUUID == "" {
+				if userID == 0 || !sc.allow(msg.Type, wsMinIntervalTyping) {
 					continue
 				}
-				if !sc.allow(WidgetMsgTypeTyping, wsMinIntervalTyping) {
-					continue
-				}
-				handleWidgetTyping(app, msg.Data, userID)
-
 			case WidgetMsgTypePageVisit:
-				if userID > 0 && sc.allow(WidgetMsgTypePageVisit, wsMinIntervalPageVisit) {
-					handleWidgetPageVisit(app, msg.Data, userID)
-				}
-
-			case WidgetMsgTypePing:
-				if !sc.allow(WidgetMsgTypePing, wsMinIntervalPing) {
+				if userID == 0 || !sc.allow(msg.Type, wsMinIntervalPageVisit) {
 					continue
 				}
+			case WidgetMsgTypePing:
+				if !sc.allow(msg.Type, wsMinIntervalPing) {
+					continue
+				}
+			default:
+				continue
+			}
+
+			// A quiet socket can keep sending activity after its visitor was merged or signed in.
+			if userID > 0 {
+				if _, err := sessionContact(app, userID, externalUserID); err != nil {
+					return
+				}
+			}
+			switch msg.Type {
+			case WidgetMsgTypeTyping:
+				handleWidgetTyping(app, msg.Data, userID)
+			case WidgetMsgTypePageVisit:
+				handleWidgetPageVisit(app, msg.Data, userID)
+			case WidgetMsgTypePing:
 				if userID > 0 {
 					wasOffline, err := app.user.UpdateLastActive(userID)
 					if err != nil {
@@ -243,12 +255,9 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 		}
 	}
 
-	session, err := loadSession(app, token, config)
+	contact, err := loadSession(app, token, inbox.ID, config)
 	if err != nil {
 		return nil, nil, "", 0, fmt.Errorf("session token validation failed: %w", err)
-	}
-	if session.InboxID != inbox.ID {
-		return nil, nil, "", 0, fmt.Errorf("session does not belong to this inbox")
 	}
 
 	lcInbox, err := app.inbox.Get(inbox.ID)
@@ -261,7 +270,7 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 		return nil, nil, "", 0, fmt.Errorf("inbox is not a live chat inbox")
 	}
 
-	userIDStr := fmt.Sprintf("%d", session.UserID)
+	userIDStr := fmt.Sprintf("%d", contact.ID)
 	// fasthttp makes Close a no-op on a hijacked conn; expiring the read deadline is what drops it.
 	client, err := liveChat.AddClient(userIDStr, func() {
 		sc.conn.SetReadDeadline(time.Now())
@@ -277,7 +286,17 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 			}
 		}()
 		for msgData := range client.Channel {
-			if err := sc.WriteMessage(websocket.TextMessage, msgData); err != nil {
+			if client.IsClosed() {
+				return
+			}
+			// An open tab can outlive the identity it joined with.
+			if _, err := sessionContact(app, contact.ID, contact.ExternalUserID.String); err != nil {
+				if liveChat.RemoveClient(client) {
+					sc.conn.SetReadDeadline(time.Now())
+				}
+				return
+			}
+			if err := sc.WriteMessage(client, msgData); err != nil {
 				app.lo.Error("error forwarding message to widget client", "error", err)
 				return
 			}
@@ -289,13 +308,12 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 		Data: json.RawMessage(`{"message":"namaste!"}`),
 	}); err != nil {
 		liveChat.RemoveClient(client)
-		client.CloseChannel()
 		return nil, nil, "", 0, err
 	}
 
 	app.lo.Debug("widget client joined live chat", "user_id", userIDStr, "inbox_uuid", joinData.InboxID)
 
-	return client, liveChat, joinData.InboxID, session.UserID, nil
+	return client, liveChat, contact.ExternalUserID.String, contact.ID, nil
 }
 
 func handleWidgetTyping(app *App, data json.RawMessage, userID int) {
@@ -304,7 +322,6 @@ func handleWidgetTyping(app *App, data json.RawMessage, userID int) {
 		return
 	}
 
-	// userID was already validated during WS join.
 	conversation, err := app.conversation.GetConversation(0, typingData.ConversationUUID, "")
 	if err != nil || conversation.ContactID != userID {
 		return

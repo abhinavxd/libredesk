@@ -17,10 +17,7 @@ func handleWidgetCampaignReply(r *fastglue.Request, req chatInitReq, inbox imode
 	}
 	unlock := app.proactive.Lock()
 	defer unlock()
-	contact, err := widgetContact(r)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
+	contact := widgetContact(r)
 	delivery, err := app.proactive.Get(req.DeliveryID, inbox.ID, req.BrowserKey, contact.ID)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
@@ -54,7 +51,6 @@ func handleWidgetCampaignReply(r *fastglue.Request, req chatInitReq, inbox imode
 			if err != nil {
 				return sendErrorEnvelope(r, err)
 			}
-			visitor = true
 		}
 		if err := canReply(r, conversation); err != nil {
 			return sendErrorEnvelope(r, err)
@@ -69,9 +65,8 @@ func handleWidgetCampaignReply(r *fastglue.Request, req chatInitReq, inbox imode
 			if err != nil {
 				return sendErrorEnvelope(r, err)
 			}
-			visitor = true
 		} else {
-			attrs = saveContactAttrsAndCollectConvoAttrs(app, contact.ID, nil, req.FormData, config)
+			attrs = saveContactAttrsAndCollectConvoAttrs(app, contact.ID, req.FormData, config)
 		}
 		if err := checkConversationPermissions(app, config, visitor, contact.ID, inbox.ID); err != nil {
 			return sendErrorEnvelope(r, err)

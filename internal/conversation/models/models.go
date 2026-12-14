@@ -239,7 +239,7 @@ type Conversation struct {
 	IncomingTo                []string               `db:"-" json:"-"`
 }
 
-type HandoffForm struct {
+type ChatForm struct {
 	Name                   string
 	Email                  string
 	Phone                  string

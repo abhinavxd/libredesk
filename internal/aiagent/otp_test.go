@@ -61,7 +61,7 @@ func TestCheckPendingOTP(t *testing.T) {
 	m, mr := newOTPTestManager(t)
 	const conv, email, code = "conv-a", "john@example.com", "123456"
 
-	ok, err := m.checkPendingOTP(conv, code)
+	ok, err := m.checkPendingOTP(conv, code, email)
 	if err != nil || ok {
 		t.Errorf("check without a pending code = (%v, %v), want (false, nil)", ok, err)
 	}
@@ -69,11 +69,11 @@ func TestCheckPendingOTP(t *testing.T) {
 	if err := m.storePendingOTP(conv, code, "  John@Example.COM "); err != nil {
 		t.Fatal(err)
 	}
-	ok, err = m.checkPendingOTP(conv, "999999")
+	ok, err = m.checkPendingOTP(conv, "999999", email)
 	if err != nil || ok {
 		t.Errorf("wrong code = (%v, %v), want (false, nil)", ok, err)
 	}
-	ok, err = m.checkPendingOTP(conv, code)
+	ok, err = m.checkPendingOTP(conv, code, email)
 	if err != nil || !ok {
 		t.Fatalf("correct code = (%v, %v), want (true, nil)", ok, err)
 	}
@@ -87,39 +87,55 @@ func TestCheckPendingOTP(t *testing.T) {
 		t.Error("conversation must be verified after a correct code")
 	}
 
-	ok, err = m.checkPendingOTP(conv, code)
+	ok, err = m.checkPendingOTP(conv, code, email)
 	if err != nil || ok {
 		t.Errorf("code replay = (%v, %v), want (false, nil)", ok, err)
 	}
 }
 
+func TestCheckPendingOTPChangedEmail(t *testing.T) {
+	m, mr := newOTPTestManager(t)
+	const conv, email, code = "chat", "sam@example.com", "123456"
+	for _, current := range []string{"other@example.com", "", " "} {
+		if err := m.storePendingOTP(conv, code, email); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := m.checkPendingOTP(conv, code, current); err != nil || ok {
+			t.Fatalf("verification after email changed to %q = %v, %v", current, ok, err)
+		}
+		if mr.Exists(otpPendingKey(conv)) || mr.Exists(otpVerifiedKey(conv)) {
+			t.Fatal("a stale code must expire without verifying the conversation")
+		}
+	}
+}
+
 func TestCheckPendingOTPAttemptCap(t *testing.T) {
 	m, mr := newOTPTestManager(t)
-	const conv, code = "conv-a", "123456"
+	const conv, code, email = "conv-a", "123456", "john@example.com"
 
-	if err := m.storePendingOTP(conv, code, "john@example.com"); err != nil {
+	if err := m.storePendingOTP(conv, code, email); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < otpMaxAttempts; i++ {
-		if ok, _ := m.checkPendingOTP(conv, "000000"); ok {
+		if ok, _ := m.checkPendingOTP(conv, "000000", email); ok {
 			t.Fatal("wrong code must not verify")
 		}
 	}
 	if mr.Exists(otpPendingKey(conv)) {
 		t.Error("pending key must be deleted at the attempt cap")
 	}
-	if ok, _ := m.checkPendingOTP(conv, code); ok {
+	if ok, _ := m.checkPendingOTP(conv, code, email); ok {
 		t.Error("correct code must not verify after the attempt cap")
 	}
 }
 
 func TestCheckPendingOTPLegacyAndCorruptPayloads(t *testing.T) {
 	m, mr := newOTPTestManager(t)
-	const conv = "conv-a"
+	const conv, email = "conv-a", "john@example.com"
 
 	// Pending record from a build that stored no attested email.
 	mr.Set(otpPendingKey(conv), `{"code":"123456"}`)
-	ok, err := m.checkPendingOTP(conv, "123456")
+	ok, err := m.checkPendingOTP(conv, "123456", email)
 	if err != nil || ok {
 		t.Errorf("legacy pending without email = (%v, %v), want (false, nil)", ok, err)
 	}
@@ -131,7 +147,7 @@ func TestCheckPendingOTPLegacyAndCorruptPayloads(t *testing.T) {
 	}
 
 	mr.Set(otpPendingKey(conv), "not-json")
-	if ok, err := m.checkPendingOTP(conv, "123456"); err == nil || ok {
+	if ok, err := m.checkPendingOTP(conv, "123456", email); err == nil || ok {
 		t.Errorf("corrupt pending = (%v, %v), want (false, error)", ok, err)
 	}
 	if mr.Exists(otpPendingKey(conv)) {
@@ -166,7 +182,7 @@ func TestVerifiedDoesNotSurviveEmailRebind(t *testing.T) {
 	if err := m.storePendingOTP(conv.UUID, "123456", conv.Contact.Email.String); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := m.checkPendingOTP(conv.UUID, "123456"); !ok || !m.isContactVerified(conv) {
+	if ok, _ := m.checkPendingOTP(conv.UUID, "123456", conv.Contact.Email.String); !ok || !m.isContactVerified(conv) {
 		t.Fatal("the verified email was rejected")
 	}
 
@@ -198,7 +214,7 @@ func TestVerifiedTTL(t *testing.T) {
 	if got := mr.TTL(otpPendingKey(conv)); got != otpPendingTTL {
 		t.Errorf("pending TTL = %v, want %v", got, otpPendingTTL)
 	}
-	if ok, _ := m.checkPendingOTP(conv, "123456"); !ok {
+	if ok, _ := m.checkPendingOTP(conv, "123456", email); !ok {
 		t.Fatal("verification must succeed")
 	}
 	if got := mr.TTL(otpVerifiedKey(conv)); got != otpVerifiedTTL {
@@ -212,13 +228,13 @@ func TestVerifiedTTL(t *testing.T) {
 
 func TestWrongAttemptKeepsPendingTTL(t *testing.T) {
 	m, mr := newOTPTestManager(t)
-	const conv = "conv-a"
+	const conv, email = "conv-a", "john@example.com"
 
-	if err := m.storePendingOTP(conv, "123456", "john@example.com"); err != nil {
+	if err := m.storePendingOTP(conv, "123456", email); err != nil {
 		t.Fatal(err)
 	}
 	mr.FastForward(otpPendingTTL / 2)
-	if ok, _ := m.checkPendingOTP(conv, "000000"); ok {
+	if ok, _ := m.checkPendingOTP(conv, "000000", email); ok {
 		t.Fatal("wrong code must not verify")
 	}
 	if got := mr.TTL(otpPendingKey(conv)); got != otpPendingTTL/2 {
@@ -295,7 +311,7 @@ func TestPendingOTPConversationLimits(t *testing.T) {
 			if got, _ := mr.Get(otpAddressKeyPrefix + email); got != "1" {
 				t.Errorf("blocked send changed the address count to %q", got)
 			}
-			if ok, err := m.checkPendingOTP(chat, "123456"); err != nil || !ok {
+			if ok, err := m.checkPendingOTP(chat, "123456", email); err != nil || !ok {
 				t.Fatalf("blocked send replaced the previous code: %v", err)
 			}
 		})

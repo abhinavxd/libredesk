@@ -42,7 +42,7 @@ func TestSubmitHandoffForm(t *testing.T) {
 
 	conv := models.Conversation{ID: conversationID, ContactID: contactID, AssignedUserID: null.IntFrom(assistantID)}
 	conv.Contact.Type = "visitor"
-	form := models.HandoffForm{Email: "sam@example.com"}
+	form := models.ChatForm{Email: "sam@example.com"}
 	pending := insertMessage(`{"handoff_form_pending": true, "ai_assistant_id": 7}`)
 	if err := m.SubmitHandoffForm(conv, form); err != nil {
 		t.Fatal(err)

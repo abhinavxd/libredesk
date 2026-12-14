@@ -13,6 +13,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/setting"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx/types"
 	"github.com/valyala/fasthttp"
@@ -36,12 +37,12 @@ func TestCampaignAudienceAfterVisitorUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var session WidgetSession
-	var senderID int
-	if err := db.Get(&session.InboxID, `INSERT INTO inboxes (name, channel) VALUES ('Chat', 'livechat') RETURNING id`); err != nil {
+	var contact umodels.User
+	var inboxID, senderID int
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Chat', 'livechat') RETURNING id`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Get(&session.UserID, `INSERT INTO users (type, first_name) VALUES ('contact', 'Sam') RETURNING id`); err != nil {
+	if err := db.Get(&contact, `INSERT INTO users (type, first_name) VALUES ('contact', 'Sam') RETURNING id, type`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Get(&senderID, `INSERT INTO users (type, first_name, email) VALUES ('agent', 'Alex', 'alex@example.com') RETURNING id`); err != nil {
@@ -58,8 +59,8 @@ func TestCampaignAudienceAfterVisitorUpgrade(t *testing.T) {
 	check := func(want string) {
 		t.Helper()
 		ctx := &fasthttp.RequestCtx{}
-		ctx.SetUserValue(ctxWidgetSession, &session)
-		ctx.SetUserValue(ctxWidgetInbox, imodels.Inbox{ID: session.InboxID})
+		ctx.SetUserValue(ctxWidgetContact, contact)
+		ctx.SetUserValue(ctxWidgetInbox, imodels.Inbox{ID: inboxID})
 		ctx.SetUserValue(ctxWidgetConfig, config)
 		ctx.Request.Header.SetContentType("application/json")
 		ctx.Request.SetBodyString(`{"browser_key":"00000000-0000-4000-8000-000000000001","session_key":"00000000-0000-4000-8000-000000000002"}`)
@@ -72,10 +73,7 @@ func TestCampaignAudienceAfterVisitorUpgrade(t *testing.T) {
 		}
 	}
 	check(config.Campaigns[1].ID)
-	session.ExternalUserID = "customer"
-	if updated, err := app.user.SetExternalUserID(session.UserID, session.ExternalUserID); err != nil || !updated {
-		t.Fatalf("linking login: %v, %v", updated, err)
-	}
+	contact.ExternalUserID = null.StringFrom("customer")
 	check(config.Campaigns[0].ID)
 }
 

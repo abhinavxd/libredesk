@@ -33,7 +33,7 @@
 
     <!-- Message input (only when pre-chat form is not shown) -->
     <MessageInput
-      v-if="!showPreChatForm && !isConversationClosed && !chatStore.pendingHandoffMessageUUID"
+      v-if="!showPreChatForm && !isConversationClosed && !chatStore.showHandoffForm"
       ref="messageInput"
       @error="handleError"
     />
@@ -58,7 +58,6 @@ import ChatMessages from '@widget/components/ChatMessages.vue'
 import MessageInput from '@widget/components/MessageInput.vue'
 import PreChatForm from '@widget/components/PreChatForm.vue'
 import ProactiveMessage from '@widget/components/ProactiveMessage.vue'
-import { resolvePreChatForm } from '@widget/utils/preChatForm.js'
 
 import { useProactiveStore } from '@widget/store/proactive.js'
 const proactive = useProactiveStore()
@@ -72,31 +71,10 @@ const isInitializing = ref(false)
 const isSubmittingHandoffForm = ref(false)
 const config = computed(() => widgetStore.config)
 
-// Determine if pre-chat form should be shown
 const showPreChatForm = computed(() => {
-  const preChatForm = resolvePreChatForm(
-    config.value?.prechat_form,
-    userStore.isVisitor
-  )
-
-  // Must be enabled and not submitted
-  if (!preChatForm.enabled || preChatFormSubmitted.value) {
-    return false
-  }
-
-  if (preChatForm.handoff_only) {
-    return false
-  }
-
-  // Atleast one field must be enabled
-  const hasEnabledFields = preChatForm.fields?.some((field) => field.enabled)
-  if (!hasEnabledFields) {
-    return false
-  }
-
-  const isAnonymous = !userStore.userSessionToken
-  const isNewConversation = !!userStore.userSessionToken && !chatStore.currentConversation?.uuid
-  return isAnonymous || isNewConversation
+  const form = chatStore.preChatForm
+  return form.enabled && !form.handoff_only && !preChatFormSubmitted.value &&
+    (!userStore.userSessionToken || !chatStore.currentConversation?.uuid)
 })
 
 // Check if conversation is closed and replies are not allowed
@@ -140,6 +118,7 @@ const submitHandoffForm = async ({ formData, message }) => {
     chatStore.handoffDraft = {}
   } catch (error) {
     errorMessage.value = handleHTTPError(error).message
+    if (userStore.isVisitor) await userStore.refreshUserMeta()
   } finally {
     isSubmittingHandoffForm.value = false
   }

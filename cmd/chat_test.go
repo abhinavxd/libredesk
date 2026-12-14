@@ -9,11 +9,13 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
@@ -97,12 +99,22 @@ func TestValidateHandoffFormUsesSubmittedContactDetails(t *testing.T) {
 		IsDefault: true,
 	}}
 
-	name, _, _, _, err := validateFormData(nil, map[string]any{"name": "QA Visitor"}, config, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if name != "QA Visitor" {
-		t.Fatalf("got name %q", name)
+	for _, tc := range []struct{ kind, first, last, externalID, want string }{
+		{"visitor", "Known", "", "", "Submitted"},
+		{"contact", "Known", "", "", "Known"},
+		{"contact", "Visitor", "", "", "Submitted"},
+		{"contact", "Sam", "", "", "Submitted"},
+		{"contact", "Sam", "Smith", "", "Sam"},
+		{"contact", "Sam", "", "customer", "Sam"},
+	} {
+		contact := cmodels.ConversationContact{
+			Type: tc.kind, FirstName: tc.first, LastName: tc.last,
+			Email: null.StringFrom("sam@example.com"), ExternalUserID: null.StringFrom(tc.externalID),
+		}
+		form, err := validateFormData(nil, map[string]any{"name": "Submitted"}, config, contact)
+		if err != nil || form.Name != tc.want {
+			t.Fatalf("%s name = %q, %v, want %q", tc.kind, form.Name, err, tc.want)
+		}
 	}
 }
 
@@ -127,13 +139,16 @@ func TestWidgetSessionAfterContactUpgrade(t *testing.T) {
 	if upgraded, err := app.user.UpgradeVisitorToContact(id, "sam@example.com"); err != nil || !upgraded {
 		t.Fatalf("expected visitor upgrade, got %v, %v", upgraded, err)
 	}
-	if session, err := loadSession(app, token, livechat.Config{}); err != nil || session.IsVisitor {
-		t.Fatalf("expected an upgraded contact session, got %v, %v", session, err)
+	if _, err := loadSession(app, token, 2 /** inboxID **/, livechat.Config{}); err == nil {
+		t.Fatal("session accepted in another inbox")
+	}
+	if contact, err := loadSession(app, token, 1 /** inboxID **/, livechat.Config{}); err != nil || contact.Type != "contact" {
+		t.Fatalf("expected an upgraded contact session, got %v, %v", contact.Type, err)
 	}
 	if _, err := app.user.SetExternalUserID(id, "customer"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadSession(app, token, livechat.Config{}); err == nil {
+	if _, err := loadSession(app, token, 1 /** inboxID **/, livechat.Config{}); err == nil {
 		t.Fatal("visitor session inherited an external login")
 	}
 
@@ -159,14 +174,14 @@ func TestWidgetSessionStorageFailureIsVisible(t *testing.T) {
 	lo := logf.New(logf.Opts{Writer: &logs})
 	app := &App{lo: &lo, redis: client}
 	const token = "private-session-token"
-	if _, err := loadSession(app, token, livechat.Config{}); err == nil {
+	if _, err := loadSession(app, token, 1 /** inboxID **/, livechat.Config{}); err == nil {
 		t.Fatal("missing session accepted")
 	}
 	if logs.Len() != 0 {
 		t.Fatal("expired session produced an application error")
 	}
 	server.SetError("storage unavailable")
-	if _, err := loadSession(app, token, livechat.Config{}); err == nil {
+	if _, err := loadSession(app, token, 1 /** inboxID **/, livechat.Config{}); err == nil {
 		t.Fatal("storage failure ignored")
 	}
 	if !strings.Contains(logs.String(), "level=error") || strings.Contains(logs.String(), token) {

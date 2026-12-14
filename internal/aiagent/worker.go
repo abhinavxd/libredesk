@@ -349,6 +349,8 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 			m.lo.Debug("ai agent conversation changed mid-run, dropping reply", "conversation_uuid", conv.UUID)
 			return
 		}
+		// An email reply can change which handoff form the widget can submit.
+		conv.Contact.Type = fresh.Contact.Type
 	}
 	if err != nil {
 		m.lo.Error("error running ai agent", "conversation_uuid", conv.UUID, "error", err)
@@ -467,7 +469,7 @@ func (m *Manager) postReply(conv cmodels.Conversation, assistant models.Assistan
 }
 
 // CompleteHandoff transfers the conversation only after the pending form has been saved once.
-func (m *Manager) CompleteHandoff(conv cmodels.Conversation, form cmodels.HandoffForm) error {
+func (m *Manager) CompleteHandoff(conv cmodels.Conversation, form cmodels.ChatForm) error {
 	if !conv.AssignedUserID.Valid {
 		return envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
 	}

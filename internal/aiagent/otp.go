@@ -63,7 +63,7 @@ if not ok or type(p) ~= 'table' then
 	redis.call('DEL', KEYS[1])
 	return -1
 end
-if type(p.email) ~= 'string' or p.email == '' then
+if type(p.email) ~= 'string' or p.email == '' or p.email ~= ARGV[4] then
 	redis.call('DEL', KEYS[1])
 	return 0
 end
@@ -183,14 +183,13 @@ func (m *Manager) storePendingOTP(convUUID, code, email string) error {
 	return nil
 }
 
-// checkPendingOTP matches code against the pending code and, on match, marks the conversation
-// verified atomically; the pending key is cleared on match, expiry, or the attempt cap.
-func (m *Manager) checkPendingOTP(convUUID, code string) (bool, error) {
+// checkPendingOTP verifies the code only while the pending address still matches the contact.
+func (m *Manager) checkPendingOTP(convUUID, code, email string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	res, err := checkOTPScript.Run(ctx, m.redis,
 		[]string{otpPendingKey(convUUID), otpVerifiedKey(convUUID)},
-		code, otpMaxAttempts, int(otpVerifiedTTL.Seconds())).Int()
+		code, otpMaxAttempts, int(otpVerifiedTTL.Seconds()), normalizeOTPEmail(email)).Int()
 	if err != nil {
 		return false, err
 	}

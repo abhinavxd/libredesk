@@ -552,7 +552,7 @@ func (m *Manager) MarkMessageAsPending(uuid string) error {
 }
 
 // SubmitHandoffForm saves the fields and consumes the latest pending form in one statement.
-func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.HandoffForm) error {
+func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatForm) error {
 	contactAttrs, err := jsonv2.Marshal(form.ContactAttributes)
 	if err != nil {
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
@@ -1164,6 +1164,9 @@ func (m *Manager) resolveByPlusAddress(in *models.IncomingMessage) (senderID, co
 
 	// Notify conversation subscribers that the contact type has changed.
 	m.BroadcastContactUpdate(conversation.ContactID, map[string]any{"type": umodels.UserTypeContact})
+	m.BroadcastConversationToWidget(conversation.UUID, conversation.ContactID, conversation.InboxID, map[string]any{
+		"contact_type": umodels.UserTypeContact,
+	})
 
 	return senderID, conversationID, conversationUUID, nil
 }

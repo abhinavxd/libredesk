@@ -519,41 +519,23 @@ WITH visitor AS (
     SELECT id FROM users WHERE id = $1 AND type = 'visitor' AND enabled AND deleted_at IS NULL FOR UPDATE
 ), transfer_campaigns AS (
     UPDATE widget_campaign_deliveries SET contact_id = $2 WHERE contact_id = (SELECT id FROM visitor)
-    RETURNING id
 ), transfer_conversations AS (
     UPDATE conversations
     SET contact_id = $2, updated_at = now()
     WHERE contact_id = (SELECT id FROM visitor)
     RETURNING id
-),
-transfer_messages AS (
+), transfer_messages AS (
     UPDATE conversation_messages
     SET sender_id = $2
     WHERE conversation_id IN (SELECT id FROM transfer_conversations) AND sender_id = $1
-    RETURNING id
-),
-transfer_participants AS (
-    UPDATE conversation_participants
-    SET user_id = $2
-    WHERE user_id = (SELECT id FROM visitor) AND NOT EXISTS (
-        SELECT 1 FROM conversation_participants WHERE user_id = $2 AND conversation_id = conversation_participants.conversation_id
-    )
-    RETURNING id
-),
-delete_remaining_participants AS (
-    DELETE FROM conversation_participants
-    WHERE user_id = (SELECT id FROM visitor)
-    RETURNING id
-),
-transfer_notes AS (
-    UPDATE contact_notes
-    SET contact_id = $2
-    WHERE contact_id = (SELECT id FROM visitor)
-    RETURNING id
-),
-delete_visitor AS (
-    DELETE FROM users
-    WHERE id = (SELECT id FROM visitor)
+), transfer_participants AS (
+    INSERT INTO conversation_participants (user_id, conversation_id)
+    SELECT $2, conversation_id FROM conversation_participants WHERE user_id = (SELECT id FROM visitor)
+    ON CONFLICT (conversation_id, user_id) DO NOTHING
+), transfer_notes AS (
+    UPDATE contact_notes SET contact_id = $2 WHERE contact_id = (SELECT id FROM visitor)
+), delete_visitor AS (
+    DELETE FROM users WHERE id = (SELECT id FROM visitor)
     RETURNING id
 )
 SELECT EXISTS (SELECT 1 FROM delete_visitor);
