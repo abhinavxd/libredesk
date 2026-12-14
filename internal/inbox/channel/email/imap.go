@@ -141,7 +141,12 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 	e.clearAuthError()
 
 	// Some servers, such as NetEase 163/126, reject SELECT with "Unsafe Login" until the client identifies itself (RFC 2971).
-	if client.Caps().Has(imap.CapID) {
+	// Ask for the capabilities again: logging in can change them, and Caps() may still return the pre-login set.
+	caps, err := client.Capability().Wait()
+	if err != nil {
+		return fmt.Errorf("error reading IMAP capabilities: %w", err)
+	}
+	if caps.Has(imap.CapID) {
 		if _, err := client.ID(&imap.IDData{Name: "Libredesk", Vendor: "Libredesk"}).Wait(); err != nil {
 			return fmt.Errorf("error sending IMAP ID: %w", err)
 		}

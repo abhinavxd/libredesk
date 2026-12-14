@@ -267,19 +267,21 @@ func TestProcessMailboxDecodesEncodedSenderEnvelope(t *testing.T) {
 
 func TestProcessMailboxSendsIDWhenAdvertised(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		caps   string
-		wantID bool
+		name         string
+		greetingCaps string
+		caps         string
+		wantID       bool
 	}{
-		{name: "Advertised", caps: "IMAP4rev1 ID", wantID: true},
-		{name: "NotAdvertised", caps: "IMAP4rev1", wantID: false},
+		{name: "Advertised", greetingCaps: "IMAP4rev1 ID", caps: "IMAP4rev1 ID", wantID: true},
+		{name: "AdvertisedAfterLogin", greetingCaps: "IMAP4rev1", caps: "IMAP4rev1 ID", wantID: true},
+		{name: "NotAdvertised", greetingCaps: "IMAP4rev1", caps: "IMAP4rev1", wantID: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			require.NoError(t, err)
 			t.Cleanup(func() { listener.Close() })
 			idCommands := make(chan []string, 1)
-			go func() { idCommands <- serveUnsafeLoginUntilID(listener, tc.caps) }()
+			go func() { idCommands <- serveUnsafeLoginUntilID(listener, tc.greetingCaps, tc.caps) }()
 
 			logger := logf.New(logf.Opts{Writer: io.Discard})
 			e := &Email{primary: "support@example.com", uuid: "inbox-uuid", lo: &logger}
@@ -304,15 +306,15 @@ func TestProcessMailboxSendsIDWhenAdvertised(t *testing.T) {
 }
 
 // serveUnsafeLoginUntilID mimics NetEase 163/126: SELECT is refused until the client sends ID.
-// It returns the ID commands it received.
-func serveUnsafeLoginUntilID(listener net.Listener, caps string) []string {
+// It greets with greetingCaps, answers CAPABILITY with caps, and returns the ID commands it received.
+func serveUnsafeLoginUntilID(listener net.Listener, greetingCaps, caps string) []string {
 	conn, err := listener.Accept()
 	if err != nil {
 		return nil
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	io.WriteString(conn, "* OK [CAPABILITY "+caps+"] ready\r\n")
+	io.WriteString(conn, "* OK [CAPABILITY "+greetingCaps+"] ready\r\n")
 	var ids []string
 	reader := bufio.NewReader(conn)
 	for {
@@ -324,7 +326,9 @@ func serveUnsafeLoginUntilID(listener net.Listener, caps string) []string {
 		var response string
 		switch {
 		case strings.HasPrefix(command, "LOGIN "):
-			response = tag + " OK [CAPABILITY " + caps + "] logged in\r\n"
+			response = tag + " OK logged in\r\n"
+		case command == "CAPABILITY":
+			response = "* CAPABILITY " + caps + "\r\n" + tag + " OK capabilities listed\r\n"
 		case strings.HasPrefix(command, "ID "):
 			ids = append(ids, command)
 			response = "* ID NIL\r\n" + tag + " OK ID completed\r\n"
@@ -1596,6 +1600,7 @@ func serveEncodedSenderEnvelope(listener net.Listener, from string) error {
 		command, response string
 	}{
 		{"LOGIN ", "{tag} OK [CAPABILITY IMAP4rev1] logged in\r\n"},
+		{"CAPABILITY", "* CAPABILITY IMAP4rev1\r\n{tag} OK capabilities listed\r\n"},
 		{"SELECT ", "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] valid\r\n{tag} OK [READ-WRITE] selected\r\n"},
 		{"SEARCH ", "* SEARCH 1\r\n{tag} OK searched\r\n"},
 		{"FETCH ", fmt.Sprintf("* 1 FETCH (UID 1 ENVELOPE %s BODY[HEADER.FIELDS (MESSAGE-ID)] {%d}\r\n%s)\r\n{tag} OK fetched\r\n", envelope, len(headers), headers)},
