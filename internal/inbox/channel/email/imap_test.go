@@ -265,6 +265,85 @@ func TestProcessMailboxDecodesEncodedSenderEnvelope(t *testing.T) {
 	}
 }
 
+func TestProcessMailboxSendsIDWhenAdvertised(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		caps   string
+		wantID bool
+	}{
+		{name: "Advertised", caps: "IMAP4rev1 ID", wantID: true},
+		{name: "NotAdvertised", caps: "IMAP4rev1", wantID: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { listener.Close() })
+			idCommands := make(chan []string, 1)
+			go func() { idCommands <- serveUnsafeLoginUntilID(listener, tc.caps) }()
+
+			logger := logf.New(logf.Opts{Writer: io.Discard})
+			e := &Email{primary: "support@example.com", uuid: "inbox-uuid", lo: &logger}
+			host, port, err := net.SplitHostPort(listener.Addr().String())
+			require.NoError(t, err)
+			portNum, err := strconv.Atoi(port)
+			require.NoError(t, err)
+			cfg := imodels.IMAPConfig{
+				Host: host, Port: portNum, Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none",
+			}
+			err = e.processMailbox(t.Context(), time.Hour, cfg)
+			ids := <-idCommands
+			if !tc.wantID {
+				require.Empty(t, ids)
+				require.ErrorContains(t, err, "Unsafe Login")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []string{`ID ("name" "Libredesk" "vendor" "Libredesk")`}, ids)
+		})
+	}
+}
+
+// serveUnsafeLoginUntilID mimics NetEase 163/126: SELECT is refused until the client sends ID.
+// It returns the ID commands it received.
+func serveUnsafeLoginUntilID(listener net.Listener, caps string) []string {
+	conn, err := listener.Accept()
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	io.WriteString(conn, "* OK [CAPABILITY "+caps+"] ready\r\n")
+	var ids []string
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return ids
+		}
+		tag, command, _ := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+		var response string
+		switch {
+		case strings.HasPrefix(command, "LOGIN "):
+			response = tag + " OK [CAPABILITY " + caps + "] logged in\r\n"
+		case strings.HasPrefix(command, "ID "):
+			ids = append(ids, command)
+			response = "* ID NIL\r\n" + tag + " OK ID completed\r\n"
+		case strings.HasPrefix(command, "SELECT ") && len(ids) == 0:
+			response = tag + " NO SELECT Unsafe Login. Please contact kefu@188.com for help\r\n"
+		case strings.HasPrefix(command, "SELECT "):
+			response = "* 0 EXISTS\r\n* OK [UIDVALIDITY 1] valid\r\n" + tag + " OK [READ-WRITE] selected\r\n"
+		case strings.HasPrefix(command, "SEARCH "), strings.HasPrefix(command, "UID SEARCH "):
+			response = "* SEARCH\r\n" + tag + " OK searched\r\n"
+		case command == "LOGOUT":
+			io.WriteString(conn, "* BYE closing\r\n"+tag+" OK logged out\r\n")
+			return ids
+		default:
+			response = tag + " BAD unexpected command\r\n"
+		}
+		io.WriteString(conn, response)
+	}
+}
+
 func FuzzProcessMailboxEncodedHeaders(f *testing.F) {
 	process := mailboxProcessor(f)
 	for charsetIndex := range uint8(7) {
