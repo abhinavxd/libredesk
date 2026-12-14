@@ -323,6 +323,13 @@ CREATE INDEX index_conversations_on_waiting_since ON conversations (waiting_sinc
 CREATE INDEX index_conversations_on_last_continuity_email_sent_at ON conversations (last_continuity_email_sent_at);
 CREATE INDEX index_conversations_on_last_inbound_at ON conversations (last_inbound_at);
 
+-- Message-IDs of deleted messages are kept so IMAP scans do not re-import mail whose conversation was deleted.
+DROP TABLE IF EXISTS message_source_id_tombstones CASCADE;
+CREATE TABLE message_source_id_tombstones (
+    source_id TEXT PRIMARY KEY,
+    created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
+);
+
 DROP TABLE IF EXISTS conversation_messages CASCADE;
 CREATE TABLE conversation_messages (
     id BIGSERIAL PRIMARY KEY,
@@ -348,6 +355,21 @@ CREATE INDEX index_conversation_messages_on_source_id ON conversation_messages (
 CREATE INDEX index_conversation_messages_on_status ON conversation_messages (status);
 CREATE INDEX index_conversation_messages_on_conversation_id_and_created_at ON conversation_messages (conversation_id, created_at);
 CREATE INDEX index_conversation_messages_on_sender_id_and_created_at ON conversation_messages (sender_id, created_at);
+
+CREATE OR REPLACE FUNCTION record_deleted_message_source_id() RETURNS trigger AS $$
+BEGIN
+    IF OLD.source_id IS NOT NULL AND OLD.source_id <> '' THEN
+        INSERT INTO message_source_id_tombstones (source_id) VALUES (OLD.source_id)
+        ON CONFLICT (source_id) DO NOTHING;
+    END IF;
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS record_deleted_message_source_id ON conversation_messages;
+CREATE TRIGGER record_deleted_message_source_id
+AFTER DELETE ON conversation_messages
+FOR EACH ROW EXECUTE FUNCTION record_deleted_message_source_id();
 
 DROP TABLE IF EXISTS automation_rules CASCADE;
 CREATE TABLE automation_rules (

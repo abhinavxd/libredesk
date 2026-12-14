@@ -981,11 +981,11 @@ func (m *Manager) getMessageActivityContent(activityType, newValue, actorName st
 // inserts the message, uploads any attachments, and queues the conversation evaluation of automation rules.
 func (m *Manager) ProcessIncomingMessage(in models.IncomingMessage) (models.Message, error) {
 	// Return early if this message already exists (same source ID).
-	dupConvID, err := m.messageExistsBySourceID([]string{in.SourceID.String})
-	if err != nil && err != errConversationNotFound {
+	exists, err := m.MessageExists(in.SourceID.String)
+	if err != nil {
 		return models.Message{}, err
 	}
-	if dupConvID > 0 {
+	if exists {
 		return models.Message{}, nil
 	}
 
@@ -1215,17 +1215,18 @@ func (m *Manager) ProcessIncomingWhatsAppMessage(msg models.Message, isNewConver
 	return msg, nil
 }
 
-// MessageExists checks if a message with the given messageID exists.
+// MessageExists reports whether a message with the given Message-ID was already stored, including
+// messages whose conversation has since been deleted.
 func (m *Manager) MessageExists(messageID string) (bool, error) {
-	_, err := m.messageExistsBySourceID([]string{messageID})
-	if err != nil {
-		if errors.Is(err, errConversationNotFound) {
-			return false, nil
-		}
+	if messageID == "" {
+		return false, nil
+	}
+	var exists bool
+	if err := m.q.MessageSeenBySourceID.QueryRow(pq.Array([]string{messageID})).Scan(&exists); err != nil {
 		m.lo.Error("error fetching message from db", "error", err)
 		return false, err
 	}
-	return true, nil
+	return exists, nil
 }
 
 func (m *Manager) AdvanceWhatsAppWindowForMessage(messageID string, inboundAt time.Time) (bool, error) {
