@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,28 @@ var recipientHeaders = []string{"To", "Cc", "Bcc", "X-Original-To", "Original-Re
 
 // Charset autodetection is disabled: it overrides the declared charset and misreads mostly-ASCII UTF-8 bodies as ISO-8859-1.
 var mimeParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
+
+// NetEase 163/126 reject SELECT with "Unsafe Login" until the client identifies itself with ID (RFC 2971).
+var imapHostsRequiringID = []string{"imap.163.com", "imap.126.com"}
+
+// identifyToIMAPServer sends ID to the hosts in imapHostsRequiringID and leaves other servers untouched.
+func identifyToIMAPServer(client *imapclient.Client, host string) error {
+	if !slices.ContainsFunc(imapHostsRequiringID, func(h string) bool { return strings.EqualFold(h, host) }) {
+		return nil
+	}
+	// Ask for the capabilities again: logging in can change them, and Caps() may still return the pre-login set.
+	caps, err := client.Capability().Wait()
+	if err != nil {
+		return fmt.Errorf("error reading IMAP capabilities: %w", err)
+	}
+	if !caps.Has(imap.CapID) {
+		return nil
+	}
+	if _, err := client.ID(&imap.IDData{Name: "Libredesk", Vendor: "Libredesk"}).Wait(); err != nil {
+		return fmt.Errorf("error sending IMAP ID: %w", err)
+	}
+	return nil
+}
 
 // ReadIncomingMessages reads and processes incoming messages from an IMAP server based on the provided configuration.
 func (e *Email) ReadIncomingMessages(ctx context.Context, cfg imodels.IMAPConfig) error {
@@ -140,16 +163,8 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 	}
 	e.clearAuthError()
 
-	// Some servers, such as NetEase 163/126, reject SELECT with "Unsafe Login" until the client identifies itself (RFC 2971).
-	// Ask for the capabilities again: logging in can change them, and Caps() may still return the pre-login set.
-	caps, err := client.Capability().Wait()
-	if err != nil {
-		return fmt.Errorf("error reading IMAP capabilities: %w", err)
-	}
-	if caps.Has(imap.CapID) {
-		if _, err := client.ID(&imap.IDData{Name: "Libredesk", Vendor: "Libredesk"}).Wait(); err != nil {
-			return fmt.Errorf("error sending IMAP ID: %w", err)
-		}
+	if err := identifyToIMAPServer(client, cfg.Host); err != nil {
+		return err
 	}
 
 	if _, err := client.Select(cfg.Mailbox, &imap.SelectOptions{ReadOnly: false}).Wait(); err != nil {
