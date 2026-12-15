@@ -90,7 +90,7 @@ func TestReplyStatusIdentifiesPendingMessage(t *testing.T) {
 	if err := m.UpdateMessageStatus(&reply, models.MessageStatusSent); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.ApplyWhatsAppStatus(whatsapp.ParsedStatus{
+	if _, err := m.ApplyWhatsAppMessageStatus(whatsapp.ParsedStatus{
 		MessageID: reply.SourceID.String, Status: WhatsAppStatusFailed, Timestamp: time.Now(), UserMsg: "Rejected",
 	}); err != nil {
 		t.Fatal(err)

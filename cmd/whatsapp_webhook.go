@@ -259,7 +259,7 @@ func processWhatsAppPayload(ctx context.Context, app *App, inboxID int, payload 
 
 // applyWhatsAppReceipt links BSUIDs only when the receipt matches the sending account and message.
 func applyWhatsAppReceipt(app *App, st whatsapp.ParsedStatus) error {
-	id, err := app.conversation.ApplyWhatsAppStatus(st)
+	id, err := app.conversation.ApplyWhatsAppMessageStatus(st)
 	if err != nil || id == 0 || st.WABAID == "" || (st.RecipientUserID == "" && st.RecipientParentUserID == "") {
 		return err
 	}
