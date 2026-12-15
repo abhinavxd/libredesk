@@ -1930,3 +1930,105 @@ func TestProcessMailboxRejectsByeAndStartTLSPreAuthWithoutCommands(t *testing.T)
 		})
 	}
 }
+
+type triggerWriter struct {
+	needle    string
+	triggered bool
+	onMatch   func()
+}
+
+func (w *triggerWriter) Write(p []byte) (int, error) {
+	if !w.triggered && strings.Contains(string(p), w.needle) {
+		w.triggered = true
+		w.onMatch()
+	}
+	return len(p), nil
+}
+
+func TestProcessMailboxCancelDuringUnreadFetchLiteralDoesNotBlock(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { listener.Close() })
+
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.WriteString(conn, "* OK [CAPABILITY IMAP4rev1] ready\r\n"); err != nil {
+			return
+		}
+		reader := bufio.NewReader(conn)
+		headers := "Message-ID: <unread@example.com>\r\n\r\n"
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			tag, rest, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+			if !ok {
+				return
+			}
+			cmd, _, _ := strings.Cut(rest, " ")
+			switch strings.ToUpper(cmd) {
+			case "LOGIN":
+				_, _ = io.WriteString(conn, tag+" OK [CAPABILITY IMAP4rev1] logged in\r\n")
+			case "SELECT":
+				_, _ = io.WriteString(conn, "* 2 EXISTS\r\n* OK [UIDVALIDITY 1] valid\r\n"+tag+" OK [READ-WRITE] selected\r\n")
+			case "SEARCH":
+				_, _ = io.WriteString(conn, "* SEARCH 1 2\r\n"+tag+" OK searched\r\n")
+			case "FETCH":
+				// Message 1 lacks an envelope (triggering the cancel hook once consumed);
+				// message 2 carries a body literal that remains unread after cancellation.
+				payload := "* 1 FETCH (UID 1)\r\n" +
+					fmt.Sprintf("* 2 FETCH (UID 2 BODY[HEADER.FIELDS (MESSAGE-ID)] {%d}\r\n%s)\r\n", len(headers), headers) +
+					tag + " OK fetched\r\n"
+				_, _ = io.WriteString(conn, payload)
+			case "LOGOUT":
+				_, _ = io.WriteString(conn, "* BYE closing\r\n"+tag+" OK logged out\r\n")
+				return
+			}
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	logger := logf.New(logf.Opts{
+		Writer: &triggerWriter{
+			needle:  "skipping message without envelope",
+			onMatch: cancel,
+		},
+	})
+	e := &Email{
+		primary:      "support@example.com",
+		uuid:         "inbox-uuid",
+		lo:           &logger,
+		messageStore: &fakeMessageStore{},
+		userStore:    fakeUserStore{},
+	}
+	host, portText, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	portNum, err := strconv.Atoi(portText)
+	require.NoError(t, err)
+	cfg := imodels.IMAPConfig{
+		Host: host, Port: portNum, Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none",
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- e.processMailbox(ctx, time.Hour, cfg)
+	}()
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("processMailbox blocked on cleanup after context cancellation with unread FETCH literal")
+	}
+	<-serverDone
+}

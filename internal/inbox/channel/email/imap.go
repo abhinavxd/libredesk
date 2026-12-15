@@ -129,6 +129,14 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 	}
 
 	defer func() {
+		if ctx.Err() != nil {
+			// A canceled FETCH skips draining unread literals, which keeps
+			// go-imap's decoder goroutine blocked until the literal is consumed.
+			// Send LOGOUT without waiting on completion or client.Close() so
+			// cancellation returns promptly.
+			client.Logout()
+			return
+		}
 		_ = client.Logout().Wait()
 		_ = client.Close()
 	}()
