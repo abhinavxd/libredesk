@@ -88,32 +88,35 @@ func TestInitialChatConfigUsesAudienceSetting(t *testing.T) {
 	}
 }
 
-func TestValidateHandoffFormUsesSubmittedContactDetails(t *testing.T) {
-	var config livechat.Config
-	config.PreChatForm.Enabled = true
-	config.PreChatForm.Fields = []livechat.PreChatFormField{{
-		Key:       "name",
-		Type:      "text",
-		Enabled:   true,
-		Required:  true,
-		IsDefault: true,
+func TestHandoffOnlyAcceptsMissingFields(t *testing.T) {
+	app := newValidatorTestApp(t)
+	config := livechat.Config{PreChatForm: livechat.PreChatFormConfig{
+		Enabled: true, HandoffOnly: true,
+		Fields: []livechat.PreChatFormField{
+			{Key: "name", Type: "text", Enabled: true, Required: true, IsDefault: true},
+			{Key: "email", Type: "email", Enabled: true, Required: true, IsDefault: true},
+			{Key: "phone", Type: "phone", Enabled: true, Required: true, IsDefault: true},
+		},
 	}}
-
-	for _, tc := range []struct{ kind, first, last, externalID, want string }{
-		{"visitor", "Known", "", "", "Submitted"},
-		{"contact", "Known", "", "", "Known"},
-		{"contact", "Visitor", "", "", "Submitted"},
-		{"contact", "Sam", "", "", "Submitted"},
-		{"contact", "Sam", "Smith", "", "Sam"},
-		{"contact", "Sam", "", "customer", "Sam"},
-	} {
-		contact := cmodels.ConversationContact{
-			Type: tc.kind, FirstName: tc.first, LastName: tc.last,
-			Email: null.StringFrom("sam@example.com"), ExternalUserID: null.StringFrom(tc.externalID),
+	for _, kind := range []string{"visitor", "contact"} {
+		conv := cmodels.Conversation{Contact: cmodels.ConversationContact{
+			Type: kind, FirstName: "Known", Email: null.StringFrom("sam@example.com"),
+		}}
+		resolved := config.ResolveHandoffForm(conv, app.customAttribute.Get)
+		data := map[string]any{"phone": "1234567890", "phone_country_code": "+91"}
+		if err := validateRequiredFormFields(data, resolved, app); err != nil {
+			t.Fatal(err)
 		}
-		form, err := validateFormData(nil, map[string]any{"name": "Submitted"}, config, contact)
-		if err != nil || form.Name != tc.want {
-			t.Fatalf("%s name = %q, %v, want %q", tc.kind, form.Name, err, tc.want)
+		data["name"], data["email"] = "Changed", "other@example.com"
+		form, err := validateFormData(app, data, resolved)
+		if err != nil || form.Name != "" || form.Email != "" || form.Phone != "1234567890" || form.PhoneCountryCode != "+91" {
+			t.Fatalf("%s submitted form = %+v, %v", kind, form, err)
+		}
+
+		conv.Contact.PhoneNumber = null.StringFrom(form.Phone)
+		conv.Contact.PhoneNumberCountryCode = null.StringFrom(form.PhoneCountryCode)
+		if fields := config.ResolveHandoffForm(conv, app.customAttribute.Get).PreChatForm.Fields; len(fields) != 0 {
+			t.Fatalf("%s should skip the form, got %+v", kind, fields)
 		}
 	}
 }

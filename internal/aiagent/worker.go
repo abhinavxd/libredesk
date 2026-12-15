@@ -349,8 +349,10 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 			m.lo.Debug("ai agent conversation changed mid-run, dropping reply", "conversation_uuid", conv.UUID)
 			return
 		}
-		// An email reply can change which handoff form the widget can submit.
-		conv.Contact.Type = fresh.Contact.Type
+		// The assistant or another conversation may have filled in details during this run.
+		if outcome.handedOff && conv.InboxChannel == inbox.ChannelLiveChat {
+			conv = fresh
+		}
 	}
 	if err != nil {
 		m.lo.Error("error running ai agent", "conversation_uuid", conv.UUID, "error", err)
@@ -485,6 +487,7 @@ func (m *Manager) CompleteHandoff(conv cmodels.Conversation, form cmodels.ChatFo
 	return nil
 }
 
+// requestHandoffForm returns false to transfer immediately when there is nothing to ask.
 func (m *Manager) requestHandoffForm(conv cmodels.Conversation, assistant models.Assistant) bool {
 	if conv.InboxChannel != inbox.ChannelLiveChat {
 		return false
@@ -499,12 +502,16 @@ func (m *Manager) requestHandoffForm(conv cmodels.Conversation, assistant models
 		m.lo.Error("error parsing inbox config for AI handoff form", "inbox_id", conv.InboxID, "error", err)
 		return false
 	}
-	isVisitor := conv.Contact.Type == umodels.UserTypeVisitor
-	config = config.ResolvePreChatForm(isVisitor)
-	if !config.PreChatForm.Enabled || !config.PreChatForm.HandoffOnly || !slices.ContainsFunc(config.PreChatForm.Fields, func(field livechat.PreChatFormField) bool { return field.Enabled }) {
+	config = config.ResolveHandoffForm(conv, m.attrs.Get)
+	if len(config.PreChatForm.Fields) == 0 {
 		return false
 	}
-	if err := m.postReply(conv, assistant, m.i18n.T("ai.agent.handoffFormPrompt"), map[string]any{"handoff_form_pending": true}); err != nil {
+	keys := make([]string, 0, len(config.PreChatForm.Fields))
+	for _, field := range config.PreChatForm.Fields {
+		keys = append(keys, field.Key)
+	}
+	meta := map[string]any{"handoff_form_pending": true, "handoff_form_fields": keys}
+	if err := m.postReply(conv, assistant, m.i18n.T("ai.agent.handoffFormPrompt"), meta); err != nil {
 		return false
 	}
 	return true

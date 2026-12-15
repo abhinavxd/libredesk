@@ -33,16 +33,23 @@ export const useChatStore = defineStore('chat', () => {
   const getCurrentConversationLastMessage = computed(
     () => getCurrentConversationMessages.value.at(-1) || null
   )
-  const preChatForm = computed(() => {
-    const form = resolvePreChatForm(widgetStore.config?.prechat_form, userStore.isVisitor)
-    const fields = form.fields?.filter((field) => field.enabled) || []
-    return { ...form, fields, enabled: form.enabled && fields.length > 0 }
-  })
   const pendingHandoffMessageUUID = computed(() => {
     const message = getCurrentConversationLastMessage.value
     const assigneeID = currentConversation.value?.assignee?.id
     if (!assigneeID || message?.author?.id !== assigneeID) return ''
     return message.meta?.handoff_form_pending ? message.uuid : ''
+  })
+  const preChatForm = computed(() => {
+    const form = resolvePreChatForm(widgetStore.config?.prechat_form, userStore.isVisitor)
+    // Older handoff prompts have no field list and use the configured fields.
+    const requested =
+      form.handoff_only && pendingHandoffMessageUUID.value
+        ? getCurrentConversationLastMessage.value.meta.handoff_form_fields
+        : null
+    const fields = (form.fields || []).filter(
+      (field) => field.enabled && (!requested || requested.includes(field.key))
+    )
+    return { ...form, fields, enabled: form.enabled && fields.length > 0 }
   })
   const showHandoffForm = computed(() =>
     !!pendingHandoffMessageUUID.value && preChatForm.value.handoff_only && preChatForm.value.enabled

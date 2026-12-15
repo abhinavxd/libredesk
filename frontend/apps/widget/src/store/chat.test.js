@@ -57,3 +57,20 @@ test('a handoff prompt recovers an assignment received before chat initializatio
   expect(store.currentConversation.assignee.id).toBe(8)
   expect(store.pendingHandoffMessageUUID).toBe('')
 })
+
+test('handoff shows only the requested fields and keeps the original form settings', async () => {
+  setActivePinia(createPinia())
+  const store = useChatStore()
+  const fields = ['name', 'email', 'phone', 'plan'].map((key) => ({ key, enabled: true }))
+  useWidgetStore().config.prechat_form = { enabled: true, handoff_only: true, fields }
+  store.setCurrentConversation({ uuid: 'chat', assignee: { id: 7 } })
+  await store.addMessageToConversation('chat', {
+    uuid: 'form',
+    author: { id: 7, type: 'ai_assistant' },
+    meta: { handoff_form_pending: true, handoff_form_fields: ['phone'] }
+  })
+  expect(store.preChatForm.fields.map((field) => field.key)).toEqual(['phone'])
+
+  store.setCurrentConversation({ uuid: 'other' })
+  expect(store.preChatForm.fields).toEqual(fields)
+})

@@ -24,7 +24,6 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
-	"github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/valyala/fasthttp"
@@ -588,16 +587,14 @@ func handleChatSubmitHandoffForm(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
-	isVisitor := conversation.Contact.Type == umodels.UserTypeVisitor
-	config = config.ResolvePreChatForm(isVisitor)
+	config = config.ResolveHandoffForm(conversation, app.customAttribute.Get)
 	if !config.PreChatForm.Enabled || !config.PreChatForm.HandoffOnly {
 		return r.SendErrorEnvelope(fasthttp.StatusConflict, app.i18n.T("ai.agent.handoffFormUnavailable"), nil, envelope.ConflictError)
 	}
-	config.PreChatForm.Fields, _ = filterPreChatFormFields(config.PreChatForm.Fields, app)
 	if err := validateRequiredFormFields(req.FormData, config, app); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	form, err := validateFormData(app, req.FormData, config, conversation.Contact)
+	form, err := validateFormData(app, req.FormData, config)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -840,7 +837,7 @@ func resolveOrCreateExternalContact(app *App, claims Claims) (int, error) {
 
 // createVisitorContact creates a new visitor contact from form data.
 func createVisitorContact(app *App, formData map[string]any, config livechat.Config, inbox imodels.Inbox) (umodels.User, string, map[string]any, error) {
-	form, err := validateFormData(app, formData, config, cmodels.ConversationContact{})
+	form, err := validateFormData(app, formData, config)
 	if err != nil {
 		return umodels.User{}, "", nil, err
 	}
@@ -1153,18 +1150,11 @@ func validateAttributeValue(key string, value any, app *App) any {
 	return nil
 }
 
-// validateFormData keeps known contact details and accepts submitted values for visitors and blank fields.
-func validateFormData(app *App, formData map[string]any, config livechat.Config, contact cmodels.ConversationContact) (cmodels.ChatForm, error) {
+// validateFormData accepts only the fields enabled for this form.
+func validateFormData(app *App, formData map[string]any, config livechat.Config) (cmodels.ChatForm, error) {
 	var form cmodels.ChatForm
 	if !config.PreChatForm.Enabled {
 		return form, nil
-	}
-	if contact.Type == umodels.UserTypeVisitor {
-		contact = cmodels.ConversationContact{}
-	} else if contact.ExternalUserID.String == "" && contact.LastName == "" &&
-		(contact.FirstName == "Visitor" || contact.FirstName == user.DefaultVisitorName(contact.Email)) {
-		// An email upgrade retains the placeholder from the anonymous chat.
-		contact.FirstName = ""
 	}
 
 	for _, field := range config.PreChatForm.Fields {
@@ -1174,7 +1164,7 @@ func validateFormData(app *App, formData map[string]any, config livechat.Config,
 
 		switch field.Key {
 		case "name":
-			form.Name = resolveFormField(formData, field.Key, contact.FirstName)
+			form.Name, _ = formData[field.Key].(string)
 			if field.Required && form.Name == "" {
 				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.name}"), nil)
 			}
@@ -1183,7 +1173,7 @@ func validateFormData(app *App, formData map[string]any, config livechat.Config,
 			}
 
 		case "email":
-			form.Email = resolveFormField(formData, field.Key, contact.Email.String)
+			form.Email, _ = formData[field.Key].(string)
 			if field.Required && form.Email == "" {
 				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.email}"), nil)
 			}
@@ -1195,8 +1185,8 @@ func validateFormData(app *App, formData map[string]any, config livechat.Config,
 			}
 
 		case fieldTypePhone:
-			form.Phone = resolveFormField(formData, field.Key, contact.PhoneNumber.String)
-			form.PhoneCountryCode = resolveFormField(formData, field.Key+phoneCountryCodeSuffix, contact.PhoneNumberCountryCode.String)
+			form.Phone, _ = formData[field.Key].(string)
+			form.PhoneCountryCode, _ = formData[field.Key+phoneCountryCodeSuffix].(string)
 			if field.Required && (form.Phone == "" || form.PhoneCountryCode == "") {
 				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.phoneNumber}"), nil)
 			}
@@ -1227,16 +1217,6 @@ func validateRequiredFormFields(formData map[string]any, config livechat.Config,
 		}
 	}
 	return nil
-}
-
-func resolveFormField(formData map[string]any, key, existing string) string {
-	if existing != "" {
-		return existing
-	}
-	if value, ok := formData[key].(string); ok {
-		return value
-	}
-	return ""
 }
 
 func isFormFieldValuePresent(field livechat.PreChatFormField, value any) bool {
