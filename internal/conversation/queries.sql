@@ -791,6 +791,12 @@ SET custom_attributes = $2,
     updated_at = NOW()
 WHERE uuid = $1;
 
+-- name: update-conversation-meta
+UPDATE conversations
+SET meta = COALESCE(meta, '{}'::jsonb) || $2::jsonb,
+    updated_at = NOW()
+WHERE uuid = $1;
+
 -- name: start-conversation-waiting-since
 UPDATE conversations
 SET waiting_since = $2,

@@ -10,6 +10,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/setting/models"
+	"github.com/abhinavxd/libredesk/internal/translation"
 	"github.com/jmoiron/sqlx"
 	"github.com/jmoiron/sqlx/types"
 	"github.com/zerodha/logf"
@@ -55,6 +56,7 @@ func New(opts Opts) (*Manager, error) {
 	encryptedFields := map[string]bool{
 		"notification.email.password":         true,
 		"notification.push.vapid_private_key": true,
+		"translation.api_key":                 true,
 	}
 
 	return &Manager{
@@ -233,6 +235,25 @@ func (m *Manager) GetAppTimezone() string {
 		return ""
 	}
 	return tz
+}
+
+// GetTranslationConfig returns the current translation provider configuration.
+func (m *Manager) GetTranslationConfig() (translation.Config, error) {
+	b, err := m.GetByPrefix("translation.")
+	if err != nil {
+		return translation.Config{}, err
+	}
+	var s models.Translation
+	if err := json.Unmarshal(b, &s); err != nil {
+		return translation.Config{}, err
+	}
+	return translation.Config{
+		Enabled:  s.Enabled,
+		Provider: s.Provider,
+		APIKey:   s.APIKey,
+		Endpoint: s.Endpoint,
+		Model:    s.Model,
+	}, nil
 }
 
 // encryptSettings encrypts sensitive fields in the settings JSON.

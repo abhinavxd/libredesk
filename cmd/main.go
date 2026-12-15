@@ -32,6 +32,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/report"
 	"github.com/abhinavxd/libredesk/internal/search"
 	"github.com/abhinavxd/libredesk/internal/sla"
+	"github.com/abhinavxd/libredesk/internal/translation"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/abhinavxd/libredesk/internal/view"
 	"github.com/redis/go-redis/v9"
@@ -126,6 +127,7 @@ type App struct {
 	view               *view.Manager
 	ai                 *ai.Manager
 	aiAgent            *aiagent.Manager
+	translation        *translation.Manager
 	helpcenter         *helpcenter.Manager
 	search             *search.Manager
 	activityLog        *activitylog.Manager
@@ -346,6 +348,12 @@ func main() {
 		macro:            initMacro(db, i18n),
 		ai:               ai,
 		aiAgent:          aiAgent,
+		translation: translation.New(translation.Opts{
+			Redis:        rdb,
+			AI:           ai,
+			ConfigLoader: settings,
+			Lo:           lo,
+		}),
 		helpcenter:       helpCenter,
 		importer:         initImporter(i18n),
 		webhook:          webhook,

@@ -31,7 +31,16 @@ type EmailNotification struct {
 	Enabled       bool   `json:"notification.email.enabled" db:"notification.email.enabled"`
 }
 
+type Translation struct {
+	Enabled  bool   `json:"translation.enabled"`
+	Provider string `json:"translation.provider"`
+	APIKey   string `json:"translation.api_key"`
+	Endpoint string `json:"translation.endpoint"`
+	Model    string `json:"translation.model"`
+}
+
 type Settings struct {
 	EmailNotification
 	General
+	Translation
 }

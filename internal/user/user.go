@@ -91,6 +91,7 @@ type queries struct {
 	UpdateContact                    *sqlx.Stmt `query:"update-contact"`
 	UpdateContactBasicInfo           *sqlx.Stmt `query:"update-contact-basic-info"`
 	UpdateAgent                      *sqlx.Stmt `query:"update-agent"`
+	UpdateUserMeta                   *sqlx.Stmt `query:"update-user-meta"`
 	UpdateCustomAttributes           *sqlx.Stmt `query:"update-custom-attributes"`
 	UpsertCustomAttributes           *sqlx.Stmt `query:"upsert-custom-attributes"`
 	UpdateAvatar                     *sqlx.Stmt `query:"update-avatar"`

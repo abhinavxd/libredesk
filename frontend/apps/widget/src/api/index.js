@@ -171,10 +171,13 @@ const submitCSATResponse = (csatUuid, rating, feedback) =>
 
 const nextCampaign = (data) => http.post('/api/v1/widget/chat/campaigns/next', data)
 const campaignEvent = (data) => http.post('/api/v1/widget/chat/campaigns/event', data)
+const translateChatMessages = (uuid, data) =>
+  http.post(`/api/v1/widget/chat/conversations/${uuid}/translate`, data)
 
 export default {
   nextCampaign,
   campaignEvent,
+  translateChatMessages,
   getWidgetSettings,
   getLanguage,
   getAvailableLanguages,

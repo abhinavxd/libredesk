@@ -70,19 +70,38 @@
               ]"
             >
               <span v-if="message.content_type === 'text'" class="whitespace-pre-wrap">{{
-                message.content
+                getMessageContent(message)
               }}</span>
               <CitedMessageContent
                 v-else-if="message.meta?.ai_article_ids?.length"
-                :html="message.content"
+                :html="getMessageContent(message)"
               />
               <Letter
                 v-else
-                :html="message.content"
+                :html="getMessageContent(message)"
                 :allowedSchemas="['cid', 'https', 'http', 'mailto']"
                 :allowed-css-properties="extendedCssProperties"
                 class="native-html [&_pre]:whitespace-pre-wrap [&_code]:whitespace-pre-wrap"
               />
+              <div
+                v-if="translationCache[message.uuid]?.translated"
+                class="mt-1.5 flex items-center gap-2 text-[11px] opacity-75"
+              >
+                <span>
+                  {{
+                    showOriginalMap[message.uuid]
+                      ? `Original (${translationCache[message.uuid].detected_language_name || translationCache[message.uuid].detected_language})`
+                      : `Translated from ${translationCache[message.uuid].detected_language_name || translationCache[message.uuid].detected_language}`
+                  }}
+                </span>
+                <button
+                  type="button"
+                  class="underline hover:opacity-100"
+                  @click="toggleOriginal(message.uuid)"
+                >
+                  {{ showOriginalMap[message.uuid] ? 'Show translation' : 'View original' }}
+                </button>
+              </div>
               <div
                 v-if="containsQuoteMarkers(message.content)"
                 @click="toggleQuote(message.uuid)"
@@ -181,6 +200,7 @@ import { useWidgetStore } from '@widget/store/widget.js'
 import { useChatStore } from '@widget/store/chat.js'
 import { useRelativeTime } from '@widget/composables/useRelativeTime.js'
 import { useI18n } from 'vue-i18n'
+import widgetApi from '@widget/api'
 import { Letter } from 'vue-letter'
 import { allowedCssProperties } from 'lettersanitizer'
 import ScrollToBottomButton from '@shared-ui/components/ScrollToBottomButton'
@@ -220,7 +240,65 @@ const contentEl = ref(null)
 const unreadMessages = ref(0)
 const currentConversationUUID = ref('')
 const quotedTextState = ref({})
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const translationCache = ref({})
+const showOriginalMap = ref({})
+const translatingUUIDs = new Set()
+
+const visitorTargetLang = computed(() => {
+  const raw = locale?.value || (typeof navigator !== 'undefined' ? navigator.language : '') || ''
+  return raw.split('-')[0].toLowerCase()
+})
+
+const toggleOriginal = (uuid) => {
+  showOriginalMap.value[uuid] = !showOriginalMap.value[uuid]
+}
+
+const getMessageContent = (message) => {
+  const tr = translationCache.value[message.uuid]
+  if (tr?.translated && !showOriginalMap.value[message.uuid] && tr.translated_text) {
+    return tr.translated_text
+  }
+  return message.content
+}
+
+watch(
+  [() => chatStore.messages, () => chatStore.currentConversation?.uuid, visitorTargetLang],
+  async ([msgs, convUUID, targetLang]) => {
+    if (!convUUID || !targetLang || !Array.isArray(msgs) || msgs.length === 0) return
+    const pending = msgs
+      .filter((m) => {
+        if (!m?.uuid || !m?.content?.trim()) return false
+        if (m.author?.type === 'contact' || m.author?.type === 'visitor') return false
+        return !translationCache.value[m.uuid] && !translatingUUIDs.has(m.uuid)
+      })
+      .map((m) => ({
+        message_uuid: m.uuid,
+        text: m.content,
+        content_type: m.content_type || 'text'
+      }))
+    if (pending.length === 0) return
+
+    pending.forEach((p) => translatingUUIDs.add(p.message_uuid))
+    try {
+      const resp = await widgetApi.translateChatMessages(convUUID, {
+        target_lang: targetLang,
+        items: pending
+      })
+      const results = resp?.data?.data?.results || []
+      for (const res of results) {
+        if (res?.message_uuid) {
+          translationCache.value[res.message_uuid] = res
+        }
+      }
+    } catch {
+      // Graceful fallback to original content
+    } finally {
+      pending.forEach((p) => translatingUUIDs.delete(p.message_uuid))
+    }
+  },
+  { deep: true, immediate: true }
+)
 
 const { hasUserScrolled, scrollToBottom, scrollToOffset, handleScroll } = useStickyScroll(
   messagesContainer,

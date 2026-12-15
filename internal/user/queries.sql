@@ -616,3 +616,9 @@ SELECT jsonb_build_object(
         WHERE c.contact_id = $1
     )
 );
+
+-- name: update-user-meta
+UPDATE users
+SET meta = COALESCE(meta, '{}'::jsonb) || $1::jsonb,
+    updated_at = now()
+WHERE id = $2;
