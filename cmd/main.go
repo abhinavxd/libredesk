@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -32,6 +33,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/report"
 	"github.com/abhinavxd/libredesk/internal/search"
 	"github.com/abhinavxd/libredesk/internal/sla"
+	"github.com/abhinavxd/libredesk/internal/ssrf"
 	"github.com/abhinavxd/libredesk/internal/translation"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/abhinavxd/libredesk/internal/view"
@@ -353,6 +355,10 @@ func main() {
 			AI:           ai,
 			ConfigLoader: settings,
 			Lo:           lo,
+			HTTPClient: &http.Client{
+				Timeout:   5 * time.Second,
+				Transport: ssrf.NewTransport(ssrfControl, 3*time.Second),
+			},
 		}),
 		helpcenter:       helpCenter,
 		importer:         initImporter(i18n),

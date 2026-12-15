@@ -263,7 +263,7 @@ const getMessageContent = (message) => {
 }
 
 watch(
-  [() => chatStore.messages, () => chatStore.currentConversation?.uuid, visitorTargetLang],
+  [() => chatStore.getCurrentConversationMessages, () => chatStore.currentConversation?.uuid, visitorTargetLang],
   async ([msgs, convUUID, targetLang]) => {
     if (!convUUID || !targetLang || !Array.isArray(msgs) || msgs.length === 0) return
     const pending = msgs

@@ -8,6 +8,8 @@ import (
 
 func V2_10_0_RC4(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 	_, err := db.Exec(`
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFAULT '{}'::jsonb;
+
 		INSERT INTO settings (key, value) VALUES
 			('translation.enabled', 'false'::jsonb),
 			('translation.provider', '"none"'::jsonb),

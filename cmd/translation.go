@@ -86,9 +86,11 @@ func handleUpdateTranslationSettings(r *fastglue.Request) error {
 	// Preserve existing API key if caller left it blank.
 	apiKey := strings.TrimSpace(req.APIKey)
 	if apiKey == "" {
-		if existing, err := app.setting.GetTranslationConfig(); err == nil {
-			apiKey = existing.APIKey
+		existing, err := app.setting.GetTranslationConfig()
+		if err != nil {
+			return sendErrorEnvelope(r, err)
 		}
+		apiKey = existing.APIKey
 	}
 
 	payload := smodels.Translation{

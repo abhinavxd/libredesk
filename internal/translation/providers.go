@@ -172,6 +172,10 @@ func translateWithDeepL(ctx context.Context, client *http.Client, cfg Config, te
 
 	resp, err := client.Do(req)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return providerResp{}, fmt.Errorf("translation provider request failed: %w", urlErr.Err)
+		}
 		return providerResp{}, err
 	}
 	defer resp.Body.Close()
@@ -241,6 +245,10 @@ func translateWithGoogle(ctx context.Context, client *http.Client, cfg Config, t
 
 	resp, err := client.Do(req)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return providerResp{}, fmt.Errorf("translation provider request failed: %w", urlErr.Err)
+		}
 		return providerResp{}, err
 	}
 	defer resp.Body.Close()
@@ -308,6 +316,10 @@ func translateWithLibreTranslate(ctx context.Context, client *http.Client, cfg C
 
 	resp, err := client.Do(req)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return providerResp{}, fmt.Errorf("translation provider request failed: %w", urlErr.Err)
+		}
 		return providerResp{}, err
 	}
 	defer resp.Body.Close()
