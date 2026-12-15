@@ -96,6 +96,7 @@ type queries struct {
 	UpdateAvatar                     *sqlx.Stmt `query:"update-avatar"`
 	UpdateAvailability               *sqlx.Stmt `query:"update-availability"`
 	UpdateLastActiveAt               *sqlx.Stmt `query:"update-last-active-at"`
+	UpdateWidgetLastActiveAt         *sqlx.Stmt `query:"update-widget-last-active-at"`
 	UpdateInactiveOffline            *sqlx.Stmt `query:"update-inactive-offline"`
 	SetAgentOffline                  *sqlx.Stmt `query:"set-agent-offline"`
 	GetAvailabilityStatus            *sqlx.Stmt `query:"get-availability-status"`
@@ -409,6 +410,15 @@ func (u *Manager) UpdateLastActive(id int) (wasOffline bool, err error) {
 		u.InvalidateAgentCache(id)
 	}
 	return wasOffline, nil
+}
+
+// UpdateWidgetLastActive returns sql.ErrNoRows if the socket no longer matches an enabled visitor or contact.
+func (u *Manager) UpdateWidgetLastActive(id int, externalUserID string) (wasOffline bool, err error) {
+	err = u.q.UpdateWidgetLastActiveAt.Get(&wasOffline, id, externalUserID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		u.lo.Error("error updating widget user activity", "user_id", id, "error", err)
+	}
+	return wasOffline, err
 }
 
 // IsOffline returns true if the user's availability status is offline.

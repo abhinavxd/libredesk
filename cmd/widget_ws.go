@@ -193,27 +193,12 @@ func handleWidgetWS(r *fastglue.Request) error {
 				if !sc.allow(msg.Type, wsMinIntervalPing) {
 					continue
 				}
-			default:
-				continue
-			}
-
-			// A quiet socket can keep sending activity after its visitor was merged or signed in.
-			if userID > 0 {
-				if _, err := sessionContact(app, userID, externalUserID); err != nil {
-					return
-				}
-			}
-			switch msg.Type {
-			case WidgetMsgTypeTyping:
-				handleWidgetTyping(app, msg.Data, userID)
-			case WidgetMsgTypePageVisit:
-				handleWidgetPageVisit(app, msg.Data, userID)
-			case WidgetMsgTypePing:
 				if userID > 0 {
-					wasOffline, err := app.user.UpdateLastActive(userID)
+					wasOffline, err := app.user.UpdateWidgetLastActive(userID, externalUserID)
 					if err != nil {
-						app.lo.Error("error updating user last active timestamp", "user_id", userID, "error", err)
-					} else if wasOffline {
+						return
+					}
+					if wasOffline {
 						app.conversation.BroadcastContactUpdate(userID, map[string]any{"availability_status": "online"})
 					}
 				}
@@ -221,6 +206,19 @@ func handleWidgetWS(r *fastglue.Request) error {
 				if err := sc.WriteJSON(WidgetMessage{Type: WidgetMsgTypePong}); err != nil {
 					app.lo.Error("error writing pong to widget client", "error", err)
 				}
+				continue
+			default:
+				continue
+			}
+
+			if _, err := sessionContact(app, userID, externalUserID); err != nil {
+				return
+			}
+			switch msg.Type {
+			case WidgetMsgTypeTyping:
+				handleWidgetTyping(app, msg.Data, userID)
+			case WidgetMsgTypePageVisit:
+				handleWidgetPageVisit(app, msg.Data, userID)
 			}
 		}
 	}); err != nil {

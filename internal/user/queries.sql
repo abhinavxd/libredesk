@@ -159,6 +159,21 @@ FROM prev
 WHERE users.id = $1
 RETURNING (prev.old_status = 'offline')::boolean AS was_offline;
 
+-- name: update-widget-last-active-at
+WITH prev AS (
+    SELECT id, availability_status = 'offline' AS was_offline
+    FROM users
+    WHERE id = $1 AND enabled AND deleted_at IS NULL
+        AND type IN ('visitor', 'contact') AND COALESCE(external_user_id, '') = $2
+    FOR UPDATE
+)
+UPDATE users
+SET last_active_at = now(),
+    availability_status = CASE WHEN prev.was_offline THEN 'online' ELSE users.availability_status END
+FROM prev
+WHERE users.id = prev.id
+RETURNING prev.was_offline;
+
 -- name: update-inactive-offline
 UPDATE users
 SET availability_status = 'offline'

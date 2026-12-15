@@ -2,6 +2,8 @@ package user
 
 import (
 	"bytes"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +12,25 @@ import (
 	"github.com/zerodha/logf"
 	"golang.org/x/crypto/bcrypt"
 )
+
+func TestWidgetPingAfterLogin(t *testing.T) {
+	m, db := newTestManager(t)
+	id := insertVisitor(t, db, "visitor@example.com")
+	if wasOffline, err := m.UpdateWidgetLastActive(id, "" /** externalUserID **/); err != nil || !wasOffline {
+		t.Fatalf("expected visitor to come online, got %v, %v", wasOffline, err)
+	}
+
+	db.MustExec(`UPDATE users SET type = 'contact', external_user_id = 'alice', availability_status = 'offline' WHERE id = $1`, id)
+	if _, err := m.UpdateWidgetLastActive(id, "" /** externalUserID **/); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected the old visitor ping to be rejected, got %v", err)
+	}
+	if wasOffline, err := m.UpdateWidgetLastActive(id, "alice"); err != nil || !wasOffline {
+		t.Fatalf("expected only the signed in tab to bring the contact online, got %v, %v", wasOffline, err)
+	}
+	if wasOffline, err := m.UpdateWidgetLastActive(id, "alice"); err != nil || wasOffline {
+		t.Fatalf("expected the contact to stay online, got %v, %v", wasOffline, err)
+	}
+}
 
 func TestVisitorUpdatesAfterUpgrade(t *testing.T) {
 	m, db := newTestManager(t)
