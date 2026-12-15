@@ -2,14 +2,20 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
+	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
@@ -82,23 +88,84 @@ func TestInitialChatConfigUsesAudienceSetting(t *testing.T) {
 	}
 }
 
-func TestValidateHandoffFormUsesSubmittedContactDetails(t *testing.T) {
-	var config livechat.Config
-	config.PreChatForm.Enabled = true
-	config.PreChatForm.Fields = []livechat.PreChatFormField{{
-		Key:       "name",
-		Type:      "text",
-		Enabled:   true,
-		Required:  true,
-		IsDefault: true,
+func TestHandoffOnlyAcceptsMissingFields(t *testing.T) {
+	app := newValidatorTestApp(t)
+	config := livechat.Config{PreChatForm: livechat.PreChatFormConfig{
+		Enabled: true, HandoffOnly: true,
+		Fields: []livechat.PreChatFormField{
+			{Key: "name", Type: "text", Enabled: true, Required: true, IsDefault: true},
+			{Key: "email", Type: "email", Enabled: true, Required: true, IsDefault: true},
+			{Key: "phone", Type: "phone", Enabled: true, Required: true, IsDefault: true},
+		},
 	}}
+	for _, kind := range []string{"visitor", "contact"} {
+		conv := cmodels.Conversation{Contact: cmodels.ConversationContact{
+			Type: kind, FirstName: "Known", Email: null.StringFrom("sam@example.com"),
+		}}
+		resolved := config.ResolveHandoffForm(conv, app.customAttribute.Get)
+		data := map[string]any{"phone": "1234567890", "phone_country_code": "+91"}
+		if err := validateRequiredFormFields(data, resolved, app); err != nil {
+			t.Fatal(err)
+		}
+		data["name"], data["email"] = "Changed", "other@example.com"
+		form, err := validateFormData(app, data, resolved)
+		if err != nil || form.Name != "" || form.Email != "" || form.Phone != "1234567890" || form.PhoneCountryCode != "+91" {
+			t.Fatalf("%s submitted form = %+v, %v", kind, form, err)
+		}
 
-	name, _, _, _, err := validateFormData(nil, map[string]any{"name": "QA Visitor"}, config, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		conv.Contact.PhoneNumber = null.StringFrom(form.Phone)
+		conv.Contact.PhoneNumberCountryCode = null.StringFrom(form.PhoneCountryCode)
+		if fields := config.ResolveHandoffForm(conv, app.customAttribute.Get).PreChatForm.Fields; len(fields) != 0 {
+			t.Fatalf("%s should skip the form, got %+v", kind, fields)
+		}
 	}
-	if name != "QA Visitor" {
-		t.Fatalf("got name %q", name)
+}
+
+func TestWidgetSessionAfterContactUpgrade(t *testing.T) {
+	db := testutil.NewDB(t, "widget_session_upgrade")
+	app := newValidatorTestApp(t)
+	var err error
+	app.user, err = user.New(app.i18n, user.Opts{DB: db, Lo: app.lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.redis = redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	t.Cleanup(func() { app.redis.Close() })
+	var id int
+	if err := db.Get(&id, `INSERT INTO users (type, first_name, email) VALUES ('visitor', 'Sam', 'sam@example.com') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	token, err := generateSessionToken(app, id, 1 /** inboxID **/, "" /** externalUserID **/, defaultSessionTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upgraded, err := app.user.UpgradeVisitorToContact(id, "sam@example.com"); err != nil || !upgraded {
+		t.Fatalf("expected visitor upgrade, got %v, %v", upgraded, err)
+	}
+	if _, err := loadSession(app, token, 2 /** inboxID **/, livechat.Config{}); err == nil {
+		t.Fatal("session accepted in another inbox")
+	}
+	if contact, err := loadSession(app, token, 1 /** inboxID **/, livechat.Config{}); err != nil || contact.Type != "contact" {
+		t.Fatalf("expected an upgraded contact session, got %v, %v", contact.Type, err)
+	}
+	if _, err := app.user.SetExternalUserID(id, "customer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSession(app, token, 1 /** inboxID **/, livechat.Config{}); err == nil {
+		t.Fatal("visitor session inherited an external login")
+	}
+
+	var otherID int
+	if err := db.Get(&otherID, `INSERT INTO users (type, first_name) VALUES ('contact', 'Alex') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var claims Claims
+	payload := fmt.Sprintf(`{"user_id":%d,"external_user_id":"customer","first_name":"Sam","email":"sam@example.com"}`, otherID)
+	if err := json.Unmarshal([]byte(payload), &claims); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveOrCreateExternalContact(app, claims); err != nil || got != id {
+		t.Fatalf("expected external login to resolve contact %d, got %d, %v", id, got, err)
 	}
 }
 
@@ -110,14 +177,14 @@ func TestWidgetSessionStorageFailureIsVisible(t *testing.T) {
 	lo := logf.New(logf.Opts{Writer: &logs})
 	app := &App{lo: &lo, redis: client}
 	const token = "private-session-token"
-	if _, err := loadSession(app, token, livechat.Config{}); err == nil {
+	if _, err := loadSession(app, token, 1 /** inboxID **/, livechat.Config{}); err == nil {
 		t.Fatal("missing session accepted")
 	}
 	if logs.Len() != 0 {
 		t.Fatal("expired session produced an application error")
 	}
 	server.SetError("storage unavailable")
-	if _, err := loadSession(app, token, livechat.Config{}); err == nil {
+	if _, err := loadSession(app, token, 1 /** inboxID **/, livechat.Config{}); err == nil {
 		t.Fatal("storage failure ignored")
 	}
 	if !strings.Contains(logs.String(), "level=error") || strings.Contains(logs.String(), token) {

@@ -2,7 +2,12 @@ package livechat
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/abhinavxd/libredesk/internal/conversation/models"
+	camodels "github.com/abhinavxd/libredesk/internal/custom_attribute/models"
+	"github.com/volatiletech/null/v9"
 )
 
 func TestResolvePreChatFormFallsBackToLegacyValues(t *testing.T) {
@@ -55,6 +60,68 @@ func TestResolvePreChatFormUsesAudienceValues(t *testing.T) {
 	}
 	if user.PreChatForm.Fields == nil || len(user.PreChatForm.Fields) != 0 {
 		t.Fatalf("user fields = %+v", user.PreChatForm.Fields)
+	}
+}
+
+func TestResolveHandoffFormNameAndEmail(t *testing.T) {
+	config := Config{PreChatForm: PreChatFormConfig{
+		Enabled: true, HandoffOnly: true,
+		Fields: []PreChatFormField{
+			{Key: "name", Enabled: true, IsDefault: true},
+			{Key: "email", Enabled: true, IsDefault: true},
+		},
+	}}
+	for _, tc := range []struct{ kind, first, last, externalID, email, want string }{
+		{"visitor", "Visitor", "", "", "", "name,email"},
+		{"visitor", "Known", "", "", "", "email"},
+		{"visitor", "Sam", "", "", "sam@example.com", "name"},
+		{"contact", "Visitor", "", "", "sam@example.com", "name"},
+		{"contact", "Sam", "", "", "sam@example.com", "name"},
+		{"contact", "Sam", "Smith", "", "sam@example.com", ""},
+		{"contact", "Sam", "", "customer", "sam@example.com", ""},
+		{"contact", "Known", "", "customer", "", ""},
+	} {
+		conv := models.Conversation{Contact: models.ConversationContact{
+			Type: tc.kind, FirstName: tc.first, LastName: tc.last,
+			Email: null.NewString(tc.email, tc.email != ""), ExternalUserID: null.NewString(tc.externalID, tc.externalID != ""),
+		}}
+		var keys []string
+		for _, field := range config.ResolveHandoffForm(conv, nil /** getAttribute **/).PreChatForm.Fields {
+			keys = append(keys, field.Key)
+		}
+		if got := strings.Join(keys, ","); got != tc.want {
+			t.Errorf("%+v got %q", tc, got)
+		}
+	}
+}
+
+func TestResolveHandoffFormCustomAttributes(t *testing.T) {
+	config := Config{PreChatForm: PreChatFormConfig{
+		Enabled: true, HandoffOnly: true,
+		Fields: []PreChatFormField{
+			{Key: "plan", Enabled: true, CustomAttributeID: 1},
+			{Key: "count", Enabled: true, CustomAttributeID: 2},
+			{Key: "consent", Enabled: true, CustomAttributeID: 3},
+			{Key: "topic", Enabled: true, CustomAttributeID: 4},
+			{Key: "disabled", Enabled: false, CustomAttributeID: 5},
+		},
+	}}
+	getAttribute := func(id int) (camodels.CustomAttribute, error) {
+		if id == 4 {
+			return camodels.CustomAttribute{AppliesTo: "conversation", Name: "Topic", DataType: "text"}, nil
+		}
+		return camodels.CustomAttribute{AppliesTo: "contact"}, nil
+	}
+	conv := models.Conversation{CustomAttributes: json.RawMessage(`{"topic":"  "}`)}
+	conv.Contact.Type = "visitor"
+	conv.Contact.CustomAttributes = json.RawMessage(`{"plan":"pro","count":0,"consent":false,"topic":"old"}`)
+	fields := config.ResolveHandoffForm(conv, getAttribute).PreChatForm.Fields
+	if len(fields) != 1 || fields[0].Key != "topic" || fields[0].Label != "Topic" {
+		t.Fatalf("missing conversation field = %+v", fields)
+	}
+	conv.CustomAttributes = json.RawMessage(`{"topic":"billing"}`)
+	if got := config.ResolveHandoffForm(conv, getAttribute).PreChatForm.Fields; len(got) != 0 {
+		t.Fatalf("all fields filled, got %+v", got)
 	}
 }
 
