@@ -1116,6 +1116,13 @@ SELECT conversation_id
 FROM conversation_messages
 WHERE source_id = ANY($1::text []);
 
+-- name: message-seen-by-source-id
+SELECT EXISTS (
+    SELECT 1 FROM conversation_messages WHERE source_id = ANY($1::text [])
+    UNION ALL
+    SELECT 1 FROM message_source_id_tombstones WHERE source_id = ANY($1::text [])
+);
+
 -- name: update-message-status
 UPDATE conversation_messages SET status = $1::message_status, updated_at = NOW()
 WHERE uuid = $2 AND NOT ($1 = 'sent' AND status = 'failed');

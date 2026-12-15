@@ -1187,6 +1187,62 @@ func TestEmailTemplateArticleReferences(t *testing.T) {
 	}
 }
 
+func TestMessageExistsSurvivesConversationDeletion(t *testing.T) {
+	db := testutil.NewDB(t, "message_exists_deleted")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+
+	conversationID, _, senderID := seedOutgoingOrderTest(t, db)
+	const sourceID = "deleted-message@example.test"
+	messageID := insertPendingMessage(t, db, conversationID, senderID, "body")
+	if _, err := db.Exec(`UPDATE conversation_messages SET source_id = $1 WHERE id = $2`, sourceID, messageID); err != nil {
+		t.Fatal(err)
+	}
+
+	if exists, err := m.MessageExists(sourceID); err != nil || !exists {
+		t.Fatalf("message before deletion: exists = %v, error = %v", exists, err)
+	}
+
+	if _, err := db.Exec(`DELETE FROM conversations WHERE id = $1`, conversationID); err != nil {
+		t.Fatal(err)
+	}
+
+	if exists, err := m.MessageExists(sourceID); err != nil || !exists {
+		t.Fatalf("message after conversation deletion: exists = %v, error = %v", exists, err)
+	}
+	if exists, err := m.MessageExists("unknown@example.test"); err != nil || exists {
+		t.Fatalf("unknown message: exists = %v, error = %v", exists, err)
+	}
+}
+
+func TestMessageExistsForResolvedConversation(t *testing.T) {
+	db := testutil.NewDB(t, "message_exists_resolved")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+
+	conversationID, _, senderID := seedOutgoingOrderTest(t, db)
+	const sourceID = "resolved-message@example.test"
+	messageID := insertPendingMessage(t, db, conversationID, senderID, "body")
+	if _, err := db.Exec(`UPDATE conversation_messages SET source_id = $1 WHERE id = $2`, sourceID, messageID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, status := range []string{"Resolved", "Closed"} {
+		if _, err := db.Exec(`UPDATE conversations SET status_id = (SELECT id FROM conversation_statuses WHERE name = $1) WHERE id = $2`, status, conversationID); err != nil {
+			t.Fatalf("marking conversation as %s: %v", status, err)
+		}
+		if exists, err := m.MessageExists(sourceID); err != nil || !exists {
+			t.Fatalf("message in %s conversation: exists = %v, error = %v", status, exists, err)
+		}
+	}
+}
+
 func TestArticleReferenceBatchLookups(t *testing.T) {
 	renderers := []struct {
 		name   string
