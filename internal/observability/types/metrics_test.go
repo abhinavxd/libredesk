@@ -14,8 +14,10 @@ func TestDefaultPrometheus(t *testing.T) {
 	assert.Equal(t, DefaultAddress, cfg.Address)
 	assert.Equal(t, DefaultPath, cfg.Path)
 	assert.Equal(t, DefaultBuckets, cfg.Buckets)
+	assert.Equal(t, DefaultMaxHeaderLabelValues, cfg.MaxHeaderLabelValues)
 	assert.True(t, cfg.AddRouteLabels)
 	assert.Nil(t, cfg.HeaderLabels)
+	assert.Equal(t, DefaultMaxHeaderLabelValues, cfg.MaxHeaderLabelValues)
 
 	// Mutating DefaultPrometheus().Buckets must not affect DefaultBuckets or future calls.
 	cfg.Buckets[0] = 999
@@ -47,6 +49,7 @@ func TestPrometheusSetDefaultsFillsEmptyFields(t *testing.T) {
 	assert.Equal(t, DefaultAddress, cfg.Address)
 	assert.Equal(t, DefaultPath, cfg.Path)
 	assert.Equal(t, DefaultBuckets, cfg.Buckets)
+	assert.Equal(t, DefaultMaxHeaderLabelValues, cfg.MaxHeaderLabelValues)
 	// Mutating cfg.Buckets must not mutate DefaultBuckets.
 	cfg.Buckets[0] = 999
 	assert.Equal(t, 0.005, DefaultBuckets[0])

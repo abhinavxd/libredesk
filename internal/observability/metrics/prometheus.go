@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -28,6 +29,9 @@ const (
 	HTTPRequestsInFlightName  = MetricNamePrefix + "http_requests_in_flight"
 	HTTPRequestSizeBytesName  = MetricNamePrefix + "http_request_size_bytes_total"
 	HTTPResponseSizeBytesName = MetricNamePrefix + "http_response_size_bytes_total"
+
+	// HeaderLabelOverflowValue is used when distinct values for a header label exceed MaxHeaderLabelValues.
+	HeaderLabelOverflowValue = "OTHER"
 )
 
 var promLabelNameRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
@@ -151,7 +155,7 @@ func RegisterPrometheus(cfg *otypes.Prometheus, opts ...Option) (Registry, error
 	httpRequests := newPromCounterWithHeadersFrom(stdprometheus.CounterOpts{
 		Name: HTTPRequestsTotalName,
 		Help: "Total number of HTTP requests processed, partitioned by status code, method, protocol, and optional route and header labels.",
-	}, resolvedCfg.HeaderLabels, headerKeys, slices.Clone(baseLabels))
+	}, resolvedCfg.HeaderLabels, headerKeys, slices.Clone(baseLabels), resolvedCfg.MaxHeaderLabelValues)
 
 	httpDuration := newPromHistogramFrom(stdprometheus.HistogramOpts{
 		Name:    HTTPRequestDurationName,
@@ -306,16 +310,74 @@ func (r *promRegistry) Handler() http.Handler {
 	return r.handler
 }
 
-func newPromCounterWithHeadersFrom(opts stdprometheus.CounterOpts, headers map[string]string, headerKeys []string, labelNames []string) *promCounterWithHeaders {
+type headerValueLimiter struct {
+	maxValues int
+	mu        sync.RWMutex
+	seen      map[string]map[string]struct{}
+}
+
+func newHeaderValueLimiter(headerKeys []string, maxValues int) *headerValueLimiter {
+	if maxValues <= 0 {
+		maxValues = otypes.DefaultMaxHeaderLabelValues
+	}
+	seen := make(map[string]map[string]struct{}, len(headerKeys))
+	for _, k := range headerKeys {
+		seen[k] = make(map[string]struct{})
+	}
+	return &headerValueLimiter{
+		maxValues: maxValues,
+		seen:      seen,
+	}
+}
+
+func (l *headerValueLimiter) bound(headerLabel, val string) string {
+	if val == "" || val == HeaderLabelOverflowValue {
+		return val
+	}
+	if !utf8.ValidString(val) {
+		return "NON_UTF8_HEADER_VALUE"
+	}
+
+	l.mu.RLock()
+	values := l.seen[headerLabel]
+	_, exists := values[val]
+	l.mu.RUnlock()
+	if exists {
+		return val
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	values = l.seen[headerLabel]
+	if values == nil {
+		values = make(map[string]struct{})
+		l.seen[headerLabel] = values
+	}
+	if _, exists = values[val]; exists {
+		return val
+	}
+	if len(values) >= l.maxValues {
+		return HeaderLabelOverflowValue
+	}
+	values[val] = struct{}{}
+	return val
+}
+
+func newPromCounterWithHeadersFrom(opts stdprometheus.CounterOpts, headers map[string]string, headerKeys []string, labelNames []string, maxHeaderValues int) *promCounterWithHeaders {
 	allLabels := make([]string, 0, len(labelNames)+len(headerKeys))
 	allLabels = append(allLabels, labelNames...)
 	allLabels = append(allLabels, headerKeys...)
 
 	cv := stdprometheus.NewCounterVec(opts, allLabels)
+	var limiter *headerValueLimiter
+	if len(headerKeys) > 0 {
+		limiter = newHeaderValueLimiter(headerKeys, maxHeaderValues)
+	}
 	c := &promCounterWithHeaders{
 		cv:         cv,
 		headers:    headers,
 		headerKeys: headerKeys,
+		limiter:    limiter,
 	}
 	if len(allLabels) == 0 {
 		c.collector = cv.WithLabelValues()
@@ -329,6 +391,7 @@ type promCounterWithHeaders struct {
 	labelNamesValues labelNamesValues
 	headers          map[string]string
 	headerKeys       []string
+	limiter          *headerValueLimiter
 	collector        stdprometheus.Counter
 }
 
@@ -340,7 +403,9 @@ func (c *promCounterWithHeaders) With(headers HeaderGetter, labelValues ...strin
 			val := ""
 			if headers != nil {
 				val = headers.Get(c.headers[headerLabel])
-				if !utf8.ValidString(val) {
+				if c.limiter != nil {
+					val = c.limiter.bound(headerLabel, val)
+				} else if !utf8.ValidString(val) {
 					val = "NON_UTF8_HEADER_VALUE"
 				}
 			}
@@ -354,6 +419,7 @@ func (c *promCounterWithHeaders) With(headers HeaderGetter, labelValues ...strin
 		labelNamesValues: lnv,
 		headers:          c.headers,
 		headerKeys:       c.headerKeys,
+		limiter:          c.limiter,
 		collector:        c.cv.With(lnv.ToLabels()),
 	}
 }

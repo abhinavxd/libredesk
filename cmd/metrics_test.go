@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"testing"
+	"time"
 
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/observability/metrics"
@@ -50,15 +51,41 @@ tenant = "X-Tenant"
 	assert.Equal(t, []float64{0.05, 0.5}, cfg.Buckets)
 	assert.Equal(t, map[string]string{"tenant": "X-Tenant"}, cfg.HeaderLabels)
 
-	// Verify string values (as loaded by koanf's env.Provider) unmarshal cleanly.
+	// Verify string values (as loaded by koanf's env.Provider, including comma-separated buckets) unmarshal cleanly.
 	kEnv := koanf.New(".")
 	require.NoError(t, kEnv.Set("app.metrics.enabled", "true"))
 	require.NoError(t, kEnv.Set("app.metrics.add_route_labels", "false"))
 	require.NoError(t, kEnv.Set("app.metrics.address", "127.0.0.1:9091"))
+	require.NoError(t, kEnv.Set("app.metrics.buckets", "0.05, 0.5, 2.5"))
 	cfgEnv := loadMetricsConfig(kEnv, &lo)
 	assert.True(t, cfgEnv.Enabled)
 	assert.False(t, cfgEnv.AddRouteLabels)
 	assert.Equal(t, "127.0.0.1:9091", cfgEnv.Address)
+	assert.Equal(t, []float64{0.05, 0.5, 2.5}, cfgEnv.Buckets)
+
+	// Verify initConfig loads comma-separated LIBREDESK_APP__METRICS__BUCKETS without disabling metrics.
+	t.Setenv("LIBREDESK_APP__METRICS__ENABLED", "true")
+	t.Setenv("LIBREDESK_APP__METRICS__BUCKETS", "0.05,0.5")
+	kInit := koanf.New(".")
+	initConfig(kInit)
+	cfgInit := loadMetricsConfig(kInit, &lo)
+	assert.True(t, cfgInit.Enabled)
+	assert.Equal(t, []float64{0.05, 0.5}, cfgInit.Buckets)
+
+	// Invalid comma-separated env buckets must still be rejected and disable metrics.
+	kEnvBad := koanf.New(".")
+	require.NoError(t, kEnvBad.Set("app.metrics.enabled", "true"))
+	require.NoError(t, kEnvBad.Set("app.metrics.buckets", "0.05,not-a-number"))
+	cfgEnvBad := loadMetricsConfig(kEnvBad, &lo)
+	assert.False(t, cfgEnvBad.Enabled)
+	assert.Equal(t, otypes.DefaultBuckets, cfgEnvBad.Buckets)
+
+	// Trailing comma (empty element) must also be rejected.
+	kEnvEmptyElem := koanf.New(".")
+	require.NoError(t, kEnvEmptyElem.Set("app.metrics.enabled", "true"))
+	require.NoError(t, kEnvEmptyElem.Set("app.metrics.buckets", "0.05,"))
+	cfgEnvEmptyElem := loadMetricsConfig(kEnvEmptyElem, &lo)
+	assert.False(t, cfgEnvEmptyElem.Enabled)
 
 	// Malformed config returns disabled defaults rather than partially mutated values.
 	kBad := koanf.New(".")
@@ -115,6 +142,9 @@ func TestMetricsServerEndToEndScrapeAndShutdown(t *testing.T) {
 
 	srv, addr := startMetricsServer(cfg, reg, &lo)
 	require.NotNil(t, srv)
+	assert.Greater(t, srv.ReadTimeout, time.Duration(0))
+	assert.Greater(t, srv.ReadHeaderTimeout, time.Duration(0))
+	assert.Greater(t, srv.WriteTimeout, time.Duration(0))
 	t.Cleanup(func() { shutdownMetricsServer(srv, &lo) })
 
 	resp, err := http.Get("http://" + addr + "/metrics")

@@ -1,8 +1,11 @@
 package metrics
 
 import (
+	"bytes"
+	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -33,6 +36,7 @@ func HTTPMiddleware(next fasthttp.RequestHandler, reg Registry) fasthttp.Request
 		start := time.Now()
 		method := sanitizeMethod(string(ctx.Method()))
 		proto := detectProtocol(ctx)
+		reqSize, reqStreamCounter := captureRequestSize(ctx)
 
 		reg.HTTPRequestsInFlightGauge().Add(1)
 
@@ -56,14 +60,110 @@ func HTTPMiddleware(next fasthttp.RequestHandler, reg Registry) fasthttp.Request
 				labels = append(labels, "route", matchedRoute(ctx))
 			}
 
+			if reqStreamCounter != nil {
+				reqSize = int(reqStreamCounter.n.Load())
+			}
+
 			reg.HTTPRequestDurationHistogram().With(labels...).ObserveFromStart(start)
 			reg.HTTPRequestsCounter().With(FastHTTPHeaderGetter{Header: &ctx.Request.Header}, labels...).Add(1)
-			reg.HTTPRequestSizeBytesCounter().With(labels...).Add(float64(len(ctx.Request.Body())))
-			reg.HTTPResponseSizeBytesCounter().With(labels...).Add(float64(len(ctx.Response.Body())))
+			reg.HTTPRequestSizeBytesCounter().With(labels...).Add(float64(reqSize))
+			recordResponseSize(ctx, reg.HTTPResponseSizeBytesCounter().With(labels...))
 		}()
 
 		next(ctx)
 		panicked = false
+	}
+}
+
+type requestCountingReader struct {
+	r io.Reader
+	n atomic.Int64
+}
+
+func (c *requestCountingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.n.Add(int64(n))
+	}
+	return n, err
+}
+
+type responseCountingReader struct {
+	r       io.Reader
+	counter Counter
+}
+
+func (c *responseCountingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.counter.Add(float64(n))
+	}
+	return n, err
+}
+
+func isStreamCloser(r io.Reader) bool {
+	if _, ok := r.(io.Closer); ok {
+		return true
+	}
+	if _, ok := r.(fasthttp.ReadCloserWithError); ok {
+		return true
+	}
+	return false
+}
+
+func isMultipartContentType(ct []byte) bool {
+	if len(ct) < len("multipart/") {
+		return false
+	}
+	return bytes.EqualFold(ct[:len("multipart/")], []byte("multipart/"))
+}
+
+// captureRequestSize reads request size non-destructively from Content-Length metadata when
+// available, avoiding Request.Body() on streams and multipart uploads. For unknown-length
+// non-closer streams, it installs a counting reader wrapper so bytes are counted as read.
+func captureRequestSize(ctx *fasthttp.RequestCtx) (int, *requestCountingReader) {
+	cl := ctx.Request.Header.ContentLength()
+	if ctx.Request.IsBodyStream() {
+		if cl >= 0 {
+			return cl, nil
+		}
+		// fasthttp's SetBodyStream calls ResetBody(), which closes any existing io.Closer stream.
+		// Only wrap non-closer readers so we never close a live stream prematurely.
+		if orig := ctx.Request.BodyStream(); orig != nil && !isStreamCloser(orig) {
+			cr := &requestCountingReader{r: orig}
+			ctx.Request.SetBodyStream(cr, -1)
+			return 0, cr
+		}
+		return 0, nil
+	}
+	if cl > 0 {
+		return cl, nil
+	}
+	if isMultipartContentType(ctx.Request.Header.ContentType()) {
+		return 0, nil
+	}
+	return len(ctx.Request.Body()), nil
+}
+
+// recordResponseSize records response body bytes without buffering or consuming body streams.
+// Known-length streams (e.g. fasthttp.ServeFile) use Header.ContentLength(); unknown-length
+// non-closer streams are wrapped to count bytes as fasthttp writes them out.
+func recordResponseSize(ctx *fasthttp.RequestCtx, counter Counter) {
+	if !ctx.Response.IsBodyStream() {
+		counter.Add(float64(len(ctx.Response.Body())))
+		return
+	}
+	if cl := ctx.Response.Header.ContentLength(); cl >= 0 {
+		counter.Add(float64(cl))
+		return
+	}
+	// fasthttp's SetBodyStream calls ResetBody(), which closes any existing io.Closer stream.
+	// Only wrap non-closer readers so we never break an open file or stream-writer response.
+	if orig := ctx.Response.BodyStream(); orig != nil && !isStreamCloser(orig) {
+		ctx.Response.SetBodyStream(&responseCountingReader{
+			r:       orig,
+			counter: counter,
+		}, -1)
 	}
 }
 

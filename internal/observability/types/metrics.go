@@ -6,8 +6,9 @@ import (
 )
 
 const (
-	DefaultAddress = "127.0.0.1:9090"
-	DefaultPath    = "/metrics"
+	DefaultAddress              = "127.0.0.1:9090"
+	DefaultPath                 = "/metrics"
+	DefaultMaxHeaderLabelValues = 100
 )
 
 // DefaultBuckets defines the default Prometheus histogram bucket boundaries in seconds.
@@ -20,22 +21,24 @@ type Metrics struct {
 
 // Prometheus configures the Prometheus metrics endpoint and HTTP instrumentation.
 type Prometheus struct {
-	Enabled        bool              `toml:"enabled" json:"enabled"`
-	Address        string            `toml:"address" json:"address"`
-	Path           string            `toml:"path" json:"path"`
-	Buckets        []float64         `toml:"buckets" json:"buckets,omitempty"`
-	AddRouteLabels bool              `toml:"add_route_labels" json:"add_route_labels"`
-	HeaderLabels   map[string]string `toml:"header_labels" json:"header_labels,omitempty"`
+	Enabled              bool              `toml:"enabled" json:"enabled"`
+	Address              string            `toml:"address" json:"address"`
+	Path                 string            `toml:"path" json:"path"`
+	Buckets              []float64         `toml:"buckets" json:"buckets,omitempty"`
+	AddRouteLabels       bool              `toml:"add_route_labels" json:"add_route_labels"`
+	HeaderLabels         map[string]string `toml:"header_labels" json:"header_labels,omitempty"`
+	MaxHeaderLabelValues int               `toml:"max_header_label_values" json:"max_header_label_values,omitempty"`
 }
 
 // DefaultPrometheus returns a Prometheus configuration populated with defaults.
 func DefaultPrometheus() *Prometheus {
 	return &Prometheus{
-		Enabled:        false,
-		Address:        DefaultAddress,
-		Path:           DefaultPath,
-		Buckets:        slices.Clone(DefaultBuckets),
-		AddRouteLabels: true,
+		Enabled:              false,
+		Address:              DefaultAddress,
+		Path:                 DefaultPath,
+		Buckets:              slices.Clone(DefaultBuckets),
+		AddRouteLabels:       true,
+		MaxHeaderLabelValues: DefaultMaxHeaderLabelValues,
 	}
 }
 
@@ -52,6 +55,9 @@ func (p *Prometheus) SetDefaults() {
 	}
 	if len(p.Buckets) == 0 {
 		p.Buckets = slices.Clone(DefaultBuckets)
+	}
+	if p.MaxHeaderLabelValues <= 0 {
+		p.MaxHeaderLabelValues = DefaultMaxHeaderLabelValues
 	}
 }
 

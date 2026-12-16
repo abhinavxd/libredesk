@@ -1,8 +1,11 @@
 package metrics
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	otypes "github.com/abhinavxd/libredesk/internal/observability/types"
@@ -197,4 +200,122 @@ func TestHTTPMiddlewareRouteLabelsDisabledAndVoidRegistry(t *testing.T) {
 
 	body := scrapeMetrics(t, reg)
 	assert.Contains(t, body, `libredesk_http_requests_total{code="201",method="POST",protocol="http"} 1`)
+}
+
+type trackingReadCloser struct {
+	r      io.Reader
+	closed bool
+}
+
+func (t *trackingReadCloser) Read(p []byte) (int, error) { return t.r.Read(p) }
+func (t *trackingReadCloser) Close() error               { t.closed = true; return nil }
+
+func TestHTTPMiddlewareDoesNotBufferOrConsumeStreams(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	t.Run("known-length response stream (ServeFile pattern)", func(t *testing.T) {
+		payload := "streamed-file-contents"
+		rc := &trackingReadCloser{r: strings.NewReader(payload)}
+		handler := HTTPMiddleware(func(ctx *fasthttp.RequestCtx) {
+			ctx.SetStatusCode(fasthttp.StatusOK)
+			ctx.Response.SetBodyStream(rc, len(payload))
+		}, reg)
+
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod(fasthttp.MethodGet)
+		handler(ctx)
+
+		// Stream must remain intact and unclosed (not buffered by Response.Body()).
+		assert.True(t, ctx.Response.IsBodyStream())
+		assert.False(t, rc.closed)
+		got, readErr := io.ReadAll(ctx.Response.BodyStream())
+		require.NoError(t, readErr)
+		assert.Equal(t, payload, string(got))
+
+		body := scrapeMetrics(t, reg)
+		assert.Contains(t, body, `libredesk_http_response_size_bytes_total{code="200",method="GET",protocol="http",route="unmatched"} 22`)
+	})
+
+	t.Run("unknown-length non-closer response stream wrapped to count bytes", func(t *testing.T) {
+		cfg2 := otypes.DefaultPrometheus()
+		reg2, err := RegisterPrometheus(cfg2)
+		require.NoError(t, err)
+
+		payload := "chunked-stream-data"
+		handler := HTTPMiddleware(func(ctx *fasthttp.RequestCtx) {
+			ctx.SetStatusCode(fasthttp.StatusOK)
+			ctx.Response.SetBodyStream(bytes.NewReader([]byte(payload)), -1)
+		}, reg2)
+
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod(fasthttp.MethodGet)
+		handler(ctx)
+
+		assert.True(t, ctx.Response.IsBodyStream())
+		got, readErr := io.ReadAll(ctx.Response.BodyStream())
+		require.NoError(t, readErr)
+		assert.Equal(t, payload, string(got))
+
+		body := scrapeMetrics(t, reg2)
+		assert.Contains(t, body, `libredesk_http_response_size_bytes_total{code="200",method="GET",protocol="http",route="unmatched"} 19`)
+	})
+
+	t.Run("unknown-length closer response stream is not closed prematurely", func(t *testing.T) {
+		cfg3 := otypes.DefaultPrometheus()
+		reg3, err := RegisterPrometheus(cfg3)
+		require.NoError(t, err)
+
+		payload := "open-closer-stream"
+		rc := &trackingReadCloser{r: strings.NewReader(payload)}
+		handler := HTTPMiddleware(func(ctx *fasthttp.RequestCtx) {
+			ctx.SetStatusCode(fasthttp.StatusOK)
+			ctx.Response.SetBodyStream(rc, -1)
+		}, reg3)
+
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod(fasthttp.MethodGet)
+		handler(ctx)
+
+		assert.True(t, ctx.Response.IsBodyStream())
+		assert.False(t, rc.closed)
+		got, readErr := io.ReadAll(ctx.Response.BodyStream())
+		require.NoError(t, readErr)
+		assert.Equal(t, payload, string(got))
+	})
+
+	t.Run("known-length and unknown-length request streams and multipart Content-Length", func(t *testing.T) {
+		cfg4 := otypes.DefaultPrometheus()
+		reg4, err := RegisterPrometheus(cfg4)
+		require.NoError(t, err)
+
+		// Unknown-length non-closer request stream counted as handler reads it.
+		var readPayload string
+		handler := HTTPMiddleware(func(ctx *fasthttp.RequestCtx) {
+			data, _ := io.ReadAll(ctx.Request.BodyStream())
+			readPayload = string(data)
+			ctx.SetStatusCode(fasthttp.StatusAccepted)
+		}, reg4)
+
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod(fasthttp.MethodPost)
+		ctx.Request.SetBodyStream(bytes.NewReader([]byte("uploaded-stream")), -1)
+		handler(ctx)
+		assert.Equal(t, "uploaded-stream", readPayload)
+
+		// Multipart request with Content-Length uses header metadata without calling Body().
+		mpHandler := HTTPMiddleware(func(ctx *fasthttp.RequestCtx) {
+			ctx.SetStatusCode(fasthttp.StatusCreated)
+		}, reg4)
+		mpCtx := &fasthttp.RequestCtx{}
+		mpCtx.Request.Header.SetMethod(fasthttp.MethodPost)
+		mpCtx.Request.Header.SetContentType("multipart/form-data; boundary=abc")
+		mpCtx.Request.Header.SetContentLength(4096)
+		mpHandler(mpCtx)
+
+		body := scrapeMetrics(t, reg4)
+		assert.Contains(t, body, `libredesk_http_request_size_bytes_total{code="202",method="POST",protocol="http",route="unmatched"} 15`)
+		assert.Contains(t, body, `libredesk_http_request_size_bytes_total{code="201",method="POST",protocol="http",route="unmatched"} 4096`)
+	})
 }

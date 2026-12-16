@@ -2,9 +2,11 @@ package metrics
 
 import (
 	"database/sql"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	otypes "github.com/abhinavxd/libredesk/internal/observability/types"
@@ -200,4 +202,59 @@ func TestLabelNamesValuesSanitizesInvalidUTF8(t *testing.T) {
 	PrometheusHandler(reg).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "libredesk_http_response_size_bytes_total{code=\"200\",method=\"GET\",protocol=\"http\",route=\"a\uFFFDb\"} 12")
+}
+
+func TestHeaderLabelValuesBoundedWithOverflow(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	cfg.AddRouteLabels = false
+	cfg.HeaderLabels = map[string]string{"tenant": "X-Tenant"}
+	cfg.MaxHeaderLabelValues = 2
+
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	for _, tenant := range []string{"t1", "t2", "t3", "t4", "t1", ""} {
+		reg.HTTPRequestsCounter().With(mapHeaderGetter{"X-Tenant": tenant}, "code", "200", "method", "GET", "protocol", "http").Add(1)
+	}
+
+	rec := httptest.NewRecorder()
+	PrometheusHandler(reg).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",tenant="t1"} 2`)
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",tenant="t2"} 1`)
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",tenant="OTHER"} 2`)
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",tenant=""} 1`)
+	assert.NotContains(t, body, `tenant="t3"`)
+	assert.NotContains(t, body, `tenant="t4"`)
+}
+
+func TestHeaderLabelValuesBoundedConcurrently(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	cfg.AddRouteLabels = false
+	cfg.HeaderLabels = map[string]string{"tenant": "X-Tenant"}
+	cfg.MaxHeaderLabelValues = 5
+
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			val := fmt.Sprintf("tenant-%d", id)
+			reg.HTTPRequestsCounter().With(mapHeaderGetter{"X-Tenant": val}, "code", "200", "method", "GET", "protocol", "http").Add(1)
+		}(i)
+	}
+	wg.Wait()
+
+	rec := httptest.NewRecorder()
+	PrometheusHandler(reg).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+
+	// Exactly 5 distinct tenant-* values should be kept; the remaining 45 collapse into OTHER.
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",tenant="OTHER"} 45`)
 }

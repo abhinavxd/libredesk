@@ -52,6 +52,8 @@ add_route_labels = true
 # Custom histogram duration buckets in seconds.
 # buckets = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]
 # Optional HTTP request header values to include as metric labels (label_name = "Header-Name").
+# Distinct values per header label are capped by max_header_label_values (excess values map to "OTHER").
+# max_header_label_values = 100
 # [app.metrics.header_labels]
 # tenant = "X-Tenant-ID"
 

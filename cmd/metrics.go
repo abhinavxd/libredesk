@@ -3,12 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/observability/metrics"
 	otypes "github.com/abhinavxd/libredesk/internal/observability/types"
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/knadh/koanf/v2"
 	"github.com/zerodha/logf"
 )
@@ -16,7 +21,16 @@ import (
 func loadMetricsConfig(k *koanf.Koanf, lo *logf.Logger) *otypes.Prometheus {
 	cfg := otypes.DefaultPrometheus()
 	if k != nil && k.Exists("app.metrics") {
-		if err := k.UnmarshalWithConf("app.metrics", cfg, koanf.UnmarshalConf{Tag: "toml"}); err != nil {
+		decoderCfg := &mapstructure.DecoderConfig{
+			DecodeHook:       stringToFloat64SliceHook(),
+			WeaklyTypedInput: true,
+			TagName:          "toml",
+			Result:           cfg,
+		}
+		if err := k.UnmarshalWithConf("app.metrics", cfg, koanf.UnmarshalConf{
+			Tag:           "toml",
+			DecoderConfig: decoderCfg,
+		}); err != nil {
 			if lo != nil {
 				lo.Error("error unmarshalling app.metrics config; disabling metrics", "error", err)
 			}
@@ -25,6 +39,35 @@ func loadMetricsConfig(k *koanf.Koanf, lo *logf.Logger) *otypes.Prometheus {
 	}
 	cfg.SetDefaults()
 	return cfg
+}
+
+// stringToFloat64SliceHook splits comma-separated env-var strings (e.g. "0.05,0.5") into []float64
+// while leaving TOML array slices untouched and rejecting non-numeric or empty elements.
+func stringToFloat64SliceHook() mapstructure.DecodeHookFuncType {
+	floatSliceType := reflect.TypeFor[[]float64]()
+	return func(from, to reflect.Type, data any) (any, error) {
+		if from.Kind() != reflect.String || to != floatSliceType {
+			return data, nil
+		}
+		raw := strings.TrimSpace(data.(string))
+		if raw == "" {
+			return []float64(nil), nil
+		}
+		parts := strings.Split(raw, ",")
+		out := make([]float64, 0, len(parts))
+		for _, part := range parts {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				return nil, fmt.Errorf("empty float64 element in %q", raw)
+			}
+			v, err := strconv.ParseFloat(trimmed, 64)
+			if err != nil {
+				return nil, fmt.Errorf("parsing float64 element %q: %w", trimmed, err)
+			}
+			out = append(out, v)
+		}
+		return out, nil
+	}
 }
 
 func initMetrics(cfg *otypes.Prometheus, app *App, version string, lo *logf.Logger) metrics.Registry {
@@ -116,6 +159,7 @@ func startMetricsServer(cfg *otypes.Prometheus, reg metrics.Registry, lo *logf.L
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
