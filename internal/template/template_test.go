@@ -619,7 +619,7 @@ func TestOutgoingTemplateWholeObjects(t *testing.T) {
 	if err != nil || got != "map[Email: FirstName: FullName: LastName:]|||map[Channel: Name:]|reply" {
 		t.Fatalf("whole objects = %q, %v", got, err)
 	}
-	const explicit = `{{ with .Contact }}{{ .PhoneNumber }}{{ end }}|{{ index .Contact.CustomAttributes "tier" }}|{{ $.Conversation.CustomAttributes.plan }}|{{ .Assignee.Email }}`
+	const explicit = `{{ with .Contact }}{{ .PhoneNumber }}{{ end }}|{{ index .Contact.CustomAttributes "tier" }}|{{ $.Conversation.CustomAttributes.plan }}|{{ .Conversation.Assignee.Email }}`
 	if got := m.RenderString(data, explicit); got != "5551234|gold|internal|agent@example.com" {
 		t.Fatalf("selected fields = %q", got)
 	}
@@ -820,6 +820,66 @@ func TestConversationTemplateValueFormatting(t *testing.T) {
 	} {
 		if got := m.RenderString(data, tc.body); got != tc.want {
 			t.Errorf("rendering %s: got %q, want %q", tc.body, got, tc.want)
+		}
+	}
+}
+
+func TestTemplateComparisons(t *testing.T) {
+	m := &Manager{}
+	if err := m.Reload(nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, "UTC"); err != nil {
+		t.Fatal(err)
+	}
+	data := m.BuildConversationData(cmodels.Conversation{
+		Priority: null.StringFrom("High"),
+		Tags:     null.JSONFrom([]byte(`["billing","vip"]`)),
+		Contact: cmodels.ConversationContact{CustomAttributes: json.RawMessage(
+			`{"whole":5,"fraction":4.8,"zero":0,"negative":-2,"id":9007199254740993,"plan":"pro","paid":true,"empty":null,"list":["a"]}`)},
+	}, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+	const attr = ".Contact.CustomAttributes."
+	for _, tc := range []struct{ condition, want string }{
+		{"gt " + attr + "whole 4.5", "yes"},
+		{"gt " + attr + "fraction 4.5", "yes"},
+		{"gt " + attr + "fraction 4", "yes"},
+		{"lt " + attr + "fraction 5", "yes"},
+		{"lt " + attr + "negative 0.5", "yes"},
+		{"ge " + attr + "whole 5.0", "yes"},
+		{"le " + attr + "whole 4.9", "no"},
+		{"eq " + attr + "whole 5.0", "yes"},
+		{"eq " + attr + "fraction 4.8", "yes"},
+		{"ne " + attr + "fraction 4", "yes"},
+		{"lt " + attr + "fraction " + attr + "whole", "yes"},
+		{"eq " + attr + "id 9007199254740993", "yes"},
+		{"eq " + attr + "id 9007199254740992", "no"},
+		{"gt " + attr + "id 9007199254740992.0", "yes"},
+		{"eq " + attr + "zero 0", "yes"},
+		{"gt " + attr + "missing 4.5", "no"},
+		{"lt " + attr + "missing 4.5", "no"},
+		{"le " + attr + "empty 4", "no"},
+		{"eq " + attr + "missing 0", "no"},
+		{"ne " + attr + "missing \"pro\"", "yes"},
+		{"eq " + attr + "missing " + attr + "empty", "yes"},
+		{"eq " + attr + "plan \"free\" \"pro\"", "yes"},
+		{"lt " + attr + "plan \"z\"", "yes"},
+		{"eq " + attr + "paid true", "yes"},
+		{"eq .Conversation.Priority \"High\"", "yes"},
+		{"eq .Conversation.ClosedAt \"\"", "yes"},
+		{"eq .Conversation.CreatedAt .Conversation.CreatedAt", "yes"},
+		{"gt (len .Conversation.Tags) 1", "yes"},
+		{"4.5 | gt " + attr + "whole", "yes"},
+	} {
+		if got := m.RenderString(data, "{{ if "+tc.condition+" }}yes{{ else }}no{{ end }}"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.condition, got, tc.want)
+		}
+	}
+	for _, condition := range []string{
+		"eq " + attr + "plan 5",
+		"gt " + attr + "plan 5",
+		"gt " + attr + "paid true",
+		"eq " + attr + "list " + attr + "list",
+		"eq " + attr + "plan",
+	} {
+		if got, err := renderString(data, "{{ if "+condition+" }}yes{{ end }}", m.funcMap); err == nil {
+			t.Errorf("%s: accepted incompatible values and rendered %q", condition, got)
 		}
 	}
 }

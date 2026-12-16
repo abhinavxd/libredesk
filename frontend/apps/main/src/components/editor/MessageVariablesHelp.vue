@@ -86,10 +86,10 @@ const variables = computed(() => {
       'ExternalUserID'
     ]),
     ...fields('Conversation', conversationFields),
+    ...fields('Conversation.Assignee', personFields),
+    '.Conversation.AssignedTeam.Name',
     ...customFields('Contact', attributes.contactAttributeOptions),
     ...customFields('Conversation', attributes.conversationAttributeOptions),
-    ...fields('Assignee', personFields),
-    '.Team.Name',
     ...fields('Inbox', ['Name', 'Channel', 'Email', 'ReplyTo']),
     ...fields('Recipient', personFields)
   ]

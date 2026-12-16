@@ -548,7 +548,7 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 	db.MustExec(`UPDATE conversations SET custom_attributes = '{"order":1234567}', assigned_team_id = (SELECT id FROM teams WHERE name = 'Billing') WHERE id = $1`, conv)
 	db.MustExec(`UPDATE users SET custom_attributes = '{"language":"ja"}' WHERE id = (SELECT contact_id FROM conversations WHERE id = $1)`, conv)
 	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at) VALUES ($1, $2, 'next_response', '2026-12-07 05:00:00+00')`, appliedID, policy)
-	db.MustExec(`UPDATE templates SET body = '{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Team.Name }}|{{ .Conversation.NextResponseDueAt }}|{{ .SLA.Metric }}' WHERE name = $1`, template.TmplSLABreachWarning)
+	db.MustExec(`UPDATE templates SET body = '{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Conversation.AssignedTeam.Name }}|{{ .Conversation.NextResponseDueAt }}|{{ .SLA.Metric }}' WHERE name = $1`, template.TmplSLABreachWarning)
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
 	renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n, "Asia/Kolkata")
 	if err != nil {

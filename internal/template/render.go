@@ -262,6 +262,15 @@ func (m *Manager) BuildConversationData(conversation cmodels.Conversation, recip
 			"FirstResponseDueAt": templateTime(conversation.FirstResponseDueAt.Ptr(), loc),
 			"ResolutionDueAt":    templateTime(conversation.ResolutionDueAt.Ptr(), loc),
 			"NextResponseDueAt":  templateTime(conversation.NextResponseDueAt.Ptr(), loc),
+			"Assignee": map[string]any{
+				"FirstName": assignee.FirstName,
+				"LastName":  assignee.LastName,
+				"FullName":  strings.TrimSpace(assignee.FirstName + " " + assignee.LastName),
+				"Email":     conversation.AssigneeEmail.String,
+			},
+			"AssignedTeam": map[string]any{
+				"Name": conversation.AssignedTeamName.String,
+			},
 		},
 		"Inbox": map[string]any{
 			"Name":    conversation.InboxName,
@@ -279,15 +288,6 @@ func (m *Manager) BuildConversationData(conversation cmodels.Conversation, recip
 			"Country":                conversation.Contact.Country.String,
 			"ExternalUserID":         conversation.Contact.ExternalUserID.String,
 			"CustomAttributes":       templateAttributes(conversation.Contact.CustomAttributes),
-		},
-		"Assignee": map[string]any{
-			"FirstName": assignee.FirstName,
-			"LastName":  assignee.LastName,
-			"FullName":  strings.TrimSpace(assignee.FirstName + " " + assignee.LastName),
-			"Email":     conversation.AssigneeEmail.String,
-		},
-		"Team": map[string]any{
-			"Name": conversation.AssignedTeamName.String,
 		},
 		"Recipient":    personData(recipient),
 		"Author":       authorData,
@@ -404,11 +404,6 @@ func customerTemplateData(t *template.Template, data any) any {
 		collectTemplateFields(part.Tree.Root, fields)
 	}
 	out := maps.Clone(root)
-	for _, name := range []string{"Assignee", "Team"} {
-		if !fields[name] {
-			delete(out, name)
-		}
-	}
 	for name, keep := range legacyFields {
 		values, ok := root[name].(map[string]any)
 		if !ok {

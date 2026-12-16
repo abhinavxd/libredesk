@@ -17,7 +17,7 @@ describe('pasting template variables', () => {
 
   it.each([
     '{{ .Contact.Email }}',
-    '{{.Team.Name}}',
+    '{{.Conversation.AssignedTeam.Name}}',
     'Hi {{ .Contact.FirstName }}, from {{ .Inbox.Name }} in {{ .Contact.Country }}'
   ])('keeps %s as plain text', (text) => {
     editor.view.pasteText(text, new Event('paste'))

@@ -129,7 +129,7 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := `{{ .Conversation.Status }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.PhoneNumber }}|{{ .Contact.ExternalUserID }}|{{ .Assignee.Email }}|{{ .Team.Name }}|{{ .Conversation.SLAPolicyName }}|{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}`
+	body := `{{ .Conversation.Status }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.PhoneNumber }}|{{ .Contact.ExternalUserID }}|{{ .Conversation.Assignee.Email }}|{{ .Conversation.AssignedTeam.Name }}|{{ .Conversation.SLAPolicyName }}|{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}`
 	want := "Open|premium|123|ja|false|9876543210|customer-10|template-agent@example.com|Billing|Standard|" + strings.Repeat("07 Dec 2026, 10:30 AM IST|", 3) + "07 Dec 2026, 10:30 AM IST"
 	if got := m.template.RenderString(data, body); got != want {
 		t.Fatalf("loaded template data rendered %q, want %q", got, want)
@@ -151,7 +151,7 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := m.template.RenderString(data, `{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.Name }}`); got != "||" {
+	if got := m.template.RenderString(data, `{{ .Conversation.Assignee.FullName }}|{{ .Conversation.Assignee.Email }}|{{ .Conversation.AssignedTeam.Name }}`); got != "||" {
 		t.Fatalf("unassigned template data rendered %q", got)
 	}
 	db.MustExec(`UPDATE users SET first_name = 'Customer & <One>', email = 'customer&alias@example.com' WHERE id = $1`, contactID)

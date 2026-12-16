@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -204,7 +205,9 @@ func (m *Manager) Reload(webTpls, tpls *template.Template, funcMap template.Func
 	m.webTpls = webTpls
 	m.tpls = tpls
 	m.notificationTpls = notificationTpls
-	m.funcMap = funcMap
+	m.funcMap = template.FuncMap{}
+	maps.Copy(m.funcMap, comparisonFuncs)
+	maps.Copy(m.funcMap, funcMap)
 	m.location, _ = time.LoadLocation(stringutil.NormalizeTimezone(timezone))
 	return nil
 }
