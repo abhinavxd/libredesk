@@ -1631,7 +1631,7 @@ func TestIMAPClientStopsOnNetworkTimeout(t *testing.T) {
 }
 
 func TestProcessMailboxStopsOnCancellation(t *testing.T) {
-	for _, stage := range []string{"greeting", "starttls_greeting", "LOGIN", "SELECT", "SEARCH", "headers", "header_literal", "body", "literal", "LOGOUT", "STARTTLS", "tls_handshake"} {
+	for _, stage := range []string{"greeting", "starttls_greeting", "LOGIN", "SELECT", "SEARCH", "headers", "header_literal", "body", "literal", "STARTTLS", "tls_handshake"} {
 		for _, cancellation := range []string{"cancel", "deadline", "network_timeout"} {
 			t.Run(stage+"/"+cancellation, func(t *testing.T) {
 				t.Parallel()
@@ -1699,9 +1699,7 @@ func TestProcessMailboxStopsOnCancellation(t *testing.T) {
 					t.Fatal("cancellation did not release the stalled scan")
 				}
 				require.False(t, authFailed, "cancellation must not mark credentials invalid")
-				if stage != "LOGOUT" {
-					require.Empty(t, e.messageStore.(*fakeMessageStore).enqueued)
-				}
+				require.Empty(t, e.messageStore.(*fakeMessageStore).enqueued)
 				require.NoError(t, <-serverDone)
 			})
 		}
@@ -1771,6 +1769,34 @@ func TestProcessMailboxRejectsTruncatedMessage(t *testing.T) {
 	require.NoError(t, <-serverDone)
 	require.Empty(t, store.enqueued)
 	require.Contains(t, logs.String(), "unexpected EOF")
+}
+
+func TestProcessMailboxIgnoresUnansweredLogout(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	serverDone := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverDone <- err
+			return
+		}
+		defer conn.Close()
+		serverDone <- serveStalledMailbox(conn, "LOGOUT", make(chan struct{}))
+	}()
+	logger := logf.New(logf.Opts{Writer: io.Discard})
+	store := &fakeMessageStore{}
+	e := &Email{primary: "support@example.com", lo: &logger, messageStore: store, userStore: fakeUserStore{}}
+	cfg := imodels.IMAPConfig{
+		Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
+		Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none",
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	require.NoError(t, e.processMailbox(ctx, time.Hour, cfg))
+	require.NoError(t, <-serverDone)
+	require.Len(t, store.enqueued, 1)
 }
 
 func TestProcessMailboxIPv6Host(t *testing.T) {

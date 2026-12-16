@@ -198,7 +198,8 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 	}
 	defer func() {
 		if ctx.Err() == nil {
-			client.Logout().Wait()
+			// Waiting for the reply would let a silent server delay the next scan.
+			client.Logout()
 		}
 		client.Close()
 	}()
