@@ -204,7 +204,8 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 		client.Close()
 	}()
 
-	if client.State() == imap.ConnStateNotAuthenticated {
+	// Only a PREAUTH greeting skips login, so a connection lost after the greeting cannot clear the auth error.
+	if client.State() != imap.ConnStateAuthenticated {
 		if e.authType == imodels.AuthTypeOAuth2 && e.oauth != nil {
 			// Refresh OAuth token if needed
 			oauthConfig, _, err := e.refreshOAuthIfNeeded()

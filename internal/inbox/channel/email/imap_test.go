@@ -1905,6 +1905,41 @@ func TestProcessMailboxGreeting(t *testing.T) {
 	}
 }
 
+func TestProcessMailboxKeepsAuthErrorWhenConnectionDropsAfterGreeting(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			io.WriteString(conn, "* OK ready\r\n")
+			conn.Close()
+		}
+	}()
+	logger := logf.New(logf.Opts{Writer: io.Discard})
+	cleared := false
+	e := &Email{
+		lo: &logger,
+		authStatusCallback: func(_ int, ok bool) {
+			if ok {
+				cleared = true
+			}
+		},
+	}
+	cfg := imodels.IMAPConfig{
+		Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
+		Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none",
+	}
+	// The client reads the connection state while the server is closing it, so one attempt can pass by chance.
+	for range 50 {
+		require.Error(t, e.processMailbox(t.Context(), time.Hour, cfg))
+	}
+	require.False(t, cleared, "a dropped connection must not report the credentials as accepted")
+}
+
 func TestProcessMailboxTLS(t *testing.T) {
 	certServer := httptest.NewTLSServer(nil /* handler */)
 	t.Cleanup(certServer.Close)
