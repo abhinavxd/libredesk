@@ -133,6 +133,20 @@
                   @keydown.enter.prevent
                 />
 
+                <div v-if="inputType(index) === 'duration'">
+                  <Input
+                    type="text"
+                    :aria-label="t('actions.setValue')"
+                    :placeholder="t('actions.setValue')"
+                    v-model="rule.value"
+                    @update:modelValue="(value) => handleValueChange(value, index)"
+                    @keydown.enter.prevent
+                  />
+                  <p class="text-xs text-muted-foreground mt-1">
+                    {{ $t('globals.messages.golangDurationHoursMinutes') }}
+                  </p>
+                </div>
+
                 <div v-if="inputType(index) === 'select'">
                   <SelectAgentCombobox
                     v-if="getFieldEntity(rule.field, rule.field_type) === 'agent'"

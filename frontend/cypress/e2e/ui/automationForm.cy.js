@@ -595,17 +595,37 @@ describe('Additional automation conditions and actions', () => {
     })
   })
 
-  it('saves a decimal waiting time and a decimal action value', () => {
+  it('rejects an invalid waiting time, then saves minutes and a decimal action value', () => {
     startRule(rules.waiting)
-    pickOption('Select field', 'Hours waiting for an agent reply')
+    pickOption('Select field', 'Time waiting for an agent reply')
     pickOption('Select operator', /^greater than$/)
-    conditionRows().first().find('input[type="number"]').type('0.5')
+    conditionRows().first().find('input[type="text"]').type('soon')
     addAction('Set conversation custom attribute')
     selectAttribute('Automation amount')
     actionRows().first().find('input[type="number"]').type('1.5')
+    cy.get('button[type="submit"]').click()
+    cy.contains('Invalid duration format').should('be.visible')
+    conditionRows().first().find('input[type="text"]').clear().type('30m')
     saveAndReload(rules.waiting)
-    conditionRows().first().find('input[type="number"]').should('have.value', '0.5')
+    conditionRows().first().find('input[type="text"]').should('have.value', '30m')
     actionRows().first().find('input[type="number"]').should('have.value', '1.5')
+  })
+
+  it('shows hours saved by older rules as durations', () => {
+    const rule = Cypress._.cloneDeep(rules.waiting)
+    rule.name = `Old waiting rule ${stamp}`
+    rule.enabled = true
+    rule.rules[0].groups[0].rules[0].value = '1.5'
+    rule.rules[0].actions = [{ type: 'clear_tags', value: [] }]
+    cy.api('POST', '/api/v1/automations/rules', rule).then(({ body }) => {
+      const { id } = body.data
+      createdRules.push(id)
+      openRule(id)
+      conditionRows().first().find('input[type="text"]').should('have.value', '1h30m')
+      cy.intercept('PUT', `**/api/v1/automations/rules/${id}`).as('updateRule')
+      cy.get('button[type="submit"]').click()
+      cy.wait('@updateRule').its('request.body.rules.0.groups.0.rules.0.value').should('eq', '1h30m')
+    })
   })
 
   const common = [
@@ -628,19 +648,19 @@ describe('Additional automation conditions and actions', () => {
   ]
 
   const updateAndTime = [
-    { field: 'hours_since_created', label: 'Hours since created', value: '12' },
-    { field: 'hours_since_first_reply', label: 'Hours since first reply', value: '3' },
-    { field: 'hours_since_last_reply', label: 'Hours since last reply', value: '2' },
-    { field: 'hours_since_resolved', label: 'Hours since resolved', value: '24' },
-    { field: 'hours_since_last_resolved', label: 'Hours since last resolved', value: '4' },
-    { field: 'hours_waiting', label: 'Hours waiting for an agent reply' },
-    { field: 'hours_since_last_message', label: 'Hours since last public message' },
-    { field: 'hours_since_last_incoming', label: 'Hours since last customer message' },
-    { field: 'hours_since_last_activity', label: 'Hours since last activity' },
+    { field: 'hours_since_created', label: 'Time since created', value: '1h30m' },
+    { field: 'hours_since_first_reply', label: 'Time since first reply', value: '3h' },
+    { field: 'hours_since_last_reply', label: 'Time since last reply', value: '2h' },
+    { field: 'hours_since_resolved', label: 'Time since resolved', value: '24h' },
+    { field: 'hours_since_last_resolved', label: 'Time since last resolved', value: '4h' },
+    { field: 'hours_waiting', label: 'Time waiting for an agent reply' },
+    { field: 'hours_since_last_message', label: 'Time since last public message' },
+    { field: 'hours_since_last_incoming', label: 'Time since last customer message' },
+    { field: 'hours_since_last_activity', label: 'Time since last activity' },
     { field: 'last_message_sender', label: 'Last public message by', option: 'Contact' },
     { field: 'sla_policy', label: 'SLA policy', lookup: 'sla' },
     { field: 'sla_breached', label: 'SLA breached', option: 'True' },
-    { field: 'hours_until_sla_deadline', label: 'Hours until next SLA deadline' },
+    { field: 'hours_until_sla_deadline', label: 'Time until next SLA deadline' },
     { field: 'csat_rating', label: 'CSAT rating' },
     { field: 'csat_feedback', label: 'CSAT feedback' }
   ]

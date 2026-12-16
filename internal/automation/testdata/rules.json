@@ -78,7 +78,7 @@
       "group_operator": "OR",
       "groups": [
         {"logical_op": "OR", "rules": [
-          {"field": "hours_waiting", "field_type": "conversation", "operator": "greater than", "value": "0.5", "case_sensitive_match": false}
+          {"field": "hours_waiting", "field_type": "conversation", "operator": "greater than", "value": "30m", "case_sensitive_match": false}
         ]},
         {"logical_op": "OR", "rules": []}
       ],

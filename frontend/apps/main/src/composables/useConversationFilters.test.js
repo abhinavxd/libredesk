@@ -57,6 +57,13 @@ describe('automation filter configuration', () => {
     ])
   })
 
+  it('uses durations for every time condition', () => {
+    const { conversationFilters } = useConversationFilters()
+    const timeFields = Object.entries(conversationFilters.value).filter(([field]) => field.startsWith('hours_'))
+    expect(timeFields).toHaveLength(10)
+    for (const [, { type }] of timeFields) expect(type).toBe('duration')
+  })
+
   it('matches countries by the stored two letter code', () => {
     const { contact_country } = useConversationFilters().conversationFilters.value
     expect(contact_country.type).toBe('select')

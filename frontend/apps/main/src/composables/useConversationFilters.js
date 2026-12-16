@@ -260,48 +260,48 @@ export function useConversationFilters () {
     const conversationFilters = computed(() => ({
         ...baseAutomationFilters.value,
         hours_since_created: {
-            label: t('globals.messages.hoursSinceCreated'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('globals.messages.timeSinceCreated'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER
         },
         hours_since_first_reply: {
-            label: t('globals.messages.hoursSinceFirstReply'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('globals.messages.timeSinceFirstReply'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER
         },
         hours_since_last_reply: {
-            label: t('globals.messages.hoursSinceLastReply'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('globals.messages.timeSinceLastReply'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER
         },
         hours_since_resolved: {
-            label: t('globals.messages.hoursSinceResolved'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('globals.messages.timeSinceResolved'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER
         },
         hours_since_last_resolved: {
-            label: t('globals.messages.hoursSinceLastResolved'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('globals.messages.timeSinceLastResolved'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER
         },
         hours_waiting: {
-            label: t('admin.automation.hoursWaiting'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('admin.automation.timeWaiting'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
         hours_since_last_message: {
-            label: t('admin.automation.hoursSinceLastMessage'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('admin.automation.timeSinceLastMessage'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
         hours_since_last_incoming: {
-            label: t('admin.automation.hoursSinceLastIncoming'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('admin.automation.timeSinceLastIncoming'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
         hours_since_last_activity: {
-            label: t('admin.automation.hoursSinceLastActivity'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('admin.automation.timeSinceLastActivity'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
         last_message_sender: {
@@ -322,8 +322,8 @@ export function useConversationFilters () {
             operators: FIELD_OPERATORS.BOOLEAN
         },
         hours_until_sla_deadline: {
-            label: t('admin.automation.hoursUntilSlaDeadline'),
-            type: FIELD_TYPE.NUMBER,
+            label: t('admin.automation.timeUntilSlaDeadline'),
+            type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
         csat_rating: {

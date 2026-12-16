@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -158,6 +159,55 @@ func TestDurationConditions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDurationValues(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	ago := func(d time.Duration) null.Time { return null.TimeFrom(time.Now().Add(-d)) }
+	elapsed := 2*time.Hour + 20*time.Minute
+	conv := cmodels.Conversation{
+		StatusCategory: null.StringFrom("open"), CreatedAt: time.Now().Add(-elapsed),
+		FirstReplyAt: ago(elapsed), LastReplyAt: ago(elapsed), ResolvedAt: ago(elapsed), LastResolvedAt: ago(elapsed),
+		WaitingSince: ago(elapsed), LastInteractionAt: ago(elapsed), LastIncomingAt: ago(elapsed), LastMessageAt: ago(elapsed),
+	}
+	rounded := []string{models.ConversationHoursSinceCreated, models.ConversationHoursSinceFirstReply, models.ConversationHoursSinceLastReply,
+		models.ConversationHoursSinceResolved, models.ConversationHoursSinceLastResolved}
+	exact := []string{models.ConversationHoursWaiting, models.ConversationHoursSinceLastMessage,
+		models.ConversationHoursSinceLastIncoming, models.ConversationHoursSinceLastActivity}
+	for _, field := range slices.Concat(rounded, exact) {
+		for _, tc := range []struct {
+			operator, value string
+			want            bool
+		}{
+			{models.RuleOperatorGreaterThan, "23m", true},
+			{models.RuleOperatorGreaterThan, "2h19m", true},
+			{models.RuleOperatorGreaterThan, "2h21m", false},
+			{models.RuleOperatorLessThan, "2h21m", true},
+			{models.RuleOperatorLessThan, " 150m ", true},
+			{models.RuleOperatorEquals, "2h", true},
+			{models.RuleOperatorEquals, "1h", false},
+			{models.RuleOperatorNotEqual, "1h", true},
+			{models.RuleOperatorGreaterThan, "soon", false},
+			{models.RuleOperatorGreaterThan, "1", true},
+			{models.RuleOperatorLessThan, "3", true},
+			{models.RuleOperatorEquals, "2", true},
+			// Older fields round 2h20m down to 2 hours before comparing a plain number.
+			{models.RuleOperatorGreaterThan, "2", slices.Contains(exact, field)},
+		} {
+			rule := models.RuleDetail{Field: field, Operator: tc.operator, Value: tc.value}
+			assert.Equal(t, tc.want, engine.evaluateRule(rule, conv, nil /** previousValues **/), "%s %s %q", field, tc.operator, tc.value)
+		}
+		if field != models.ConversationHoursSinceCreated {
+			rule := models.RuleDetail{Field: field, Operator: models.RuleOperatorLessThan, Value: "23m"}
+			assert.False(t, engine.evaluateRule(rule, cmodels.Conversation{}, nil /** previousValues **/), field)
+		}
+	}
+
+	conv.NextSLADeadlineAt = ago(time.Hour)
+	overdue := models.RuleDetail{Field: models.ConversationHoursUntilSLADeadline, Operator: models.RuleOperatorLessThan, Value: "-30m"}
+	assert.True(t, engine.evaluateRule(overdue, conv, nil /** previousValues **/))
+	overdue.Value = "-1h30m"
+	assert.False(t, engine.evaluateRule(overdue, conv, nil /** previousValues **/))
 }
 
 func TestAutomationTagConditions(t *testing.T) {

@@ -123,6 +123,10 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		"rule_value", rule.Value, "conversation_uuid", conversation.UUID)
 
 	if rule.FieldType == models.FieldTypeConversationField {
+		// Values with a unit compare exact time. Plain numbers fall through and keep comparing whole hours.
+		if at, ok := roundedHourTime(rule.Field, conversation); ok && hasDurationUnit(rule.Value) {
+			return evaluateDurationRule(at, rule)
+		}
 		switch rule.Field {
 		case models.ContactEmail:
 			valueToCompare = conversation.Contact.Email.String
@@ -388,6 +392,40 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 	return conditionMet
 }
 
+// roundedHourTime returns the timestamp for fields that compare plain numbers as whole hours.
+func roundedHourTime(field string, conversation cmodels.Conversation) (null.Time, bool) {
+	switch field {
+	case models.ConversationHoursSinceCreated:
+		return null.TimeFrom(conversation.CreatedAt), true
+	case models.ConversationHoursSinceFirstReply:
+		return conversation.FirstReplyAt, true
+	case models.ConversationHoursSinceLastReply:
+		return conversation.LastReplyAt, true
+	case models.ConversationHoursSinceResolved:
+		return conversation.ResolvedAt, true
+	case models.ConversationHoursSinceLastResolved:
+		return conversation.LastResolvedAt, true
+	default:
+		return null.Time{}, false
+	}
+}
+
+func hasDurationUnit(value string) bool {
+	_, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	_, durationErr := time.ParseDuration(strings.TrimSpace(value))
+	return err != nil && durationErr == nil
+}
+
+// parseRuleHours reads a duration such as 1h30m, or a plain number of hours.
+func parseRuleHours(value string) (float64, bool) {
+	value = strings.TrimSpace(value)
+	if duration, err := time.ParseDuration(value); err == nil {
+		return duration.Hours(), true
+	}
+	hours, err := strconv.ParseFloat(value, 64)
+	return hours, err == nil && !math.IsNaN(hours) && !math.IsInf(hours, 0)
+}
+
 // Equality matches the first hour after the threshold is reached, counting down for SLA deadlines.
 func evaluateDurationRule(at null.Time, rule models.RuleDetail) bool {
 	if !at.Valid {
@@ -396,8 +434,8 @@ func evaluateDurationRule(at null.Time, rule models.RuleDetail) bool {
 	if rule.Operator == models.RuleOperatorSet {
 		return true
 	}
-	target, err := strconv.ParseFloat(rule.Value, 64)
-	if err != nil || math.IsNaN(target) || math.IsInf(target, 0) {
+	target, ok := parseRuleHours(rule.Value)
+	if !ok {
 		return false
 	}
 	hours := time.Since(at.Time).Hours()

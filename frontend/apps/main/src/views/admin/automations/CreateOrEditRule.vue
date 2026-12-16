@@ -172,7 +172,9 @@ import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useEmitter } from '@main/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { SelectTag } from '@shared-ui/components/ui/select'
-import { OPERATOR, AUTOMATION_ACTIONS_WITHOUT_VALUE } from '@main/constants/filterConfig'
+import { OPERATOR, FIELD_TYPE, AUTOMATION_ACTIONS_WITHOUT_VALUE } from '@main/constants/filterConfig'
+import { hoursToGoDuration, isSignedGoDuration } from '@shared-ui/utils/string'
+import { useConversationFilters } from '@/composables/useConversationFilters'
 import { useI18n } from 'vue-i18n'
 import {
   Select,
@@ -200,6 +202,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const emitter = useEmitter()
+const { conversationFilters } = useConversationFilters()
 const rule = ref({
   id: 0,
   name: '',
@@ -375,6 +378,10 @@ const handleSave = async (values) => {
   }
 }
 
+const isDurationCondition = (condition) =>
+  (condition.field_type || 'conversation') === 'conversation' &&
+  conversationFilters.value[condition.field]?.type === FIELD_TYPE.DURATION
+
 // Returns a specific validation error message, or empty string if valid.
 const getRulesValidationError = () => {
   // Must have groups.
@@ -401,6 +408,13 @@ const getRulesValidationError = () => {
       // For 'set' and 'not set' operator, value is not required.
       if (rule.operator !== OPERATOR.SET && rule.operator !== OPERATOR.NOT_SET && !rule.value) {
         return t('admin.automation.validation.setConditionValue')
+      }
+      if (
+        isDurationCondition(rule) &&
+        ![OPERATOR.SET, OPERATOR.NOT_SET].includes(rule.operator) &&
+        !isSignedGoDuration(rule.value)
+      ) {
+        return t('validation.invalidDuration')
       }
       if (
         rule.field === 'tags' &&
@@ -462,6 +476,10 @@ onMounted(async () => {
       isLoading.value = true
       let resp = await api.getAutomationRule(props.id)
       rule.value = resp.data.data
+      // Older rules store time as a plain number of hours.
+      for (const condition of rule.value.rules.flatMap(({ groups }) => groups.flatMap(({ rules }) => rules))) {
+        if (isDurationCondition(condition)) condition.value = hoursToGoDuration(condition.value)
+      }
       if (resp.data.data.type === 'conversation_update') {
         rule.value.rules.events = []
       }

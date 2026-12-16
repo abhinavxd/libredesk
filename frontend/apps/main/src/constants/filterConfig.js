@@ -14,6 +14,7 @@ export const FIELD_TYPE = {
     MULTI_SELECT: 'multi-select',
     TEXT: 'text',
     NUMBER: 'number',
+    DURATION: 'duration',
     RICHTEXT: 'richtext',
     BOOLEAN: 'boolean',
     DATE: 'date',
