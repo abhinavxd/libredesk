@@ -1861,6 +1861,7 @@ func TestProcessMailboxGreeting(t *testing.T) {
 			}
 			if tc.oauth {
 				e.authType = imodels.AuthTypeOAuth2
+				e.xoauth2 = true
 				e.oauth = &imodels.OAuthConfig{AccessToken: "test", ExpiresAt: time.Now().Add(time.Hour)}
 			}
 			cfg := imodels.IMAPConfig{

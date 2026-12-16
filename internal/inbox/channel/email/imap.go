@@ -206,7 +206,7 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 
 	// Only a PREAUTH greeting skips login, so a connection lost after the greeting cannot clear the auth error.
 	if client.State() != imap.ConnStateAuthenticated {
-		if e.authType == imodels.AuthTypeOAuth2 && e.oauth != nil {
+		if e.usesXOAUTH2() {
 			// Refresh OAuth token if needed
 			oauthConfig, _, err := e.refreshOAuthIfNeeded()
 			if err != nil {
@@ -220,6 +220,7 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 			}
 			if err := client.Authenticate(saslClient); err != nil {
 				if ctx.Err() == nil {
+					e.discardAppOnlyToken(oauthConfig.AccessToken)
 					e.flagAuthError()
 				}
 				return fmt.Errorf("error authenticating with OAuth to IMAP server: %w", err)

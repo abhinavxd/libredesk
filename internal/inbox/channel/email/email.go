@@ -20,7 +20,12 @@ import (
 
 const (
 	ChannelEmail = "email"
+
+	appOnlyTokenTimeout = 10 * time.Second
 )
+
+// clientCredentialsToken requests app-only tokens. Tests replace it.
+var clientCredentialsToken = oauth.ClientCredentialsToken
 
 var _ inbox.EmailInbox = (*Email)(nil)
 
@@ -35,8 +40,11 @@ type Email struct {
 	smtpCfg                   []models.SMTPConfig
 	imapCfg                   []models.IMAPConfig
 	oauth                     *models.OAuthConfig
-	oauthMu                   sync.RWMutex
+	savedOAuth                *models.OAuthConfig
+	oauthMu                   sync.Mutex
 	authType                  string
+	xoauth2                   bool
+	appOnly                   bool
 	headers                   map[string]string
 	lo                        *logf.Logger
 	from                      string
@@ -54,9 +62,8 @@ type Email struct {
 	authStatusCallback        AuthStatusCallback
 }
 
-// TokenRefreshCallback is called when OAuth tokens are refreshed.
-// It receives the inbox ID and the updated config with new tokens.
-type TokenRefreshCallback func(inboxID int, updatedConfig models.Config) error
+// TokenRefreshCallback saves refreshed credentials only if the stored credentials still match the last successful save.
+type TokenRefreshCallback func(inboxID int, saved, updated *models.OAuthConfig) error
 
 // AuthStatusCallback reports the provider's latest verdict on the inbox credentials. Ok=true clears a previously flagged failure.
 type AuthStatusCallback func(inboxID int, ok bool)
@@ -78,14 +85,27 @@ type Opts struct {
 
 // New returns a new instance of the email inbox.
 func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email, error) {
-	pools, err := NewSmtpPool(opts.Config.SMTP, opts.Config.OAuth)
-	if err != nil {
-		return nil, err
+	// Discard stored tokens so the first poll or send requests a token for this mailbox.
+	if opts.Config.UsesXOAUTH2() && opts.Config.IsAppOnly() {
+		appOAuth := *opts.Config.OAuth
+		appOAuth.AccessToken, appOAuth.RefreshToken, appOAuth.ExpiresAt = "", "", time.Time{}
+		opts.Config.OAuth = &appOAuth
 	}
 
-	var poolsToken string
-	if opts.Config.OAuth != nil {
-		poolsToken = opts.Config.OAuth.AccessToken
+	// Send builds the SMTP pool when the inbox starts without an OAuth token.
+	var (
+		pools      []*smtppool.Pool
+		poolsToken string
+		err        error
+	)
+	if !opts.Config.UsesXOAUTH2() {
+		pools, err = NewSmtpPool(opts.Config.SMTP, "", false)
+	} else if token := opts.Config.OAuth.AccessToken; token != "" {
+		pools, err = NewSmtpPool(opts.Config.SMTP, token, true)
+		poolsToken = token
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	primary, err := inbox.NormalizeEmailAddress(opts.Config.From)
@@ -108,7 +128,7 @@ func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email
 		receiveSet[address] = struct{}{}
 	}
 
-	e := &Email{
+	return &Email{
 		id:                        opts.ID,
 		uuid:                      opts.UUID,
 		name:                      opts.Name,
@@ -126,14 +146,16 @@ func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email
 		messageStore:              store,
 		userStore:                 userStore,
 		oauth:                     opts.Config.OAuth,
+		savedOAuth:                opts.Config.OAuth,
 		authType:                  opts.Config.AuthType,
+		xoauth2:                   opts.Config.UsesXOAUTH2(),
+		appOnly:                   opts.Config.UsesXOAUTH2() && opts.Config.IsAppOnly(),
 		enablePlusAddressing:      opts.Config.EnablePlusAddressing,
 		tokenRefreshCallback:      opts.TokenRefreshCallback,
 		aliasVerificationCallback: opts.AliasVerificationCallback,
 		aliasExpiryCallback:       opts.AliasExpiryCallback,
 		authStatusCallback:        opts.AuthStatusCallback,
-	}
-	return e, nil
+	}, nil
 }
 
 // Identifier returns the unique identifier of the inbox which is the database ID.
@@ -215,28 +237,9 @@ func (e *Email) Channel() string {
 	return ChannelEmail
 }
 
-// getCurrentConfig returns the current config with all SMTP and IMAP settings.
-func (e *Email) getCurrentConfig() models.Config {
-	e.oauthMu.RLock()
-	oauth := e.oauth
-	e.oauthMu.RUnlock()
-
-	return models.Config{
-		SMTP:                 e.smtpCfg,
-		IMAP:                 e.imapCfg,
-		From:                 e.from,
-		FromNameTemplate:     e.fromNameTemplate,
-		ReplyTo:              e.replyTo,
-		OAuth:                oauth,
-		AuthType:             e.authType,
-		EnablePlusAddressing: e.enablePlusAddressing,
-	}
-}
-
-// refreshOAuthIfNeeded checks if OAuth token is expired and refreshes it if needed.
-// Returns a copy of the oauth config and whether it was refreshed.
+// refreshOAuthIfNeeded returns the active credentials and whether this call renewed them.
 func (e *Email) refreshOAuthIfNeeded() (*models.OAuthConfig, bool, error) {
-	if e.authType != models.AuthTypeOAuth2 {
+	if !e.usesXOAUTH2() {
 		return nil, false, nil
 	}
 
@@ -250,10 +253,27 @@ func (e *Email) refreshOAuthIfNeeded() (*models.OAuthConfig, bool, error) {
 		return oauthCopy, false, nil
 	}
 
+	// App-only tokens are fetched again rather than refreshed, and stay in memory only.
+	if e.appOnly {
+		newOAuth, err := e.acquireAppOnlyToken()
+		if err != nil {
+			e.oauthMu.Unlock()
+			e.lo.Error("error acquiring app-only OAuth token", "inbox_id", e.Identifier(), "error", err)
+			e.flagAuthError()
+			return nil, false, fmt.Errorf("acquiring app-only OAuth token for inbox %d: %w", e.Identifier(), err)
+		}
+		e.oauth = newOAuth
+		e.oauthMu.Unlock()
+		// Microsoft issues tokens even without mailbox access, so inboxes with IMAP wait for a successful login.
+		if len(e.imapCfg) == 0 {
+			e.clearAuthError()
+		}
+		return newOAuth, true, nil
+	}
+
 	e.lo.Info("OAuth token expired, attempting refresh", "inbox_id", e.Identifier(), "expires_at", e.oauth.ExpiresAt)
 
-	// Attempt to refresh the token
-	newOAuth, err := RefreshOAuthConfig(e.oauth)
+	newOAuth, err := RefreshOAuthConfig(models.Config{AuthType: e.authType, OAuth: e.oauth})
 	if err != nil {
 		e.oauthMu.Unlock()
 		e.lo.Error("Failed to refresh OAuth token", "inbox_id", e.Identifier(), "error", err)
@@ -261,22 +281,25 @@ func (e *Email) refreshOAuthIfNeeded() (*models.OAuthConfig, bool, error) {
 		return nil, false, fmt.Errorf("OAuth token expired and refresh failed for inbox %d: %w", e.Identifier(), err)
 	}
 
-	// Update config with new tokens
+	// Use the new token immediately, but keep comparing against the last successful save if the write fails.
 	e.oauth = newOAuth
-	oauthCopy := newOAuth
-	e.oauthMu.Unlock()
-
-	// Persist tokens via callback if available.
 	if e.tokenRefreshCallback != nil {
-		updatedConfig := e.getCurrentConfig()
-		if err := e.tokenRefreshCallback(e.Identifier(), updatedConfig); err != nil {
+		if err := e.tokenRefreshCallback(e.Identifier(), e.savedOAuth, newOAuth); err != nil {
 			e.lo.Error("Failed to persist refreshed tokens", "inbox_id", e.Identifier(), "error", err)
+		} else {
+			e.savedOAuth = newOAuth
 		}
 	}
+	e.oauthMu.Unlock()
 
 	e.lo.Info("Successfully refreshed OAuth token", "inbox_id", e.Identifier())
 	e.clearAuthError()
-	return oauthCopy, true, nil
+	return newOAuth, true, nil
+}
+
+// usesXOAUTH2 reports whether IMAP and SMTP authenticate with XOAUTH2.
+func (e *Email) usesXOAUTH2() bool {
+	return e.xoauth2
 }
 
 func (e *Email) flagAuthError() {
@@ -291,6 +314,34 @@ func (e *Email) clearAuthError() {
 	}
 }
 
+// acquireAppOnlyToken requests a client credentials token and returns an updated copy of the OAuth config.
+// The caller must hold oauthMu.
+func (e *Email) acquireAppOnlyToken() (*models.OAuthConfig, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), appOnlyTokenTimeout)
+	defer cancel()
+	token, err := clientCredentialsToken(ctx, e.oauth.ClientID, e.oauth.ClientSecret, e.oauth.TenantID)
+	if err != nil {
+		return nil, oauth.SafeTokenError(err)
+	}
+	updated := *e.oauth
+	updated.AccessToken = token.AccessToken
+	updated.ExpiresAt = token.Expiry
+	updated.RefreshToken = ""
+	return &updated, nil
+}
+
+// discardAppOnlyToken drops a rejected token so the next use requests one with the app's current permissions.
+func (e *Email) discardAppOnlyToken(rejected string) {
+	e.oauthMu.Lock()
+	defer e.oauthMu.Unlock()
+	if !e.appOnly || e.oauth.AccessToken != rejected {
+		return
+	}
+	updated := *e.oauth
+	updated.AccessToken, updated.ExpiresAt = "", time.Time{}
+	e.oauth = &updated
+}
+
 // closeSMTPPool closes the smtp pool.
 func (e *Email) closeSMTPPool() error {
 	e.smtpPoolsMu.Lock()
@@ -302,7 +353,11 @@ func (e *Email) closeSMTPPool() error {
 }
 
 // RefreshOAuthConfig refreshes an expired OAuth token and returns a new OAuth config.
-func RefreshOAuthConfig(currentToken *models.OAuthConfig) (*models.OAuthConfig, error) {
+func RefreshOAuthConfig(config models.Config) (*models.OAuthConfig, error) {
+	if config.AuthType != models.AuthTypeOAuth2 || config.OAuth == nil {
+		return nil, fmt.Errorf("delegated OAuth config required")
+	}
+	currentToken := config.OAuth
 	if currentToken.RefreshToken == "" {
 		return nil, fmt.Errorf("no refresh token available")
 	}
