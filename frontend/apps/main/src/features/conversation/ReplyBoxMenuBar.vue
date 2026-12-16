@@ -81,7 +81,6 @@
         </TooltipTrigger>
         <TooltipContent>{{ $t('actions.applyMacro') }}</TooltipContent>
       </Tooltip>
-      <MessageVariablesHelp />
       <Tooltip v-if="showWhatsAppTemplate">
         <TooltipTrigger as-child>
           <Toggle
@@ -164,7 +163,6 @@ import {
   DropdownMenuContent,
   DropdownMenuLabel
 } from '@shared-ui/components/ui/dropdown-menu'
-import MessageVariablesHelp from '@main/components/editor/MessageVariablesHelp.vue'
 import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
