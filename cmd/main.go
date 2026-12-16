@@ -29,6 +29,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
 	"github.com/abhinavxd/libredesk/internal/macro"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
+	"github.com/abhinavxd/libredesk/internal/observability/metrics"
 	"github.com/abhinavxd/libredesk/internal/report"
 	"github.com/abhinavxd/libredesk/internal/search"
 	"github.com/abhinavxd/libredesk/internal/sla"
@@ -364,6 +365,11 @@ func main() {
 	}
 	app.consts.Store(constants)
 
+	metricsCfg := loadMetricsConfig(ko)
+	metricsLo := initLogger("metrics")
+	metricsReg := initMetrics(metricsCfg, app, cmp.Or(versionString, "dev"), metricsLo)
+	metricsSrv, _ := startMetricsServer(metricsCfg, metricsReg, metricsLo)
+
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
 	if err := ensureWhatsAppIngester(app); err != nil {
 		app.lo.Error("error starting whatsapp ingester, inbound whatsapp messages will not be processed", "error", err)
@@ -378,6 +384,10 @@ func main() {
 
 	g := fastglue.NewGlue()
 	g.SetContext(app)
+	if metricsReg.IsHTTPEnabled() {
+		// SaveMatchedRoutePath must be enabled before routes are registered.
+		g.Router.SaveMatchedRoutePath = true
+	}
 	initHandlers(g, wsHub)
 	g.Router.NotFound = helpCenterHostNotFound(app, g)
 
@@ -391,6 +401,9 @@ func main() {
 		MaxRequestBodySize:   ko.MustInt("app.server.max_body_size"),
 		MaxKeepaliveDuration: ko.MustDuration("app.server.keepalive_timeout"),
 		ReadBufferSize:       ko.Int("app.server.read_buffer_size"),
+	}
+	if metricsReg.IsHTTPEnabled() {
+		s.Handler = metrics.HTTPMiddleware(g.Handler(), metricsReg)
 	}
 
 	go func() {
@@ -447,6 +460,10 @@ func main() {
 	sla.Close()
 	lo.Info("shutting down importer")
 	app.importer.Close()
+	if metricsSrv != nil {
+		lo.Info("shutting down metrics server")
+		shutdownMetricsServer(metricsSrv, metricsLo)
+	}
 	lo.Info("shutting down database")
 	db.Close()
 	lo.Info("shutting down redis")
