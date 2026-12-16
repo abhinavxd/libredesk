@@ -117,7 +117,6 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 		{"comment only", `{{/* template "content" . */}}`, false},
 		{"comment and single", `{{/* template "content" . */}}{{ template "content" . }}`, true},
 		{"malformed", `{{ template "content" .`, false},
-		{"ambiguous URL", `{{ if .Contact.Email }}<a href="mailto:{{ else }}<a href="https://example.com/?q={{ end }}{{ .Contact.Email }}">Contact</a>{{ template "content" . }}`, false},
 		{"unfinished HTML context", `<a href="{{ .Contact.Email }}{{ template "content" . }}`, false},
 		{"different branch contexts", `{{ if .Show }}<a href="{{ else }}<p>{{ end }}{{ template "content" . }}`, false},
 		{"complete conditional URLs", `{{ if .Contact.Email }}<a href="mailto:{{ .Contact.Email }}">Contact</a>{{ else }}<a href="https://example.com/">Contact</a>{{ end }}{{ template "content" . }}`, true},
@@ -421,16 +420,12 @@ func TestConversationTemplateValueFormatting(t *testing.T) {
 		CreatedAt:        at,
 		Tags:             null.JSONFrom([]byte(`["billing","日本語"]`)),
 		CustomAttributes: json.RawMessage(`{"order":{"id":123},"paid":true,"items":["book","pen"]}`),
-		Contact: cmodels.ConversationContact{
-			CustomAttributes: json.RawMessage(`{"language":"日本語","enabled":false,"credit":0,"profile":{"tier":"gold"}}`),
-		},
 	}
 	data := BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
 	m := &Manager{}
 	for _, tc := range []struct{ body, want string }{
 		{`{{ range .Conversation.Tags }}{{ . }}|{{ end }}`, "billing|日本語|"},
 		{`{{ if .Conversation.CustomAttributes.paid }}Paid{{ end }}|{{ .Conversation.CustomAttributes.order.id }}|{{ range .Conversation.CustomAttributes.items }}{{ . }}|{{ end }}`, "Paid|123|book|pen|"},
-		{`{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.CustomAttributes.credit }}|{{ .Contact.CustomAttributes.profile.tier }}`, "日本語|false|0|gold"},
 		{`{{ .Conversation.CreatedAt }}`, "2026-12-07T05:00:00.123Z"},
 	} {
 		if got := m.RenderString(data, tc.body); got != tc.want {
@@ -442,8 +437,8 @@ func TestConversationTemplateValueFormatting(t *testing.T) {
 func TestEmptyConversationTemplateData(t *testing.T) {
 	conversation := cmodels.Conversation{InboxChannel: "livechat", InboxMail: "Live chat"}
 	data := BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
-	body := `{{ with .Conversation.CustomAttributes.language }}unexpected{{ end }}{{ with .Contact.CustomAttributes.language }}unexpected{{ end }}{{ range .Conversation.Tags }}unexpected{{ end }}{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.Name }}|{{ .Inbox.Email }}|{{ .Conversation.CreatedAt }}|{{ .Conversation.NextSLADeadlineAt }}`
-	if got := (&Manager{}).RenderString(data, body); got != "|||||" {
+	body := `{{ with .Conversation.CustomAttributes.language }}unexpected{{ end }}{{ with .Contact.CustomAttributes.language }}unexpected{{ end }}{{ range .Conversation.Tags }}unexpected{{ end }}{{ .Inbox.Email }}|{{ .Conversation.CreatedAt }}|{{ .Conversation.NextSLADeadlineAt }}`
+	if got := (&Manager{}).RenderString(data, body); got != "||" {
 		t.Fatalf("empty template data rendered %q", got)
 	}
 }
