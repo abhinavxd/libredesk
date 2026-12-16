@@ -295,7 +295,7 @@ SELECT channel, identifier, channel_account_ids FROM contact_channel_identities
 WHERE contact_id = $1 AND retired_at IS NULL
 ORDER BY valid_from DESC NULLS LAST, id DESC;
 
--- name: get-channel-identity-owners
+-- name: find-contacts-by-channel-identities
 -- Check blocked contacts first, then prefer open conversations, resolved history and sender order.
 SELECT ci.contact_id, ci.identifier, ci.valid_from
 FROM contact_channel_identities ci
@@ -314,7 +314,7 @@ WHERE contact_id = $1 AND channel = $2::channels AND retired_at IS NULL
     AND (identifier ~ '^[0-9]+$' OR $3 = ANY(channel_account_ids))
 ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIMIT 1;
 
--- name: resolve-delayed-channel-sender
+-- name: resolve-historical-sender
 -- A delayed message can reveal a phone that was unknown when the sender's ID changed.
 WITH candidates AS (
     SELECT id, contact_id, valid_from, retired_at FROM contact_channel_identities
@@ -337,7 +337,7 @@ WITH candidates AS (
 )
 SELECT contact_id FROM owner;
 
--- name: get-channel-change-owners
+-- name: find-contacts-for-identity-change
 -- Use replacement IDs only when none of the previous IDs identifies a contact.
 WITH previous AS (
     SELECT DISTINCT ON (identifier) contact_id
@@ -397,7 +397,7 @@ SET valid_from = LEAST(ci.valid_from, EXCLUDED.valid_from),
 WHERE ci.contact_id = EXCLUDED.contact_id
 RETURNING contact_id;
 
--- name: retire-channel-phones
+-- name: retire-whatsapp-phone-numbers
 UPDATE contact_channel_identities SET retired_at = $3
 WHERE contact_id = $1 AND channel = $2::channels AND identifier ~ '^[0-9]+$' AND retired_at IS NULL
     AND (valid_from IS NULL OR valid_from < $3)

@@ -300,7 +300,7 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 		ContactID int `db:"contact_id"`
 		Previous  bool
 	}
-	if err := tx.Stmtx(u.q.GetChannelChangeOwners).Select(&owners, channel, pq.Array(previous), pq.Array(current), at); err != nil {
+	if err := tx.Stmtx(u.q.FindContactsForIdentityChange).Select(&owners, channel, pq.Array(previous), pq.Array(current), at); err != nil {
 		return err
 	}
 	if len(owners) == 0 || (len(owners) > 1 && !owners[0].Previous) {
@@ -344,7 +344,7 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 
 	// When either number is hidden, retire older phones after confirming any replacement.
 	if owners[0].Previous && rotated && (change.OldPhone == "" || change.NewPhone == "") {
-		if _, err := tx.Stmtx(u.q.RetireChannelPhones).Exec(owner, channel, at); err != nil {
+		if _, err := tx.Stmtx(u.q.RetireWhatsAppPhoneNumbers).Exec(owner, channel, at); err != nil {
 			return fmt.Errorf("retiring channel phone: %w", err)
 		}
 	}
@@ -403,10 +403,10 @@ func (u *Manager) GetChannelIdentities(contactID int) ([]models.ChannelIdentity,
 	return out, nil
 }
 
-// GetChannelIdentityOwners ranks blocked contacts first, then prefers open conversations in this inbox.
-func (u *Manager) GetChannelIdentityOwners(channel string, identifiers []string, inboxID int) ([]ChannelIdentityOwner, error) {
+// FindContactsByChannelIdentities ranks blocked contacts first, then prefers open conversations in this inbox.
+func (u *Manager) FindContactsByChannelIdentities(channel string, identifiers []string, inboxID int) ([]ChannelIdentityOwner, error) {
 	var owners []ChannelIdentityOwner
-	err := u.q.GetChannelIdentityOwners.Select(&owners, channel, pq.Array(identifiers), inboxID)
+	err := u.q.FindContactsByChannelIdentities.Select(&owners, channel, pq.Array(identifiers), inboxID)
 	return owners, err
 }
 
@@ -427,13 +427,13 @@ func (u *Manager) GetChannelRecipientContext(ctx context.Context, contactID int,
 	return identifier, nil
 }
 
-// ResolveDelayedChannelSender matches a sender at send time and records newly disclosed phones as retired.
-func (u *Manager) ResolveDelayedChannelSender(channel string, identifiers []string, sentAt time.Time, phone string) (int, error) {
+// ResolveHistoricalSender matches a sender at send time and records newly disclosed phones as retired.
+func (u *Manager) ResolveHistoricalSender(channel string, identifiers []string, sentAt time.Time, phone string) (int, error) {
 	if sentAt.IsZero() {
 		return 0, nil
 	}
 	var id int
-	err := u.q.ResolveDelayedChannelSender.Get(&id, channel, pq.Array(identifiers), sentAt, phone)
+	err := u.q.ResolveHistoricalSender.Get(&id, channel, pq.Array(identifiers), sentAt, phone)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}

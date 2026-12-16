@@ -602,13 +602,13 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 	}
 
 	// Route delayed messages to the previous owner without restoring retired IDs.
-	if id, err := app.user.ResolveDelayedChannelSender(whatsappChannel.ChannelWhatsApp, identities, m.Timestamp, m.From); err != nil {
+	if id, err := app.user.ResolveHistoricalSender(whatsappChannel.ChannelWhatsApp, identities, m.Timestamp, m.From); err != nil {
 		return 0, err
 	} else if id != 0 {
 		return id, registerWhatsAppAccount(app, id, identities, wabaID)
 	}
 	first, last := splitName(m.ContactName)
-	owners, err := app.user.GetChannelIdentityOwners(whatsappChannel.ChannelWhatsApp, identities, inboxID)
+	owners, err := app.user.FindContactsByChannelIdentities(whatsappChannel.ChannelWhatsApp, identities, inboxID)
 	if err != nil {
 		return 0, err
 	}

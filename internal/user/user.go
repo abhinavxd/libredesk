@@ -120,14 +120,14 @@ type queries struct {
 	UpdateContactNameIfDefault       *sqlx.Stmt `query:"update-contact-name-if-default"`
 	GetContactIDByChannelIdentity    *sqlx.Stmt `query:"get-contact-id-by-channel-identity"`
 	GetChannelIdentitiesByContact    *sqlx.Stmt `query:"get-channel-identities-by-contact"`
-	GetChannelIdentityOwners         *sqlx.Stmt `query:"get-channel-identity-owners"`
+	FindContactsByChannelIdentities  *sqlx.Stmt `query:"find-contacts-by-channel-identities"`
 	GetChannelRecipient              *sqlx.Stmt `query:"get-channel-recipient"`
-	GetChannelChangeOwners           *sqlx.Stmt `query:"get-channel-change-owners"`
-	ResolveDelayedChannelSender      *sqlx.Stmt `query:"resolve-delayed-channel-sender"`
+	FindContactsForIdentityChange    *sqlx.Stmt `query:"find-contacts-for-identity-change"`
+	ResolveHistoricalSender          *sqlx.Stmt `query:"resolve-historical-sender"`
 	LinkChannelReceipt               *sqlx.Stmt `query:"link-channel-receipt"`
 	RegisterChannelAccount           *sqlx.Stmt `query:"register-channel-account"`
 	ActivateChannelIdentity          *sqlx.Stmt `query:"activate-channel-identity"`
-	RetireChannelPhones              *sqlx.Stmt `query:"retire-channel-phones"`
+	RetireWhatsAppPhoneNumbers       *sqlx.Stmt `query:"retire-whatsapp-phone-numbers"`
 	RetireChannelIdentity            *sqlx.Stmt `query:"retire-channel-identity"`
 	UpsertContactWithChannelIdentity *sqlx.Stmt `query:"upsert-contact-with-channel-identity"`
 	DeleteOrphanedContact            *sqlx.Stmt `query:"delete-orphaned-contact"`

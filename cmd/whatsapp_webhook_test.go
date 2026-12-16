@@ -386,7 +386,7 @@ func TestWhatsAppReceiptAndParentIDChange(t *testing.T) {
 		t.Fatalf("early parent linked to %d, %v, want %d", id, err, earlyID)
 	}
 
-	if got, err := app.user.ResolveDelayedChannelSender(inbox.ChannelWhatsApp, []string{change.SystemPreviousParentUserID}, change.Timestamp.Add(-time.Minute), "" /** phone **/); err != nil || got != earlyID {
+	if got, err := app.user.ResolveHistoricalSender(inbox.ChannelWhatsApp, []string{change.SystemPreviousParentUserID}, change.Timestamp.Add(-time.Minute), "" /** phone **/); err != nil || got != earlyID {
 		t.Fatalf("late message from the previous parent ID resolved to %d, %v, want %d", got, err, earlyID)
 	}
 
@@ -618,7 +618,7 @@ func TestWhatsAppFirstMessageBeforeNumberChange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			old, err := app.user.ResolveDelayedChannelSender(inbox.ChannelWhatsApp, []string{"15550000001"}, time.Unix(100, 0), "15550000001")
+			old, err := app.user.ResolveHistoricalSender(inbox.ChannelWhatsApp, []string{"15550000001"}, time.Unix(100, 0), "15550000001")
 			if err != nil || old != id {
 				t.Fatalf("old number belongs to %d, want %d, %v", old, id, err)
 			}
@@ -828,7 +828,7 @@ func TestWhatsAppIgnoresUnknownIdentityChanges(t *testing.T) {
 	if got, err := app.user.GetChannelRecipient(id, inbox.ChannelWhatsApp, change.AccountID); err != nil || got != change.NewUserID {
 		t.Fatalf("unknown change supplied a phone to a later message: %q, %v", got, err)
 	}
-	if old, err := app.user.ResolveDelayedChannelSender(inbox.ChannelWhatsApp, []string{change.OldUserID}, time.Unix(100, 0), "" /** phone **/); err != nil || old != 0 {
+	if old, err := app.user.ResolveHistoricalSender(inbox.ChannelWhatsApp, []string{change.OldUserID}, time.Unix(100, 0), "" /** phone **/); err != nil || old != 0 {
 		t.Fatalf("unknown change created identity history for contact %d, %v", old, err)
 	}
 }

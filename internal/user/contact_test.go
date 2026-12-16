@@ -121,7 +121,7 @@ func TestChannelIdentityIsolation(t *testing.T) {
 		if got, err := u.GetChannelRecipient(tc.contactID, tc.channel, "account"); err != nil || got != tc.recipient {
 			t.Errorf("%s recipient = %q, want %q, %v", tc.channel, got, tc.recipient, err)
 		}
-		if got, err := u.ResolveDelayedChannelSender(tc.channel, []string{"shared"}, before, "" /** phone **/); err != nil || got != tc.previousOwner {
+		if got, err := u.ResolveHistoricalSender(tc.channel, []string{"shared"}, before, "" /** phone **/); err != nil || got != tc.previousOwner {
 			t.Errorf("%s previous owner = %d, want %d, %v", tc.channel, got, tc.previousOwner, err)
 		}
 		if err := u.UpdateChannelUsername(first.ID, tc.channel, tc.recipient, before); err != nil {
