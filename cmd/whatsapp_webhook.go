@@ -22,7 +22,6 @@ import (
 	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/user"
-	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/abhinavxd/libredesk/internal/whatsapp"
 	wtmodels "github.com/abhinavxd/libredesk/internal/whatsapp/template/models"
 	"github.com/valyala/fasthttp"
@@ -609,12 +608,6 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 		return id, registerWhatsAppAccount(app, id, identities, wabaID)
 	}
 	first, last := splitName(m.ContactName)
-	contact := umodels.User{
-		Type:      umodels.UserTypeContact,
-		FirstName: first,
-		LastName:  last,
-	}
-
 	owners, err := app.user.GetChannelIdentityOwners(whatsappChannel.ChannelWhatsApp, identities, inboxID)
 	if err != nil {
 		return 0, err
@@ -622,7 +615,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 	var id int
 	known := make(map[string]bool, len(identities))
 	if len(owners) == 0 {
-		id, err = app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, identities[0], &contact, m.Timestamp)
+		id, err = app.user.UpsertContactByChannelIdentity(whatsappChannel.ChannelWhatsApp, identities[0], first, last, m.Timestamp)
 		if err != nil {
 			return 0, err
 		}
@@ -648,7 +641,7 @@ func upsertWhatsAppContact(app *App, inboxID int, m whatsapp.ParsedMessage, iden
 			return 0, err
 		}
 		if linkedID != id {
-			app.lo.Warn("whatsapp identity already belongs to another contact", "user_id", id, "other_user_id", linkedID)
+			app.lo.Warn("whatsapp identity unavailable for this contact", "user_id", id)
 		}
 	}
 

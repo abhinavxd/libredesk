@@ -269,18 +269,14 @@ func (u *Manager) GetContactIDByChannelIdentity(channel, identifier string) (int
 }
 
 func (u *Manager) LinkChannelIdentity(contactID int, channel, identifier string) (int, error) {
-	var linkedID int
-	if err := u.q.InsertChannelIdentity.QueryRow(contactID, channel, identifier).Scan(&linkedID); err != nil {
-		u.lo.Error("error linking channel identity", "contact_id", contactID, "channel", channel, "error", err)
-		return 0, fmt.Errorf("linking channel identity: %w", err)
-	}
-	return linkedID, nil
+	return u.ActivateChannelIdentity(contactID, channel, identifier, time.Now().Truncate(time.Second) /** sentAt **/)
 }
 
-// ActivateChannelIdentity records when the sender first used an additional identifier.
+// ActivateChannelIdentity returns zero when the identifier was retired or belongs to another contact.
 func (u *Manager) ActivateChannelIdentity(contactID int, channel, identifier string, sentAt time.Time) (int, error) {
 	var linkedID int
-	if err := u.q.ActivateChannelIdentity.Get(&linkedID, contactID, channel, identifier, null.NewTime(sentAt, !sentAt.IsZero()), false /** phone change **/); err != nil {
+	err := u.q.ActivateChannelIdentity.Get(&linkedID, contactID, channel, identifier, null.NewTime(sentAt, !sentAt.IsZero()), false /** phone change **/)
+	if err != nil && err != sql.ErrNoRows {
 		return 0, fmt.Errorf("linking channel identity: %w", err)
 	}
 	return linkedID, nil
@@ -298,76 +294,55 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 	}
 	defer tx.Rollback()
 
-	pairs := []struct {
-		oldID, newID string
-		phone        bool
-	}{
-		{oldID: change.OldPhone, newID: change.NewPhone, phone: true},
-		{oldID: change.OldUserID, newID: change.NewUserID},
-		{oldID: change.OldParentUserID, newID: change.NewParentUserID},
+	previous := []string{change.OldPhone, change.OldUserID, change.OldParentUserID}
+	current := []string{change.NewPhone, change.NewUserID, change.NewParentUserID}
+	var owners []struct {
+		ContactID int `db:"contact_id"`
+		Previous  bool
 	}
-	var owner int
-	for _, pair := range pairs {
-		if pair.oldID == "" {
-			continue
-		}
-		var id int
-		err := tx.Stmtx(u.q.GetChannelOwnerAtChange).Get(&id, channel, pair.oldID, at)
-		if err == sql.ErrNoRows {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if owner != 0 && owner != id {
-			u.lo.Warn("skipping channel identity change with conflicting owners", "channel", channel, "user_id", owner, "other_user_id", id)
-			return nil
-		}
-		owner = id
+	if err := tx.Stmtx(u.q.GetChannelChangeOwners).Select(&owners, channel, pq.Array(previous), pq.Array(current), at); err != nil {
+		return err
 	}
-	knownPrevious := owner != 0
-	if !knownPrevious {
-		current := []string{change.NewPhone, change.NewUserID, change.NewParentUserID}
-		err := tx.Stmtx(u.q.GetChannelReplacementOwner).Get(&owner, channel, pq.Array(current), at)
-		if err == sql.ErrNoRows {
-			return ErrUnknownChannelIdentity
-		}
-		if err != nil {
-			return err
-		}
+	if len(owners) == 0 || (len(owners) > 1 && !owners[0].Previous) {
+		return ErrUnknownChannelIdentity
 	}
+	if len(owners) > 1 {
+		u.lo.Warn("skipping channel identity change with conflicting owners", "channel", channel, "owners", owners)
+		return nil
+	}
+	owner := owners[0].ContactID
 
 	var rotated bool
 	var replacementPhone string
-	for _, pair := range pairs {
-		if pair.newID == "" || pair.newID == pair.oldID {
+	for i, newID := range current {
+		oldID := previous[i]
+		if newID == "" || newID == oldID {
 			continue
 		}
 		rotated = true
+		phone := newID == change.NewPhone
 		var linkedID int
 		// A later change may have retired the replacement before this event arrived.
-		err := tx.Stmtx(u.q.ActivateChannelIdentity).Get(&linkedID, owner, channel, pair.newID, at, pair.phone)
+		err := tx.Stmtx(u.q.ActivateChannelIdentity).Get(&linkedID, owner, channel, newID, at, phone)
 		if err != nil && err != sql.ErrNoRows {
 			return fmt.Errorf("linking channel identity: %w", err)
 		}
-		if linkedID != 0 && linkedID != owner {
-			u.lo.Warn("channel identity already belongs to another contact", "channel", channel, "user_id", owner, "other_user_id", linkedID)
-		} else if linkedID == owner && pair.phone {
-			replacementPhone = pair.newID
+		if linkedID == owner && phone {
+			replacementPhone = newID
 		} else if linkedID == owner {
-			if _, err := tx.Stmtx(u.q.RegisterChannelAccount).Exec(linkedID, channel, pair.newID, change.AccountID, pair.oldID); err != nil {
+			if _, err := tx.Stmtx(u.q.RegisterChannelAccount).Exec(linkedID, channel, newID, change.AccountID, oldID); err != nil {
 				return fmt.Errorf("registering channel account: %w", err)
 			}
 		}
-		if pair.oldID != "" {
-			if _, err := tx.Stmtx(u.q.RetireChannelIdentity).Exec(owner, channel, pair.oldID, at); err != nil {
+		if oldID != "" {
+			if _, err := tx.Stmtx(u.q.RetireChannelIdentity).Exec(owner, channel, oldID, at); err != nil {
 				return fmt.Errorf("retiring channel identity: %w", err)
 			}
 		}
 	}
 
 	// When either number is hidden, retire older phones after confirming any replacement.
-	if knownPrevious && rotated && (change.OldPhone == "" || change.NewPhone == "") {
+	if owners[0].Previous && rotated && (change.OldPhone == "" || change.NewPhone == "") {
 		if _, err := tx.Stmtx(u.q.RetireChannelPhones).Exec(owner, channel, at); err != nil {
 			return fmt.Errorf("retiring channel phone: %w", err)
 		}
@@ -380,25 +355,8 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 	return tx.Commit()
 }
 
-func (u *Manager) UpsertContactByChannelIdentity(channel, identifier string, contact *models.User, validFrom time.Time) (int, error) {
-	id, err := u.GetContactIDByChannelIdentity(channel, identifier)
-	if err == nil {
-		return id, nil
-	}
-	if envErr, ok := err.(envelope.Error); !ok || envErr.ErrorType != envelope.NotFoundError {
-		return 0, err
-	}
-	// A contact with no email and no ext_id has no uniqueness key, so the non-atomic resolve + link orphans user rows on retry.
-	if contact.Email.String == "" && contact.ExternalUserID.String == "" {
-		return u.upsertContactWithChannelIdentity(channel, identifier, contact, validFrom)
-	}
-	if err := u.ResolveContact(contact, models.ContactSync); err != nil {
-		return 0, err
-	}
-	return u.LinkChannelIdentity(contact.ID, channel, identifier)
-}
-
-func (u *Manager) upsertContactWithChannelIdentity(channel, identifier string, contact *models.User, validFrom time.Time) (int, error) {
+// UpsertContactByChannelIdentity creates a contact only if the channel identifier is still unclaimed.
+func (u *Manager) UpsertContactByChannelIdentity(channel, identifier, firstName, lastName string, validFrom time.Time) (int, error) {
 	password, err := u.generatePassword()
 	if err != nil {
 		return 0, fmt.Errorf("generating password: %w", err)
@@ -408,8 +366,7 @@ func (u *Manager) upsertContactWithChannelIdentity(channel, identifier string, c
 		insertedID sql.NullInt64
 	)
 	if err := u.q.UpsertContactWithChannelIdentity.QueryRow(
-		contact.Email, contact.FirstName, contact.LastName, password, contact.AvatarURL,
-		channel, identifier, null.NewTime(validFrom, !validFrom.IsZero()),
+		channel, identifier, firstName, lastName, password, null.NewTime(validFrom, !validFrom.IsZero()),
 	).Scan(&id, &insertedID); err != nil {
 		u.lo.Error("error upserting contact with channel identity", "channel", channel, "identifier", identifier, "error", err)
 		return 0, fmt.Errorf("upserting contact with channel identity: %w", err)
@@ -420,7 +377,6 @@ func (u *Manager) upsertContactWithChannelIdentity(channel, identifier string, c
 			u.lo.Error("error deleting orphaned contact after identity race", "user_id", insertedID.Int64, "error", err)
 		}
 	}
-	contact.ID = id
 	return id, nil
 }
 

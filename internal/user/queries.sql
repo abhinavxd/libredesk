@@ -328,14 +328,13 @@ ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIM
 
 -- name: resolve-delayed-channel-sender
 -- A delayed message can reveal a phone that was unknown when the sender's ID changed.
-WITH owner AS (
-    SELECT contact_id, retired_at FROM contact_channel_identities
+WITH candidates AS (
+    SELECT id, contact_id, valid_from, retired_at FROM contact_channel_identities
     WHERE channel = $1::channels AND identifier = ANY($2::text[])
         AND (retired_at >= $3 OR retired_at IS NULL)
-        AND EXISTS (
-            SELECT 1 FROM contact_channel_identities
-            WHERE channel = $1::channels AND identifier = ANY($2::text[]) AND retired_at >= $3
-        )
+), owner AS (
+    SELECT contact_id, retired_at FROM candidates
+    WHERE EXISTS (SELECT 1 FROM candidates WHERE retired_at IS NOT NULL)
     ORDER BY (valid_from IS NULL OR valid_from <= $3) DESC, retired_at NULLS LAST, id LIMIT 1
 ), phone_history AS (
     INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, retired_at)
@@ -350,23 +349,24 @@ WITH owner AS (
 )
 SELECT contact_id FROM owner;
 
--- name: get-channel-owner-at-change
--- Another account may already have retired the same number at the event timestamp.
-SELECT contact_id FROM contact_channel_identities
-WHERE channel = $1::channels AND identifier = $2 AND (retired_at IS NULL OR retired_at = $3)
-    AND (valid_from IS NULL OR valid_from <= $3)
-ORDER BY retired_at NULLS LAST LIMIT 1;
-
--- name: get-channel-replacement-owner
--- A recycled number may belong to someone else by the time the change arrives.
-SELECT MIN(contact_id) FROM (
+-- name: get-channel-change-owners
+-- Use replacement IDs only when none of the previous IDs identifies a contact.
+WITH previous AS (
     SELECT DISTINCT ON (identifier) contact_id
     FROM contact_channel_identities
     WHERE channel = $1::channels AND identifier = ANY($2::text[])
-        AND (retired_at IS NULL OR retired_at > $3)
+        AND (retired_at IS NULL OR retired_at = $4) AND (valid_from IS NULL OR valid_from <= $4)
     ORDER BY identifier, retired_at NULLS LAST, id
-) owners
-HAVING COUNT(DISTINCT contact_id) = 1;
+), replacements AS (
+    SELECT DISTINCT ON (identifier) contact_id
+    FROM contact_channel_identities
+    WHERE channel = $1::channels AND identifier = ANY($3::text[])
+        AND (retired_at IS NULL OR retired_at > $4)
+    ORDER BY identifier, retired_at NULLS LAST, id
+)
+SELECT contact_id, true AS previous FROM previous
+UNION
+SELECT contact_id, false FROM replacements WHERE NOT EXISTS (SELECT 1 FROM previous);
 
 -- name: link-channel-receipt
 -- A delayed receipt must never reactivate a retired identifier.
@@ -394,15 +394,9 @@ SET channel_account_ids = ARRAY(
 WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3 AND retired_at IS NULL
     AND ($5 != '' OR NOT ($4 = ANY(channel_account_ids)));
 
--- name: insert-channel-identity
-INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
-VALUES ($1, $2::channels, $3, date_trunc('second', now()))
-ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE SET updated_at = now()
-RETURNING contact_id;
-
 -- name: activate-channel-identity
 -- When two accounts report the same change, keep the replacement number even if one account omits it.
-INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, confirmed_at)
+INSERT INTO contact_channel_identities AS ci (contact_id, channel, identifier, valid_from, confirmed_at)
 SELECT $1, $2::channels, $3, $4, CASE WHEN $5 THEN $4::timestamptz END
 WHERE NOT EXISTS (
     SELECT 1 FROM contact_channel_identities
@@ -410,12 +404,9 @@ WHERE NOT EXISTS (
         AND NOT ($5 AND contact_id = $1 AND retired_at = $4)
 )
 ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
-SET valid_from = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
-    THEN LEAST(contact_channel_identities.valid_from, EXCLUDED.valid_from)
-    ELSE contact_channel_identities.valid_from END,
-    confirmed_at = CASE WHEN contact_channel_identities.contact_id = EXCLUDED.contact_id
-    THEN GREATEST(contact_channel_identities.confirmed_at, EXCLUDED.confirmed_at)
-    ELSE contact_channel_identities.confirmed_at END
+SET valid_from = LEAST(ci.valid_from, EXCLUDED.valid_from),
+    confirmed_at = GREATEST(ci.confirmed_at, EXCLUDED.confirmed_at)
+WHERE ci.contact_id = EXCLUDED.contact_id
 RETURNING contact_id;
 
 -- name: retire-channel-phones
@@ -448,21 +439,20 @@ WHERE NOT EXISTS (SELECT 1 FROM retired)
     );
 
 -- name: upsert-contact-with-channel-identity
--- Atomic: a contact with no email and no ext_id has no uniqueness key, so a separate insert + link would orphan user rows on retry.
--- $1=email, $2=first_name, $3=last_name, $4=password, $5=avatar_url, $6=channel, $7=identifier, $8=valid from
+-- Contacts without email or external ID rely on the channel identifier for uniqueness.
 WITH existing AS (
     SELECT contact_id FROM contact_channel_identities
-    WHERE channel = $6::channels AND identifier = $7 AND retired_at IS NULL
+    WHERE channel = $1::channels AND identifier = $2 AND retired_at IS NULL
 ),
 new_contact AS (
-    INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id)
-    SELECT $1, 'contact', $2, $3, $4, $5, NULL
+    INSERT INTO users (type, first_name, last_name, "password")
+    SELECT 'contact', $3, $4, $5
     WHERE NOT EXISTS (SELECT 1 FROM existing)
     RETURNING id
 ),
 new_identity AS (
     INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
-    SELECT id, $6::channels, $7, $8 FROM new_contact
+    SELECT id, $1::channels, $2, $6 FROM new_contact
     ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE SET updated_at = now()
     RETURNING contact_id
 )
