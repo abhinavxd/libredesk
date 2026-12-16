@@ -944,7 +944,12 @@ func initAuth(o *oidc.Manager, rd *redis.Client, i18n *i18n.I18n, dialControl ss
 
 	secure := !ko.Bool("app.server.disable_secure_cookies")
 	sessionLifetime := ko.Duration("app.server.session_lifetime")
-	auth, err := auth_.New(auth_.Config{Providers: providers, SecureCookies: secure, SessionLifetime: sessionLifetime}, i18n, rd, lo, dialControl)
+	auth, err := auth_.New(auth_.Config{
+		Providers:       providers,
+		SecureCookies:   secure,
+		SessionLifetime: sessionLifetime,
+		Scopes:          ko.Strings("auth.oidc_scopes"),
+	}, i18n, rd, lo, dialControl)
 	if err != nil {
 		log.Fatalf("error initializing auth: %v", err)
 	}
