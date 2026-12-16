@@ -479,9 +479,12 @@ describe('Email inbox form', () => {
     field('oauth.tenant_id').should('have.value', 'contoso.onmicrosoft.com')
     field('oauth.client_secret').should('have.value', maskedSecret)
     field('name').clear().type('Renamed shared')
+    field('from').clear().type('sales@contoso.com')
     submit()
     cy.wait('@updateInbox').then(({ request }) => {
       expect(request.body.config.auth_type).to.eq('oauth2_app')
+      expect(request.body.config.imap[0].username).to.eq(inbox.config.imap[0].username)
+      expect(request.body.config.smtp[0].username).to.eq(inbox.config.smtp[0].username)
       expect(request.body.config.oauth).to.deep.eq({
         provider: 'microsoft',
         tenant_id: 'contoso.onmicrosoft.com',

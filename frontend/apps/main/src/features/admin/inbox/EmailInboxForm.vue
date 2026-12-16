@@ -1402,12 +1402,11 @@ const copyToClipboard = async (text) => {
   }
 }
 
-// App-only inboxes sign in as the shared mailbox, so the IMAP and SMTP usernames follow the from address
-// until an admin changes them.
+// New app-only inboxes sign in as the shared mailbox, so the usernames follow the from address until an admin changes them.
 watch(
   () => form.values.from,
   (from, previousFrom) => {
-    if (!isAppOnlyInbox.value) return
+    if (!props.isNewForm || !isAppOnlyInbox.value) return
     const address = extractEmailAddress(from || '')
     const previousAddress = extractEmailAddress(previousFrom || '')
     for (const field of ['imap.username', 'smtp.username']) {
