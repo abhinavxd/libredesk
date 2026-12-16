@@ -1237,6 +1237,14 @@ WHERE contact_id = $1
 ORDER BY last_resolved_at DESC
 LIMIT 1;
 
+-- name: get-pending-handoff-prompt
+-- Older prompts have no field list and use the current form settings.
+SELECT id, CASE WHEN meta ? 'handoff_form_fields'
+    THEN ARRAY(SELECT jsonb_array_elements_text(meta->'handoff_form_fields')) END AS fields
+FROM conversation_messages
+WHERE conversation_id = $1 AND sender_id = $2 AND meta @> '{"handoff_form_pending": true}'
+ORDER BY created_at DESC, id DESC LIMIT 1;
+
 -- name: submit-handoff-form
 -- Reject a stale form if the visitor became a contact or the conversation changed hands.
 WITH pending AS (
@@ -1254,7 +1262,7 @@ WITH pending AS (
         LIMIT 1
         FOR UPDATE OF c, u
     )
-    AND sender_id = $3 AND meta @> '{"handoff_form_pending": true}'
+    AND id = $11 AND sender_id = $3 AND meta @> '{"handoff_form_pending": true}'
     RETURNING conversation_id
 ), saved_contact AS (
     UPDATE users

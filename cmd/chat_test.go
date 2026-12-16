@@ -121,6 +121,36 @@ func TestHandoffOnlyAcceptsMissingFields(t *testing.T) {
 	}
 }
 
+func TestPendingHandoffAfterRequiredFieldAdded(t *testing.T) {
+	app := newValidatorTestApp(t)
+	conv := cmodels.Conversation{Contact: cmodels.ConversationContact{Type: "visitor"}}
+	config := livechat.Config{PreChatForm: livechat.PreChatFormConfig{
+		Enabled: true, HandoffOnly: true,
+		Fields: []livechat.PreChatFormField{
+			{Key: "phone", Type: "phone", Enabled: true, Required: true, IsDefault: true},
+			{Key: "email", Type: "email", Enabled: true, Required: true, IsDefault: true},
+		},
+	}}
+	data := map[string]any{"phone": "1234567890", "phone_country_code": "+91"}
+	pending := resolvePendingHandoffForm(app, config, conv, []string{"phone"})
+	if err := validateRequiredFormFields(data, pending, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateRequiredFormFields(nil /** formData **/, pending, app); err == nil {
+		t.Fatal("missing requested phone was accepted")
+	}
+	for _, keys := range [][]string{nil, {"phone", "email"}} {
+		current := resolvePendingHandoffForm(app, config, conv, keys)
+		if err := validateRequiredFormFields(data, current, app); err == nil {
+			t.Fatalf("missing email was accepted for prompt %v", keys)
+		}
+	}
+	data["email"] = "unrequested@example.com"
+	if form, err := validateFormData(app, data, pending); err != nil || form.Email != "" || form.Phone != data["phone"] {
+		t.Fatalf("pending form = %+v, %v", form, err)
+	}
+}
+
 func TestWidgetSessionAfterContactUpgrade(t *testing.T) {
 	db := testutil.NewDB(t, "widget_session_upgrade")
 	app := newValidatorTestApp(t)

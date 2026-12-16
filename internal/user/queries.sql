@@ -326,16 +326,29 @@ WHERE contact_id = $1 AND channel = $2::channels AND retired_at IS NULL
     AND (identifier ~ '^[0-9]+$' OR $3 = ANY(channel_account_ids))
 ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIMIT 1;
 
--- name: get-retired-channel-identity-owner
--- Prefer an owner known at send time over a later phone owner, without restoring retired addresses.
-SELECT contact_id FROM contact_channel_identities
-WHERE channel = $1::channels AND identifier = ANY($2::text[])
-    AND (retired_at >= $3 OR retired_at IS NULL)
-    AND EXISTS (
-        SELECT 1 FROM contact_channel_identities
-        WHERE channel = $1::channels AND identifier = ANY($2::text[]) AND retired_at >= $3
-    )
-ORDER BY (valid_from IS NULL OR valid_from <= $3) DESC, retired_at NULLS LAST, id LIMIT 1;
+-- name: resolve-delayed-channel-sender
+-- A delayed message can reveal a phone that was unknown when the sender's ID changed.
+WITH owner AS (
+    SELECT contact_id, retired_at FROM contact_channel_identities
+    WHERE channel = $1::channels AND identifier = ANY($2::text[])
+        AND (retired_at >= $3 OR retired_at IS NULL)
+        AND EXISTS (
+            SELECT 1 FROM contact_channel_identities
+            WHERE channel = $1::channels AND identifier = ANY($2::text[]) AND retired_at >= $3
+        )
+    ORDER BY (valid_from IS NULL OR valid_from <= $3) DESC, retired_at NULLS LAST, id LIMIT 1
+), phone_history AS (
+    INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, retired_at)
+    SELECT owner.contact_id, $1::channels, $4, $3, owner.retired_at FROM owner
+    WHERE $4 != '' AND owner.retired_at IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM contact_channel_identities ci
+            WHERE ci.channel = $1::channels AND ci.identifier = $4
+                AND (ci.retired_at IS NULL OR ci.retired_at >= $3)
+                AND (ci.valid_from IS NULL OR ci.valid_from <= owner.retired_at)
+        )
+)
+SELECT contact_id FROM owner;
 
 -- name: get-channel-owner-at-change
 -- Another account may already have retired the same number at the event timestamp.
@@ -357,15 +370,17 @@ HAVING COUNT(DISTINCT contact_id) = 1;
 
 -- name: link-channel-receipt
 -- A delayed receipt must never reactivate a retired identifier.
-INSERT INTO contact_channel_identities (contact_id, channel, identifier, channel_account_ids, valid_from)
+INSERT INTO contact_channel_identities AS ci (contact_id, channel, identifier, channel_account_ids, valid_from)
 SELECT $1, $2::channels, $3, ARRAY[$4::text], $5
 WHERE NOT EXISTS (
     SELECT 1 FROM contact_channel_identities
     WHERE channel = $2::channels AND identifier = $3 AND retired_at IS NOT NULL
 )
 ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
-SET channel_account_ids = array_append(contact_channel_identities.channel_account_ids, $4)
-WHERE contact_channel_identities.contact_id = $1 AND NOT ($4 = ANY(contact_channel_identities.channel_account_ids));
+SET valid_from = CASE WHEN ci.valid_from > EXCLUDED.valid_from THEN EXCLUDED.valid_from ELSE ci.valid_from END,
+    channel_account_ids = CASE WHEN $4 = ANY(ci.channel_account_ids) THEN ci.channel_account_ids
+        ELSE array_append(ci.channel_account_ids, $4) END
+WHERE ci.contact_id = $1 AND (ci.valid_from > EXCLUDED.valid_from OR NOT ($4 = ANY(ci.channel_account_ids)));
 
 -- name: register-channel-account
 UPDATE contact_channel_identities current_id

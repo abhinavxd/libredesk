@@ -126,7 +126,7 @@ type queries struct {
 	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
 	GetChannelReplacementOwner       *sqlx.Stmt `query:"get-channel-replacement-owner"`
 	GetChannelOwnerAtChange          *sqlx.Stmt `query:"get-channel-owner-at-change"`
-	GetRetiredChannelIdentityOwner   *sqlx.Stmt `query:"get-retired-channel-identity-owner"`
+	ResolveDelayedChannelSender      *sqlx.Stmt `query:"resolve-delayed-channel-sender"`
 	LinkChannelReceipt               *sqlx.Stmt `query:"link-channel-receipt"`
 	RegisterChannelAccount           *sqlx.Stmt `query:"register-channel-account"`
 	ActivateChannelIdentity          *sqlx.Stmt `query:"activate-channel-identity"`

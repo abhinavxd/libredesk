@@ -551,7 +551,21 @@ func (m *Manager) MarkMessageAsPending(uuid string) error {
 	return nil
 }
 
-// SubmitHandoffForm saves the fields and consumes the latest pending form in one statement.
+// GetPendingHandoffPrompt loads the field keys requested by the assigned assistant.
+func (m *Manager) GetPendingHandoffPrompt(conv models.Conversation) (models.HandoffPrompt, error) {
+	var prompt models.HandoffPrompt
+	err := m.q.GetPendingHandoffPrompt.Get(&prompt, conv.ID, conv.AssignedUserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return prompt, envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
+	}
+	if err != nil {
+		m.lo.Error("error loading handoff prompt", "conversation_uuid", conv.UUID, "error", err)
+		return prompt, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return prompt, nil
+}
+
+// SubmitHandoffForm saves the fields only if the validated prompt is still the latest public message.
 func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatForm) error {
 	contactAttrs, err := jsonv2.Marshal(form.ContactAttributes)
 	if err != nil {
@@ -563,7 +577,7 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 	}
 	var merged json.RawMessage
 	err = m.q.SubmitHandoffForm.Get(&merged, conv.ID, conv.ContactID, conv.AssignedUserID, conv.Contact.Type,
-		form.Name, strings.ToLower(strings.TrimSpace(form.Email)), form.Phone, form.PhoneCountryCode, contactAttrs, conversationAttrs)
+		form.Name, strings.ToLower(strings.TrimSpace(form.Email)), form.Phone, form.PhoneCountryCode, contactAttrs, conversationAttrs, form.HandoffPromptID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
 	}

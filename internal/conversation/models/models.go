@@ -239,7 +239,13 @@ type Conversation struct {
 	IncomingTo                []string               `db:"-" json:"-"`
 }
 
+type HandoffPrompt struct {
+	ID     int            `db:"id"`
+	Fields pq.StringArray `db:"fields"`
+}
+
 type ChatForm struct {
+	HandoffPromptID        int
 	Name                   string
 	Email                  string
 	Phone                  string

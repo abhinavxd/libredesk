@@ -587,7 +587,11 @@ func handleChatSubmitHandoffForm(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
-	config = config.ResolveHandoffForm(conversation, app.customAttribute.Get)
+	prompt, err := app.conversation.GetPendingHandoffPrompt(conversation)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	config = resolvePendingHandoffForm(app, config, conversation, prompt.Fields)
 	if !config.PreChatForm.Enabled || !config.PreChatForm.HandoffOnly {
 		return r.SendErrorEnvelope(fasthttp.StatusConflict, app.i18n.T("ai.agent.handoffFormUnavailable"), nil, envelope.ConflictError)
 	}
@@ -598,6 +602,7 @@ func handleChatSubmitHandoffForm(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	form.HandoffPromptID = prompt.ID
 	if err := app.aiAgent.CompleteHandoff(conversation, form); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -1231,6 +1236,17 @@ func isFormFieldValuePresent(field livechat.PreChatFormField, value any) bool {
 		text, ok := value.(string)
 		return ok && strings.TrimSpace(text) != ""
 	}
+}
+
+// Keep only unanswered fields that the widget can display for this prompt.
+func resolvePendingHandoffForm(app *App, config livechat.Config, conversation cmodels.Conversation, requested []string) livechat.Config {
+	config = config.ResolveHandoffForm(conversation, app.customAttribute.Get)
+	if requested != nil {
+		config.PreChatForm.Fields = slices.DeleteFunc(config.PreChatForm.Fields, func(field livechat.PreChatFormField) bool {
+			return !slices.Contains(requested, field.Key)
+		})
+	}
+	return config
 }
 
 func resolveInitialChatConfig(config livechat.Config, isVisitor bool) livechat.Config {

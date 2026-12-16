@@ -475,13 +475,13 @@ func (u *Manager) GetChannelRecipientContext(ctx context.Context, contactID int,
 	return identifier, nil
 }
 
-// GetRetiredChannelIdentityOwner returns the previous owner for messages sent before a change, or zero.
-func (u *Manager) GetRetiredChannelIdentityOwner(channel string, identifiers []string, sentAt time.Time) (int, error) {
+// ResolveDelayedChannelSender matches a sender at send time and records newly disclosed phones as retired.
+func (u *Manager) ResolveDelayedChannelSender(channel string, identifiers []string, sentAt time.Time, phone string) (int, error) {
 	if sentAt.IsZero() {
 		return 0, nil
 	}
 	var id int
-	err := u.q.GetRetiredChannelIdentityOwner.Get(&id, channel, pq.Array(identifiers), sentAt)
+	err := u.q.ResolveDelayedChannelSender.Get(&id, channel, pq.Array(identifiers), sentAt, phone)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}

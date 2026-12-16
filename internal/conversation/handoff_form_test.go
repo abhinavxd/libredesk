@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
@@ -42,8 +43,12 @@ func TestSubmitHandoffForm(t *testing.T) {
 
 	conv := models.Conversation{ID: conversationID, ContactID: contactID, AssignedUserID: null.IntFrom(assistantID)}
 	conv.Contact.Type = "visitor"
-	form := models.ChatForm{Email: "sam@example.com"}
-	pending := insertMessage(`{"handoff_form_pending": true, "ai_assistant_id": 7}`)
+	pending := insertMessage(`{"handoff_form_pending": true, "ai_assistant_id": 7, "handoff_form_fields": ["email"]}`)
+	prompt, err := m.GetPendingHandoffPrompt(conv)
+	if err != nil || !slices.Equal(prompt.Fields, []string{"email"}) {
+		t.Fatalf("pending prompt = %+v, %v", prompt, err)
+	}
+	form := models.ChatForm{HandoffPromptID: prompt.ID, Email: "sam@example.com"}
 	if err := m.SubmitHandoffForm(conv, form); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +72,12 @@ func TestSubmitHandoffForm(t *testing.T) {
 	insertMessage(`{}`)
 	reject()
 	insertMessage(`{"handoff_form_pending": true}`)
+	reject()
+	legacy, err := m.GetPendingHandoffPrompt(conv)
+	if err != nil || legacy.Fields != nil {
+		t.Fatalf("legacy prompt = %+v, %v", legacy, err)
+	}
+	form.HandoffPromptID = legacy.ID
 	db.MustExec(`UPDATE users SET type = 'contact' WHERE id = $1`, contactID)
 	reject()
 
