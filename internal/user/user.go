@@ -774,7 +774,7 @@ func (u *Manager) updateContactRow(stmt *sqlx.Stmt, id int, args ...any) (bool, 
 	return true, nil
 }
 
-// sendContactDeletedWebhook sends the last known details. mergedIntoID is 0 unless the visitor was merged into a contact.
+// sendContactDeletedWebhook takes the details read before the delete. mergedIntoID is 0 unless the visitor was merged into a contact.
 func (u *Manager) sendContactDeletedWebhook(contact models.User, mergedIntoID int) {
 	if u.webhookStore == nil {
 		return

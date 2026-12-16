@@ -98,7 +98,6 @@ type NotificationData struct {
 	NextResponseBreachedAt  null.Time `db:"next_response_breached_at"`
 }
 
-// Breach is a missed deadline on an applied SLA.
 type Breach struct {
 	SLAPolicyID int
 	Metric      string

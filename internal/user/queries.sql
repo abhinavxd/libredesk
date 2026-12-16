@@ -230,6 +230,7 @@ DO UPDATE SET email = COALESCE(NULLIF(EXCLUDED.email, ''), users.email),
               phone_number = COALESCE(NULLIF(EXCLUDED.phone_number, ''), users.phone_number),
               phone_number_country_code = COALESCE(NULLIF(EXCLUDED.phone_number_country_code, ''), users.phone_number_country_code),
               updated_at = now()
+-- xmax is 0 only when the row was inserted, so created is false for an update.
 RETURNING id, xmax = 0 AS created, COALESCE((SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id), true) AS changed;
 
 -- name: insert-contact-without-external-id

@@ -2116,7 +2116,6 @@ func (c *Manager) UpdateConversationCustomAttributes(uuid string, customAttribut
 	return nil
 }
 
-// SendSLABreachedWebhook sends the missed deadline along with the conversation.
 func (m *Manager) SendSLABreachedWebhook(conversationID int, breach slaModels.Breach) {
 	m.sendConversationWebhook(wmodels.EventSLABreached, conversationID, "" /** uuid **/, map[string]any{
 		"sla_policy_id": breach.SLAPolicyID,
@@ -2126,7 +2125,6 @@ func (m *Manager) SendSLABreachedWebhook(conversationID int, breach slaModels.Br
 	})
 }
 
-// SendAIHandedOffWebhook sends the assistant that stopped replying and its reason along with the conversation.
 func (m *Manager) SendAIHandedOffWebhook(conversationUUID string, assistantID int, assistantName, reason string, actorID int) {
 	m.sendConversationWebhook(wmodels.EventAIHandedOff, 0 /** id **/, conversationUUID, map[string]any{
 		"assistant_id":   assistantID,
@@ -2136,7 +2134,7 @@ func (m *Manager) SendAIHandedOffWebhook(conversationUUID string, assistantID in
 	})
 }
 
-// sendStatusReopenedWebhook sends the status change for conversations that return to Open without an agent setting it.
+// sendStatusReopenedWebhook covers conversations that return to Open without an agent setting the status.
 func (m *Manager) sendStatusReopenedWebhook(uuid, previousStatus string, actorID int) {
 	m.sendConversationWebhook(wmodels.EventConversationStatusChanged, 0 /** id **/, uuid, map[string]any{
 		"previous_status": previousStatus,

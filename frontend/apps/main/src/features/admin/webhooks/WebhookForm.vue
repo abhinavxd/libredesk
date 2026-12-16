@@ -207,7 +207,7 @@ const webhookEvents = ref([
       },
       {
         value: 'contact.deleted',
-        label: t('admin.webhook.events.contactDeleted')
+        label: t('activityLog.entryType.contactDeleted')
       },
       {
         value: 'contact.blocked',
