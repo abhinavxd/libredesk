@@ -2,6 +2,7 @@ package user
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/jmoiron/sqlx"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
@@ -21,6 +23,23 @@ type userRow struct {
 	Email     string
 	ExtID     string
 	Type      string
+}
+
+type contactWebhooks struct{ events []string }
+
+func (w *contactWebhooks) TriggerEvent(event wmodels.WebhookEvent, data any) {
+	payload := data.(map[string]any)
+	line := string(event)
+	if blocked, ok := payload["blocked"]; ok {
+		line += fmt.Sprintf(" blocked=%v", blocked)
+	}
+	if merged, ok := payload["merged_into_id"].(null.Int); ok && merged.Valid {
+		line += " merged"
+	}
+	if payload["contact"].(models.User).ID != payload["contact_id"] {
+		line += " wrong contact"
+	}
+	w.events = append(w.events, line)
 }
 
 func newTestManager(t *testing.T) (*Manager, *sqlx.DB) {
@@ -608,6 +627,117 @@ func TestContactListSearch(t *testing.T) {
 		}
 		if contact.ID != id || contact.LastName != "" {
 			t.Fatalf("contact = %+v, want %d with empty last name", contact, id)
+		}
+	}
+}
+
+func TestContactWebhooks(t *testing.T) {
+	u, db := newTestManager(t)
+	webhooks := &contactWebhooks{}
+	u.webhookStore = webhooks
+	agent := insertAgent(t, db, "agent@example.com", "" /** extID **/)
+
+	email := newContact("ann@example.com", "" /** extID **/, "Ann", "Lee")
+	resolve(t, u, email, models.ContactSync)
+	external := newContact("bob@example.com", "crm-1", "Bob", "Ray")
+	resolve(t, u, external, models.ContactSync)
+	reused := newContact("cat@example.com", "" /** extID **/, "Cat", "Orr")
+	resolve(t, u, reused, models.ContactReuse)
+	webhooks.events = nil
+
+	var whatsApp, visitor, merging int
+	for _, tt := range []struct {
+		name string
+		run  func() error
+		want []string
+	}{
+		{"agent adds a contact", func() error {
+			return u.CreateContact(newContact("dan@example.com", "" /** extID **/, "Dan", "Poe"))
+		}, []string{"contact.created"}},
+		{"new email sender", func() error {
+			return u.ResolveContact(newContact("eve@example.com", "" /** extID **/, "Eve", "Fox"), models.ContactSync)
+		}, []string{"contact.created"}},
+		{"same email sender", func() error {
+			return u.ResolveContact(newContact("ann@example.com", "" /** extID **/, "Ann", "Lee"), models.ContactSync)
+		}, nil},
+		{"email sender with a new name", func() error {
+			return u.ResolveContact(newContact("ann@example.com", "" /** extID **/, "Anna", "Lee"), models.ContactSync)
+		}, []string{"contact.updated"}},
+		{"new external contact", func() error {
+			return u.ResolveContact(newContact("gil@example.com", "crm-2", "Gil", "Hay"), models.ContactSync)
+		}, []string{"contact.created"}},
+		{"same external contact", func() error {
+			return u.ResolveContact(newContact("bob@example.com", "crm-1", "Bob", "Ray"), models.ContactSync)
+		}, nil},
+		{"external contact with a new name", func() error {
+			return u.ResolveContact(newContact("bob@example.com", "crm-1", "Rob", "Ray"), models.ContactSync)
+		}, []string{"contact.updated"}},
+		{"external ID added to an email contact", func() error {
+			return u.ResolveContact(newContact("cat@example.com", "crm-3", "Cat", "Orr"), models.ContactSync)
+		}, []string{"contact.updated"}},
+		{"reused contact", func() error {
+			return u.ResolveContact(newContact("cat@example.com", "" /** extID **/, "Other", "Name"), models.ContactReuse)
+		}, nil},
+		{"attribute added", func() error {
+			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, false /** replace **/)
+		}, []string{"contact.updated"}},
+		{"same attribute", func() error {
+			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, false /** replace **/)
+		}, nil},
+		{"same attributes replaced", func() error {
+			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, true /** replace **/)
+		}, nil},
+		{"details edited", func() error {
+			return u.UpdateContact(email.ID, *newContact("ann@example.com", "" /** extID **/, "Ann", "Ode"), false /** removeAvatar **/)
+		}, []string{"contact.updated"}},
+		{"details saved unchanged", func() error {
+			return u.UpdateContact(email.ID, *newContact("ann@example.com", "" /** extID **/, "Ann", "Ode"), false /** removeAvatar **/)
+		}, nil},
+		{"agent avatar", func() error { return u.UpdateAvatar(agent, "/uploads/a") }, nil},
+		{"contact avatar", func() error { return u.UpdateAvatar(email.ID, "/uploads/a") }, []string{"contact.updated"}},
+		{"blocked", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, false) }, []string{"contact.blocked blocked=true"}},
+		{"blocked again", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, false) }, nil},
+		{"unblocked", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, true) }, []string{"contact.blocked blocked=false"}},
+		{"new WhatsApp sender", func() error {
+			var err error
+			whatsApp, err = u.UpsertContactByChannelIdentity("whatsapp", "15550001", "Wes", "" /** lastName **/, time.Now())
+			return err
+		}, []string{"contact.created"}},
+		{"same WhatsApp sender", func() error {
+			_, err := u.UpsertContactByChannelIdentity("whatsapp", "15550001", "Wes", "" /** lastName **/, time.Now())
+			return err
+		}, nil},
+		{"phone filled in", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550001", "" /** countryCode **/) }, []string{"contact.updated"}},
+		{"phone already set", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550002", "" /** countryCode **/) }, nil},
+		{"chat visitor", func() error {
+			user := newContact("" /** email **/, "" /** extID **/, "Guest", "" /** lastName **/)
+			user.CustomAttributes = []byte("{}")
+			err := u.CreateVisitor(user)
+			visitor = user.ID
+			return err
+		}, []string{"contact.created"}},
+		{"visitor email", func() error { return u.UpdateVisitorEmail(visitor, "guest@example.com") }, []string{"contact.updated"}},
+		{"visitor becomes a contact", func() error {
+			_, err := u.UpgradeVisitorToContact(visitor, "guest@example.com")
+			return err
+		}, []string{"contact.updated"}},
+		{"visitor merged into a contact", func() error {
+			merging = insertVisitor(t, db, "merge@example.com")
+			_, err := u.MergeVisitorToContact(merging, email.ID)
+			return err
+		}, []string{"contact.deleted merged"}},
+		{"visitor already merged", func() error {
+			_, err := u.MergeVisitorToContact(merging, email.ID)
+			return err
+		}, nil},
+		{"deleted", func() error { return u.DeleteContact(email.ID) }, []string{"contact.deleted"}},
+	} {
+		webhooks.events = nil
+		if err := tt.run(); err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if !slices.Equal(webhooks.events, tt.want) {
+			t.Errorf("%s sent %v, want %v", tt.name, webhooks.events, tt.want)
 		}
 	}
 }

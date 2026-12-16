@@ -764,7 +764,7 @@ func handleUpdateConversationCustomAttributes(r *fastglue.Request) error {
 	}
 
 	// Update custom attributes.
-	if err := app.conversation.UpdateConversationCustomAttributes(uuid, attributes); err != nil {
+	if err := app.conversation.UpdateConversationCustomAttributes(uuid, attributes, user); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(true)

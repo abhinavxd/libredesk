@@ -1,0 +1,28 @@
+package migrations
+
+import (
+	"github.com/jmoiron/sqlx"
+	"github.com/knadh/koanf/v2"
+	"github.com/knadh/stuffbin"
+)
+
+func V2_10_1_RC2(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
+	for _, event := range []string{
+		"conversation.priority_changed",
+		"conversation.attributes_changed",
+		"message.deleted",
+		"contact.created",
+		"contact.updated",
+		"contact.deleted",
+		"contact.blocked",
+		"sla.applied",
+		"sla.breached",
+		"csat.submitted",
+		"ai.handed_off",
+	} {
+		if _, err := db.Exec(`ALTER TYPE webhook_event ADD VALUE IF NOT EXISTS '` + event + `';`); err != nil {
+			return err
+		}
+	}
+	return nil
+}

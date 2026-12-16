@@ -195,6 +195,7 @@ type userStore interface {
 	UpgradeVisitorToContact(visitorID int, email string) (bool, error)
 	GetChannelRecipient(contactID int, channel, accountID string) (string, error)
 	LinkChannelIdentity(contactID int, channel, identifier string) (int, error)
+	SendContactWebhook(event wmodels.WebhookEvent, id int)
 }
 
 type mediaStore interface {
@@ -799,8 +800,11 @@ func (c *Manager) GetConversations(viewingUserID, userID int, teamIDs []int, lis
 
 // ReOpenConversation reopens a conversation if it's snoozed, resolved or closed.
 func (c *Manager) ReOpenConversation(conversationUUID string, actor umodels.User) (bool, error) {
-	var conversationID int
-	if err := c.q.ReOpenConversation.QueryRow(conversationUUID).Scan(&conversationID); err != nil {
+	var (
+		conversationID int
+		previousStatus string
+	)
+	if err := c.q.ReOpenConversation.QueryRow(conversationUUID).Scan(&conversationID, &previousStatus); err != nil {
 		if err == sql.ErrNoRows {
 			return false, nil
 		}
@@ -812,6 +816,8 @@ func (c *Manager) ReOpenConversation(conversationUUID string, actor umodels.User
 	if err := c.slaStore.EvaluateConversationSLA(conversationID); err != nil {
 		c.lo.Error("error evaluating SLA after reopen", "uuid", conversationUUID, "error", err)
 	}
+
+	c.sendStatusReopenedWebhook(conversationUUID, previousStatus, actor.ID)
 
 	c.BroadcastConversationUpdate(conversationUUID, map[string]any{"status": models.StatusOpen})
 	// Reopening unassigns an agent who is away and reassigning.
@@ -944,6 +950,7 @@ func (c *Manager) afterUserAssignedHooks(uuid string, assigneeID int, actor umod
 	c.webhookStore.TriggerEvent(wmodels.EventConversationAssigned, map[string]any{
 		"conversation_uuid": uuid,
 		"assigned_to":       assigneeID,
+		"assigned_team_id":  nil,
 		"actor_id":          actor.ID,
 		"conversation":      conversation,
 	})
@@ -1016,6 +1023,14 @@ func (c *Manager) UpdateConversationTeamAssignee(uuid string, teamID int, actor 
 		if err != nil {
 			c.lo.Error("error fetching conversation after team assignment", "uuid", uuid, "error", err)
 		} else {
+			// assigned_to always means an agent, so a team is sent in its own field.
+			c.webhookStore.TriggerEvent(wmodels.EventConversationAssigned, map[string]any{
+				"conversation_uuid": uuid,
+				"assigned_to":       nil,
+				"assigned_team_id":  teamID,
+				"actor_id":          actor.ID,
+				"conversation":      updatedConversation,
+			})
 			c.applyTeamSLA(updatedConversation, teamID)
 			c.automation.EvaluateConversationUpdateRules(updatedConversation, amodels.EventConversationTeamAssigned, previousValues, actor)
 		}
@@ -1091,6 +1106,13 @@ func (c *Manager) UpdateConversationPriority(uuid string, priorityID int, priori
 
 	conversation, err := c.GetConversation(0, uuid, "")
 	if err == nil {
+		c.webhookStore.TriggerEvent(wmodels.EventConversationPriorityChanged, map[string]any{
+			"conversation_uuid": uuid,
+			"previous_priority": previousConversation.Priority,
+			"new_priority":      priority,
+			"actor_id":          actor.ID,
+			"conversation":      conversation,
+		})
 		c.automation.EvaluateConversationUpdateRules(conversation, amodels.EventConversationPriorityChange, amodels.PreviousValues(previousConversation), actor)
 	}
 
@@ -1647,6 +1669,13 @@ func (m *Manager) ApplySLA(conversation models.Conversation, policyID int, actor
 			"next_response_met_at":       nullTimeOrNil(updated.NextResponseMetAt),
 			"next_sla_deadline_at":       nullTimeOrNil(updated.NextSLADeadlineAt),
 		})
+		m.webhookStore.TriggerEvent(wmodels.EventSLAApplied, map[string]any{
+			"conversation_uuid": conversation.UUID,
+			"sla_policy_id":     policyID,
+			"sla_policy_name":   policy.Name,
+			"actor_id":          actor.ID,
+			"conversation":      updated,
+		})
 	}
 
 	return m.RecordSLASet(conversation.UUID, policy.Name, actor)
@@ -2028,6 +2057,16 @@ func (m *Manager) UpdateCSATResponse(uuid string, rating int, feedback string, m
 	if err := m.csatStore.UpdateResponse(uuid, rating, feedback, meta); err != nil {
 		return err
 	}
+	if response, err := m.csatStore.Get(uuid); err != nil {
+		m.lo.Error("error fetching CSAT response for webhook", "csat_uuid", uuid, "error", err)
+	} else {
+		m.sendConversationWebhook(wmodels.EventCSATSubmitted, response.ConversationID, "" /** uuid **/, map[string]any{
+			"rating":       response.Rating,
+			"feedback":     response.Feedback,
+			"meta":         response.Meta,
+			"submitted_at": response.ResponseTimestamp,
+		})
+	}
 	var messages []models.Message
 	if err := m.q.GetCSATMessages.Select(&messages, uuid); err != nil {
 		m.lo.Error("error fetching CSAT messages for update", "csat_uuid", uuid, "error", err)
@@ -2054,19 +2093,69 @@ func (m *Manager) DeleteConversation(uuid string) error {
 }
 
 // UpdateConversationCustomAttributes updates the custom attributes of a conversation.
-func (c *Manager) UpdateConversationCustomAttributes(uuid string, customAttributes map[string]any) error {
+func (c *Manager) UpdateConversationCustomAttributes(uuid string, customAttributes map[string]any, actor umodels.User) error {
 	jsonb, err := json.Marshal(customAttributes)
 	if err != nil {
 		c.lo.Error("error marshalling custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if _, err := c.q.UpdateConversationCustomAttributes.Exec(uuid, jsonb); err != nil {
+	res, err := c.q.UpdateConversationCustomAttributes.Exec(uuid, jsonb)
+	if err != nil {
 		c.lo.Error("error updating conversation custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return nil
+	}
+	c.sendConversationWebhook(wmodels.EventConversationAttributesChanged, 0 /** id **/, uuid, map[string]any{
+		"custom_attributes": customAttributes,
+		"actor_id":          actor.ID,
+	})
 	// Broadcast the custom attributes update.
 	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": customAttributes})
 	return nil
+}
+
+// SendSLABreachedWebhook sends the missed deadline along with the conversation.
+func (m *Manager) SendSLABreachedWebhook(conversationID int, breach slaModels.Breach) {
+	m.sendConversationWebhook(wmodels.EventSLABreached, conversationID, "" /** uuid **/, map[string]any{
+		"sla_policy_id": breach.SLAPolicyID,
+		"metric":        breach.Metric,
+		"deadline_at":   breach.DeadlineAt,
+		"breached_at":   breach.BreachedAt,
+	})
+}
+
+// SendAIHandedOffWebhook sends the assistant that stopped replying and its reason along with the conversation.
+func (m *Manager) SendAIHandedOffWebhook(conversationUUID string, assistantID int, assistantName, reason string, actorID int) {
+	m.sendConversationWebhook(wmodels.EventAIHandedOff, 0 /** id **/, conversationUUID, map[string]any{
+		"assistant_id":   assistantID,
+		"assistant_name": assistantName,
+		"reason":         reason,
+		"actor_id":       actorID,
+	})
+}
+
+// sendStatusReopenedWebhook sends the status change for conversations that return to Open without an agent setting it.
+func (m *Manager) sendStatusReopenedWebhook(uuid, previousStatus string, actorID int) {
+	m.sendConversationWebhook(wmodels.EventConversationStatusChanged, 0 /** id **/, uuid, map[string]any{
+		"previous_status": previousStatus,
+		"new_status":      models.StatusOpen,
+		"snooze_until":    "",
+		"actor_id":        actorID,
+	})
+}
+
+// sendConversationWebhook adds the current conversation to the payload, and sends nothing if it no longer exists.
+func (m *Manager) sendConversationWebhook(event wmodels.WebhookEvent, id int, uuid string, payload map[string]any) {
+	conversation, err := m.GetConversation(id, uuid, "" /** refNum **/)
+	if err != nil {
+		m.lo.Error("error fetching conversation for webhook", "conversation_id", id, "conversation_uuid", uuid, "event", event, "error", err)
+		return
+	}
+	payload["conversation_uuid"] = conversation.UUID
+	payload["conversation"] = conversation
+	m.webhookStore.TriggerEvent(event, payload)
 }
 
 // addConversationParticipant adds a user as participant to a conversation.

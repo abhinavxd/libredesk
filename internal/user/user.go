@@ -25,6 +25,7 @@ import (
 	rmodels "github.com/abhinavxd/libredesk/internal/role/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
 	"github.com/lib/pq"
@@ -59,6 +60,7 @@ type Manager struct {
 	i18n         *i18n.I18n
 	q            queries
 	db           *sqlx.DB
+	webhookStore webhookStore
 	agentCache   map[int]cachedAgent
 	agentCacheMu sync.RWMutex
 
@@ -71,10 +73,15 @@ type cachedAgent struct {
 	expiresAt time.Time
 }
 
-// Opts contains options for initializing the Manager.
+type webhookStore interface {
+	TriggerEvent(event wmodels.WebhookEvent, data any)
+}
+
+// Opts contains options for initializing the Manager. Contact events are not sent when Webhook is nil.
 type Opts struct {
-	DB *sqlx.DB
-	Lo *logf.Logger
+	DB      *sqlx.DB
+	Lo      *logf.Logger
+	Webhook webhookStore
 }
 
 // queries contains prepared SQL queries.
@@ -157,6 +164,7 @@ func New(i18n *i18n.I18n, opts Opts) (*Manager, error) {
 		return nil, fmt.Errorf("error scanning SQL file: %w", err)
 	}
 	return &Manager{
+		webhookStore:      opts.Webhook,
 		q:                 q,
 		lo:                opts.Lo,
 		i18n:              i18n,
@@ -304,8 +312,14 @@ func (u *Manager) GetVisitorByEmail(email string) (models.User, error) {
 
 // UpdateVisitorEmail rejects changes if the visitor became a contact during an assistant run.
 func (u *Manager) UpdateVisitorEmail(id int, email string) error {
-	var updatedID int
-	return u.q.UpdateVisitorEmail.Get(&updatedID, id, email)
+	var changed bool
+	if err := u.q.UpdateVisitorEmail.Get(&changed, id, email); err != nil {
+		return err
+	}
+	if changed {
+		u.SendContactWebhook(wmodels.EventContactUpdated, id)
+	}
+	return nil
 }
 
 // UpgradeVisitorToContact reports whether the visitor still matched the reply address and was upgraded.
@@ -319,26 +333,25 @@ func (u *Manager) UpgradeVisitorToContact(visitorID int, email string) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("upgrading visitor to contact: %w", err)
 	}
+	if rows > 0 {
+		u.SendContactWebhook(wmodels.EventContactUpdated, visitorID)
+	}
 	return rows > 0, nil
 }
 
 // SetExternalUserID sets the external_user_id on an existing contact, reporting whether a row was updated.
 func (u *Manager) SetExternalUserID(id int, externalUserID string) (bool, error) {
-	res, err := u.q.SetExternalUserID.Exec(id, externalUserID)
+	found, err := u.updateContactRow(u.q.SetExternalUserID, id, externalUserID)
 	if err != nil {
 		u.lo.Error("error setting external user ID", "id", id, "external_user_id", externalUserID, "error", err)
 		return false, fmt.Errorf("setting external user ID: %w", err)
 	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("setting external user ID: %w", err)
-	}
-	return rows > 0, nil
+	return found, nil
 }
 
 // UpdateAvatar updates the user avatar.
 func (u *Manager) UpdateAvatar(id int, path string) error {
-	if _, err := u.q.UpdateAvatar.Exec(id, null.NewString(path, path != "")); err != nil {
+	if _, err := u.updateContactRow(u.q.UpdateAvatar, id, null.NewString(path, path != "")); err != nil {
 		u.lo.Error("error updating user avatar", "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -445,14 +458,12 @@ func (u *Manager) SaveCustomAttributes(id int, customAttributes map[string]any, 
 		u.lo.Error("error marshalling custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	var execErr error
+	stmt := u.q.UpsertCustomAttributes
 	if replace {
-		_, execErr = u.q.UpdateCustomAttributes.Exec(id, jsonb)
-	} else {
-		_, execErr = u.q.UpsertCustomAttributes.Exec(id, jsonb)
+		stmt = u.q.UpdateCustomAttributes
 	}
-	if execErr != nil {
-		u.lo.Error("error saving custom attributes", "error", execErr)
+	if _, err := u.updateContactRow(stmt, id, jsonb); err != nil {
+		u.lo.Error("error saving custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil
@@ -460,9 +471,13 @@ func (u *Manager) SaveCustomAttributes(id int, customAttributes map[string]any, 
 
 // ToggleEnabled toggles the enabled status of an user.
 func (u *Manager) ToggleEnabled(id int, typ string, enabled bool) error {
-	if _, err := u.q.ToggleEnable.Exec(id, typ, enabled); err != nil {
+	res, err := u.q.ToggleEnable.Exec(id, typ, enabled)
+	if err != nil {
 		u.lo.Error("error toggling user enabled status", "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if rows, _ := res.RowsAffected(); rows > 0 {
+		u.SendContactWebhook(wmodels.EventContactBlocked, id)
 	}
 	return nil
 }
@@ -538,11 +553,32 @@ func (u *Manager) RevokeAPIKey(userID int) error {
 
 // MergeVisitorToContact reports whether an active visitor was merged into the contact.
 func (u *Manager) MergeVisitorToContact(visitorID, contactID int) (bool, error) {
+	// The merge deletes the visitor, so its details are read first.
+	visitor, visitorErr := u.GetVisitor(visitorID)
 	var merged bool
 	if err := u.q.MergeVisitorToContact.Get(&merged, visitorID, contactID); err != nil {
 		return false, fmt.Errorf("merging visitor to contact: %w", err)
 	}
+	if merged && visitorErr == nil {
+		u.sendContactDeletedWebhook(visitor, contactID)
+	}
 	return merged, nil
+}
+
+// SendContactWebhook sends the stored contact with the event, and does nothing for agents and AI assistants.
+func (u *Manager) SendContactWebhook(event wmodels.WebhookEvent, id int) {
+	if u.webhookStore == nil {
+		return
+	}
+	contact, err := u.GetContactOrVisitor(id, "" /** email **/)
+	if err != nil {
+		return
+	}
+	payload := map[string]any{"contact_id": id, "contact": contact}
+	if event == wmodels.EventContactBlocked {
+		payload["blocked"] = !contact.Enabled
+	}
+	u.webhookStore.TriggerEvent(event, payload)
 }
 
 func (u *Manager) GetUserIDsByRole(roleID int) ([]int, error) {
@@ -721,4 +757,31 @@ func renderUserFullNameFilter(operator, value string, paramIndex int) (string, [
 	default:
 		return "", nil, fmt.Errorf("invalid operator for full name: %s", operator)
 	}
+}
+
+// updateContactRow runs an update that returns whether any value changed, and reports whether the row exists.
+func (u *Manager) updateContactRow(stmt *sqlx.Stmt, id int, args ...any) (bool, error) {
+	var changed bool
+	if err := stmt.Get(&changed, append([]any{id}, args...)...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if changed {
+		u.SendContactWebhook(wmodels.EventContactUpdated, id)
+	}
+	return true, nil
+}
+
+// sendContactDeletedWebhook sends the last known details. mergedIntoID is 0 unless the visitor was merged into a contact.
+func (u *Manager) sendContactDeletedWebhook(contact models.User, mergedIntoID int) {
+	if u.webhookStore == nil {
+		return
+	}
+	u.webhookStore.TriggerEvent(wmodels.EventContactDeleted, map[string]any{
+		"contact_id":     contact.ID,
+		"merged_into_id": null.NewInt(mergedIntoID, mergedIntoID > 0),
+		"contact":        contact,
+	})
 }

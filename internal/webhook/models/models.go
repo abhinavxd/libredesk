@@ -29,15 +29,34 @@ type WebhookEvent string
 
 const (
 	// Conversation events
-	EventConversationCreated       WebhookEvent = "conversation.created"
-	EventConversationStatusChanged WebhookEvent = "conversation.status_changed"
-	EventConversationTagsChanged   WebhookEvent = "conversation.tags_changed"
-	EventConversationAssigned      WebhookEvent = "conversation.assigned"
-	EventConversationUnassigned    WebhookEvent = "conversation.unassigned"
+	EventConversationCreated           WebhookEvent = "conversation.created"
+	EventConversationStatusChanged     WebhookEvent = "conversation.status_changed"
+	EventConversationPriorityChanged   WebhookEvent = "conversation.priority_changed"
+	EventConversationTagsChanged       WebhookEvent = "conversation.tags_changed"
+	EventConversationAttributesChanged WebhookEvent = "conversation.attributes_changed"
+	EventConversationAssigned          WebhookEvent = "conversation.assigned"
+	EventConversationUnassigned        WebhookEvent = "conversation.unassigned"
 
 	// Message events
 	EventMessageCreated WebhookEvent = "message.created"
 	EventMessageUpdated WebhookEvent = "message.updated"
+	EventMessageDeleted WebhookEvent = "message.deleted"
+
+	// Contact events
+	EventContactCreated WebhookEvent = "contact.created"
+	EventContactUpdated WebhookEvent = "contact.updated"
+	EventContactDeleted WebhookEvent = "contact.deleted"
+	EventContactBlocked WebhookEvent = "contact.blocked"
+
+	// SLA events
+	EventSLAApplied  WebhookEvent = "sla.applied"
+	EventSLABreached WebhookEvent = "sla.breached"
+
+	// CSAT events
+	EventCSATSubmitted WebhookEvent = "csat.submitted"
+
+	// AI events
+	EventAIHandedOff WebhookEvent = "ai.handed_off"
 
 	// Test event
 	EventWebhookTest WebhookEvent = "webhook.test"

@@ -284,10 +284,11 @@ func initSettings(db *sqlx.DB) *setting.Manager {
 }
 
 // initUser inits user manager.
-func initUser(i18n *i18n.I18n, DB *sqlx.DB) *user.Manager {
+func initUser(i18n *i18n.I18n, DB *sqlx.DB, webhook *webhook.Manager) *user.Manager {
 	mgr, err := user.New(i18n, user.Opts{
-		DB: DB,
-		Lo: initLogger("user_manager"),
+		DB:      DB,
+		Lo:      initLogger("user_manager"),
+		Webhook: webhook,
 	})
 	if err != nil {
 		log.Fatalf("error initializing user manager: %v", err)

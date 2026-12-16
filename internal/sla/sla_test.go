@@ -53,6 +53,17 @@ type appliedRow struct {
 	ResBreached sql.NullTime `db:"resolution_breached_at"`
 }
 
+type breachRecorder struct {
+	mu       sync.Mutex
+	breaches []models.Breach
+}
+
+func (r *breachRecorder) SendSLABreachedWebhook(_ int, breach models.Breach) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.breaches = append(r.breaches, breach)
+}
+
 func (stubTeamStore) Get(id int) (tmodels.Team, error) { return tmodels.Team{}, nil }
 
 func (stubUserStore) GetAgent(int, string) (umodels.User, error) {
@@ -1297,6 +1308,54 @@ func TestEvaluateConversationNextResponseOnlyRecomputes(t *testing.T) {
 	}
 	if d := conversationDeadline(t, db, conv); !d.Valid {
 		t.Fatalf("expected cached deadline recomputed from pending event, got %+v", d)
+	}
+}
+
+func TestBreachSendsOneWebhook(t *testing.T) {
+	m, db := newTestManager(t)
+	recorder := &breachRecorder{}
+	m.SetConversationStore(recorder)
+	policyID := insertPolicy(t, db, "p1", "1h", "2h", "30m")
+	conversationID := insertConversation(t, db, "900")
+	applySLA(t, m, conversationID, policyID)
+	applied := fetchApplied(t, db, conversationID)[0]
+	if _, err := m.CreateNextResponseSLAEvent(conversationID, applied.ID, policyID, 0 /** assignedTeamID **/); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`UPDATE applied_slas SET first_response_deadline_at = NOW() - interval '1 minute' WHERE id = $1`, applied.ID)
+	db.MustExec(`UPDATE sla_events SET deadline_at = NOW() - interval '1 minute' WHERE applied_sla_id = $1`, applied.ID)
+
+	// Read once and judge many times, as when the sweep overlaps a status change.
+	var stale models.AppliedSLA
+	if err := m.q.GetPendingAppliedSLAByConv.Get(&stale, conversationID); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			if _, err := m.evaluateSLA(stale); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	for range 2 {
+		if err := m.evaluatePendingSLAs(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.evaluatePendingSLAEvents(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]int{}
+	for _, breach := range recorder.breaches {
+		if breach.SLAPolicyID != policyID || breach.DeadlineAt.IsZero() || !breach.BreachedAt.After(breach.DeadlineAt) {
+			t.Fatalf("wrong breach details: %+v", breach)
+		}
+		got[breach.Metric]++
+	}
+	if len(got) != 2 || got[MetricFirstResponse] != 1 || got[MetricNextResponse] != 1 {
+		t.Fatalf("breaches = %v, want first_response and next_response once each", got)
 	}
 }
 

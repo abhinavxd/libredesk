@@ -71,17 +71,18 @@ type notificationDispatcher interface {
 }
 
 type Manager struct {
-	q                queries
-	lo               *logf.Logger
-	i18n             *i18n.I18n
-	teamStore        teamStore
-	userStore        userStore
-	appSettingsStore appSettingsStore
-	businessHrsStore businessHrsStore
-	template         *template.Manager
-	dispatcher       notificationDispatcher
-	wg               sync.WaitGroup
-	opts             Opts
+	q                 queries
+	lo                *logf.Logger
+	i18n              *i18n.I18n
+	teamStore         teamStore
+	userStore         userStore
+	appSettingsStore  appSettingsStore
+	businessHrsStore  businessHrsStore
+	conversationStore conversationStore
+	template          *template.Manager
+	dispatcher        notificationDispatcher
+	wg                sync.WaitGroup
+	opts              Opts
 }
 
 // Opts defines the options for creating SLA manager.
@@ -119,6 +120,10 @@ type appSettingsStore interface {
 
 type businessHrsStore interface {
 	Get(id int) (bmodels.BusinessHours, error)
+}
+
+type conversationStore interface {
+	SendSLABreachedWebhook(conversationID int, breach models.Breach)
 }
 
 // queries hold prepared SQL queries.
@@ -179,6 +184,11 @@ func New(
 		dispatcher:       dispatcher,
 		opts:             opts,
 	}, nil
+}
+
+// SetConversationStore sets the store after creation, since the conversation manager itself needs the SLA manager.
+func (m *Manager) SetConversationStore(store conversationStore) {
+	m.conversationStore = store
 }
 
 // Get retrieves an SLA by ID.
@@ -490,6 +500,7 @@ func (m *Manager) evaluatePendingSLAEvents(ctx context.Context) error {
 				m.lo.Error("error marking SLA event as breached", "error", err)
 				continue
 			}
+			m.sendBreachedWebhook(event.ConversationID, event.SlaPolicyID, event.Type, event.DeadlineAt)
 			settledConvIDs = append(settledConvIDs, event.ConversationID)
 		}
 
@@ -937,7 +948,7 @@ func (m *Manager) evaluateSLA(appliedSLA models.AppliedSLA) (bool, error) {
 		now := time.Now()
 		if !metAt.Valid && now.After(deadline) {
 			m.lo.Debug("SLA breached as current time is after deadline", "deadline", deadline, "now", now, "metric", metric)
-			if err := m.handleSLABreach(appliedSLA.ID, appliedSLA.SLAPolicyID, metric); err != nil {
+			if err := m.handleSLABreach(appliedSLA, metric, deadline); err != nil {
 				return fmt.Errorf("updating SLA breach timestamp: %w", err)
 			}
 			changed = true
@@ -947,7 +958,7 @@ func (m *Manager) evaluateSLA(appliedSLA models.AppliedSLA) (bool, error) {
 		if metAt.Valid {
 			if metAt.Time.After(deadline) {
 				m.lo.Debug("SLA breached as met_at is after deadline", "deadline", deadline, "met_at", metAt.Time, "metric", metric)
-				if err := m.handleSLABreach(appliedSLA.ID, appliedSLA.SLAPolicyID, metric); err != nil {
+				if err := m.handleSLABreach(appliedSLA, metric, deadline); err != nil {
 					return fmt.Errorf("updating SLA breach: %w", err)
 				}
 				changed = true
@@ -992,13 +1003,18 @@ func (m *Manager) evaluateSLA(appliedSLA models.AppliedSLA) (bool, error) {
 
 // handleSLABreach processes a breach for the given SLA metric on an applied SLA.
 // It updates the breach timestamp and schedules breach notifications if applicable.
-func (m *Manager) handleSLABreach(appliedSLAID, slaPolicyID int, metric string) error {
-	if _, err := m.q.UpdateAppliedSLABreachedAt.Exec(appliedSLAID, metric); err != nil {
+func (m *Manager) handleSLABreach(appliedSLA models.AppliedSLA, metric string, deadline time.Time) error {
+	res, err := m.q.UpdateAppliedSLABreachedAt.Exec(appliedSLA.ID, metric)
+	if err != nil {
 		return err
 	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return nil
+	}
+	m.sendBreachedWebhook(appliedSLA.ConversationID, appliedSLA.SLAPolicyID, metric, deadline)
 
 	// Schedule notification for the breach if there are any.
-	sla, err := m.Get(slaPolicyID)
+	sla, err := m.Get(appliedSLA.SLAPolicyID)
 	if err != nil {
 		m.lo.Error("error fetching SLA for scheduling breach notification", "error", err)
 		return err
@@ -1012,12 +1028,24 @@ func (m *Manager) handleSLABreach(appliedSLAID, slaPolicyID int, metric string) 
 	}
 
 	// Create notification schedule.
-	m.createNotificationSchedule(sla.Notifications, appliedSLAID, null.Int{}, Deadlines{}, Breaches{
+	m.createNotificationSchedule(sla.Notifications, appliedSLA.ID, null.Int{}, Deadlines{}, Breaches{
 		FirstResponse: firstResponse,
 		Resolution:    resolution,
 	})
 
 	return nil
+}
+
+func (m *Manager) sendBreachedWebhook(conversationID, slaPolicyID int, metric string, deadline time.Time) {
+	if m.conversationStore == nil {
+		return
+	}
+	m.conversationStore.SendSLABreachedWebhook(conversationID, models.Breach{
+		SLAPolicyID: slaPolicyID,
+		Metric:      metric,
+		DeadlineAt:  deadline,
+		BreachedAt:  time.Now(),
+	})
 }
 
 // recomputeDeadlinesInBatches recomputes in fixed-size batches to bound the row lock each transaction holds.

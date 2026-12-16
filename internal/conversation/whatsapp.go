@@ -99,7 +99,10 @@ func (m *Manager) ApplyWhatsAppMessageStatus(st whatsapp.ParsedStatus) (int, err
 		dbStatus = models.MessageStatusFailed
 	}
 
-	var row models.Message
+	var row struct {
+		models.Message
+		Changed bool `db:"changed"`
+	}
 	if err := m.q.ApplyWhatsAppMessageStatus.Get(&row, sourceID, dbStatus, patchBytes, st.WABAID, st.PhoneNumberID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, fmt.Errorf("status update for source_id=%s status=%s: %w", sourceID, metaStatus, ErrMessageNotFound)
@@ -110,7 +113,11 @@ func (m *Manager) ApplyWhatsAppMessageStatus(st whatsapp.ParsedStatus) (int, err
 	if metaStatus == WhatsAppStatusFailed {
 		m.lo.Error("whatsapp message delivery failed", "conversation_uuid", row.ConversationUUID, "message_uuid", row.UUID, "source_id", sourceID, "provider_status", metaStatus, "provider_error_code", st.ErrorCode)
 	}
-	m.broadcastReplyUpdate(&row, map[string]any{"status": row.Status, "meta": stripCSATUUID(row.Meta)})
+	m.broadcastReplyUpdate(&row.Message, map[string]any{"status": row.Status, "meta": stripCSATUUID(row.Meta)})
+	// Meta repeats status updates, and one that arrives late is not stored.
+	if row.Changed {
+		m.sendMessageUpdatedWebhook(row.UUID)
+	}
 	if row.Status == models.MessageStatusFailed {
 		return 0, nil
 	}

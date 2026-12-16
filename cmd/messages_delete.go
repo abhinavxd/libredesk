@@ -29,7 +29,7 @@ func handleDeleteMessage(r *fastglue.Request) error {
 		senderID = 0
 	}
 
-	content, err := app.conversation.DeletePrivateMessage(cuuid, uuid, senderID)
+	content, err := app.conversation.DeletePrivateMessage(cuuid, uuid, senderID, user.ID)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}

@@ -131,18 +131,21 @@ WHERE id = $1;
 UPDATE users
 SET custom_attributes = $2,
 updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: upsert-custom-attributes
 UPDATE users
 SET custom_attributes = COALESCE(custom_attributes, '{}'::jsonb) || $2,
 updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-avatar
 UPDATE users  
 SET avatar_url = $2, updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-availability
 UPDATE users
@@ -227,7 +230,7 @@ DO UPDATE SET email = COALESCE(NULLIF(EXCLUDED.email, ''), users.email),
               phone_number = COALESCE(NULLIF(EXCLUDED.phone_number, ''), users.phone_number),
               phone_number_country_code = COALESCE(NULLIF(EXCLUDED.phone_number_country_code, ''), users.phone_number_country_code),
               updated_at = now()
-RETURNING id;
+RETURNING id, xmax = 0 AS created, COALESCE((SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id), true) AS changed;
 
 -- name: insert-contact-without-external-id
 INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id)
@@ -236,7 +239,7 @@ ON CONFLICT (email) WHERE type = 'contact' AND deleted_at IS NULL AND external_u
 DO UPDATE SET first_name = COALESCE(NULLIF(EXCLUDED.first_name, ''), users.first_name),
               last_name = COALESCE(NULLIF(EXCLUDED.last_name, ''), users.last_name),
               updated_at = now()
-RETURNING id;
+RETURNING id, xmax = 0 AS created, COALESCE((SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id), true) AS changed;
 
 -- name: insert-contact-if-absent
 INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id, custom_attributes)
@@ -262,7 +265,8 @@ SELECT EXISTS(
 
 -- name: set-external-user-id
 UPDATE users SET external_user_id = $2, updated_at = now()
-WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL;
+WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: set-contact-phone-if-missing
 UPDATE users SET phone_number = $2, phone_number_country_code = NULLIF($3, ''), updated_at = now()
@@ -464,7 +468,7 @@ WHERE id = $1;
 -- name: toggle-enable
 UPDATE users
 SET enabled = $3, updated_at = NOW()
-WHERE id = $1 AND type = $2;
+WHERE id = $1 AND type = $2 AND enabled != $3;
 
 -- name: insert-contact
 INSERT INTO users (email, type, first_name, last_name, "password", phone_number, phone_number_country_code, country)
@@ -472,6 +476,7 @@ VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7)
 RETURNING id;
 
 -- name: update-contact
+-- The old row in RETURNING is the one from before this statement, so changed is false when a save rewrites the same values.
 UPDATE users
 SET first_name = COALESCE($2, first_name),
     last_name = COALESCE($3, last_name),
@@ -481,7 +486,8 @@ SET first_name = COALESCE($2, first_name),
     phone_number_country_code = $7,
     country = $8,
     updated_at = now()
-WHERE id = $1 and type in ('contact', 'visitor');
+WHERE id = $1 and type in ('contact', 'visitor')
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-contact-basic-info
 UPDATE users
@@ -491,7 +497,8 @@ SET first_name = COALESCE(NULLIF($2, ''), first_name),
     phone_number = COALESCE(NULLIF($5, ''), phone_number),
     phone_number_country_code = COALESCE(NULLIF($6, ''), phone_number_country_code),
     updated_at = now()
-WHERE id = $1 AND type IN ('contact', 'visitor');
+WHERE id = $1 AND type IN ('contact', 'visitor')
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: get-notes
 SELECT 
@@ -644,7 +651,7 @@ WHERE id = $1 AND type = 'visitor' AND deleted_at IS NULL
 -- name: update-visitor-email
 UPDATE users SET email = $2, updated_at = NOW()
 WHERE id = $1 AND type = 'visitor' AND deleted_at IS NULL
-RETURNING id;
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: merge-visitor-to-contact
 WITH visitor AS (

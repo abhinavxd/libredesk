@@ -33,7 +33,18 @@ DROP TYPE IF EXISTS "webhook_event" CASCADE; CREATE TYPE webhook_event AS ENUM (
 	'conversation.assigned',
 	'conversation.unassigned',
 	'message.created',
-	'message.updated'
+	'message.updated',
+	'conversation.priority_changed',
+	'conversation.attributes_changed',
+	'message.deleted',
+	'contact.created',
+	'contact.updated',
+	'contact.deleted',
+	'contact.blocked',
+	'sla.applied',
+	'sla.breached',
+	'csat.submitted',
+	'ai.handed_off'
 );
 
 -- Sequence to generate reference number for conversations.
