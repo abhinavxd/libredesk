@@ -40,7 +40,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.5"
           cache: false
 
       - name: Restore Go build cache
@@ -69,5 +69,6 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           DOCKER_ORG: libredesk
           GITHUB_ORG: ${{ github.repository_owner }}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/template/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/valyala/fasthttp"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -127,6 +129,7 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 		{"with alternatives", `{{ with .Author }}{{ template "content" . }}{{ else }}{{ template "content" . }}{{ end }}`, true},
 		{"duplicate with alternatives", `{{ template "content" . }}{{ with .Author }}{{ template "content" . }}{{ else }}{{ template "content" . }}{{ end }}`, true},
 		{"unused definition", `{{ define "unused" }}{{ template "content" . }}{{ end }}{{ template "content" . }}`, true},
+		{"wrapper named check", `{{ define "check" }}{{ template "content" . }}{{ end }}{{ template "check" . }}`, true},
 		{"single wrapper", `{{ define "wrapper" }}{{ template "content" . }}{{ end }}{{ template "wrapper" . }}`, true},
 		{"repeated wrapper", `{{ define "wrapper" }}{{ template "content" . }}{{ end }}{{ template "wrapper" . }}{{ template "wrapper" . }}`, true},
 		{"previous messages", `{{ template "content" . }}{{ range .PreviousMessages }}{{ .Content }}{{ end }}`, true},
@@ -142,6 +145,293 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 	}
 }
 
+func TestRenderString(t *testing.T) {
+	m := &Manager{}
+	conv := cmodels.Conversation{
+		Contact: cmodels.ConversationContact{FirstName: "<i>Sam</i>", LastName: `O'Neil "Jr" & Co`},
+		Subject: null.StringFrom("Café & 日本語 {{ .Author.FirstName }}"),
+	}
+	data := BuildConversationData(conv, umodels.User{}, umodels.User{FirstName: "Alex"})
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			"editor formatting and customer markup",
+			`<p>Hello <strong>{{ .Contact.FirstName }}</strong></p>`,
+			`<p>Hello <strong>&lt;i&gt;Sam&lt;/i&gt;</strong></p>`,
+		},
+		{
+			"subject with literal template syntax",
+			`<p>Regarding {{ .Conversation.Subject }}</p>`,
+			`<p>Regarding Café &amp; 日本語 {{ .Author.FirstName }}</p>`,
+		},
+		{
+			"quoted attribute and formatted link",
+			`<a href="https://example.com/help" title="{{ .Contact.LastName }}"><em>Help</em></a>`,
+			`<a href="https://example.com/help" title="O&#39;Neil &#34;Jr&#34; &amp; Co"><em>Help</em></a>`,
+		},
+		{
+			"same value in URL and link text",
+			`<a href="/search?q={{ .Contact.FirstName }}">{{ .Contact.FirstName }}</a>`,
+			`<a href="/search?q=%3ci%3eSam%3c%2fi%3e">&lt;i&gt;Sam&lt;/i&gt;</a>`,
+		},
+		{
+			"missing email uses fallback",
+			`{{ if .Contact.Email }}{{ .Contact.Email }}{{ else }}Hello {{ .Author.FirstName }}{{ end }}`,
+			"Hello Alex",
+		},
+		{
+			"editor entities remain intact",
+			`<p>A &amp; B<br>{{ .Contact.FirstName }}</p>`,
+			`<p>A &amp; B<br>&lt;i&gt;Sam&lt;/i&gt;</p>`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := m.RenderString(data, tc.body); got != tc.want {
+				t.Fatalf("reply = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("preserve original on parse or execution error", func(t *testing.T) {
+		for _, body := range []string{`<p>{{ .Contact.FirstName</p>`, `{{ .Contact.FirstName }} {{ index .Contact.FirstName 1000 }}`} {
+			if got := m.RenderString(data, body); got != body {
+				t.Fatalf("reply = %q, want original %q", got, body)
+			}
+		}
+	})
+}
+
+func TestStoredEmailSubjectAndBody(t *testing.T) {
+	db := testutil.NewDB(t, "stored_email_subject_body")
+	lo := logf.New(logf.Opts{})
+	layout := template.Must(template.New("base").Parse(`{{ define "header" }}<html>{{ end }}{{ define "footer" }}</html>{{ end }}`))
+	m, err := New(&lo, db, nil /** webTpls **/, layout, nil /** funcMap **/, testutil.NewI18n(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := m.Create(models.Template{
+		Name: "Subject and body", Type: TypeEmailNotification,
+		Subject: null.StringFrom("Re: {{ .Conversation.Subject }}"),
+		Body:    "<p>{{ .Conversation.Subject }}</p>",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := cmodels.Conversation{Subject: null.StringFrom("A & <b>B</b>")}
+	data := BuildConversationData(conv, umodels.User{}, umodels.User{})
+	body, subject, err := m.RenderStoredEmailTemplate(saved.Name, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject != "Re: A & <b>B</b>" || body != "<html><p>A &amp; &lt;b&gt;B&lt;/b&gt;</p></html>" {
+		t.Fatalf("unexpected subject %q or body %q", subject, body)
+	}
+}
+
+func TestDefaultOutgoingEmail(t *testing.T) {
+	db := testutil.NewDB(t, "default_outgoing_email")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := os.ReadFile("../../frontend/apps/main/src/features/admin/templates/defaults.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, source, ok := strings.Cut(string(defaults), "DEFAULT_OUTGOING_TEMPLATE_BODY = `")
+	layout, _, closed := strings.Cut(source, "`")
+	if !ok || !closed {
+		t.Fatal("missing outgoing layout in the admin template defaults")
+	}
+	if _, err := m.Create(models.Template{Name: "Default", Body: layout, Type: TypeEmailOutgoing, IsDefault: true}); err != nil {
+		t.Fatal(err)
+	}
+	conv := cmodels.Conversation{ReferenceNumber: "42", Contact: cmodels.ConversationContact{FirstName: "A & B"}}
+	recipient := umodels.User{FirstName: conv.Contact.FirstName}
+	t.Run("formatted reply and signature", func(t *testing.T) {
+		data := BuildConversationData(conv, recipient, umodels.User{FirstName: "Alex"})
+		const reply = `<p><strong>Thanks</strong> <a href="https://example.com/help">Help</a></p>`
+		got, err := m.RenderEmailWithTemplate(data, m.RenderString(data, reply))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"Hi A &amp; B,", reply, "Best regards,", "Alex"} {
+			if strings.Count(got, want) != 1 {
+				t.Errorf("expected %q once in %s", want, got)
+			}
+		}
+	})
+	t.Run("automated survey keeps all rating links without an agent signature", func(t *testing.T) {
+		data := BuildConversationData(conv, recipient, umodels.User{Email: null.StringFrom(umodels.SystemUserEmail)})
+		const link = "https://example.com/survey/42"
+		data["CSATLink"] = link
+		survey, err := m.RenderStoredTemplate(TmplCSATRequest, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := m.RenderEmailWithTemplate(data, survey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(got, "Hi A &amp; B,") != 1 || strings.Contains(got, "Best regards,") || !strings.Contains(got, "#42") {
+			t.Fatalf("unexpected survey greeting, signature or conversation reference: %s", got)
+		}
+		for rating := 1; rating <= 5; rating++ {
+			want := fmt.Sprintf(`href="%s?rating=%d"`, link, rating)
+			if strings.Count(got, want) != 1 {
+				t.Errorf("expected one rating link %q", want)
+			}
+		}
+	})
+}
+
+func TestStoredSurveyLink(t *testing.T) {
+	db := testutil.NewDB(t, "stored_survey_link")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := m.Create(models.Template{
+		Name: "Survey link", Type: TypeEmailNotification,
+		Body: `<a href="{{ .CSATLink }}?rating=5">Rate {{ .Recipient.FirstName }}</a>`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		link string
+		want string
+	}{
+		{"survey URL", "https://example.com/survey/42", "https://example.com/survey/42?rating=5"},
+		{"unsupported scheme", "custom:survey", "#ZgotmplZ?rating=5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := BuildConversationData(cmodels.Conversation{}, umodels.User{FirstName: "A & B"}, umodels.User{})
+			data["CSATLink"] = tc.link
+			got, err := m.RenderStoredTemplate(saved.Name, data)
+			want := `<a href="` + tc.want + `">Rate A &amp; B</a>`
+			if err != nil || got != want {
+				t.Fatalf("survey = %q, want %q, error = %v", got, want, err)
+			}
+		})
+	}
+}
+
+func TestStoredTemplateErrors(t *testing.T) {
+	db := testutil.NewDB(t, "stored_template_errors")
+	lo := logf.New(logf.Opts{})
+	layout := template.Must(template.New("base").Parse(`{{ define "header" }}<html>{{ end }}{{ define "footer" }}</html>{{ end }}`))
+	m, err := New(&lo, db, nil /** webTpls **/, layout, nil /** funcMap **/, testutil.NewI18n(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := map[string]any{"Name": "Alex"}
+	t.Run("missing template", func(t *testing.T) {
+		if got, err := m.RenderStoredTemplate("missing", data); !errors.Is(err, ErrTemplateNotFound) || got != "" {
+			t.Fatalf("missing template returned %q, %v", got, err)
+		}
+		body, subject, err := m.RenderStoredEmailTemplate("missing", data)
+		if err == nil || !strings.Contains(err.Error(), "missing") || body != "" || subject != "" {
+			t.Fatalf("missing email returned %q, %q, %v", body, subject, err)
+		}
+	})
+	for _, tc := range []struct {
+		name    string
+		body    string
+		subject string
+		wantErr string
+	}{
+		{"broken body", "Hello {{", "Notice", "parsing notification content"},
+		{"broken subject", "Hello", "Notice {{", "parsing subject template"},
+		{"invalid subject field", "Hello", "Notice {{ .Name.Unknown }}", "executing subject template"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saved, err := m.Create(models.Template{
+				Name: tc.name, Type: TypeEmailNotification, Body: tc.body, Subject: null.StringFrom(tc.subject),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, subject, err := m.RenderStoredEmailTemplate(saved.Name, data)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || body != "" || subject != "" {
+				t.Fatalf("expected %q without partial output, got %q, %q, %v", tc.wantErr, body, subject, err)
+			}
+		})
+	}
+	t.Run("standalone body preserves original on error", func(t *testing.T) {
+		const original = "Hello {{ .Name.Unknown }}"
+		saved, err := m.Create(models.Template{Name: "Standalone", Type: TypeEmailNotification, Body: original})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := m.RenderStoredTemplate(saved.Name, data); err != nil || got != original {
+			t.Fatalf("standalone body = %q, %v", got, err)
+		}
+	})
+	t.Run("database unavailable", func(t *testing.T) {
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		body, subject, err := m.RenderStoredEmailTemplate("missing", data)
+		if err == nil || !strings.Contains(err.Error(), "fetching template") || body != "" || subject != "" {
+			t.Fatalf("lookup failure returned %q, %q, %v", body, subject, err)
+		}
+		const reply = "<p>Support reply</p>"
+		if got, err := m.RenderEmailWithTemplate(data, reply); err != nil || got != reply {
+			t.Fatalf("layout lookup failure lost the reply: %q, %v", got, err)
+		}
+	})
+}
+
+func TestRenderWebPage(t *testing.T) {
+	m := &Manager{webTpls: template.Must(template.New("page").Parse("<p>{{ .Name }}</p>"))}
+	var ctx fasthttp.RequestCtx
+	data := map[string]any{"Name": "<i>Sam</i>"}
+	if err := m.RenderWebPage(&ctx, "page", data); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(ctx.Response.Body()); got != "<p>&lt;i&gt;Sam&lt;/i&gt;</p>" {
+		t.Fatalf("unexpected page %q", got)
+	}
+	if ctx.Response.StatusCode() != fasthttp.StatusOK || string(ctx.Response.Header.ContentType()) != "text/html; charset=utf-8" {
+		t.Fatalf("expected HTML response, got %s", ctx.Response.Header.String())
+	}
+	for key, want := range map[string]string{
+		"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+		"Pragma":        "no-cache",
+		"Expires":       "0",
+	} {
+		if got := string(ctx.Response.Header.Peek(key)); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestEmailTemplateAvailability(t *testing.T) {
+	m := &Manager{}
+	data := map[string]any{"Name": "Alex"}
+	if got, err := m.RenderNotificationEmail("Hello", data); err == nil || got != "" {
+		t.Fatalf("unloaded templates returned %q, %v", got, err)
+	}
+	m = emailTemplateManager(t)
+	if got, err := m.RenderInMemoryTemplate("missing", data); err == nil || got != "" {
+		t.Fatalf("missing system template returned %q, %v", got, err)
+	}
+	// Go refuses to clone a template after its first execution.
+	if err := m.notificationTpls.ExecuteTemplate(io.Discard, "header", data); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.RenderNotificationEmail("Hello", data); err == nil || !strings.Contains(err.Error(), "cloning") || got != "" {
+		t.Fatalf("expected clone failure, got %q, %v", got, err)
+	}
+}
+
 func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	db := testutil.NewDB(t, "outgoing_template_content")
 	lo := logf.New(logf.Opts{})
@@ -149,6 +439,12 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("no default layout", func(t *testing.T) {
+		const reply = "<p>Hi <strong>Sam</strong></p>"
+		if got, err := m.RenderEmailWithTemplate(nil /** data **/, reply); err != nil || got != reply {
+			t.Fatalf("reply without a layout = %q, %v", got, err)
+		}
+	})
 	valid := models.Template{Name: "Customer layout", Type: TypeEmailOutgoing, IsDefault: true, Body: `<header>Support</header>{{ template "content" . }}<footer>Thank you</footer>`}
 	saved, err := m.Create(valid)
 	if err != nil {
@@ -159,6 +455,7 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		"<p>Support header</p>",
 		`{{/* template "content" . */}}`,
 		`{{ template "content" .`,
+		`{{ if .Recipient.FirstName }}<a href="{{ else }}<a title="{{ end }}x">Link</a>{{ template "content" . }}`,
 	} {
 		t.Run("reject "+body, func(t *testing.T) {
 			candidate := valid
@@ -222,6 +519,8 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		{`{{ range . }}{{ template "content" . }}{{ end }}`, []string{"first", "second"}, 2},
 		{`{{ define "wrapper" }}{{ template "content" . }}{{ end }}{{ template "wrapper" . }}{{ template "wrapper" . }}`, nil, 2},
 		{`<p>Previously saved layout without a reply</p>`, nil, 0},
+		{`<header>{{`, nil, 0},
+		{`{{ template "content" . }}{{ .Name.Unknown }}`, map[string]any{"Name": "Alex"}, 0},
 	} {
 		t.Run("render "+tc.body+fmt.Sprint(tc.data), func(t *testing.T) {
 			if _, err := db.Exec(`UPDATE templates SET body = $1 WHERE id = $2`, tc.body, saved.ID); err != nil {
@@ -238,6 +537,42 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("reject hidden or escaped reply placeholders", func(t *testing.T) {
+		for _, layout := range []string{
+			`<!--[if mso]>{{ template "content" . }}<![endif]--><footer>Yesterday</footer>`,
+			`<span title="{{ template "content" . }}">Support</span>`,
+			`<title>{{ template "content" . }}</title>`,
+			`<title>{{ template "content" . }}</title><p>{{ template "content" . }}</p>`,
+		} {
+			db.MustExec(`UPDATE templates SET body = $1 WHERE id = $2`, layout, saved.ID)
+			if got, err := m.RenderEmailWithTemplate(nil /** data **/, "Yes"); err == nil || got != "" {
+				t.Errorf("layout %q returned %q, %v", layout, got, err)
+			}
+		}
+	})
+
+	if _, err := db.Exec(`UPDATE templates SET body = $1 WHERE id = $2`, valid.Body, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	const contactText = `<p>Hi {{range(99999999999)}}A{{end}} {{ .Show }}</p>`
+	got, err := m.RenderEmailWithTemplate(map[string]any{"Show": true}, contactText)
+	if err != nil || !strings.Contains(got, contactText) {
+		t.Fatalf("reply text was run as a template: %q, %v", got, err)
+	}
+
+	t.Run("escape customer fields once", func(t *testing.T) {
+		const layout = `Hi {{ .Recipient.FirstName }} {{ template "content" . }}`
+		db.MustExec(`UPDATE templates SET body = $1 WHERE id = $2`, layout, saved.ID)
+		conv := cmodels.Conversation{Subject: null.StringFrom("A & <b>B</b>")}
+		data := BuildConversationData(conv, umodels.User{FirstName: "<i>Sam</i>"}, umodels.User{})
+		reply := m.RenderString(data, "<p>{{ .Conversation.Subject }}</p>")
+		got, err := m.RenderEmailWithTemplate(data, reply)
+		const want = "Hi &lt;i&gt;Sam&lt;/i&gt; <p>A &amp; &lt;b&gt;B&lt;/b&gt;</p>"
+		if err != nil || got != want {
+			t.Fatalf("outgoing email = %q, want %q, error = %v", got, want, err)
+		}
+	})
 }
 
 func TestRenderNotificationEmailUsesSystemLayout(t *testing.T) {

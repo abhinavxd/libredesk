@@ -107,12 +107,16 @@ func TestQueueWhatsAppReplyVariables(t *testing.T) {
 		{"rendered text at limit", strings.Repeat("x", whatsAppMaxTextLength-len("Customer")) + "{{ .Contact.FirstName }}", map[string]any{}, strings.Repeat("x", whatsAppMaxTextLength-len("Customer")) + "Customer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			content := tc.content
+			if extractInt(tc.meta, "whatsapp_template_id") <= 0 {
+				content = m.RenderStaffTemplate(conv.UUID, senderID, content)
+			}
 			message, err := m.QueueReply(nil, /** media **/
-				inboxID, senderID, contactID, conv.UUID, tc.content,
+				inboxID, senderID, contactID, conv.UUID, content,
 				nil, /** to **/
 				nil, /** cc **/
 				nil, /** bcc **/
-				"", /** sendFrom **/
+				"",  /** sendFrom **/
 				tc.meta)
 			if err != nil {
 				t.Fatal(err)
@@ -134,19 +138,67 @@ func TestQueueWhatsAppReplyVariables(t *testing.T) {
 		})
 	}
 
+	t.Run("literal content is never expanded by the queue", func(t *testing.T) {
+		const content = "{{ .Contact.FirstName }} {{ range 3 }}A{{ end }}"
+		message, err := m.QueueReply(nil, /** media **/
+			inboxID, senderID, contactID, conv.UUID, content,
+			nil, /** to **/
+			nil, /** cc **/
+			nil, /** bcc **/
+			"",  /** sendFrom **/
+			map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message.Content != content || message.TextContent != content {
+			t.Fatalf("literal message changed: %+v", message)
+		}
+	})
+
 	t.Run("expanded content exceeds limit", func(t *testing.T) {
 		if _, err := db.Exec(`UPDATE users SET first_name = $1 WHERE id = $2`, strings.Repeat("a", 64), contactID); err != nil {
 			t.Fatal(err)
 		}
 		content := strings.Repeat("x", whatsAppMaxTextLength-32) + "{{ .Contact.FirstName }}"
+		content = m.RenderStaffTemplate(conv.UUID, senderID, content)
 		if _, err := m.QueueReply(nil, /** media **/
 			inboxID, senderID, contactID, conv.UUID, content,
 			nil, /** to **/
 			nil, /** cc **/
 			nil, /** bcc **/
-			"", /** sendFrom **/
+			"",  /** sendFrom **/
 			map[string]any{}); err == nil || !strings.Contains(err.Error(), "4096") {
 			t.Fatalf("expected rendered content to exceed the limit, got %v", err)
+		}
+	})
+
+	t.Run("retired number cannot be linked again by a reply", func(t *testing.T) {
+		if err := users.SetContactPhoneIfMissing(contactID, "5550000100", "US"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status)
+			VALUES ($1, $2, 'contact', 'incoming', 'received')`, conv.ID, contactID); err != nil {
+			t.Fatal(err)
+		}
+		var otherID int
+		if err := db.Get(&otherID, `INSERT INTO users (type, first_name) VALUES ('contact', 'Other') RETURNING id`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := users.LinkChannelIdentity(otherID, "whatsapp", "15550000200"); err != nil {
+			t.Fatal(err)
+		}
+		if err := users.UpdateChannelIdentities(whatsappChannel.ChannelWhatsApp, user.ChannelIdentityChange{OldPhone: "15550000100", NewPhone: "15550000200", AccountID: "WABA-A"}); err != nil {
+			t.Fatal(err)
+		}
+		record, err := inboxes.GetDBRecord(inboxID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.prepareWhatsAppOutbound(record, conv.UUID, "hello", false /** hasAttachments **/, map[string]any{}); err == nil {
+			t.Fatal("queued a reply to a retired phone")
+		}
+		if to, err := users.GetChannelRecipient(contactID, whatsappChannel.ChannelWhatsApp, "WABA-A"); err != nil || to != "" {
+			t.Fatalf("unexpected outbound identity %q, %v", to, err)
 		}
 	})
 }

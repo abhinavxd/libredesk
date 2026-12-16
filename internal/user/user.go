@@ -2,6 +2,7 @@
 package user
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -84,6 +85,7 @@ type queries struct {
 	GetUserIDsByRole                 *sqlx.Stmt `query:"get-user-ids-by-role"`
 	GetUserByExternalID              *sqlx.Stmt `query:"get-user-by-external-id"`
 	GetUsersCompact                  string     `query:"get-users-compact"`
+	GetUsersPageBase                 string     `query:"get-users-page-base"`
 	GetAgentsCompact                 *sqlx.Stmt `query:"get-agents-compact"`
 	GetAgentsCompactByIDs            *sqlx.Stmt `query:"get-agents-compact-by-ids"`
 	UpdateContact                    *sqlx.Stmt `query:"update-contact"`
@@ -95,7 +97,9 @@ type queries struct {
 	UpdateAvatar                     *sqlx.Stmt `query:"update-avatar"`
 	UpdateAvailability               *sqlx.Stmt `query:"update-availability"`
 	UpdateLastActiveAt               *sqlx.Stmt `query:"update-last-active-at"`
+	UpdateWidgetLastActiveAt         *sqlx.Stmt `query:"update-widget-last-active-at"`
 	UpdateInactiveOffline            *sqlx.Stmt `query:"update-inactive-offline"`
+	SetAgentOffline                  *sqlx.Stmt `query:"set-agent-offline"`
 	GetAvailabilityStatus            *sqlx.Stmt `query:"get-availability-status"`
 	UpdateLastLoginAt                *sqlx.Stmt `query:"update-last-login-at"`
 	SoftDeleteAgent                  *sqlx.Stmt `query:"soft-delete-agent"`
@@ -113,17 +117,25 @@ type queries struct {
 	IsEmailBlocked                   *sqlx.Stmt `query:"is-email-blocked"`
 	SetExternalUserID                *sqlx.Stmt `query:"set-external-user-id"`
 	SetContactPhoneIfMissing         *sqlx.Stmt `query:"set-contact-phone-if-missing"`
+	UpdateChannelUsername            *sqlx.Stmt `query:"update-channel-username"`
 	UpdateContactNameIfDefault       *sqlx.Stmt `query:"update-contact-name-if-default"`
 	GetContactIDByChannelIdentity    *sqlx.Stmt `query:"get-contact-id-by-channel-identity"`
 	GetChannelIdentitiesByContact    *sqlx.Stmt `query:"get-channel-identities-by-contact"`
-	GetChannelIdentity               *sqlx.Stmt `query:"get-channel-identity"`
-	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
-	UpdateChannelIdentity            *sqlx.Stmt `query:"update-channel-identity"`
+	FindContactsByChannelIdentities  *sqlx.Stmt `query:"find-contacts-by-channel-identities"`
+	GetChannelRecipient              *sqlx.Stmt `query:"get-channel-recipient"`
+	FindContactsForIdentityChange    *sqlx.Stmt `query:"find-contacts-for-identity-change"`
+	ResolveHistoricalSender          *sqlx.Stmt `query:"resolve-historical-sender"`
+	LinkChannelReceipt               *sqlx.Stmt `query:"link-channel-receipt"`
+	RegisterChannelAccount           *sqlx.Stmt `query:"register-channel-account"`
+	ActivateChannelIdentity          *sqlx.Stmt `query:"activate-channel-identity"`
+	RetireWhatsAppPhoneNumbers       *sqlx.Stmt `query:"retire-whatsapp-phone-numbers"`
+	RetireChannelIdentity            *sqlx.Stmt `query:"retire-channel-identity"`
 	UpsertContactWithChannelIdentity *sqlx.Stmt `query:"upsert-contact-with-channel-identity"`
 	DeleteOrphanedContact            *sqlx.Stmt `query:"delete-orphaned-contact"`
 	InsertNote                       *sqlx.Stmt `query:"insert-note"`
 	InsertVisitor                    *sqlx.Stmt `query:"insert-visitor"`
 	GetVisitorByEmail                *sqlx.Stmt `query:"get-visitor-by-email"`
+	UpdateVisitorEmail               *sqlx.Stmt `query:"update-visitor-email"`
 	UpgradeVisitorToContact          *sqlx.Stmt `query:"upgrade-visitor-to-contact"`
 	ToggleEnable                     *sqlx.Stmt `query:"toggle-enable"`
 
@@ -160,12 +172,16 @@ func (u *Manager) VerifyPassword(email string, password []byte) (models.User, er
 	var user models.User
 	if err := u.q.GetUser.Get(&user, 0, email, pq.Array([]string{models.UserTypeAgent})); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			u.lo.Warn("password login rejected: invalid credentials")
 			return user, envelope.NewError(envelope.InputError, u.i18n.T("user.invalidEmailPassword"), nil)
 		}
 		u.lo.Error("error fetching user from db", "error", err)
 		return user, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	if err := u.verifyPassword(password, user.Password.String); err != nil {
+		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+			u.lo.Warn("password login rejected: invalid credentials", "user_id", user.ID)
+		}
 		return user, envelope.NewError(envelope.InputError, u.i18n.T("user.invalidEmailPassword"), nil)
 	}
 	return user, nil
@@ -287,13 +303,24 @@ func (u *Manager) GetVisitorByEmail(email string) (models.User, error) {
 	return user, nil
 }
 
-// UpgradeVisitorToContact changes a visitor's type to contact.
-func (u *Manager) UpgradeVisitorToContact(visitorID int) error {
-	if _, err := u.q.UpgradeVisitorToContact.Exec(visitorID); err != nil {
+// UpdateVisitorEmail rejects changes if the visitor became a contact during an assistant run.
+func (u *Manager) UpdateVisitorEmail(id int, email string) error {
+	var updatedID int
+	return u.q.UpdateVisitorEmail.Get(&updatedID, id, email)
+}
+
+// UpgradeVisitorToContact reports whether the visitor still matched the reply address and was upgraded.
+func (u *Manager) UpgradeVisitorToContact(visitorID int, email string) (bool, error) {
+	res, err := u.q.UpgradeVisitorToContact.Exec(visitorID, email)
+	if err != nil {
 		u.lo.Error("error upgrading visitor to contact", "visitor_id", visitorID, "error", err)
-		return fmt.Errorf("upgrading visitor to contact: %w", err)
+		return false, fmt.Errorf("upgrading visitor to contact: %w", err)
 	}
-	return nil
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("upgrading visitor to contact: %w", err)
+	}
+	return rows > 0, nil
 }
 
 // SetExternalUserID sets the external_user_id on an existing contact, reporting whether a row was updated.
@@ -393,6 +420,15 @@ func (u *Manager) UpdateLastActive(id int) (wasOffline bool, err error) {
 	return wasOffline, nil
 }
 
+// UpdateWidgetLastActive returns sql.ErrNoRows if the socket no longer matches an enabled visitor or contact.
+func (u *Manager) UpdateWidgetLastActive(id int, externalUserID string) (wasOffline bool, err error) {
+	err = u.q.UpdateWidgetLastActiveAt.Get(&wasOffline, id, externalUserID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		u.lo.Error("error updating widget user activity", "user_id", id, "error", err)
+	}
+	return wasOffline, err
+}
+
 // IsOffline returns true if the user's availability status is offline.
 func (u *Manager) IsOffline(id int) bool {
 	var status string
@@ -474,6 +510,7 @@ func (u *Manager) ValidateAPIKey(apiKey, apiSecret string) (models.User, error) 
 		if err == sql.ErrNoRows {
 			return user, envelope.NewError(envelope.UnauthorizedError, u.i18n.T("validation.invalidCredential"), nil)
 		}
+		u.lo.Error("error looking up API key user", "error", err)
 		return user, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
@@ -508,13 +545,13 @@ func (u *Manager) RevokeAPIKey(userID int) error {
 	return nil
 }
 
-// MergeVisitorToContact transfers conversations from visitor to contact and deletes the visitor.
-func (u *Manager) MergeVisitorToContact(visitorID, contactID int) error {
-	if _, err := u.q.MergeVisitorToContact.Exec(visitorID, contactID); err != nil {
-		u.lo.Error("error merging visitor to contact", "visitor_id", visitorID, "contact_id", contactID, "error", err)
-		return fmt.Errorf("merging visitor to contact: %w", err)
+// MergeVisitorToContact reports whether an active visitor was merged into the contact.
+func (u *Manager) MergeVisitorToContact(visitorID, contactID int) (bool, error) {
+	var merged bool
+	if err := u.q.MergeVisitorToContact.Get(&merged, visitorID, contactID); err != nil {
+		return false, fmt.Errorf("merging visitor to contact: %w", err)
 	}
-	return nil
+	return merged, nil
 }
 
 func (u *Manager) GetUserIDsByRole(roleID int) ([]int, error) {
@@ -630,24 +667,27 @@ func updateSystemUserPassword(db *sqlx.DB, hashedPassword []byte) (int, error) {
 }
 
 // makeUserListQuery generates a query to fetch users based on the provided filters.
-func (u *Manager) makeUserListQuery(page, pageSize int, userTypes []string, order, orderBy, filtersJSON, location string) (string, []interface{}, error) {
-	var qArgs []any
-	qArgs = append(qArgs, pq.Array(userTypes))
-	return dbutil.BuildPaginatedQuery(u.q.GetUsersCompact, qArgs, dbutil.PaginationOptions{
+func (u *Manager) makeUserListQuery(page, pageSize int, userTypes []string, order, orderBy, filtersJSON, location string) (string, []any, error) {
+	pageBase := fmt.Sprintf(u.q.GetUsersPageBase, cmp.Or(orderBy, "NULL"))
+	return dbutil.BuildCountedPaginatedQuery(u.q.GetUsersCompact, pageBase, []any{pq.Array(userTypes)}, dbutil.PaginationOptions{
 		Order:    order,
 		OrderBy:  orderBy,
 		Page:     page,
 		PageSize: pageSize,
 		Location: location,
 	}, filtersJSON, dbutil.AllowedFields{
-		"users": {"email", "created_at", "updated_at"},
-	}, nil)
+		"users": {"email", "phone_number", "created_at", "updated_at"},
+	}, dbutil.FieldRenderers{
+		"users": {"full_name": renderUserFullNameFilter},
+	})
 }
 
 // verifyPassword compares the provided password with the stored password hash.
 func (u *Manager) verifyPassword(pwd []byte, pwdHash string) error {
 	if err := bcrypt.CompareHashAndPassword([]byte(pwdHash), pwd); err != nil {
-		u.lo.Error("error verifying password", "error", err)
+		if !errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+			u.lo.Error("error verifying password", "error", err)
+		}
 		return fmt.Errorf("error verifying password: %w", err)
 	}
 	return nil
@@ -680,4 +720,14 @@ func (u *Manager) reserveFlush(id int) bool {
 func hashAPISecret(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
+}
+
+func renderUserFullNameFilter(operator, value string, paramIndex int) (string, []any, error) {
+	switch operator {
+	case "contains", "ilike":
+		query := fmt.Sprintf("(users.first_name || ' ' || COALESCE(users.last_name, '')) ILIKE $%d ESCAPE '\\'", paramIndex)
+		return query, []any{dbutil.ContainsPattern(value)}, nil
+	default:
+		return "", nil, fmt.Errorf("invalid operator for full name: %s", operator)
+	}
 }

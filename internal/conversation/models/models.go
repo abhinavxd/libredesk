@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -102,6 +103,7 @@ type ChatConversation struct {
 	ContactLastSeenAt  time.Time         `db:"contact_last_seen_at" json:"contact_last_seen_at"`
 	CreatedAt          time.Time         `db:"created_at" json:"created_at"`
 	UUID               string            `db:"uuid" json:"uuid"`
+	Subject            string            `db:"subject" json:"subject"`
 	Status             string            `db:"status" json:"status"`
 	LastChatMessage    LastChatMessage   `db:"last_message" json:"last_message"`
 	UnreadMessages     []ChatMessage     `db:"-" json:"unread_messages,omitempty"`
@@ -238,6 +240,21 @@ type Conversation struct {
 	IncomingTo                []string               `db:"-" json:"-"`
 }
 
+type HandoffPrompt struct {
+	ID     int            `db:"id"`
+	Fields pq.StringArray `db:"fields"`
+}
+
+type ChatForm struct {
+	HandoffPromptID        int
+	Name                   string
+	Email                  string
+	Phone                  string
+	PhoneCountryCode       string
+	ContactAttributes      map[string]any
+	ConversationAttributes map[string]any
+}
+
 type ConversationContact struct {
 	ID                     int             `db:"id" json:"id"`
 	CreatedAt              time.Time       `db:"created_at" json:"created_at"`
@@ -251,6 +268,7 @@ type ConversationContact struct {
 	PhoneNumber            null.String     `db:"phone_number" json:"phone_number"`
 	PhoneNumberCountryCode null.String     `db:"phone_number_country_code" json:"phone_number_country_code"`
 	Country                null.String     `db:"country" json:"country"`
+	Meta                   json.RawMessage `db:"meta" json:"meta"`
 	CustomAttributes       json.RawMessage `db:"custom_attributes" json:"custom_attributes"`
 	Enabled                bool            `db:"enabled" json:"enabled"`
 	LastActiveAt           null.Time       `db:"last_active_at" json:"last_active_at"`
@@ -623,8 +641,19 @@ type MentionInput struct {
 	ID   int    `json:"id"`
 }
 
-// Transcript renders the last max messages as a plaintext "Customer:/Agent:" transcript for AI context.
-func Transcript(msgs []Message, max int) string {
+// Transcript renders recent messages with workspace timestamps for agent tools.
+func Transcript(msgs []Message, max int, loc *time.Location) string {
+	return transcript(msgs, max, loc)
+}
+
+// TranscriptWithoutTimestamps keeps message times out of the customer assistant's conversation history.
+func TranscriptWithoutTimestamps(msgs []Message, max int) string {
+	return transcript(msgs, max, nil /** loc **/)
+}
+
+// transcript labels the latest messages by sender and includes timestamps only when a location is provided.
+func transcript(msgs []Message, max int, loc *time.Location) string {
+	truncated := len(msgs) > max || (len(msgs) > 0 && msgs[0].Total > len(msgs))
 	if len(msgs) > max {
 		msgs = msgs[len(msgs)-max:]
 	}
@@ -640,13 +669,28 @@ func Transcript(msgs []Message, max int) string {
 				text = t
 			}
 		}
+		for _, att := range msg.Attachments {
+			if text != "" {
+				text += "\n"
+			}
+			text += fmt.Sprintf("[Attachment: %q (%s). Contents are unavailable in this transcript.]", att.Name, att.ContentType)
+		}
 		if text == "" {
-			continue
+			if msg.SenderType != SenderTypeContact {
+				continue
+			}
+			text = "[The customer sent a message with no readable text.]"
+		}
+		if loc != nil && !msg.CreatedAt.IsZero() {
+			fmt.Fprintf(&b, "[%s] ", msg.CreatedAt.In(loc).Format(time.RFC3339))
 		}
 		b.WriteString(role)
 		b.WriteString(": ")
 		b.WriteString(text)
 		b.WriteString("\n")
+	}
+	if truncated && b.Len() > 0 {
+		return "[Earlier messages are omitted. This transcript contains only the latest public messages.]\n" + b.String()
 	}
 	return b.String()
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 )
 
@@ -20,6 +21,7 @@ type Team struct {
 	BusinessHoursID              null.Int    `db:"business_hours_id" json:"business_hours_id"`
 	SLAPolicyID                  null.Int    `db:"sla_policy_id" json:"sla_policy_id"`
 	MaxAutoAssignedConversations int         `db:"max_auto_assigned_conversations" json:"max_auto_assigned_conversations"`
+	SkipOfflineAgents            bool        `db:"skip_offline_agents" json:"skip_offline_agents"`
 }
 
 type TeamCompact struct {
@@ -29,9 +31,10 @@ type TeamCompact struct {
 }
 
 type TeamMember struct {
-	ID                 int    `db:"id" json:"id"`
-	AvailabilityStatus string `db:"availability_status" json:"availability_status"`
-	TeamID             int    `db:"team_id" json:"team_id"`
+	ID                 int            `db:"id" json:"id"`
+	AvailabilityStatus string         `db:"availability_status" json:"availability_status"`
+	TeamID             int            `db:"team_id" json:"team_id"`
+	Permissions        pq.StringArray `db:"permissions" json:"permissions"`
 }
 
 type TeamsCompact []TeamCompact

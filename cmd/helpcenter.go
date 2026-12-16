@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"html/template"
-	"io"
 	"log"
 	"math"
 	"net"
@@ -22,15 +21,13 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
+	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	"github.com/abhinavxd/libredesk/internal/media"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
-	realip "github.com/ferluci/fast-realip"
 	"github.com/knadh/stuffbin"
 	"github.com/valyala/fasthttp"
-	"github.com/zerodha/fastcache/v4"
 	"github.com/zerodha/fastglue"
-	"github.com/zerodha/logf"
 	"golang.org/x/text/language"
 )
 
@@ -41,6 +38,7 @@ const (
 	insightsTermLimit     = 20
 	markdownSlugExtension = ".md"
 	previewPageArticle    = "article"
+	previewPageCollection = "collection"
 
 	// sitemapURLLimit is the per-sitemap URL cap set by the sitemap protocol.
 	sitemapURLLimit = 50000
@@ -51,14 +49,7 @@ const (
 
 	helpCenterCacheControl = "public, no-cache"
 
-	fastCachePrefix = "libredesk:cache:"
-
-	helpCenterCacheTTL = 30 * time.Minute
-
-	helpCenterCacheGroup = "helpcenter"
-
-	helpCenterCacheNamespaceKey = "hc_cache_ns"
-	helpCenterCacheNamespace    = "hc"
+	hcAppDomainCustomCodeKey = "help_center.dangerously_allow_custom_code_on_app_domain"
 
 	helpCenterXMLCacheControl = "public, max-age=300, stale-while-revalidate=3600"
 
@@ -77,15 +68,6 @@ const (
 )
 
 var (
-	// Logger is set because fastcache writes to the field when it finds it nil, racing across requests.
-	helpCenterCacheOpts = &fastcache.Options{
-		NamespaceKey:       helpCenterCacheNamespaceKey,
-		ETag:               true,
-		IncludeQueryString: true,
-		TTL:                helpCenterCacheTTL,
-		Logger:             log.New(io.Discard, "", 0),
-	}
-
 	// crawlerUARe matches search and preview bots, whose hits must not count as reader views.
 	crawlerUARe = regexp.MustCompile(`(?i)bot\b|bot/|crawler|spider|crawling|slurp|facebookexternalhit|preview|headlesschrome|lighthouse|feedfetcher|python-requests|curl/|wget/`)
 
@@ -101,18 +83,12 @@ var (
 		"/api/",
 		"/assets/",
 		"/login",
-		"/logout",
 		"/reset-password",
 		"/set-password",
 		"/csat/",
 		"/hc/*/*/search",
 	}
 )
-
-// helpCenterCacheLogWriter routes fastcache's log lines into the app logger.
-type helpCenterCacheLogWriter struct {
-	lo *logf.Logger
-}
 
 type sitemapURL struct {
 	Loc     string `xml:"loc"`
@@ -155,11 +131,6 @@ type colorSchemeResult struct {
 	dark         bool
 	showToggle   bool
 	followSystem bool
-}
-
-func (w helpCenterCacheLogWriter) Write(p []byte) (int, error) {
-	w.lo.Error("help center page cache: " + strings.TrimSpace(string(p)))
-	return len(p), nil
 }
 
 // handleGetHelpCenterLocales returns the locales a help center can be authored in.
@@ -253,8 +224,11 @@ func handleHelpCenterPreview(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	locale := helpCenter.DefaultLocale
-	if string(r.RequestCtx.QueryArgs().Peek("page")) == previewPageArticle {
+	switch string(r.RequestCtx.QueryArgs().Peek("page")) {
+	case previewPageArticle:
 		return renderHelpCenterArticlePreview(r, helpCenter, locale)
+	case previewPageCollection:
+		return renderHelpCenterCollectionPreview(r, helpCenter, locale)
 	}
 	popular, err := app.helpcenter.GetPopularArticles(helpCenter.Slug, locale, popularArticlesLimit)
 	if err != nil {
@@ -269,7 +243,7 @@ func handleHelpCenterPreview(r *fastglue.Request) error {
 		"Data": map[string]interface{}{
 			"Title":       helpCenter.PageTitle,
 			"LandingHero": true,
-			"HelpCenter":  helpCenterTemplateData(app, r, helpCenter, locale),
+			"HelpCenter":  helpCenterPreviewData(app, r, helpCenter, locale),
 			"Tree":        tree.Tree,
 			"Popular":     popular,
 		},
@@ -749,6 +723,7 @@ func handleShowHelpCenterCollection(r *fastglue.Request) error {
 	if collection == nil {
 		return renderHelpCenterNotFound(r, &helpCenter)
 	}
+	trail := collectionTrail(tree.Tree, collection.Slug)
 	translated, err := app.helpcenter.GetPublishedCollectionLocales(slug, collection.Slug)
 	if err != nil {
 		translated = []string{locale}
@@ -771,6 +746,7 @@ func handleShowHelpCenterCollection(r *fastglue.Request) error {
 			"JSONLD":           collectionJSONLD(root, helpCenter, *collection, locale, pathFor(locale)),
 			"HelpCenter":       data,
 			"Collection":       collection,
+			"CollectionTrail":  trail[:len(trail)-1],
 			"Tree":             tree.Tree,
 			"ActiveCollection": collection.Slug,
 		},
@@ -806,7 +782,12 @@ func handleShowHelpCenterArticle(r *fastglue.Request) error {
 	// The JSON-LD embeds the author too, not just the byline.
 	hideArticleAuthor(helpCenterTheme(helpCenter), &article)
 
+	if !isCrawler(r) {
+		app.helpcenter.IncrementArticleViewCount(article.ID)
+	}
 	if markdown {
+		setHelpCenterPageHeaders(r)
+		r.RequestCtx.Response.Header.Set("X-Robots-Tag", noIndexHeader)
 		r.RequestCtx.SetContentType("text/markdown; charset=utf-8")
 		fmt.Fprintf(r.RequestCtx, "# %s\n\n%s\n", article.Title, stringutil.HTML2Text(article.Content))
 		return nil
@@ -858,6 +839,7 @@ func handleShowHelpCenterArticle(r *fastglue.Request) error {
 			"Article":          article,
 			"AuthorInitial":    authorInitial(article),
 			"Collection":       collection,
+			"CollectionTrail":  app.helpcenter.GetCollectionPath(collection),
 			"Related":          related,
 			"Tree":             sidebarTree(app, helpCenter, locale),
 			"ActiveCollection": collection.Slug,
@@ -886,12 +868,22 @@ func handleHelpCenterSearch(r *fastglue.Request) error {
 	if !ok {
 		return renderHelpCenterNotFound(r, &helpCenter)
 	}
-	var articles []hcmodels.Article
+	var (
+		articles []hcmodels.Article
+		count    string
+	)
 	if query != "" {
-		articles, err = app.helpcenter.SearchPublishedArticles(slug, query, locale, publicSearchLimit)
+		// One row past the page limit shows whether more matches exist than the page lists.
+		articles, err = app.helpcenter.SearchPublishedArticles(slug, query, locale, publicSearchLimit+1)
 		if err != nil {
 			articles = nil
-		} else if !isCrawler(r) {
+		}
+		count = strconv.Itoa(len(articles))
+		if len(articles) > publicSearchLimit {
+			articles = articles[:publicSearchLimit]
+			count = strconv.Itoa(publicSearchLimit) + "+"
+		}
+		if err == nil && !isCrawler(r) {
 			app.helpcenter.LogSearch(helpCenter.ID, query, len(articles))
 		}
 	}
@@ -900,6 +892,7 @@ func handleHelpCenterSearch(r *fastglue.Request) error {
 		lcl     = localeI18n(app, locale)
 		pathFor = func(l string) string { return searchPath(helpCenter, l) }
 	)
+	r.RequestCtx.Response.Header.Set("X-Robots-Tag", noIndexHeader)
 	return renderHelpCenterPage(r, hcPageName(helpCenter, "help-search"), map[string]interface{}{
 		"L": lcl,
 		"Data": map[string]interface{}{
@@ -909,6 +902,7 @@ func handleHelpCenterSearch(r *fastglue.Request) error {
 			"HelpCenter":  data,
 			"Query":       query,
 			"Results":     articles,
+			"ResultCount": strings.ReplaceAll(lcl.Tc("helpCenter.resultsCount", len(articles)), "{count}", count),
 			"Tree":        sidebarTree(app, helpCenter, locale),
 		},
 	})
@@ -1097,7 +1091,7 @@ func handleHelpCenterArticleFeedback(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	dedupKey := fmt.Sprintf("help_center:feedback:%d:%s", article.ID, realip.FromRequest(r.RequestCtx))
+	dedupKey := fmt.Sprintf("help_center:feedback:%d:%s", article.ID, httputil.ClientIP(r.RequestCtx, app.clientIPHeader))
 	if ok, err := app.redis.SetNX(r.RequestCtx, dedupKey, "1", articleFeedbackDedupTTL).Result(); err == nil && !ok {
 		return r.SendEnvelope(true)
 	}
@@ -1172,17 +1166,28 @@ func handleUpdateArticle(r *fastglue.Request) error {
 	return r.SendEnvelope(article)
 }
 
-// renderHelpCenterPage renders a public help center page as cacheable, overriding the
-// no-store default that RenderWebPage applies for the app's authenticated pages.
 func renderHelpCenterPage(r *fastglue.Request, name string, data map[string]interface{}) error {
 	app := r.Context.(*App)
 	if err := app.tmpl.RenderWebPage(r.RequestCtx, name, data); err != nil {
 		return err
 	}
-	r.RequestCtx.Response.Header.Set("Cache-Control", helpCenterCacheControl)
-	r.RequestCtx.Response.Header.Del("Pragma")
-	r.RequestCtx.Response.Header.Del("Expires")
+	setHelpCenterPageHeaders(r)
 	return nil
+}
+
+// Public pages can be framed by the widget, but embedded copies must stay out of search results.
+func setHelpCenterPageHeaders(r *fastglue.Request) {
+	header := &r.RequestCtx.Response.Header
+	header.Set("Cache-Control", helpCenterCacheControl)
+	header.Del("Pragma")
+	header.Del("Expires")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	if isEmbedRequest(r) {
+		header.Set("X-Robots-Tag", noIndexHeader)
+	} else {
+		header.Set("X-Frame-Options", "SAMEORIGIN")
+	}
 }
 
 // sendXML writes v as an XML document.
@@ -1198,87 +1203,9 @@ func sendXML(r *fastglue.Request, v any) error {
 	return nil
 }
 
-// countArticleView records a view after the page is served, counting cache hits too.
-func countArticleView(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return func(r *fastglue.Request) error {
-		err := h(r)
-		switch r.RequestCtx.Response.StatusCode() {
-		case fasthttp.StatusOK, fasthttp.StatusNotModified:
-			if !isCrawler(r) {
-				app := r.Context.(*App)
-				slug, _ := r.RequestCtx.UserValue("slug").(string)
-				articleSlug, _ := r.RequestCtx.UserValue("article_slug").(string)
-				locale, _ := r.RequestCtx.UserValue("locale").(string)
-				app.helpcenter.IncrementPublishedArticleView(slug, strings.TrimSuffix(articleSlug, markdownSlugExtension), locale)
-			}
-		}
-		return err
-	}
-}
-
-func cachedHCPage(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return cacheHCPage(h, false)
-}
-
-func cachedHCNoIndexPage(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return cacheHCPage(h, true)
-}
-
-// cacheHCPage owns every response header: the cache restores only body and content type.
-func cacheHCPage(h fastglue.FastRequestHandler, noIndex bool) fastglue.FastRequestHandler {
-	return func(r *fastglue.Request) error {
-		app := r.Context.(*App)
-		r.RequestCtx.SetUserValue(helpCenterCacheNamespaceKey, helpCenterCacheNamespace)
-		miss := false
-		rendered := func(r *fastglue.Request) error {
-			miss = true
-			return h(r)
-		}
-		err := app.fc.Cached(rendered, helpCenterCacheOpts, helpCenterCacheGroup)(r)
-		switch r.RequestCtx.Response.StatusCode() {
-		case fasthttp.StatusOK, fasthttp.StatusNotModified:
-			r.RequestCtx.Response.Header.Set("Cache-Control", helpCenterCacheControl)
-			r.RequestCtx.Response.Header.Del("Pragma")
-			r.RequestCtx.Response.Header.Del("Expires")
-			status := "HIT"
-			if miss {
-				status = "MISS"
-			}
-			r.RequestCtx.Response.Header.Set("X-Cache", status)
-			r.RequestCtx.Response.Header.Set("X-Content-Type-Options", "nosniff")
-			if !isEmbedRequest(r) {
-				r.RequestCtx.Response.Header.Set("X-Frame-Options", "SAMEORIGIN")
-			}
-			r.RequestCtx.Response.Header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-			if noIndex || isEmbedRequest(r) || isMarkdownRequest(r) {
-				r.RequestCtx.Response.Header.Set("X-Robots-Tag", noIndexHeader)
-			}
-		}
-		return err
-	}
-}
-
 // isEmbedRequest reports whether the page is framed by the chat widget.
 func isEmbedRequest(r *fastglue.Request) bool {
 	return r.RequestCtx.QueryArgs().GetBool("embed")
-}
-
-func isMarkdownRequest(r *fastglue.Request) bool {
-	slug, _ := r.RequestCtx.UserValue("article_slug").(string)
-	return strings.HasSuffix(slug, markdownSlugExtension)
-}
-
-func clearsHCCache(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return func(r *fastglue.Request) error {
-		err := h(r)
-		if r.RequestCtx.Response.StatusCode() < fasthttp.StatusMultipleChoices {
-			app := r.Context.(*App)
-			if err := app.fc.DelGroup(helpCenterCacheNamespace, helpCenterCacheGroup); err != nil {
-				app.lo.Error("error clearing help center cache", "error", err)
-			}
-		}
-		return err
-	}
 }
 
 // isCrawler reports whether the request came from a bot rather than a reader; HEAD probes never count as readers.
@@ -1311,6 +1238,34 @@ func helpCenterCustomOrigin(hc hcmodels.HelpCenter) string {
 // isRootHost reports whether host is the app root URL's hostname.
 func isRootHost(app *App, host string) bool {
 	return strings.EqualFold(urlHostname(helpCenterRootURL(app)), host)
+}
+
+func helpCenterCustomCodeAllowed(app *App, r *fastglue.Request, hc hcmodels.HelpCenter) bool {
+	if ko.Bool(hcAppDomainCustomCodeKey) {
+		return true
+	}
+	// Any host other than the help center's own domain can share an origin with agent sessions.
+	host := hostWithoutPort(string(r.RequestCtx.Host()))
+	customHost := urlHostname(helpCenterCustomOrigin(hc))
+	return customHost != "" && strings.EqualFold(host, customHost) && !isRootHost(app, host)
+}
+
+func isHelpCenterHost(app *App, r *fastglue.Request) (bool, error) {
+	host := hostWithoutPort(string(r.RequestCtx.Host()))
+	if isRootHost(app, host) {
+		return false, nil
+	}
+	// Inactive domains can still serve cached custom code.
+	helpCenters, err := app.helpcenter.GetAllHelpCenters()
+	if err != nil {
+		return false, err
+	}
+	for _, hc := range helpCenters {
+		if helpCenterCustomOrigin(hc) != "" && strings.EqualFold(urlHostname(hc.CustomDomain), host) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // helpCenterByHost returns the active help center whose custom domain hostname is host.
@@ -1698,6 +1653,19 @@ func findCollectionNode(cols []hcmodels.TreeCollection, slug string) *hcmodels.T
 	return nil
 }
 
+// collectionTrail returns the published path from a root collection to the requested collection.
+func collectionTrail(cols []hcmodels.TreeCollection, slug string) []hcmodels.Collection {
+	for _, c := range cols {
+		if c.Slug == slug {
+			return []hcmodels.Collection{c.Collection}
+		}
+		if trail := collectionTrail(c.Children, slug); len(trail) > 0 {
+			return append([]hcmodels.Collection{c.Collection}, trail...)
+		}
+	}
+	return nil
+}
+
 // resolveLocale returns the locale path segment and whether the help center serves it,
 // falling back to the help center's default when the segment is absent.
 func resolveLocale(r *fastglue.Request, hc hcmodels.HelpCenter) (string, bool) {
@@ -1809,6 +1777,14 @@ func sidebarTree(app *App, hc hcmodels.HelpCenter, locale string) []hcmodels.Tre
 	return tree.Tree
 }
 
+// The admin preview iframe blocks scripts, so previews show custom CSS on any host and never custom JS.
+func helpCenterPreviewData(app *App, r *fastglue.Request, hc hcmodels.HelpCenter, locale string) map[string]interface{} {
+	data := helpCenterTemplateData(app, r, hc, locale)
+	data["CustomCSS"] = template.CSS(hc.CustomCSS)
+	data["CustomJS"] = template.JS("")
+	return data
+}
+
 // helpCenterTemplateData shapes a help center row for the public templates.
 func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCenter, locale string) map[string]interface{} {
 	theme := helpCenterTheme(hc)
@@ -1820,6 +1796,12 @@ func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCente
 	}
 	embed := isEmbedRequest(r)
 	scheme := resolveColorScheme(theme.ColorScheme, string(r.RequestCtx.QueryArgs().Peek("theme")), embed)
+	var customCSS template.CSS
+	var customJS template.JS
+	if helpCenterCustomCodeAllowed(app, r, hc) {
+		customCSS = template.CSS(hc.CustomCSS)
+		customJS = template.JS(hc.CustomJS)
+	}
 	return map[string]interface{}{
 		"Slug":              hc.Slug,
 		"Name":              hc.Name,
@@ -1847,8 +1829,8 @@ func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCente
 		"TaglineHTML":       template.HTML(helpcenter.RenderInlineMarkdown(theme.Tagline)),
 		"FooterTaglineHTML": template.HTML(helpcenter.RenderInlineMarkdown(theme.Footer.Tagline)),
 		"AnnouncementHTML":  template.HTML(helpcenter.RenderInlineMarkdown(theme.Announcement.Text)),
-		"CustomCSS":         template.CSS(hc.CustomCSS),
-		"CustomJS":          template.JS(hc.CustomJS),
+		"CustomCSS":         customCSS,
+		"CustomJS":          customJS,
 		"WidgetInboxUUID":   livechatWidgetInboxUUID(app, hc),
 		"WidgetRootURL":     helpCenterRootURL(app),
 		"Embed":             embed,
@@ -2124,6 +2106,41 @@ func localeDir(locale string) string {
 	return "ltr"
 }
 
+func renderHelpCenterCollectionPreview(r *fastglue.Request, helpCenter hcmodels.HelpCenter, locale string) error {
+	var (
+		app        = r.Context.(*App)
+		i18n       = localeI18n(app, locale)
+		excerpt    = i18n.T("helpCenter.preview.sampleArticleExcerpt")
+		collection = hcmodels.TreeCollection{
+			Collection: hcmodels.Collection{
+				Slug:        "sample-collection",
+				Name:        i18n.T("helpCenter.preview.sampleCollection"),
+				Description: i18n.T("helpCenter.preview.sampleCollectionDescription"),
+			},
+			Articles: []hcmodels.Article{
+				{Slug: "sample-1", Title: i18n.T("helpCenter.preview.sampleArticleHeading1"), Excerpt: excerpt},
+				{Slug: "sample-2", Title: i18n.T("helpCenter.preview.sampleArticleHeading2"), Excerpt: excerpt},
+				{Slug: "sample-3", Title: i18n.T("helpCenter.preview.sampleArticleHeading3"), Excerpt: excerpt},
+			},
+			ArticleCount: 3,
+		}
+	)
+	if err := app.tmpl.RenderWebPage(r.RequestCtx, hcPageName(helpCenter, "help-collection"), map[string]interface{}{
+		"L": i18n,
+		"Data": map[string]interface{}{
+			"Title":            fmt.Sprintf("%s - %s", collection.Name, helpCenter.Name),
+			"HelpCenter":       helpCenterPreviewData(app, r, helpCenter, locale),
+			"Collection":       collection,
+			"Tree":             sidebarTree(app, helpCenter, locale),
+			"ActiveCollection": collection.Slug,
+		},
+	}); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
+	return nil
+}
+
 // renderHelpCenterArticlePreview renders a sample article page from unsaved settings; TOC and related list are built server-side because the preview iframe is sandboxed without scripts.
 func renderHelpCenterArticlePreview(r *fastglue.Request, helpCenter hcmodels.HelpCenter, locale string) error {
 	var (
@@ -2163,16 +2180,17 @@ func renderHelpCenterArticlePreview(r *fastglue.Request, helpCenter hcmodels.Hel
 	if err := app.tmpl.RenderWebPage(r.RequestCtx, hcPageName(helpCenter, "help-article"), map[string]interface{}{
 		"L": i18n,
 		"Data": map[string]interface{}{
-			"Title":         article.Title,
-			"ModifiedTime":  article.UpdatedAt.Format(time.RFC3339),
-			"HelpCenter":    helpCenterTemplateData(app, r, helpCenter, locale),
-			"Article":       article,
-			"AuthorInitial": authorInitial(article),
-			"Collection":    collection,
-			"Related":       related,
-			"TOC":           toc,
-			"Tree":          sidebarTree(app, helpCenter, locale),
-			"Content":       template.HTML(article.Content),
+			"Title":           article.Title,
+			"ModifiedTime":    article.UpdatedAt.Format(time.RFC3339),
+			"HelpCenter":      helpCenterPreviewData(app, r, helpCenter, locale),
+			"Article":         article,
+			"AuthorInitial":   authorInitial(article),
+			"Collection":      collection,
+			"CollectionTrail": []hcmodels.Collection{collection},
+			"Related":         related,
+			"TOC":             toc,
+			"Tree":            sidebarTree(app, helpCenter, locale),
+			"Content":         template.HTML(article.Content),
 		},
 	}); err != nil {
 		return sendErrorEnvelope(r, err)

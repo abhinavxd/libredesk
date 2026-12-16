@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
 	amodels "github.com/abhinavxd/libredesk/internal/automation/models"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
+	camodels "github.com/abhinavxd/libredesk/internal/custom_attribute/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
+	"github.com/abhinavxd/libredesk/internal/user"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -393,6 +397,55 @@ func (c Config) ResolvePreChatForm(isVisitor bool) Config {
 	return c
 }
 
+// ResolveHandoffForm keeps only enabled fields that are still missing and can be saved.
+func (c Config) ResolveHandoffForm(conv models.Conversation, getAttribute func(int) (camodels.CustomAttribute, error)) Config {
+	contact := conv.Contact
+	isVisitor := contact.Type == umodels.UserTypeVisitor
+	c = c.ResolvePreChatForm(isVisitor)
+	fields := c.PreChatForm.Fields
+	c.PreChatForm.Fields = nil
+	if !c.PreChatForm.Enabled || !c.PreChatForm.HandoffOnly {
+		return c
+	}
+
+	missing := map[string]bool{
+		"name":  missingHandoffName(contact),
+		"email": isVisitor && strings.TrimSpace(contact.Email.String) == "",
+		"phone": strings.TrimSpace(contact.PhoneNumber.String) == "",
+	}
+	var contactAttrs, conversationAttrs map[string]any
+	_ = json.Unmarshal(contact.CustomAttributes, &contactAttrs)
+	_ = json.Unmarshal(conv.CustomAttributes, &conversationAttrs)
+	for _, field := range fields {
+		if !field.Enabled {
+			continue
+		}
+		if field.IsDefault {
+			if !missing[field.Key] {
+				continue
+			}
+		} else {
+			attr, err := getAttribute(field.CustomAttributeID)
+			if err != nil {
+				continue
+			}
+			field.Label, field.Type = attr.Name, attr.DataType
+			values := contactAttrs
+			if attr.AppliesTo == "conversation" {
+				values = conversationAttrs
+			}
+			// Zero and false are saved answers. Only null or blank text needs a response.
+			value := values[field.Key]
+			text, isText := value.(string)
+			if value != nil && (!isText || strings.TrimSpace(text) != "") {
+				continue
+			}
+		}
+		c.PreChatForm.Fields = append(c.PreChatForm.Fields, field)
+	}
+	return c
+}
+
 // Identifier returns the unique identifier of the inbox which is the database ID.
 func (lc *LiveChat) Identifier() int {
 	return lc.id
@@ -468,7 +521,7 @@ func (lc *LiveChat) Send(message models.OutboundMessage) error {
 		}
 		select {
 		case client.Channel <- messageJSON:
-			lc.lo.Info("message sent to live chat client", "client_id", client.ID, "message_id", message.UUID)
+			lc.lo.Debug("message sent to live chat client", "client_id", client.ID, "message_id", message.UUID)
 		default:
 			lc.lo.Warn("client channel full, dropping message", "client_id", client.ID, "message_id", message.UUID)
 		}
@@ -539,26 +592,25 @@ func (lc *LiveChat) AddClient(userID string, disconnect func()) (*Client, error)
 	return client, nil
 }
 
-// RemoveClient removes a client from the live chat session.
-func (lc *LiveChat) RemoveClient(c *Client) {
+// RemoveClient closes the channel and reports whether this client was still registered.
+func (lc *LiveChat) RemoveClient(c *Client) bool {
 	lc.clientsMutex.Lock()
 	defer lc.clientsMutex.Unlock()
-	if clients, exists := lc.clients[c.ID]; exists {
-		for i, client := range clients {
-			if client == c {
-				// Remove the client from the slice
-				lc.clients[c.ID] = append(clients[:i], clients[i+1:]...)
-
-				// If no more clients for this user, remove the entry entirely
-				if len(lc.clients[c.ID]) == 0 {
-					delete(lc.clients, c.ID)
-				}
-
-				lc.lo.Debug("client removed from live chat", "client_id", c.ID)
-				return
-			}
+	clients := lc.clients[c.ID]
+	for i, client := range clients {
+		if client != c {
+			continue
 		}
+		c.CloseChannel()
+		if len(clients) == 1 {
+			delete(lc.clients, c.ID)
+		} else {
+			lc.clients[c.ID] = append(clients[:i], clients[i+1:]...)
+		}
+		lc.lo.Debug("client removed from live chat", "client_id", c.ID)
+		return true
 	}
+	return false
 }
 
 // BroadcastTypingToClients broadcasts typing status to specific widget clients for a conversation.
@@ -592,7 +644,7 @@ func (lc *LiveChat) BroadcastTypingToClients(conversationUUID string, contactID 
 			case client.Channel <- messageJSON:
 				lc.lo.Debug("typing status sent to widget client", "contact_id", contactID, "client_id", client.ID, "conversation_uuid", conversationUUID, "is_typing", isTyping)
 			default:
-				lc.lo.Warn("client channel full, dropping typing message", "contact_id", contactID, "client_id", client.ID)
+				lc.lo.Debug("client channel full, dropping typing message", "contact_id", contactID, "client_id", client.ID)
 			}
 		}
 	}
@@ -660,4 +712,13 @@ func (lc *LiveChat) BroadcastConversationToClients(conversationUUID string, cont
 			}
 		}
 	}
+}
+
+// An email reply can promote a visitor without replacing their generated display name.
+func missingHandoffName(contact models.ConversationContact) bool {
+	if strings.TrimSpace(contact.LastName) != "" {
+		return false
+	}
+	return strings.TrimSpace(contact.FirstName) == "" || (contact.ExternalUserID.String == "" &&
+		(contact.FirstName == "Visitor" || contact.FirstName == user.DefaultVisitorName(contact.Email)))
 }

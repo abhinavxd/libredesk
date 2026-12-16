@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/ai"
 	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
@@ -175,6 +176,8 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 		{ID: 1, SenderID: contactID, SenderType: cmodels.SenderTypeContact, Type: cmodels.MessageIncoming, TextContent: "Where is my order?"},
 		{ID: 2, SenderType: cmodels.SenderTypeAgent, Type: cmodels.MessageOutgoing, TextContent: "Can you share your order number?"},
 	}
+	previous[0].CreatedAt = time.Date(2026, time.November, 2, 0, 15, 0, 0, time.UTC)
+	previous[1].CreatedAt = previous[0].CreatedAt.Add(time.Hour)
 	tests := []struct {
 		name        string
 		content     string
@@ -184,7 +187,7 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 	}{
 		{name: "blank", want: emptyMessage},
 		{name: "whitespace", content: " \n\t ", want: emptyMessage},
-		{name: "external image", content: `<img src="https://example.com/screenshot.png">`, contentType: cmodels.ContentTypeHTML, want: emptyMessage},
+		{name: "external image", content: `<img src="https://example.com/screenshot.png">`, contentType: cmodels.ContentTypeHTML, want: "[Image]"},
 		{name: "empty HTML", content: "<p><br></p>", contentType: cmodels.ContentTypeHTML, want: emptyMessage},
 		{name: "plain text", content: "Order 123", want: "Order 123"},
 		{name: "HTML text", content: "<p>Order 123</p>", contentType: cmodels.ContentTypeHTML, want: "Order 123"},
@@ -205,6 +208,7 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 			latest := cmodels.Message{
 				ID: 3, SenderID: contactID, SenderType: cmodels.SenderTypeContact, Type: cmodels.MessageIncoming,
 				Content: tt.content, TextContent: tt.content, ContentType: tt.contentType, Attachments: tt.attachments,
+				CreatedAt: previous[0].CreatedAt.Add(2 * time.Hour),
 			}
 			if tt.contentType == cmodels.ContentTypeHTML {
 				latest.TextContent = stringutil.HTML2Text(tt.content)
@@ -223,7 +227,7 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 	t.Run("subject without body", func(t *testing.T) {
 		history := m.buildHistory([]cmodels.Message{{SenderType: cmodels.SenderTypeContact, SenderID: contactID, Type: cmodels.MessageIncoming}}, contactID)
 		conv := cmodels.Conversation{Subject: null.StringFrom("How do I reset my password?")}
-		block := customerContextBlock(conv, nil /** contactLines **/)
+		block := customerContextBlock(conv, nil /** contactLines **/, time.UTC)
 		history = append([]aimodels.ChatMessage{{Role: aimodels.RoleUser, Content: block}}, history...)
 		if len(history) != 2 || !strings.Contains(history[0].Content, conv.Subject.String) || history[1].Content != emptyMessage {
 			t.Fatalf("subject or customer message missing: %#v", history)
@@ -242,7 +246,7 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 		}
 	})
 	t.Run("empty assistant message", func(t *testing.T) {
-		history := m.buildHistory([]cmodels.Message{{SenderType: cmodels.SenderTypeAgent, Type: cmodels.MessageOutgoing}}, contactID)
+		history := m.buildHistory([]cmodels.Message{{SenderType: cmodels.SenderTypeAgent, Type: cmodels.MessageOutgoing, CreatedAt: previous[0].CreatedAt}}, contactID)
 		if len(history) != 0 {
 			t.Fatalf("empty assistant message kept: %#v", history)
 		}
@@ -252,4 +256,23 @@ func TestBuildHistoryPreservesCustomerMessages(t *testing.T) {
 			t.Fatalf("unexpected history: %#v", history)
 		}
 	})
+}
+
+func TestFailedRunReasonNamesCalledTools(t *testing.T) {
+	m := &Manager{i18n: testutil.NewI18n(t)}
+	const base = "The AI assistant could not respond."
+
+	if got := m.failedRunReason(&runOutcome{}, base); got != base {
+		t.Fatalf("no tools called: got %q, want the reason unchanged", got)
+	}
+
+	outcome := &runOutcome{}
+	outcome.toolCalled("issue_refund", "Issue refund")
+	outcome.toolCalled("issue_refund", "Issue refund")
+	outcome.toolCalled("issue_refund_eu", "Issue refund")
+	outcome.toolCalled("cancel_order", "Cancel <b>order</b>")
+	got := m.failedRunReason(outcome, base)
+	if !strings.HasPrefix(got, base) || !strings.Contains(got, ": Issue refund, Issue refund, Cancel &lt;b&gt;order&lt;/b&gt;.") {
+		t.Fatalf("got %q, want the reason followed by each called tool once per key, HTML-escaped", got)
+	}
 }

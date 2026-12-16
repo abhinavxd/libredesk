@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, test, expect, beforeEach, vi } from 'vitest'
 
-const chatStore = { addMessageToConversation: vi.fn(), currentConversation: null }
+const chatStore = { addMessageToConversation: vi.fn(), updateCurrentConversation: vi.fn(), currentConversation: null }
+const userStore = { isVisitor: true, refreshUserMeta: vi.fn() }
 const widgetStore = {
   setConnectionFailed: vi.fn(),
   setConnecting: vi.fn(),
@@ -11,6 +12,7 @@ const widgetStore = {
 }
 
 vi.mock('./store/chat.js', () => ({ useChatStore: () => chatStore }))
+vi.mock('./store/user.js', () => ({ useUserStore: () => userStore }))
 vi.mock('./store/widget.js', () => ({ useWidgetStore: () => widgetStore }))
 vi.mock('@shared-ui/composables/useNotificationSound.js', () => ({ playNotificationSound: vi.fn() }))
 
@@ -66,6 +68,19 @@ describe('Widget websocket client', () => {
     client.init('token', 'inbox-uuid')
     return client
   }
+
+  test('an email upgrade refreshes permissions without reopening the widget', () => {
+    connected()
+    const update = { type: 'conversation_update', data: { uuid: 'chat', contact_type: 'contact' } }
+    sockets[0].emit('message', JSON.stringify(update))
+    expect(userStore.refreshUserMeta).toHaveBeenCalledOnce()
+  })
+
+  test('rejoining refreshes visitor permissions even when no messages were missed', () => {
+    connected()
+    sockets[0].emit('message', JSON.stringify({ type: 'joined' }))
+    expect(userStore.refreshUserMeta).toHaveBeenCalledOnce()
+  })
 
   test('closes the previous socket before opening a new one', () => {
     const client = connected()
