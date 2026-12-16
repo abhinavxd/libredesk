@@ -420,17 +420,12 @@ const selectPriority = (priority) => {
   handlePriorityChange(priority.label)
 }
 
-const updateContactCustomAttributes = async (attributes) => {
+const updateContactCustomAttributes = async (changes) => {
   const conv = conversationStore.current
   let previousAttributes = conv.contact.custom_attributes
   try {
-    conv.contact.custom_attributes = attributes
-    // The API merges attributes, so a removed one has to be sent as null.
-    const removed = Object.keys(previousAttributes || {}).filter((key) => !(key in attributes))
-    await api.updateContactCustomAttribute(conv.uuid, {
-      ...attributes,
-      ...Object.fromEntries(removed.map((key) => [key, null]))
-    })
+    conv.contact.custom_attributes = { ...previousAttributes, ...changes }
+    await api.updateContactCustomAttribute(conv.uuid, changes)
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('globals.messages.savedSuccessfully')
     })

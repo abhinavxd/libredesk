@@ -80,7 +80,7 @@ func (m *Manager) applyCustomAttributeAction(action amodels.RuleAction, conv mod
 		if encodeErr != nil {
 			return encodeErr
 		}
-		err = m.q.UpsertConversationCustomAttribute.Get(&attributes, conv.UUID, encoded)
+		err = m.q.UpsertConversationCustomAttributes.Get(&attributes, conv.UUID, encoded)
 	}
 	if err != nil {
 		return fmt.Errorf("updating conversation custom attribute: %w", err)

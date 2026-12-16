@@ -261,16 +261,13 @@ const saveAttribute = (key, value = editingValue.value) => {
     return
   }
 
-  const updatedAttributes = { ...(props.customAttributes || {}) }
-  updatedAttributes[attribute.key] = value
-  emit('update:setattributes', updatedAttributes)
+  emit('update:setattributes', { [attribute.key]: value })
   cancelEditing()
 }
 
 const deleteAttribute = (attribute) => {
-  const updatedAttributes = { ...(props.customAttributes || {}) }
-  delete updatedAttributes[attribute.key]
-  emit('update:setattributes', updatedAttributes)
+  // The API removes attributes sent as null.
+  emit('update:setattributes', { [attribute.key]: null })
   if (editingAttributeKey.value === attribute.key) cancelEditing()
 }
 </script>

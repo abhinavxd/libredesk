@@ -369,8 +369,7 @@ type queries struct {
 	UpdateConversationAssignedUser      *sqlx.Stmt `query:"update-conversation-assigned-user"`
 	ClaimUnassignedConversation         *sqlx.Stmt `query:"claim-unassigned-conversation"`
 	UpdateConversationAssignedTeam      *sqlx.Stmt `query:"update-conversation-assigned-team"`
-	UpdateConversationCustomAttributes  *sqlx.Stmt `query:"update-conversation-custom-attributes"`
-	UpsertConversationCustomAttribute   *sqlx.Stmt `query:"upsert-conversation-custom-attribute"`
+	UpsertConversationCustomAttributes  *sqlx.Stmt `query:"upsert-conversation-custom-attributes"`
 	RemoveConversationCustomAttribute   *sqlx.Stmt `query:"remove-conversation-custom-attribute"`
 	UpdateConversationSubject           *sqlx.Stmt `query:"update-conversation-subject"`
 	UpdateConversationPriority          *sqlx.Stmt `query:"update-conversation-priority"`
@@ -2093,19 +2092,20 @@ func (m *Manager) DeleteConversation(uuid string) error {
 	return nil
 }
 
-// UpdateConversationCustomAttributes updates the custom attributes of a conversation.
+// UpdateConversationCustomAttributes merges the given attributes into the saved ones and removes those sent as nil.
 func (c *Manager) UpdateConversationCustomAttributes(uuid string, customAttributes map[string]any, actor umodels.User) error {
 	jsonb, err := json.Marshal(customAttributes)
 	if err != nil {
 		c.lo.Error("error marshalling custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if _, err := c.q.UpdateConversationCustomAttributes.Exec(uuid, jsonb); err != nil {
+	var saved json.RawMessage
+	if err := c.q.UpsertConversationCustomAttributes.Get(&saved, uuid, jsonb); err != nil {
 		c.lo.Error("error updating conversation custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	// Broadcast the custom attributes update.
-	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": customAttributes})
+	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": saved})
 	if c.automation != nil {
 		c.automation.EvaluateConversationUpdateRulesByID(0 /** conversationID **/, uuid, amodels.EventConversationAttributesChange, actor)
 	}
