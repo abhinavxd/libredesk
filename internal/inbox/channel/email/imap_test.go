@@ -1631,7 +1631,7 @@ func TestIMAPClientStopsOnNetworkTimeout(t *testing.T) {
 }
 
 func TestProcessMailboxStopsOnCancellation(t *testing.T) {
-	for _, stage := range []string{"greeting", "LOGIN", "SELECT", "SEARCH", "headers", "header_literal", "body", "literal", "LOGOUT", "STARTTLS", "tls_handshake"} {
+	for _, stage := range []string{"greeting", "starttls_greeting", "LOGIN", "SELECT", "SEARCH", "headers", "header_literal", "body", "literal", "LOGOUT", "STARTTLS", "tls_handshake"} {
 		for _, cancellation := range []string{"cancel", "deadline", "network_timeout"} {
 			t.Run(stage+"/"+cancellation, func(t *testing.T) {
 				t.Parallel()
@@ -1669,7 +1669,7 @@ func TestProcessMailboxStopsOnCancellation(t *testing.T) {
 					Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none",
 				}
 				switch stage {
-				case "STARTTLS":
+				case "STARTTLS", "starttls_greeting":
 					cfg.TLSType = "starttls"
 				case "tls_handshake":
 					cfg.TLSType = "tls"
@@ -1743,6 +1743,88 @@ func TestReadMailboxLogsDeadlineAndAllowsNextScan(t *testing.T) {
 	require.NoError(t, e.processMailbox(t.Context(), time.Hour, cfg))
 	require.NoError(t, <-serverDone)
 	require.Len(t, e.messageStore.(*fakeMessageStore).enqueued, 1)
+}
+
+func TestProcessMailboxGreeting(t *testing.T) {
+	certServer := httptest.NewTLSServer(nil /* handler */)
+	t.Cleanup(certServer.Close)
+	tlsConfig := certServer.TLS.Clone()
+	tlsConfig.NextProtos = []string{"imap"}
+
+	for _, tc := range []struct {
+		mode, greeting, firstCommand string
+		oauth                        bool
+	}{
+		{mode: "none", greeting: "OK", firstCommand: "LOGIN"},
+		{mode: "tls", greeting: "OK", firstCommand: "LOGIN"},
+		{mode: "tls", greeting: "OK", firstCommand: "AUTHENTICATE", oauth: true},
+		{mode: "starttls", greeting: "OK", firstCommand: "STARTTLS"},
+		{mode: "none", greeting: "PREAUTH", firstCommand: "SELECT"},
+		{mode: "tls", greeting: "PREAUTH", firstCommand: "SELECT", oauth: true},
+		{mode: "starttls", greeting: "PREAUTH"},
+		{mode: "none", greeting: "BYE"},
+		{mode: "tls", greeting: "BYE"},
+		{mode: "starttls", greeting: "BYE"},
+	} {
+		t.Run(tc.mode+"/"+tc.greeting+"/"+tc.firstCommand, func(t *testing.T) {
+			t.Parallel()
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			defer listener.Close()
+			if tc.mode == "tls" {
+				listener = tls.NewListener(listener, tlsConfig)
+			}
+
+			logger := logf.New(logf.Opts{Writer: io.Discard})
+			authChanged := false
+			e := &Email{
+				lo:                 &logger,
+				authStatusCallback: func(int, bool) { authChanged = true },
+			}
+			if tc.oauth {
+				e.authType = imodels.AuthTypeOAuth2
+				e.oauth = &imodels.OAuthConfig{AccessToken: "test", ExpiresAt: time.Now().Add(time.Hour)}
+			}
+			cfg := imodels.IMAPConfig{
+				Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
+				Username: "test", Password: "secret", Mailbox: "INBOX",
+				TLSType: tc.mode, TLSSkipVerify: true,
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- e.processMailbox(ctx, time.Hour, cfg) }()
+
+			conn, err := listener.Accept()
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(3*time.Second)))
+			// Hold back the line ending to catch commands sent before the full greeting arrives.
+			_, err = fmt.Fprintf(conn, "* %s [CAPABILITY IMAP4rev1 STARTTLS AUTH=XOAUTH2] server", tc.greeting)
+			require.NoError(t, err)
+			require.NoError(t, conn.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
+			_, err = conn.Read(make([]byte, 1))
+			require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+			require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+			_, err = io.WriteString(conn, "\r\n")
+			require.NoError(t, err)
+
+			line, err := bufio.NewReader(conn).ReadString('\n')
+			if tc.firstCommand == "" {
+				require.Empty(t, line)
+				require.ErrorIs(t, err, io.EOF)
+				require.ErrorContains(t, <-done, "greeting")
+				require.False(t, authChanged)
+				return
+			}
+			require.NoError(t, err)
+			fields := strings.Fields(line)
+			require.GreaterOrEqual(t, len(fields), 2)
+			require.Equal(t, tc.firstCommand, fields[1])
+			cancel()
+			require.ErrorIs(t, <-done, context.Canceled)
+		})
+	}
 }
 
 func TestProcessMailboxTLS(t *testing.T) {
@@ -1910,7 +1992,7 @@ func serveStalledMailbox(conn net.Conn, stage string, stalled chan<- struct{}) e
 		}
 		return err
 	}
-	if stage == "greeting" || stage == "tls_handshake" {
+	if stage == "greeting" || stage == "starttls_greeting" || stage == "tls_handshake" {
 		return waitForClose()
 	}
 	if _, err := io.WriteString(conn, "* OK [CAPABILITY IMAP4rev1 STARTTLS] ready\r\n"); err != nil {
