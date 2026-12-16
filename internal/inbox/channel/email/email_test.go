@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zerodha/logf"
 	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
 )
 
 // stubAppOnlyTokens replaces the client credentials request for one test.
@@ -86,7 +90,7 @@ func newAppOnlyEmail(t *testing.T, smtpCfg []imodels.SMTPConfig, status *authSta
 			},
 			SMTP: smtpCfg,
 		},
-		TokenRefreshCallback: func(int, *imodels.OAuthConfig, imodels.Config) error {
+		TokenRefreshCallback: func(int, *imodels.OAuthConfig, *imodels.OAuthConfig) error {
 			t.Error("app-only tokens must not be persisted")
 			return nil
 		},
@@ -95,6 +99,44 @@ func newAppOnlyEmail(t *testing.T, smtpCfg []imodels.SMTPConfig, status *authSta
 	require.NoError(t, err)
 	t.Cleanup(func() { e.Close() })
 	return e
+}
+
+func TestDelegatedRefreshRecoversAfterFailedSave(t *testing.T) {
+	// Short expiries force each call to refresh using the latest token from the provider.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next := map[string]string{"A": "B", "B": "C", "C": "D"}[r.FormValue("refresh_token")]
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"access_token":%q,"refresh_token":%q,"expires_in":60}`, next, next)
+	}))
+	t.Cleanup(server.Close)
+	original := google.Endpoint.TokenURL
+	google.Endpoint.TokenURL = server.URL
+	t.Cleanup(func() { google.Endpoint.TokenURL = original })
+
+	logger := logf.New(logf.Opts{Writer: io.Discard})
+	saved := &imodels.OAuthConfig{Provider: "google", ClientID: "client", ClientSecret: "secret", RefreshToken: "A"}
+	e, err := New(nil /** store **/, nil /** userStore **/, Opts{
+		Lo:     &logger,
+		Config: imodels.Config{AuthType: imodels.AuthTypeOAuth2, OAuth: saved},
+		TokenRefreshCallback: func(_ int, previous, updated *imodels.OAuthConfig) error {
+			require.Equal(t, saved, previous)
+			if updated.RefreshToken == "B" {
+				return errors.New("database unavailable")
+			}
+			saved = updated
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { e.Close() })
+
+	for _, want := range []struct{ active, stored string }{{"B", "A"}, {"C", "C"}, {"D", "D"}} {
+		current, refreshed, err := e.refreshOAuthIfNeeded()
+		require.NoError(t, err)
+		require.True(t, refreshed)
+		require.Equal(t, want.active, current.AccessToken)
+		require.Equal(t, want.stored, saved.RefreshToken)
+	}
 }
 
 func TestAppOnlyTokenLifecycle(t *testing.T) {

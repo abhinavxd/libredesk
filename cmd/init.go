@@ -736,26 +736,17 @@ func initEmailInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrS
 		log.Printf("WARNING: No `from` email address set for `%s` inbox: Name: `%s`", inboxRecord.Channel, inboxRecord.Name)
 	}
 
-	// Callback to persist refreshed tokens in DB.
-	tokenRefreshCallback := func(inboxID int, previous *imodels.OAuthConfig, updatedConfig imodels.Config) error {
-		if err := mgr.UpdateOAuthConfig(inboxID, imodels.AuthTypeOAuth2, previous, updatedConfig.OAuth); err != nil {
-			lo.Error("error persisting refreshed inbox tokens", "inbox_id", inboxID, "error", err)
-			return err
-		}
-
-		lo.Info("inbox tokens refreshed", "inbox_id", inboxID)
-		return nil
-	}
-
 	inbox, err := email.New(msgStore, usrStore, email.Opts{
-		ID:                   inboxRecord.ID,
-		UUID:                 inboxRecord.UUID,
-		Name:                 inboxRecord.Name,
-		Aliases:              inboxRecord.Aliases,
-		Config:               config,
-		Lo:                   lo,
-		TokenRefreshCallback: tokenRefreshCallback,
-		AuthStatusCallback:   authStatusHook,
+		ID:                 inboxRecord.ID,
+		UUID:               inboxRecord.UUID,
+		Name:               inboxRecord.Name,
+		Aliases:            inboxRecord.Aliases,
+		Config:             config,
+		Lo:                 lo,
+		AuthStatusCallback: authStatusHook,
+		TokenRefreshCallback: func(inboxID int, saved, updated *imodels.OAuthConfig) error {
+			return mgr.UpdateOAuthConfig(inboxID, imodels.AuthTypeOAuth2, saved, updated)
+		},
 		AliasVerificationCallback: func(ctx context.Context, token, from string) error {
 			return mgr.CompleteAliasVerification(ctx, inboxRecord.ID, token, from)
 		},

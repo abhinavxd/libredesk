@@ -40,7 +40,8 @@ type Email struct {
 	smtpCfg                   []models.SMTPConfig
 	imapCfg                   []models.IMAPConfig
 	oauth                     *models.OAuthConfig
-	oauthMu                   sync.RWMutex
+	savedOAuth                *models.OAuthConfig
+	oauthMu                   sync.Mutex
 	authType                  string
 	xoauth2                   bool
 	appOnly                   bool
@@ -61,9 +62,8 @@ type Email struct {
 	authStatusCallback        AuthStatusCallback
 }
 
-// TokenRefreshCallback is called when OAuth tokens are refreshed.
-// The previous credentials allow persistence to reject stale refreshes after an admin edit.
-type TokenRefreshCallback func(inboxID int, previous *models.OAuthConfig, updatedConfig models.Config) error
+// TokenRefreshCallback saves refreshed credentials only if the stored credentials still match the last successful save.
+type TokenRefreshCallback func(inboxID int, saved, updated *models.OAuthConfig) error
 
 // AuthStatusCallback reports the provider's latest verdict on the inbox credentials. Ok=true clears a previously flagged failure.
 type AuthStatusCallback func(inboxID int, ok bool)
@@ -146,6 +146,7 @@ func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email
 		messageStore:              store,
 		userStore:                 userStore,
 		oauth:                     opts.Config.OAuth,
+		savedOAuth:                opts.Config.OAuth,
 		authType:                  opts.Config.AuthType,
 		xoauth2:                   opts.Config.UsesXOAUTH2(),
 		appOnly:                   opts.Config.UsesXOAUTH2() && opts.Config.IsAppOnly(),
@@ -236,26 +237,7 @@ func (e *Email) Channel() string {
 	return ChannelEmail
 }
 
-// getCurrentConfig returns the current config with all SMTP and IMAP settings.
-func (e *Email) getCurrentConfig() models.Config {
-	e.oauthMu.RLock()
-	oauth := e.oauth
-	e.oauthMu.RUnlock()
-
-	return models.Config{
-		SMTP:                 e.smtpCfg,
-		IMAP:                 e.imapCfg,
-		From:                 e.from,
-		FromNameTemplate:     e.fromNameTemplate,
-		ReplyTo:              e.replyTo,
-		OAuth:                oauth,
-		AuthType:             e.authType,
-		EnablePlusAddressing: e.enablePlusAddressing,
-	}
-}
-
-// refreshOAuthIfNeeded checks if OAuth token is expired and refreshes it if needed.
-// Returns a copy of the oauth config and whether it was refreshed.
+// refreshOAuthIfNeeded returns the active credentials and whether this call renewed them.
 func (e *Email) refreshOAuthIfNeeded() (*models.OAuthConfig, bool, error) {
 	if !e.usesXOAUTH2() {
 		return nil, false, nil
@@ -288,9 +270,7 @@ func (e *Email) refreshOAuthIfNeeded() (*models.OAuthConfig, bool, error) {
 
 	e.lo.Info("OAuth token expired, attempting refresh", "inbox_id", e.Identifier(), "expires_at", e.oauth.ExpiresAt)
 
-	// Attempt to refresh the token
-	previousOAuth := e.oauth
-	newOAuth, err := RefreshOAuthConfig(models.Config{AuthType: e.authType, OAuth: previousOAuth})
+	newOAuth, err := RefreshOAuthConfig(models.Config{AuthType: e.authType, OAuth: e.oauth})
 	if err != nil {
 		e.oauthMu.Unlock()
 		e.lo.Error("Failed to refresh OAuth token", "inbox_id", e.Identifier(), "error", err)
@@ -298,23 +278,20 @@ func (e *Email) refreshOAuthIfNeeded() (*models.OAuthConfig, bool, error) {
 		return nil, false, fmt.Errorf("OAuth token expired and refresh failed for inbox %d: %w", e.Identifier(), err)
 	}
 
-	// Update config with new tokens
+	// Use the new token immediately, but keep comparing against the last successful save if the write fails.
 	e.oauth = newOAuth
-	oauthCopy := newOAuth
-	e.oauthMu.Unlock()
-
-	// Persist tokens via callback if available.
 	if e.tokenRefreshCallback != nil {
-		updatedConfig := e.getCurrentConfig()
-		updatedConfig.OAuth = newOAuth
-		if err := e.tokenRefreshCallback(e.Identifier(), previousOAuth, updatedConfig); err != nil {
+		if err := e.tokenRefreshCallback(e.Identifier(), e.savedOAuth, newOAuth); err != nil {
 			e.lo.Error("Failed to persist refreshed tokens", "inbox_id", e.Identifier(), "error", err)
+		} else {
+			e.savedOAuth = newOAuth
 		}
 	}
+	e.oauthMu.Unlock()
 
 	e.lo.Info("Successfully refreshed OAuth token", "inbox_id", e.Identifier())
 	e.clearAuthError()
-	return oauthCopy, true, nil
+	return newOAuth, true, nil
 }
 
 // usesXOAUTH2 reports whether IMAP and SMTP authenticate with XOAUTH2.
