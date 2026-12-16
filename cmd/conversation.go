@@ -795,8 +795,12 @@ func handleUpdateContactCustomAttributes(r *fastglue.Request) error {
 	if err := app.user.SaveCustomAttributes(conversation.ContactID, attributes, false); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	// Broadcast update.
-	app.conversation.BroadcastContactUpdate(conversation.ContactID, map[string]any{"custom_attributes": attributes})
+	// The request may hold only some attributes, so broadcast the full saved set.
+	if contact, err := app.user.Get(conversation.ContactID, "" /** email **/, []string{} /** userType **/); err != nil {
+		app.lo.Error("error fetching contact to broadcast custom attributes", "contact_id", conversation.ContactID, "error", err)
+	} else {
+		app.conversation.BroadcastContactUpdate(conversation.ContactID, map[string]any{"custom_attributes": contact.CustomAttributes})
+	}
 	app.automation.EvaluateConversationUpdateRulesByID(conversation.ID, uuid, models.EventConversationContactAttributesChange, user)
 	return r.SendEnvelope(true)
 }

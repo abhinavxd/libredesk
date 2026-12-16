@@ -299,6 +299,7 @@ SELECT
    c.last_continuity_email_sent_at,
    c.last_inbound_at,
    (SELECT MAX(c2.last_inbound_at) FROM conversations c2 WHERE c2.contact_id = c.contact_id AND c2.inbox_id = c.inbox_id) AS contact_last_inbound_at,
+   (SELECT MAX(m.created_at) FROM conversation_messages m WHERE m.conversation_id = c.id AND m.type = 'incoming') AS last_incoming_at,
    csat.rating as csat_rating,
    csat.feedback as csat_feedback,
    csat.response_timestamp as csat_responded_at,
@@ -852,7 +853,8 @@ SET
     assigned_user_id = CASE WHEN $2 = 'user' THEN NULL ELSE assigned_user_id END,
     assigned_team_id = CASE WHEN $2 = 'team' THEN NULL ELSE assigned_team_id END,
     updated_at = NOW()
-WHERE uuid = $1;
+WHERE uuid = $1
+    AND (($2 = 'user' AND assigned_user_id IS NOT NULL) OR ($2 = 'team' AND assigned_team_id IS NOT NULL));
 
 -- name: re-open-conversation
 -- Open conversation if it is not already open and unset the assigned user if they are away and reassigning, disabled or deleted.

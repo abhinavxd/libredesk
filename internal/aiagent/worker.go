@@ -484,6 +484,7 @@ func (m *Manager) CompleteHandoff(conv cmodels.Conversation, form cmodels.ChatFo
 		return err
 	}
 	m.handoff(conv, assistant, "")
+	m.convo.EvaluateHandoffFormRules(conv, form)
 	return nil
 }
 

@@ -45,21 +45,21 @@ func TestAdditionalConversationConditions(t *testing.T) {
 	engine := createTestEngine(new(mockConversationStore))
 	conv := createTestConversation(func(c *cmodels.Conversation) {
 		c.InboxChannel = "whatsapp"
-		c.StatusCategory = null.StringFrom("waiting")
+		c.StatusCategory = null.StringFrom("open")
 		// A private note follows the last public message from the contact.
 		c.LastMessageSender = null.StringFrom("agent")
 		c.LastInteractionSender = null.StringFrom("contact")
 		c.WaitingSince = null.TimeFrom(time.Now().Add(-90 * time.Minute))
 		c.LastMessageAt = null.TimeFrom(time.Now().Add(-30 * time.Minute))
 		c.LastInteractionAt = null.TimeFrom(time.Now().Add(-26 * time.Hour))
-		c.LastInboundAt = c.LastInteractionAt
+		c.LastIncomingAt = c.LastInteractionAt
 		c.SLAPolicyID = null.IntFrom(7)
 		c.SLABreached = true
 		c.NextSLADeadlineAt = null.TimeFrom(time.Now().Add(30 * time.Minute))
 		c.CSATRating = null.IntFrom(1)
 		c.CSATFeedback = null.StringFrom("Needs help")
 		c.CSATRespondedAt = null.TimeFrom(time.Now())
-		c.Contact.Country = null.StringFrom("India")
+		c.Contact.Country = null.StringFrom("JP")
 		c.Contact.ExternalUserID = null.StringFrom("customer-123")
 		c.Contact.PhoneNumber = null.StringFrom("9876543210")
 		c.Contact.Type = "contact"
@@ -102,12 +102,36 @@ func TestAdditionalConversationConditions(t *testing.T) {
 	assert.False(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorLessThan, Value: "3"}, conv, nil))
 }
 
+func TestContentIgnoresInternalMessages(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	conv := createTestConversation(func(c *cmodels.Conversation) {
+		c.LastInteraction = null.StringFrom("I want a refund")
+		c.LastMessage = null.StringFrom("Agent added tag billing")
+	})
+	condition := models.RuleDetail{Field: models.ConversationContent, Operator: models.RuleOperatorContains, Value: "refund"}
+	assert.True(t, engine.evaluateRule(condition, conv, nil /** previousValues **/))
+	condition.Value = "billing"
+	assert.False(t, engine.evaluateRule(condition, conv, nil /** previousValues **/))
+}
+
+func TestHoursWaitingOnlyCountsOpenConversations(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	for category, waiting := range map[string]bool{"open": true, "waiting": false, "resolved": false} {
+		conv := cmodels.Conversation{
+			StatusCategory: null.StringFrom(category),
+			WaitingSince:   null.TimeFrom(time.Now().Add(-5 * time.Hour)),
+		}
+		assert.Equal(t, waiting, engine.evaluateRule(models.RuleDetail{Field: models.ConversationHoursWaiting, Operator: models.RuleOperatorGreaterThan, Value: "4"}, conv, nil /** previousValues **/), category)
+		assert.Equal(t, !waiting, engine.evaluateRule(models.RuleDetail{Field: models.ConversationHoursWaiting, Operator: models.RuleOperatorNotSet}, conv, nil /** previousValues **/), category)
+	}
+}
+
 func TestDurationConditions(t *testing.T) {
 	engine := createTestEngine(new(mockConversationStore))
 	now := time.Now()
 	past := null.TimeFrom(now.Add(-24*time.Hour - time.Second))
 	conv := cmodels.Conversation{
-		WaitingSince: past, LastInteractionAt: past, LastInboundAt: past, LastMessageAt: past,
+		StatusCategory: null.StringFrom("open"), WaitingSince: past, LastInteractionAt: past, LastIncomingAt: past, LastMessageAt: past,
 		NextSLADeadlineAt: null.TimeFrom(now.Add(24*time.Hour - time.Second)),
 	}
 	for _, field := range []string{models.ConversationHoursWaiting, models.ConversationHoursSinceLastMessage,
@@ -1308,7 +1332,7 @@ func TestContainsOperator_TextNormalization(t *testing.T) {
 	engine := createTestEngine(mockStore)
 
 	conversation := createTestConversation(func(c *cmodels.Conversation) {
-		c.LastMessage = null.StringFrom("This   has    multiple     spaces")
+		c.LastInteraction = null.StringFrom("This   has    multiple     spaces")
 	})
 
 	rules := []models.Rule{

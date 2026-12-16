@@ -12,6 +12,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/automation/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	statusmodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/volatiletech/null/v9"
 )
@@ -130,7 +131,7 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		case models.ConversationSubject:
 			valueToCompare = conversation.Subject.String
 		case models.ConversationContent:
-			valueToCompare = conversation.LastMessage.String
+			valueToCompare = conversation.LastInteraction.String
 		case models.ConversationStatus:
 			valueToCompare = strconv.Itoa(conversation.StatusID.Int)
 		case models.ConversationPriority:
@@ -185,11 +186,16 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 			}
 			valueToCompare = strconv.FormatBool(within)
 		case models.ConversationHoursWaiting:
-			return evaluateDurationRule(conversation.WaitingSince, rule)
+			// Resolving or snoozing without a reply keeps waiting_since, but the customer is no longer waiting.
+			waitingSince := conversation.WaitingSince
+			if conversation.StatusCategory.String != statusmodels.CategoryOpen {
+				waitingSince = null.Time{}
+			}
+			return evaluateDurationRule(waitingSince, rule)
 		case models.ConversationHoursSinceLastMessage:
 			return evaluateDurationRule(conversation.LastInteractionAt, rule)
 		case models.ConversationHoursSinceLastIncoming:
-			return evaluateDurationRule(conversation.LastInboundAt, rule)
+			return evaluateDurationRule(conversation.LastIncomingAt, rule)
 		case models.ConversationHoursSinceLastActivity:
 			return evaluateDurationRule(conversation.LastMessageAt, rule)
 		case models.ConversationAssignedTeam:

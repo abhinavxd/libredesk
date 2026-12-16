@@ -31,8 +31,9 @@ func TestTimeTriggerWaitingForReply(t *testing.T) {
 	store.On("GetConversationsCreatedAfter", mock.Anything, 0 /** afterID **/, timeTriggerBatchSize).Return(refs, nil).Once()
 	for i, minutes := range []int{29, 31} {
 		conv := cmodels.Conversation{
-			UUID:         refs[i].UUID,
-			WaitingSince: null.TimeFrom(time.Now().Add(-time.Duration(minutes) * time.Minute)),
+			UUID:           refs[i].UUID,
+			WaitingSince:   null.TimeFrom(time.Now().Add(-time.Duration(minutes) * time.Minute)),
+			StatusCategory: null.StringFrom("open"),
 		}
 		store.On("GetConversation", 0 /** id **/, conv.UUID, "" /** refNum **/).Return(conv, nil).Once()
 		if minutes == 31 {

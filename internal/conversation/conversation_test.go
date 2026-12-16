@@ -54,6 +54,17 @@ func (s assigneeSettingsStore) Get(string) (types.JSONText, error) {
 	return types.JSONText(s.blockAwayReassigning), nil
 }
 
+type countingWebhook struct {
+	webhookStore
+	unassigned int
+}
+
+func (w *countingWebhook) TriggerEvent(event wmodels.WebhookEvent, _ any) {
+	if event == wmodels.EventConversationUnassigned {
+		w.unassigned++
+	}
+}
+
 func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
 	db := testutil.NewDB(t, "csat_live_update")
 	lo := logf.New(logf.Opts{})
@@ -434,6 +445,7 @@ func TestAutomationChangeEvents(t *testing.T) {
 					(type, status, conversation_id, sender_id, sender_type, content, meta)
 					VALUES ('outgoing', 'sent', $1, $2, 'agent', 'Please fill the form', '{"handoff_form_pending":true}') RETURNING id`, conv.ID, actor.ID))
 				require.NoError(t, m.SubmitHandoffForm(conv, form))
+				m.EvaluateHandoffFormRules(conv, form)
 			case "csat":
 				csats, err := csat.New(csat.Opts{DB: m.db, Lo: m.lo, I18n: m.i18n})
 				require.NoError(t, err)
@@ -467,6 +479,47 @@ func TestAutomationChangeEvents(t *testing.T) {
 			}, 2*time.Second, 10*time.Millisecond)
 		})
 	}
+}
+
+func TestAutomationUnassignRunsOnce(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "automation_unassign_once")
+	webhook := &countingWebhook{}
+	m.webhookStore = webhook
+	var teamID int
+	require.NoError(t, m.db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Support', 'Manual') RETURNING id`))
+	m.db.MustExec(`UPDATE conversations SET assigned_user_id = $1, assigned_team_id = $2 WHERE id = $3`, actor.ID, teamID, conv.ID)
+	for _, action := range []string{amodels.ActionUnassignUser, amodels.ActionUnassignTeam} {
+		require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: action}, conv, actor))
+	}
+	require.Equal(t, 1, webhook.unassigned)
+	before, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+	require.NoError(t, err)
+	require.False(t, before.AssignedUserID.Valid)
+	require.False(t, before.AssignedTeamID.Valid)
+
+	for _, action := range []string{amodels.ActionUnassignUser, amodels.ActionUnassignTeam} {
+		require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: action}, conv, actor))
+	}
+	after, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+	require.NoError(t, err)
+	require.Equal(t, 1, webhook.unassigned)
+	require.True(t, before.UpdatedAt.Equal(after.UpdatedAt))
+}
+
+func TestLastIncomingTime(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "automation_last_incoming")
+	require.False(t, conv.LastIncomingAt.Valid)
+	insert := func(kind, senderType string, senderID int, hoursAgo int) {
+		m.db.MustExec(`INSERT INTO conversation_messages (type, status, conversation_id, sender_id, sender_type, content, created_at)
+			VALUES ($1, 'sent', $2, $3, $4, 'Hello', NOW() - make_interval(hours => $5))`, kind, conv.ID, senderID, senderType, hoursAgo)
+	}
+	insert(models.MessageIncoming, models.SenderTypeContact, conv.ContactID, 72)
+	insert(models.MessageIncoming, models.SenderTypeContact, conv.ContactID, 50)
+	insert(models.MessageOutgoing, models.SenderTypeAgent, actor.ID, 1)
+	fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now().Add(-50*time.Hour), fresh.LastIncomingAt.Time, time.Minute)
+	require.False(t, fresh.ContactLastInboundAt.Valid, "only WhatsApp messages open the reply window")
 }
 
 func TestAutomationPublicMessageTimestamps(t *testing.T) {

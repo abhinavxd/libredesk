@@ -1,7 +1,7 @@
 [
   {"field": "channel", "operator": "equals", "value": "whatsapp"},
-  {"field": "status_category", "operator": "equals", "value": "waiting"},
-  {"field": "contact_country", "operator": "equals", "value": "india"},
+  {"field": "status_category", "operator": "equals", "value": "open"},
+  {"field": "contact_country", "operator": "equals", "value": "JP"},
   {"field": "contact_external_id", "operator": "equals", "value": "customer-123"},
   {"field": "contact_phone", "operator": "starts with", "value": "987"},
   {"field": "contact_type", "operator": "equals", "value": "contact"},

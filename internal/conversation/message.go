@@ -587,14 +587,19 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 	}
 	if len(form.ConversationAttributes) > 0 {
 		m.BroadcastConversationUpdate(conv.UUID, map[string]any{"custom_attributes": merged})
-		if m.automation != nil {
-			m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationAttributesChange, umodels.User{ID: conv.ContactID})
-		}
-	}
-	if len(form.ContactAttributes) > 0 && m.automation != nil {
-		m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationContactAttributesChange, umodels.User{ID: conv.ContactID})
 	}
 	return nil
+}
+
+// EvaluateHandoffFormRules runs attribute change rules. Call it after the handoff so it cannot undo an assignment made by a rule.
+func (m *Manager) EvaluateHandoffFormRules(conv models.Conversation, form models.ChatForm) {
+	actor := umodels.User{ID: conv.ContactID}
+	if len(form.ConversationAttributes) > 0 {
+		m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationAttributesChange, actor)
+	}
+	if len(form.ContactAttributes) > 0 {
+		m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationContactAttributesChange, actor)
+	}
 }
 
 // RenderStaffTemplate fills template variables in text written by staff. Returns content unchanged on any error.

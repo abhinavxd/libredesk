@@ -4,6 +4,7 @@ import { useInboxStore } from '@/stores/inbox'
 import { useSlaStore } from '@/stores/sla'
 import { useCustomAttributeStore } from '@/stores/customAttributes'
 import { FIELD_TYPE, FIELD_OPERATORS } from '@/constants/filterConfig'
+import { countryOptions } from '@shared-ui/constants/countries.js'
 import { useI18n } from 'vue-i18n'
 
 export function useConversationFilters () {
@@ -220,8 +221,9 @@ export function useConversationFilters () {
         },
         contact_country: {
             label: t('globals.terms.country'),
-            type: FIELD_TYPE.TEXT,
-            operators: FIELD_OPERATORS.TEXT_AUTOMATION
+            type: FIELD_TYPE.SELECT,
+            operators: FIELD_OPERATORS.SELECT,
+            options: countryOptions
         },
         contact_external_id: {
             label: t('globals.terms.contactExternalId'),

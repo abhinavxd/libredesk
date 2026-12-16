@@ -57,6 +57,12 @@ describe('automation filter configuration', () => {
     ])
   })
 
+  it('matches countries by the stored two letter code', () => {
+    const { contact_country } = useConversationFilters().conversationFilters.value
+    expect(contact_country.type).toBe('select')
+    expect(contact_country.options.find((option) => option.label === 'India').value).toBe('IN')
+  })
+
   it('allows checking missing time values and missing ratings explicitly', () => {
     const { conversationFilters } = useConversationFilters()
     for (const field of [

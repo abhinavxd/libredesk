@@ -1948,12 +1948,16 @@ func (m *Manager) UnassignConversationUser(uuid string, actor umodels.User) erro
 	return nil
 }
 
-// RemoveConversationAssignee removes assigned user from a conversation.
+// RemoveConversationAssignee clears the assigned user or team, and does nothing when it is already empty.
 func (m *Manager) RemoveConversationAssignee(uuid, typ string, actor umodels.User) error {
 	prev, prevErr := m.GetConversationListItem(uuid)
-	if _, err := m.q.RemoveConversationAssignee.Exec(uuid, typ); err != nil {
+	res, err := m.q.RemoveConversationAssignee.Exec(uuid, typ)
+	if err != nil {
 		m.lo.Error("error removing conversation assignee", "error", err)
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUpdatingConversation"), nil)
+	}
+	if removed, _ := res.RowsAffected(); removed == 0 {
+		return nil
 	}
 	m.afterAssigneeRemoved(uuid, typ, actor, prev, prevErr)
 	return nil

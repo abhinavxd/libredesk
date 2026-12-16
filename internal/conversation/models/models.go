@@ -233,6 +233,7 @@ type Conversation struct {
 	LastContinuityEmailSentAt null.Time              `db:"last_continuity_email_sent_at" json:"-"`
 	LastInboundAt             null.Time              `db:"last_inbound_at" json:"last_inbound_at"`
 	ContactLastInboundAt      null.Time              `db:"contact_last_inbound_at" json:"contact_last_inbound_at"`
+	LastIncomingAt            null.Time              `db:"last_incoming_at" json:"-"`
 	CSATRating                null.Int               `db:"csat_rating" json:"csat_rating"`
 	CSATFeedback              null.String            `db:"csat_feedback" json:"csat_feedback"`
 	CSATRespondedAt           null.Time              `db:"csat_responded_at" json:"csat_responded_at"`
