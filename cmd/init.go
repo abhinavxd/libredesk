@@ -75,8 +75,6 @@ import (
 	"github.com/redis/go-redis/v9"
 	flag "github.com/spf13/pflag"
 	"github.com/volatiletech/null/v9"
-	goredis "github.com/zerodha/fastcache/stores/goredis/v9"
-	"github.com/zerodha/fastcache/v4"
 	"github.com/zerodha/logf"
 )
 
@@ -112,6 +110,13 @@ func initConfig(ko *koanf.Koanf) {
 			return key, val
 		},
 	}), nil)
+	if ko.String("app.server.client_ip_header") == "" {
+		header := "X-Client-IP"
+		if os.Getenv("RAILWAY_ENVIRONMENT_ID") != "" {
+			header = "X-Real-IP"
+		}
+		ko.Set("app.server.client_ip_header", header)
+	}
 }
 
 // validateConfig logs warnings/fatals for invalid config values.
@@ -699,8 +704,7 @@ func initNotifier() *notifier.Service {
 	return notifier.NewService(notifierProviders, ko.MustInt("notification.concurrency"), ko.MustInt("notification.queue_size"), initLogger("notifier"))
 }
 
-// unmarshalInboxConfig decodes an inbox's JSON config. Each inbox gets its own koanf instance: merging into the
-// global one let keys missing from one inbox inherit another inbox's values, and leaked inbox keys into app config.
+// unmarshalInboxConfig uses a separate parser for each inbox to keep missing fields empty.
 func unmarshalInboxConfig(raw json.RawMessage, out any) error {
 	k := koanf.New(".")
 	if err := k.Load(rawbytes.Provider([]byte(raw)), kjson.Parser()); err != nil {
@@ -795,14 +799,14 @@ func initLiveChatInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, u
 }
 
 // initWhatsAppInbox initializes a WhatsApp Cloud API inbox.
-func initWhatsAppInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, client *whatsappapi.Client, sourceUpdater whatsappChannel.SourceIDUpdater) (inbox.Inbox, error) {
+func initWhatsAppInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrStore inbox.UserStore, client *whatsappapi.Client, sourceUpdater whatsappChannel.SourceIDUpdater) (inbox.Inbox, error) {
 	lo := initLogger("whatsapp_inbox")
 	var config whatsappChannel.Config
 	if err := json.Unmarshal(inboxRecord.Config, &config); err != nil {
 		return nil, fmt.Errorf("unmarshalling whatsapp config for inbox %q: %w", inboxRecord.Name, err)
 	}
 
-	inb, err := whatsappChannel.New(msgStore, whatsappChannel.Opts{
+	inb, err := whatsappChannel.New(msgStore, usrStore, whatsappChannel.Opts{
 		ID:            inboxRecord.ID,
 		Name:          inboxRecord.Name,
 		Config:        config,
@@ -827,7 +831,7 @@ func makeInboxInitializer(mgr *inbox.Manager, signAvatarURL func(*null.String), 
 		case inbox.ChannelLiveChat:
 			return initLiveChatInbox(inboxR, msgStore, usrStore, signAvatarURL)
 		case inbox.ChannelWhatsApp:
-			return initWhatsAppInbox(inboxR, msgStore, waClient, sourceUpdater)
+			return initWhatsAppInbox(inboxR, msgStore, usrStore, waClient, sourceUpdater)
 		default:
 			return nil, fmt.Errorf("unknown inbox channel: %s", inboxR.Channel)
 		}
@@ -972,6 +976,7 @@ func buildProviders(o *oidc.Manager) ([]auth_.Provider, error) {
 			RedirectURL:  func() (string, error) { return o.RedirectURL(config.ID) },
 			ClientID:     config.ClientID,
 			ClientSecret: config.ClientSecret,
+			VerifyEmail:  config.VerifyEmail,
 		})
 	}
 	return providers, nil
@@ -1025,10 +1030,6 @@ func initRedis() *redis.Client {
 		Password: ko.String("redis.password"),
 		DB:       ko.Int("redis.db"),
 	})
-}
-
-func initFastCache(rdb *redis.Client) *fastcache.FastCache {
-	return fastcache.New(goredis.New(goredis.Config{Prefix: fastCachePrefix}, rdb))
 }
 
 // initRedis inits postgres DB.
@@ -1097,7 +1098,7 @@ func initPriority(db *sqlx.DB, i18n *i18n.I18n) *priority.Manager {
 }
 
 // initAI inits AI manager.
-func initAI(ctx context.Context, db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.Control) *ai.Manager {
+func initAI(ctx context.Context, db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.Control, settings *setting.Manager) *ai.Manager {
 	lo := initLogger("ai")
 	m, err := ai.New(ai.Opts{
 		Ctx:           ctx,
@@ -1106,6 +1107,7 @@ func initAI(ctx context.Context, db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.
 		I18n:          i18n,
 		EncryptionKey: ko.MustString("app.encryption_key"),
 		DialControl:   dialControl,
+		Settings:      settings,
 	})
 	if err != nil {
 		log.Fatalf("error initializing AI manager: %v", err)
@@ -1128,7 +1130,7 @@ func initHelpCenter(db *sqlx.DB, i18n *i18n.I18n, indexer helpcenter.ArticleInde
 }
 
 // initAIAgent inits the autonomous AI agent manager.
-func initAIAgent(db *sqlx.DB, i18n *i18n.I18n, aiManager *ai.Manager, convo *conversation.Manager, inboxManager *inbox.Manager, mediaManager *media.Manager, settingManager *setting.Manager, userManager *user.Manager, notifierService *notifier.Service, rdb *redis.Client) *aiagent.Manager {
+func initAIAgent(db *sqlx.DB, i18n *i18n.I18n, aiManager *ai.Manager, convo *conversation.Manager, inboxManager *inbox.Manager, mediaManager *media.Manager, settingManager *setting.Manager, userManager *user.Manager, attributes *customAttribute.Manager, notifierService *notifier.Service, rdb *redis.Client) *aiagent.Manager {
 	m, err := aiagent.New(aiagent.Opts{
 		DB:                 db,
 		Lo:                 initLogger("ai_agent"),
@@ -1136,7 +1138,7 @@ func initAIAgent(db *sqlx.DB, i18n *i18n.I18n, aiManager *ai.Manager, convo *con
 		QueueSize:          cmp.Or(ko.Int("ai_agent.queue_size"), 1000),
 		MaxSteps:           min(max(cmp.Or(ko.Int("ai_agent.max_steps"), 6), 1), 20),
 		MaxHistoryMessages: min(max(cmp.Or(ko.Int("ai_agent.max_history_messages"), 30), 5), 100),
-	}, aiManager, convo, inboxManager, mediaManager, settingManager, userManager, notifierService, rdb)
+	}, aiManager, convo, inboxManager, mediaManager, settingManager, userManager, attributes, notifierService, rdb)
 	if err != nil {
 		log.Fatalf("error initializing AI agent manager: %v", err)
 	}
@@ -1229,6 +1231,8 @@ func initWebhook(db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.Control) *webhoo
 		Timeout:       ko.MustDuration("webhook.timeout"),
 		EncryptionKey: ko.MustString("app.encryption_key"),
 		DialControl:   dialControl,
+		MaxRetries:    ko.Int("webhook.max_retries"),
+		RetryBackoff:  ko.Duration("webhook.retry_backoff"),
 	})
 	if err != nil {
 		log.Fatalf("error initializing webhook manager: %v", err)
@@ -1360,8 +1364,8 @@ func getLogLevel(lvl string) logf.Level {
 
 // initRateLimit initializes the rate limiter with default rules.
 // Defaults are used unless overridden in config.toml under [rate_limit.<name>].
-func initRateLimit(redisClient *redis.Client) *ratelimit.Limiter {
-	limiter := ratelimit.New(redisClient, initLogger("rate_limit"))
+func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.Limiter {
+	limiter := ratelimit.New(redisClient, initLogger("rate_limit"), clientIPHeader)
 
 	defaults := []struct {
 		Name string

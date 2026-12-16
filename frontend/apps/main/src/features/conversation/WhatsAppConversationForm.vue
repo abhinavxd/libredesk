@@ -24,7 +24,7 @@
       <div :class="ROW_CLASS">
         <div class="flex items-center gap-2">
           <span :class="ROW_LABEL_CLASS">{{ $t('globals.terms.to') }}</span>
-          <div class="w-fit shrink-0">
+          <div v-if="!selectedContact || phoneCountryCode" class="w-fit shrink-0">
             <ComboBox
               v-model="phoneCountryCode"
               :items="allCountries"
@@ -54,7 +54,6 @@
             type="tel"
             v-model="phoneNumber"
             :class="ROW_INPUT_CLASS"
-            inputmode="numeric"
             :aria-label="t('globals.terms.phoneNumber')"
             :placeholder="t('globals.messages.searchOrEnterNumber')"
             @input="handleSearchContacts"
@@ -72,8 +71,8 @@
           <template #default="{ contact }">
             <div class="min-w-0">
               <p class="font-medium">{{ contact.first_name }} {{ contact.last_name }}</p>
-              <p v-if="contact.phone_number" class="text-xs text-muted-foreground truncate">
-                {{ contact.phone_number }}
+              <p class="text-xs text-muted-foreground truncate">
+                {{ contactAddress(contact) }}
               </p>
               <p v-if="contact.email" class="text-xs text-muted-foreground truncate">
                 {{ contact.email }}
@@ -124,6 +123,7 @@
           <SelectAgentCombobox
             v-model="agentId"
             include-none
+            block-away-reassigning
             :button-class="isUnset(agentId) ? ROW_COMBOBOX_EMPTY_CLASS : ROW_COMBOBOX_CLASS"
           />
         </div>
@@ -206,6 +206,7 @@ import { useContactSearch } from './useContactSearch.js'
 import ContactSearchResults from './ContactSearchResults.vue'
 import api from '@/api'
 import { useNewConversationDraft } from './useNewConversationDraft.js'
+import { useClearBlockedSelfAssignee } from './useClearBlockedSelfAssignee.js'
 import {
   ROW_CLASS,
   ROW_LABEL_CLASS,
@@ -244,6 +245,7 @@ const {
 const inboxId = ref('')
 const teamId = ref(null)
 const agentId = ref(userStore.userID ? String(userStore.userID) : 'none')
+useClearBlockedSelfAssignee(() => agentId.value, () => (agentId.value = 'none'))
 const loading = ref(false)
 
 const selectedContact = ref(null)
@@ -254,17 +256,36 @@ const lastName = ref('')
 const phoneCountryCode = ref('')
 const phoneNumber = ref('')
 
+const accountId = computed(() =>
+  inboxStore.inboxes.find((inbox) => String(inbox.id) === inboxId.value)?.config?.waba_id
+)
+
+// WhatsApp numbers work across accounts. User IDs must belong to the sending account.
+const contactAddress = (contact) => {
+  const ids = contact?.channel_identities?.filter((id) => id.channel === 'whatsapp')
+  if (!ids?.length) return contact?.phone_number
+  const phone = ids.find((id) => /^\d+$/.test(id.identifier))
+  if (phone) return phone.identifier
+  return ids.find((id) => !inboxId.value || id.channel_account_ids?.includes(accountId.value))?.identifier
+}
+
+const contactCountryCode = (contact, address) =>
+  address === contact.phone_number ? contact.phone_number_country_code || '' : ''
+
+const setContact = (contact) => {
+  const address = contactAddress(contact)
+  selectedContact.value = address ? contact : null
+  phoneNumber.value = address || ''
+  phoneCountryCode.value = address ? contactCountryCode(contact, address) : ''
+  firstName.value = selectedContact.value?.first_name || ''
+  lastName.value = selectedContact.value?.last_name || ''
+}
+
 const { searchResults, highlightedIndex, handleSearchContacts, handleSearchKeydown, selectContact, clearSearchResults } =
   useContactSearch({
     getQuery: () => phoneNumber.value,
-    filterResults: (c) => c.phone_number,
-    onSelect: (contact) => {
-      selectedContact.value = contact
-      phoneNumber.value = contact.phone_number || ''
-      phoneCountryCode.value = contact.phone_number_country_code || ''
-      firstName.value = contact.first_name || ''
-      lastName.value = contact.last_name || ''
-    }
+    filterResults: contactAddress,
+    onSelect: setContact
   })
 
 const draft = useNewConversationDraft('whatsapp')
@@ -278,12 +299,14 @@ onMounted(() => {
       if (key in draft.value) field.value = draft.value[key]
     })
   }
-  if (props.initialContact?.phone_number) selectContact(props.initialContact)
+  if (props.initialContact) selectContact(props.initialContact)
 })
 
 defineExpose({ focus: () => phoneInputRef.value?.$el?.focus() })
 
 watch(inboxId, (id) => {
+  clearSearchResults()
+  if (selectedContact.value) setContact(selectedContact.value)
   const selection = templateDraft?.inboxId === id
     ? { templateId: templateDraft.templateId, params: templateDraft.templateParams }
     : {}
@@ -307,7 +330,7 @@ watch([selectedContact, ...Object.values(DRAFT_FIELDS), selectedTemplate, templa
 watch(
   () => props.initialContact,
   (contact) => {
-    if (contact?.phone_number) selectContact(contact)
+    if (contact) selectContact(contact)
   }
 )
 
@@ -360,11 +383,9 @@ const canSubmit = computed(
 )
 
 watch([phoneNumber, phoneCountryCode], ([num, code]) => {
-  if (!selectedContact.value) return
-  if (
-    num !== (selectedContact.value.phone_number || '') ||
-    code !== (selectedContact.value.phone_number_country_code || '')
-  ) {
+  const contact = selectedContact.value
+  if (!contact) return
+  if (num !== contactAddress(contact) || code !== contactCountryCode(contact, num)) {
     selectedContact.value = null
     firstName.value = ''
     lastName.value = ''

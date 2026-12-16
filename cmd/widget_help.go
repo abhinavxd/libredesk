@@ -7,7 +7,6 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
-	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/zerodha/fastglue"
 )
 
@@ -130,14 +129,6 @@ func widgetHelpCenter(r *fastglue.Request) (hcmodels.HelpCenter, livechat.HelpAu
 		return hcmodels.HelpCenter{}, audience, nil
 	}
 	return helpCenter, audience, nil
-}
-
-func widgetContact(r *fastglue.Request) (umodels.User, error) {
-	id, err := getWidgetContactID(r)
-	if err != nil {
-		return umodels.User{}, nil
-	}
-	return r.Context.(*App).user.GetContactOrVisitor(id, "")
 }
 
 func hasHelpHomeApp(config livechat.Config) bool {

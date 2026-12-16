@@ -3,6 +3,7 @@ package aiagent
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/aiagent/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
@@ -50,9 +51,9 @@ const noContactIdentityNote = "You do not have any identifying details for this 
 // verificationNote guides the OTP flow; the actual gate is enforced server-side, this only shapes UX.
 const verificationNote = `This customer is not verified yet. Some tools need a verified customer and will tell you so if you call them too early. To verify:
 - If a tool reports the customer is not verified, or you need to act on their account, verify them first.
-- If the customer has no email yet, ask for their email and call set_contact_email with it.
+- If set_contact_email is available, use it to save a missing or corrected email before sending a code. Ask for the address if needed.
+- Otherwise, only the saved email can be verified. If the customer cannot use it, explain that they need help from a human agent.
 - Call send_email_verification to email them a one-time code, then tell them you have sent a code and ask them to reply with it. Never ask for or accept the code by any other means, and never state the code yourself.
-- If the customer gives a different email from the one the code went to (for example after their account could not be located), call set_contact_email with the new email, then send_email_verification again.
 - When they reply with the code, call check_email_verification with it. Once it succeeds, retry the tool you needed.
 - Call check_email_verification for every code the customer sends, including after an earlier code was rejected. Never tell them a code is wrong unless that tool just said so.
 Do not claim the customer is verified until check_email_verification has succeeded.`
@@ -111,8 +112,17 @@ func contactFieldLines(c cmodels.ConversationContact) []string {
 }
 
 // customerContextBlock assembles customer-provided data (contact fields, subject, conversation attributes) into one delimited block, or "" when nothing is known.
-func customerContextBlock(conv cmodels.Conversation, contactLines []string) string {
+func customerContextBlock(conv cmodels.Conversation, contactLines []string, loc *time.Location) string {
 	lines := contactLines
+	if conv.ReferenceNumber != "" {
+		lines = append(lines, "- Conversation reference: "+conv.ReferenceNumber)
+	}
+	if conv.InboxChannel != "" {
+		lines = append(lines, "- Channel: "+conv.InboxChannel)
+	}
+	if !conv.CreatedAt.IsZero() {
+		lines = append(lines, "- Conversation started: "+conv.CreatedAt.In(loc).Format(time.RFC3339))
+	}
 	if subject := strings.TrimSpace(conv.Subject.String); subject != "" {
 		lines = append(lines, "- Conversation subject: "+subject)
 	}

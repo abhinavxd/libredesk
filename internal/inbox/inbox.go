@@ -90,6 +90,7 @@ type MessageStore interface {
 
 // UserStore defines methods for fetching user information.
 type UserStore interface {
+	GetChannelRecipientContext(ctx context.Context, contactID int, channel, accountID string) (string, error)
 	GetAgent(id int, email string) (umodels.User, error)
 	IsEmailBlocked(email string) (bool, error)
 }
@@ -451,10 +452,6 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 
-		if len(updateCfg.IMAP) == 0 {
-			return imodels.Inbox{}, envelope.NewError(envelope.InputError, m.i18n.T("inbox.emptyIMAP"), nil)
-		}
-
 		if len(updateCfg.SMTP) == 0 {
 			return imodels.Inbox{}, envelope.NewError(envelope.InputError, m.i18n.T("inbox.emptySMTP"), nil)
 		}
@@ -661,6 +658,14 @@ func (m *Manager) StartAliasVerification(ctx context.Context, id int, address st
 	idx := slices.IndexFunc(inbox.Aliases, func(alias imodels.EmailAlias) bool { return strings.EqualFold(alias.Email, normalized) })
 	if idx < 0 {
 		return envelope.NewError(envelope.InputError, m.i18n.T("admin.inbox.aliases.saveBeforeVerify"), nil)
+	}
+	// Verification completes when IMAP reads back the message sent here.
+	var cfg imodels.Config
+	if err := json.Unmarshal(inbox.Config, &cfg); err != nil {
+		return m.persistenceError("reading email config", err)
+	}
+	if len(cfg.IMAP) == 0 {
+		return envelope.NewError(envelope.InputError, m.i18n.T("inbox.emptyIMAP"), nil)
 	}
 	runtimeInbox, err := m.Get(id)
 	if err != nil {

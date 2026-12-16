@@ -7,6 +7,23 @@ export const FROM_NAME_TEMPLATE_VARS = ['.Agent.FirstName', '.Agent.LastName', '
 // Multi-tenant authorities cannot issue app-only tokens for a specific organisation.
 const SHARED_TENANTS = ['common', 'organizations', 'consumers']
 
+const createImapSchema = (t, authType) => z.object({
+  host: z.string().min(1, t('globals.messages.required')),
+  port: z.number().min(1).max(65535),
+  mailbox: z.string().min(1, t('globals.messages.required')),
+  username: z.string().min(1, t('globals.messages.required')),
+  password: authType === AUTH_TYPE_PASSWORD ? z.string().min(1, t('globals.messages.required')) : z.string().optional(),
+  tls_type: z.enum(['none', 'starttls', 'tls']),
+  tls_skip_verify: z.boolean().optional(),
+  scan_inbox_since: z.string().min(1, t('globals.messages.required')).refine(isGoDuration, {
+    message: t('validation.invalidDuration')
+  }),
+  read_interval: z.string().min(1, t('globals.messages.required')).refine(isGoDuration, {
+    message: t('validation.invalidDuration')
+  })
+})
+
+// imap is validated only while IMAP is on; a send-only inbox is saved with none.
 export const createFormSchema = (t) => z.object({
   name: z.string().min(1, t('globals.messages.required')),
   from: z.string().min(1, t('globals.messages.required')),
@@ -41,21 +58,8 @@ export const createFormSchema = (t) => z.object({
     refresh_token: z.string().optional(),
     tenant_id: z.string().optional()
   }).optional(),
-  imap: z.object({
-    host: z.string().min(1, t('globals.messages.required')),
-    port: z.number().min(1).max(65535),
-    mailbox: z.string().min(1, t('globals.messages.required')),
-    username: z.string().min(1, t('globals.messages.required')),
-    password: z.string().default(''),
-    tls_type: z.enum(['none', 'starttls', 'tls']),
-    tls_skip_verify: z.boolean().optional(),
-    scan_inbox_since: z.string().min(1, t('globals.messages.required')).refine(isGoDuration, {
-      message: t('validation.invalidDuration')
-    }),
-    read_interval: z.string().min(1, t('globals.messages.required')).refine(isGoDuration, {
-      message: t('validation.invalidDuration')
-    })
-  }),
+  imap_enabled: z.boolean().optional().default(true),
+  imap: z.any().optional(),
   smtp: z.object({
     host: z.string().min(1, t('globals.messages.required')),
     port: z.number().min(1).max(65535),
@@ -77,7 +81,6 @@ export const createFormSchema = (t) => z.object({
 }).superRefine((values, ctx) => {
   const required = (path) => ctx.addIssue({ code: 'custom', path, message: t('globals.messages.required') })
   if (values.auth_type === AUTH_TYPE_PASSWORD) {
-    if (!values.imap.password) required(['imap', 'password'])
     if (values.smtp.auth_protocol !== 'none') {
       for (const field of ['username', 'password']) {
         if (!values.smtp[field]) required(['smtp', field])
@@ -101,5 +104,13 @@ export const createFormSchema = (t) => z.object({
       ctx.addIssue({ code: 'custom', path: ['aliases', index, 'email'], message: t('globals.messages.errorAlreadyExists') })
     }
     seen.add(alias)
+  }
+  if (values.imap_enabled !== false) {
+    const result = createImapSchema(t, values.auth_type).safeParse(values.imap)
+    if (!result.success) {
+      for (const issue of result.error.issues) {
+        ctx.addIssue({ ...issue, path: ['imap', ...issue.path] })
+      }
+    }
   }
 })

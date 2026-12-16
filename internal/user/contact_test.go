@@ -1,9 +1,13 @@
 package user
 
 import (
+	"encoding/json/v2"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/jmoiron/sqlx"
@@ -88,6 +92,46 @@ func insertVisitor(t *testing.T, db *sqlx.DB, email string) int {
 		t.Fatalf("inserting visitor: %v", err)
 	}
 	return id
+}
+
+func TestChannelIdentityIsolation(t *testing.T) {
+	u, db := newTestManager(t)
+	first := newContact("first@example.com", "", "First", "")
+	second := newContact("second@example.com", "", "Second", "")
+	resolve(t, u, first, models.ContactReuse)
+	resolve(t, u, second, models.ContactReuse)
+	before := time.Unix(100, 0)
+	if err := u.LinkChannelReceipt(first.ID, "email", "shared", "account", before); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.LinkChannelReceipt(second.ID, "livechat", "shared", "account", before); err != nil {
+		t.Fatal(err)
+	}
+	change := ChannelIdentityChange{OldUserID: "shared", NewUserID: "new", AccountID: "account", ChangedAt: time.Unix(200, 0)}
+	if err := u.UpdateChannelIdentities("livechat", change); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		channel, recipient       string
+		contactID, previousOwner int
+	}{
+		{"email", "shared", first.ID, 0},
+		{"livechat", "new", second.ID, second.ID},
+	} {
+		if got, err := u.GetChannelRecipient(tc.contactID, tc.channel, "account"); err != nil || got != tc.recipient {
+			t.Errorf("%s recipient = %q, want %q, %v", tc.channel, got, tc.recipient, err)
+		}
+		if got, err := u.ResolveHistoricalSender(tc.channel, []string{"shared"}, before, "" /** phone **/); err != nil || got != tc.previousOwner {
+			t.Errorf("%s previous owner = %d, want %d, %v", tc.channel, got, tc.previousOwner, err)
+		}
+		if err := u.UpdateChannelUsername(first.ID, tc.channel, tc.recipient, before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var namesMatch bool
+	if err := db.Get(&namesMatch, `SELECT meta->>'email_username' = 'shared' AND meta->>'livechat_username' = 'new' FROM users WHERE id = $1`, first.ID); err != nil || !namesMatch {
+		t.Fatalf("channel usernames were not stored separately: %v", err)
+	}
 }
 
 func TestResolveContactReuse(t *testing.T) {
@@ -413,4 +457,157 @@ func TestResolveContactConcurrent(t *testing.T) {
 	race(models.ContactReuse, "race-reuse-ext@example.com", "ext-race-reuse")
 	race(models.ContactSync, "race-sync@example.com", "")
 	race(models.ContactSync, "race-sync-ext@example.com", "ext-race-sync")
+}
+
+func TestUpdateContactPreservesConcurrentAvatarChanges(t *testing.T) {
+	u, _ := newTestManager(t)
+	contact := newContact("alice@example.com", "", "Alice", "Original")
+	resolve(t, u, contact, models.ContactReuse)
+	if err := u.UpdateAvatar(contact.ID, "/uploads/first"); err != nil {
+		t.Fatal(err)
+	}
+	edit, err := u.GetContactOrVisitor(contact.ID, "" /** email **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.LastName = "Updated"
+
+	for _, tc := range []struct {
+		name         string
+		current      string
+		removeAvatar bool
+		want         null.String
+	}{
+		{"keep replacement", "/uploads/second", false, null.StringFrom("/uploads/second")},
+		{"explicit removal", "/uploads/first", true, null.String{}},
+		{"keep removed", "", false, null.String{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := u.UpdateAvatar(contact.ID, tc.current); err != nil {
+				t.Fatal(err)
+			}
+			if err := u.UpdateContact(contact.ID, edit, tc.removeAvatar); err != nil {
+				t.Fatal(err)
+			}
+			got, err := u.GetContactOrVisitor(contact.ID, "" /** email **/)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.LastName != edit.LastName || got.AvatarURL != tc.want {
+				t.Fatalf("last name = %q, avatar = %v, want %q and %v", got.LastName, got.AvatarURL, edit.LastName, tc.want)
+			}
+		})
+	}
+}
+
+func TestContactListSearch(t *testing.T) {
+	u, db := newTestManager(t)
+	if _, err := db.Exec(`
+		INSERT INTO users (type, email, first_name, last_name, phone_number, deleted_at) VALUES
+		('contact', 'person-one@example.test', 'Jane', 'Doe', NULL, NULL),
+		('contact', 'person-two@example.test', 'Jane', 'Doe', NULL, NULL),
+		('contact', 'null-last@example.test', 'Quintessa', NULL, NULL, NULL),
+		('contact', 'emailneedle681@example.test', 'Different', 'Alias', NULL, NULL),
+		('contact', 'phone-only@example.test', 'Different', 'Phone', '+449876543210', NULL),
+		('contact', NULL, 'Noemail', 'Customer', '+12025550181', NULL),
+		('contact', NULL, 'Single', NULL, NULL, NULL),
+		('visitor', NULL, 'Noemail', 'Customer', '+12025550181', NULL),
+		('agent', NULL, 'Noemail', 'Customer', '+12025550181', NULL),
+		('ai_assistant', NULL, 'Noemail', 'Customer', NULL, NULL),
+		('contact', NULL, 'Noemail', 'Customer', '+12025550181', now()),
+		('contact', 'System', 'Noemail', 'Customer', '+12025550181', NULL),
+		('contact', 'percent@example.test', 'Rate%value', '', NULL, NULL),
+		('contact', 'underscore@example.test', 'Under_score', '', NULL, NULL),
+		('contact', 'slash@example.test', 'Back\slash', '', NULL, NULL),
+		('visitor', 'visitor@example.test', 'Visitorfixture', '', NULL, NULL),
+		('agent', 'agent@example.test', 'Jane', 'Doe', NULL, NULL),
+		('contact', 'deleted@example.test', 'Jane', 'Doe', NULL, now())
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	filtersFor := func(term string) string {
+		t.Helper()
+		filter := dbutil.FilterNode{Logic: "OR"}
+		for _, field := range []string{"email", "phone_number", "full_name"} {
+			filter.Rules = append(filter.Rules, dbutil.FilterNode{Model: "users", Field: field, Operator: "ilike", Value: term})
+		}
+		data, err := json.Marshal(filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	for _, tc := range []struct {
+		term string
+		want []string
+	}{
+		{"jAnE", []string{"person-one@example.test", "person-two@example.test"}},
+		{"Doe", []string{"person-one@example.test", "person-two@example.test"}},
+		{"Jane Doe", []string{"person-one@example.test", "person-two@example.test"}},
+		{"ane Do", []string{"person-one@example.test", "person-two@example.test"}},
+		{"Quintessa", []string{"null-last@example.test"}},
+		{"emailneedle681", []string{"emailneedle681@example.test"}},
+		{"9876543210", []string{"phone-only@example.test"}},
+		{"Noemail Customer", []string{""}},
+		{"Single", []string{""}},
+		{"2025550181", []string{""}},
+		{"Visitorfixture", []string{"visitor@example.test"}},
+		{"Rate%value", []string{"percent@example.test"}},
+		{"Under_score", []string{"underscore@example.test"}},
+		{`Back\slash`, []string{"slash@example.test"}},
+		{"no-matching-contact", nil},
+	} {
+		t.Run(tc.term, func(t *testing.T) {
+			page, pageSize := 1, 15
+			results, err := u.GetContacts(page, pageSize, "asc", "users.email", filtersFor(tc.term), "UTC")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var emails []string
+			for _, contact := range results {
+				emails = append(emails, contact.Email.String)
+				if contact.Total != len(tc.want) {
+					t.Fatalf("total = %d, want %d", contact.Total, len(tc.want))
+				}
+			}
+			if !slices.Equal(emails, tc.want) {
+				t.Fatalf("emails = %v, want %v", emails, tc.want)
+			}
+		})
+	}
+
+	pageSize := 1
+	for index, email := range []string{"person-one@example.test", "person-two@example.test"} {
+		results, err := u.GetContacts(index+1, pageSize, "asc", "users.email", filtersFor("Jane Doe"), "UTC")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Email.String != email || results[0].Total != 2 {
+			t.Fatalf("page %d = %+v, want %s with total 2", index+1, results, email)
+		}
+	}
+
+	page, assistantPageSize := 1, 15
+	assistants, err := u.GetAllUsers(page, assistantPageSize, []string{models.UserTypeAIAssistant}, "asc", "users.email", filtersFor("Noemail Customer"), "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assistants) != 1 || assistants[0].Email.Valid {
+		t.Fatalf("assistants without email = %+v, want one assistant", assistants)
+	}
+	for _, name := range []string{"Quintessa", "Single"} {
+		var id int
+		if err := db.Get(&id, `SELECT id FROM users WHERE first_name = $1`, name); err != nil {
+			t.Fatal(err)
+		}
+		contact, err := u.GetContactOrVisitor(id, "" /** email **/)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if contact.ID != id || contact.LastName != "" {
+			t.Fatalf("contact = %+v, want %d with empty last name", contact, id)
+		}
+	}
 }

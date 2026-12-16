@@ -3,6 +3,7 @@ package conversation
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,10 +11,18 @@ import (
 	"unicode/utf8"
 
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/dbutil"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	"github.com/abhinavxd/libredesk/internal/template"
+	tmodels "github.com/abhinavxd/libredesk/internal/template/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/abhinavxd/libredesk/internal/whatsapp"
+	"github.com/abhinavxd/libredesk/internal/ws"
+	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
+	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -55,6 +64,130 @@ func (s citationSettingsStore) GetAppRootURL() (string, error) {
 		(*s.lookups)++
 	}
 	return s.rootURL, nil
+}
+
+func TestReplyStatusIdentifiesPendingMessage(t *testing.T) {
+	db := testutil.NewDB(t, "reply_status")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t), wsHub: ws.NewHub(&lo, nil /** userStore **/), webhookStore: whatsAppReplyWebhook{}}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	convID, _, senderID := seedOutgoingOrderTest(t, db)
+	if _, err := db.Exec(`UPDATE users SET last_name = '' WHERE id = $1`, senderID); err != nil {
+		t.Fatal(err)
+	}
+	id := insertPendingMessage(t, db, convID, senderID, "Reply")
+	if _, err := db.Exec(`UPDATE conversation_messages SET meta = '{"echo_id":"pending-1"}', source_id = 'wamid.1' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	var reply models.Message
+	if err := m.q.GetOutgoingPendingMessages.Get(&reply, pq.Array([]int{})); err != nil {
+		t.Fatal(err)
+	}
+	client := &ws.Client{Send: make(chan wsmodels.WSMessage, 2)}
+	m.wsHub.SubscribeOpenConv(client, reply.ConversationUUID)
+	if err := m.UpdateMessageStatus(&reply, models.MessageStatusSent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ApplyWhatsAppMessageStatus(whatsapp.ParsedStatus{
+		MessageID: reply.SourceID.String, Status: WhatsAppStatusFailed, Timestamp: time.Now(), UserMsg: "Rejected",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{models.MessageStatusSent, models.MessageStatusFailed} {
+		select {
+		case update := <-client.Send:
+			var event struct {
+				Type string         `json:"type"`
+				Data map[string]any `json:"data"`
+			}
+			if err := json.Unmarshal(update.Data, &event); err != nil {
+				t.Fatal(err)
+			}
+			data := event.Data
+			if event.Type != wsmodels.MessageTypeMessageUpdate || data["status"] != status || data["echo_id"] != "pending-1" ||
+				data["uuid"] != reply.UUID || data["id"] != float64(id) || data["created_at"] != reply.CreatedAt.Format(time.RFC3339Nano) {
+				t.Fatalf("wrong %s update: %s", status, update.Data)
+			}
+		default:
+			t.Fatalf("missing %s update", status)
+		}
+	}
+}
+
+func TestAIConversationMessagesFilterBeforePagination(t *testing.T) {
+	db := testutil.NewDB(t, "ai_message_history")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var contactID, inboxID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Support', 'livechat') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		replies int
+		surveys int
+		limit   int
+	}{
+		{name: "complete page with a survey", replies: 14, surveys: 1, limit: 15},
+		{name: "newer surveys fill a page", replies: 1, surveys: 20, limit: 15},
+		{name: "older replies omitted", replies: 16, surveys: 3, limit: 15},
+		{name: "single message limit", replies: 2, surveys: 20, limit: 1},
+		{name: "surveys only", surveys: 20, limit: 15},
+		{name: "empty", limit: 15},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var conv models.Conversation
+			if err := db.QueryRow(`INSERT INTO conversations (contact_id, inbox_id, status_id)
+				VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1)) RETURNING id, uuid`, contactID, inboxID).Scan(&conv.ID, &conv.UUID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO conversation_messages (conversation_id, type, status, sender_id, sender_type, content, text_content, content_type, created_at)
+				SELECT $1, 'incoming', 'received', $2, 'contact', 'reply ' || n, 'reply ' || n, 'text', '2026-11-01 10:00:00Z'::timestamptz
+				FROM generate_series(1, $3::int) AS n`, conv.ID, contactID, tc.replies); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO conversation_messages (conversation_id, type, status, sender_id, sender_type, content, text_content, content_type, meta, created_at)
+				SELECT $1, 'outgoing', 'sent', $2, 'agent', 'rate us', 'rate us', 'text', '{"is_csat":true}'::jsonb, '2026-11-02 10:00:00Z'::timestamptz
+				FROM generate_series(1, $3::int)`, conv.ID, contactID, tc.surveys); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO conversation_messages (conversation_id, type, status, sender_id, sender_type, content, text_content, content_type, private)
+				VALUES ($1, 'outgoing', 'sent', $2, 'agent', 'private note', 'private note', 'text', true)`, conv.ID, contactID); err != nil {
+				t.Fatal(err)
+			}
+			messages, _, err := m.GetAIConversationMessages(conv.UUID, 1 /** page **/, tc.limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(messages) != min(tc.replies, tc.limit) {
+				t.Fatalf("eligible replies missing: got %d, want %d", len(messages), min(tc.replies, tc.limit))
+			}
+			for i, msg := range messages {
+				if msg.Total != tc.replies || msg.Private || msg.HasCSAT() || msg.TextContent != fmt.Sprintf("reply %d", tc.replies-i) {
+					t.Fatalf("incorrect AI history: %#v", messages)
+				}
+			}
+			if got := strings.Contains(models.Transcript(messages, tc.limit, time.UTC), "Earlier messages are omitted"); got != (tc.replies > tc.limit) {
+				t.Fatalf("incorrect history notice for %d replies and %d surveys", tc.replies, tc.surveys)
+			}
+			private := false
+			all, _, err := m.GetConversationMessages(conv.UUID, 1 /** page **/, tc.limit, &private, []string{models.MessageIncoming, models.MessageOutgoing})
+			if err != nil || len(all) != min(tc.replies+tc.surveys, tc.limit) {
+				t.Fatalf("generic history changed: %#v, error %v", all, err)
+			}
+			if len(all) > 0 && all[0].Total != tc.replies+tc.surveys {
+				t.Fatalf("generic total lost surveys: %#v", all)
+			}
+		})
+	}
 }
 
 func TestImgSrcUploadsPattern(t *testing.T) {
@@ -884,6 +1017,135 @@ func TestContinuityEmailArticleReferences(t *testing.T) {
 		if got, _ := m.renderContinuityEmailContent(messages, "" /* websiteURL */); got != stored {
 			t.Fatal("unavailable references changed the offline email")
 		}
+	}
+}
+
+func TestOutgoingEmailRendering(t *testing.T) {
+	db := testutil.NewDB(t, "outgoing_email_rendering")
+	lo := logf.New(logf.Opts{})
+	lang := testutil.NewI18n(t)
+	templates, err := template.New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := umodels.User{FirstName: "Alex"}
+	if err := db.Get(&agent.ID, `INSERT INTO users (type, first_name, email) VALUES ('agent', $1, 'alex@example.com') RETURNING id`, agent.FirstName); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{lo: &lo, i18n: lang, template: templates, userStore: replyUserStore{agent: agent}}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var conv models.Conversation
+	if err := db.Get(&conv, `
+		WITH contact AS (
+			INSERT INTO users (type, first_name, last_name, email)
+			VALUES ('contact', '<i>Sam</i>', 'A & B', 'sam@example.com') RETURNING id
+		), mailbox AS (
+			INSERT INTO inboxes (channel, name, "from") VALUES ('email', 'Support', 'help@example.com') RETURNING id
+		)
+		INSERT INTO conversations (contact_id, inbox_id, status_id, subject)
+		SELECT contact.id, mailbox.id, (SELECT id FROM conversation_statuses LIMIT 1), 'A & <b>B</b> {{ .Author.FirstName }}'
+		FROM contact, mailbox
+		RETURNING id, uuid, contact_id`); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content_type, text_content, private, meta)
+		VALUES ($1, $2, 'contact', 'incoming', 'received', 'text', $3, false, '{}'),
+		       ($1, $2, 'contact', 'incoming', 'received', 'text', '   ', false, '{}'),
+		       ($1, $4, 'agent', 'outgoing', 'sent', 'text', 'Earlier & public', false, '{"to":["sam@example.com"]}'),
+		       ($1, $4, 'agent', 'outgoing', 'sent', 'text', 'Private note', true, '{"to":["sam@example.com"]}')`,
+		conv.ID, conv.ContactID, "One & two\n<em>Three</em>\n\nOn Tue wrote:\n> Old reply", agent.ID)
+
+	const editor = `<p>Hello <strong>{{ .Contact.FirstName }}</strong></p><p>Regarding {{ .Conversation.Subject }}</p>`
+	const wantReply = `<p>Hello <strong>&lt;i&gt;Sam&lt;/i&gt;</strong></p><p>Regarding A &amp; &lt;b&gt;B&lt;/b&gt; {{ .Author.FirstName }}</p>`
+	reply := m.RenderStaffTemplate(conv.UUID, agent.ID, editor)
+	if reply != wantReply {
+		t.Fatalf("editor reply = %q, want %q", reply, wantReply)
+	}
+	msg := models.Message{
+		ID:             insertPendingMessage(t, db, conv.ID, agent.ID, reply),
+		ConversationID: conv.ID, ConversationUUID: conv.UUID, SenderID: agent.ID, Content: reply,
+	}
+	render := func(t *testing.T, message models.Message, want string) {
+		t.Helper()
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &message); err != nil {
+			t.Fatal(err)
+		}
+		if message.Content != want {
+			t.Fatalf("outgoing email = %q, want %q", message.Content, want)
+		}
+	}
+	t.Run("without a default layout", func(t *testing.T) {
+		render(t, msg, wantReply)
+	})
+
+	const layout = `<header>{{ .Recipient.FullName }}</header>{{ template "content" . }}` +
+		`{{ range .PreviousMessages }}<blockquote>{{ .SenderName }} ({{ .SenderEmail }})<br>{{ .Content }}</blockquote>{{ end }}` +
+		`<footer>{{ .Author.FirstName }}</footer>`
+	if _, err := templates.Create(tmodels.Template{Name: "With history", Type: template.TypeEmailOutgoing, Body: layout, IsDefault: true}); err != nil {
+		t.Fatal(err)
+	}
+	const header = `<header>&lt;i&gt;Sam&lt;/i&gt; A &amp; B</header>`
+	const history = `<blockquote>Alex (alex@example.com)<br>Earlier &amp; public</blockquote>` +
+		`<blockquote>&lt;i&gt;Sam&lt;/i&gt; A &amp; B (sam@example.com)<br>One &amp; two<br>&lt;em&gt;Three&lt;/em&gt;</blockquote>`
+	const footer = `<footer>Alex</footer>`
+	t.Run("include public history without quoted replies", func(t *testing.T) {
+		render(t, msg, header+wantReply+history+footer)
+	})
+	t.Run("omit history for continuity emails", func(t *testing.T) {
+		continuity := msg
+		continuity.Meta = json.RawMessage(`{"continuity_email":true}`)
+		render(t, continuity, header+wantReply+footer)
+	})
+	t.Run("missing conversation preserves the draft and stops email delivery", func(t *testing.T) {
+		missing := msg
+		missing.ConversationUUID = testUUID
+		if got := m.RenderStaffTemplate(missing.ConversationUUID, agent.ID, editor); got != editor {
+			t.Fatalf("draft changed to %q", got)
+		}
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &missing); err == nil || missing.Content != reply {
+			t.Fatalf("missing conversation returned %q, %v", missing.Content, err)
+		}
+	})
+	t.Run("missing sender", func(t *testing.T) {
+		unavailable := errors.New("sender unavailable")
+		withoutSender := &Manager{q: m.q, lo: &lo, i18n: lang, userStore: replyUserStore{err: unavailable}}
+		if _, err := withoutSender.BuildTemplateData(conv.UUID, agent.ID); !errors.Is(err, unavailable) {
+			t.Fatalf("expected sender error, got %v", err)
+		}
+	})
+	t.Run("layout without a visible reply stops delivery", func(t *testing.T) {
+		const hidden = `{{ if .IsContinuityEmail }}{{ template "content" . }}{{ end }}`
+		db.MustExec(`UPDATE templates SET body = $1 WHERE is_default`, hidden)
+		t.Cleanup(func() { db.MustExec(`UPDATE templates SET body = $1 WHERE is_default`, layout) })
+		hiddenReply := msg
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &hiddenReply); err == nil || hiddenReply.Content != "" {
+			t.Fatalf("hidden reply returned %q, %v", hiddenReply.Content, err)
+		}
+	})
+	t.Run("missing history still sends the reply", func(t *testing.T) {
+		if err := m.q.GetPreviousMessages.Close(); err != nil {
+			t.Fatal(err)
+		}
+		render(t, msg, header+wantReply+footer)
+	})
+}
+
+func TestMessageRenderingOutsideEmail(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo}
+	for _, channel := range []string{inbox.ChannelLiveChat, inbox.ChannelWhatsApp} {
+		t.Run(channel, func(t *testing.T) {
+			const reply = "Thanks for your message"
+			msg := models.Message{Content: reply}
+			if err := m.RenderMessageInTemplate(channel, &msg); err != nil || msg.Content != reply {
+				t.Fatalf("chat reply = %q, %v", msg.Content, err)
+			}
+		})
+	}
+	if err := m.RenderMessageInTemplate("unknown", &models.Message{}); err == nil {
+		t.Fatal("accepted unknown inbox channel")
 	}
 }
 

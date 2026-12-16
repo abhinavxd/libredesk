@@ -173,6 +173,10 @@ describe('Email Inbox Form Schema', () => {
             expect(() => schema.parse(appOnly)).not.toThrow()
         })
 
+        test('allows sending without an IMAP configuration', () => {
+            expect(issuePaths({ ...appOnly, imap_enabled: false, imap: undefined })).toEqual([])
+        })
+
         test('requires tenant, client ID and secret', () => {
             for (const field of ['tenant_id', 'client_id', 'client_secret']) {
                 for (const value of ['', '  ', undefined]) {
@@ -199,6 +203,25 @@ describe('Email Inbox Form Schema', () => {
     test('imap block missing', () => {
         const { imap, ...form } = validForm
         expect(() => schema.parse(form)).toThrow()
+    })
+
+    test('imap off needs no imap block', () => {
+        const { imap, ...form } = validForm
+        expect(() => schema.parse({ ...form, imap_enabled: false })).not.toThrow()
+    })
+
+    test('imap off ignores an invalid imap block', () => {
+        expect(() => schema.parse({ ...withImap({ host: '' }), imap_enabled: false })).not.toThrow()
+    })
+
+    test('imap on still validates the imap block', () => {
+        expect(() => schema.parse({ ...withImap({ host: '' }), imap_enabled: true })).toThrow()
+    })
+
+    test('imap errors keep their imap.* path', () => {
+        const result = schema.safeParse(withImap({ host: '' }))
+        expect(result.success).toBe(false)
+        expect(result.error.issues.some((i) => i.path.join('.') === 'imap.host')).toBe(true)
     })
 
     test('imap host empty', () => {
