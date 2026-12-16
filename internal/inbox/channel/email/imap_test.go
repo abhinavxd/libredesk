@@ -1745,6 +1745,58 @@ func TestReadMailboxLogsDeadlineAndAllowsNextScan(t *testing.T) {
 	require.Len(t, e.messageStore.(*fakeMessageStore).enqueued, 1)
 }
 
+func TestProcessMailboxRejectsTruncatedMessage(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	serverDone := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverDone <- err
+			return
+		}
+		defer conn.Close()
+		serverDone <- serveStalledMailbox(conn, "truncated_body", nil /* stalled */)
+	}()
+	var logs bytes.Buffer
+	logger := logf.New(logf.Opts{Writer: &logs})
+	store := &fakeMessageStore{}
+	e := &Email{primary: "support@example.com", lo: &logger, messageStore: store, userStore: fakeUserStore{}}
+	cfg := imodels.IMAPConfig{
+		Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
+		Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none",
+	}
+	require.NoError(t, e.processMailbox(t.Context(), time.Hour, cfg))
+	require.NoError(t, <-serverDone)
+	require.Empty(t, store.enqueued)
+	require.Contains(t, logs.String(), "unexpected EOF")
+}
+
+func TestProcessMailboxIPv6Host(t *testing.T) {
+	listener, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			io.WriteString(conn, "* BYE reached server\r\n")
+			conn.Close()
+		}
+	}()
+	logger := logf.New(logf.Opts{Writer: io.Discard})
+	e := &Email{lo: &logger}
+	for _, host := range []string{"::1", "[::1]"} {
+		cfg := imodels.IMAPConfig{Host: host, Port: listener.Addr().(*net.TCPAddr).Port, TLSType: "none"}
+		require.ErrorContains(t, e.processMailbox(t.Context(), time.Hour, cfg), "reached server")
+	}
+}
+
 func TestProcessMailboxGreeting(t *testing.T) {
 	certServer := httptest.NewTLSServer(nil /* handler */)
 	t.Cleanup(certServer.Close)
@@ -2040,6 +2092,10 @@ func serveStalledMailbox(conn net.Conn, stage string, stalled chan<- struct{}) e
 			} else {
 				if stage == "body" {
 					return waitForClose()
+				}
+				if stage == "truncated_body" {
+					_, err := fmt.Fprintf(conn, "* 1 FETCH (BODY[] {%d}\r\n%s", len(raw)+1, raw)
+					return err
 				}
 				if stage == "literal" {
 					if _, err := io.WriteString(conn, "* 1 FETCH (BODY[] {1024}\r\npartial body"); err != nil {

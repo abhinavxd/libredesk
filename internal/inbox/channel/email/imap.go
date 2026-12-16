@@ -146,7 +146,9 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 		return fmt.Errorf("unknown IMAP TLS type: %q", cfg.TLSType)
 	}
 
-	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	// JoinHostPort adds its own brackets around IPv6 addresses.
+	host := strings.Trim(cfg.Host, "[]")
+	address := net.JoinHostPort(host, strconv.Itoa(cfg.Port))
 	dialer := net.Dialer{Timeout: imapDialTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
@@ -160,7 +162,7 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 	stream := &imapConn{Conn: conn, timeout: imapIOTimeout, cancel: cancel}
 	imapOptions := &imapclient.Options{
 		TLSConfig: &tls.Config{
-			ServerName:         cfg.Host,
+			ServerName:         host,
 			InsecureSkipVerify: cfg.TLSSkipVerify,
 		},
 		// The default decoder only knows UTF-8, ISO-8859-1 and US-ASCII, leaving other charsets in subjects and sender names undecoded.
@@ -934,6 +936,10 @@ func readIMAPEnvelope(client *imapclient.Client, literal imap.LiteralReader) (*e
 		return nil, errors.New("IMAP server returned an empty message body")
 	}
 	data, err := io.ReadAll(literal)
+	// go-imap reports a connection closed partway through a message as a normal end of data.
+	if err == nil && int64(len(data)) != literal.Size() {
+		err = fmt.Errorf("message ended after %d of %d bytes: %w", len(data), literal.Size(), io.ErrUnexpectedEOF)
+	}
 	if err != nil {
 		client.Close()
 		return nil, err
