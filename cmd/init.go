@@ -704,17 +704,20 @@ func initNotifier() *notifier.Service {
 	return notifier.NewService(notifierProviders, ko.MustInt("notification.concurrency"), ko.MustInt("notification.queue_size"), initLogger("notifier"))
 }
 
+// unmarshalInboxConfig uses a separate parser for each inbox to keep missing fields empty.
+func unmarshalInboxConfig(raw json.RawMessage, out any) error {
+	k := koanf.New(".")
+	if err := k.Load(rawbytes.Provider([]byte(raw)), kjson.Parser()); err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	return k.UnmarshalWithConf("", out, koanf.UnmarshalConf{Tag: "json"})
+}
+
 // initEmailInbox loads inbox config from DB and initializes the email inbox.
 func initEmailInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrStore inbox.UserStore, mgr *inbox.Manager, authStatusHook email.AuthStatusCallback) (inbox.Inbox, error) {
 	lo := initLogger("email_inbox")
 	var config imodels.Config
-
-	inboxConfig := koanf.New(".")
-	if err := inboxConfig.Load(rawbytes.Provider([]byte(inboxRecord.Config)), kjson.Parser()); err != nil {
-		return nil, fmt.Errorf("loading config: %w", err)
-	}
-
-	if err := inboxConfig.UnmarshalWithConf("", &config, koanf.UnmarshalConf{Tag: "json"}); err != nil {
+	if err := unmarshalInboxConfig(inboxRecord.Config, &config); err != nil {
 		return nil, fmt.Errorf("unmarshalling `%s` %s config: %w", inboxRecord.Channel, inboxRecord.Name, err)
 	}
 
@@ -733,33 +736,17 @@ func initEmailInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrS
 		log.Printf("WARNING: No `from` email address set for `%s` inbox: Name: `%s`", inboxRecord.Channel, inboxRecord.Name)
 	}
 
-	// Callback to persist refreshed tokens in DB.
-	tokenRefreshCallback := func(inboxID int, updatedConfig imodels.Config) error {
-		// Marshal updated config to JSON
-		updatedConfigJSON, err := json.Marshal(updatedConfig)
-		if err != nil {
-			lo.Error("error encoding refreshed inbox tokens", "inbox_id", inboxID, "error", err)
-			return err
-		}
-
-		// Persist updated config to DB
-		if err := mgr.UpdateConfig(inboxID, updatedConfigJSON); err != nil {
-			return err
-		}
-
-		lo.Info("inbox tokens refreshed", "inbox_id", inboxID)
-		return nil
-	}
-
 	inbox, err := email.New(msgStore, usrStore, email.Opts{
-		ID:                   inboxRecord.ID,
-		UUID:                 inboxRecord.UUID,
-		Name:                 inboxRecord.Name,
-		Aliases:              inboxRecord.Aliases,
-		Config:               config,
-		Lo:                   lo,
-		TokenRefreshCallback: tokenRefreshCallback,
-		AuthStatusCallback:   authStatusHook,
+		ID:                 inboxRecord.ID,
+		UUID:               inboxRecord.UUID,
+		Name:               inboxRecord.Name,
+		Aliases:            inboxRecord.Aliases,
+		Config:             config,
+		Lo:                 lo,
+		AuthStatusCallback: authStatusHook,
+		TokenRefreshCallback: func(inboxID int, saved, updated *imodels.OAuthConfig) error {
+			return mgr.UpdateOAuthConfig(inboxID, imodels.AuthTypeOAuth2, saved, updated)
+		},
 		AliasVerificationCallback: func(ctx context.Context, token, from string) error {
 			return mgr.CompleteAliasVerification(ctx, inboxRecord.ID, token, from)
 		},
@@ -781,13 +768,7 @@ func initEmailInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrS
 func initLiveChatInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrStore inbox.UserStore, signAvatarURL func(*null.String)) (inbox.Inbox, error) {
 	lo := initLogger("livechat_inbox")
 	var config livechat.Config
-
-	inboxConfig := koanf.New(".")
-	if err := inboxConfig.Load(rawbytes.Provider([]byte(inboxRecord.Config)), kjson.Parser()); err != nil {
-		return nil, fmt.Errorf("loading config: %w", err)
-	}
-
-	if err := inboxConfig.UnmarshalWithConf("", &config, koanf.UnmarshalConf{Tag: "json"}); err != nil {
+	if err := unmarshalInboxConfig(inboxRecord.Config, &config); err != nil {
 		return nil, fmt.Errorf("unmarshalling `%s` %s config: %w", inboxRecord.Channel, inboxRecord.Name, err)
 	}
 
