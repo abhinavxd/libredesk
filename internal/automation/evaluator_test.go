@@ -102,6 +102,40 @@ func TestAdditionalConversationConditions(t *testing.T) {
 	assert.False(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorLessThan, Value: "3"}, conv, nil))
 }
 
+func TestDurationConditions(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	now := time.Now()
+	past := null.TimeFrom(now.Add(-24*time.Hour - time.Second))
+	conv := cmodels.Conversation{
+		WaitingSince: past, LastInteractionAt: past, LastInboundAt: past, LastMessageAt: past,
+		NextSLADeadlineAt: null.TimeFrom(now.Add(24*time.Hour - time.Second)),
+	}
+	for _, field := range []string{models.ConversationHoursWaiting, models.ConversationHoursSinceLastMessage,
+		models.ConversationHoursSinceLastIncoming, models.ConversationHoursSinceLastActivity, models.ConversationHoursUntilSLADeadline} {
+		t.Run(field, func(t *testing.T) {
+			countdown := field == models.ConversationHoursUntilSLADeadline
+			for _, tc := range []struct {
+				operator, value string
+				want            bool
+			}{
+				{models.RuleOperatorEquals, "24", true},
+				{models.RuleOperatorNotEqual, "24", false},
+				{models.RuleOperatorEquals, "23", false},
+				{models.RuleOperatorEquals, "25", false},
+				{models.RuleOperatorEquals, "23.5", !countdown},
+				{models.RuleOperatorEquals, "24.5", countdown},
+				{models.RuleOperatorNotEqual, "25", true},
+				{models.RuleOperatorGreaterThan, "24", !countdown},
+				{models.RuleOperatorLessThan, "24", countdown},
+				{models.RuleOperatorNotEqual, "NaN", false},
+			} {
+				rule := models.RuleDetail{Field: field, Operator: tc.operator, Value: tc.value}
+				assert.Equal(t, tc.want, engine.evaluateRule(rule, conv, nil /** previousValues **/), "%s %s", tc.operator, tc.value)
+			}
+		})
+	}
+}
+
 func TestAutomationTagConditions(t *testing.T) {
 	engine := createTestEngine(new(mockConversationStore))
 	for _, tc := range []struct {

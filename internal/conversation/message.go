@@ -591,6 +591,9 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 			m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationAttributesChange, umodels.User{ID: conv.ContactID})
 		}
 	}
+	if len(form.ContactAttributes) > 0 && m.automation != nil {
+		m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationContactAttributesChange, umodels.User{ID: conv.ContactID})
+	}
 	return nil
 }
 

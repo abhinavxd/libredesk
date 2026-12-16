@@ -14,8 +14,9 @@ func TestWithinBusinessHours(t *testing.T) {
 	hours := models.BusinessHours{
 		Hours: mustMarshalJSON(map[string]models.WorkingHours{
 			"Monday": {Open: "09:00", Close: "17:00"},
+			"Friday": {Open: "22:00", Close: "06:00"},
 		}),
-		Holidays: mustMarshalJSON([]models.Holiday{{Date: "2026-10-19"}}),
+		Holidays: mustMarshalJSON([]models.Holiday{{Date: "2026-10-19"}, {Date: "2026-10-31"}, {Date: "2026-11-06"}}),
 	}
 	for _, tc := range []struct {
 		name, at, zone string
@@ -25,6 +26,11 @@ func TestWithinBusinessHours(t *testing.T) {
 		{"before opening", "2026-10-26T08:59:59Z", "UTC", false},
 		{"closing", "2026-10-26T17:00:00Z", "UTC", false},
 		{"before closing", "2026-10-26T16:59:59Z", "UTC", true},
+		{"overnight opening", "2026-10-23T22:00:00Z", "UTC", true},
+		{"after midnight without Saturday hours", "2026-10-23T19:30:00Z", "Asia/Kolkata", true},
+		{"overnight closing", "2026-10-24T06:00:00Z", "UTC", false},
+		{"holiday ends night shift", "2026-10-31T01:00:00Z", "UTC", false},
+		{"holiday cancels night shift", "2026-11-07T01:00:00Z", "UTC", false},
 		{"weekend", "2026-10-25T10:00:00Z", "UTC", false},
 		{"holiday", "2026-10-19T10:00:00Z", "UTC", false},
 		{"Kolkata opening", "2026-10-26T03:30:00Z", "Asia/Kolkata", true},

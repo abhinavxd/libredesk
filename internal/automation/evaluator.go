@@ -13,6 +13,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/automation/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/volatiletech/null/v9"
 )
 
 // evalConversationRules evaluates a list of rules against a given conversation.
@@ -164,9 +165,7 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		case models.ConversationSLABreached:
 			valueToCompare = strconv.FormatBool(conversation.SLABreached)
 		case models.ConversationHoursUntilSLADeadline:
-			if conversation.NextSLADeadlineAt.Valid {
-				valueToCompare = strconv.FormatFloat(time.Until(conversation.NextSLADeadlineAt.Time).Hours(), 'f', -1, 64)
-			}
+			return evaluateDurationRule(conversation.NextSLADeadlineAt, rule)
 		case models.ConversationCSATRating:
 			if conversation.CSATRespondedAt.Valid && conversation.CSATRating.Valid && conversation.CSATRating.Int > 0 {
 				valueToCompare = strconv.Itoa(conversation.CSATRating.Int)
@@ -185,22 +184,14 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 				return false
 			}
 			valueToCompare = strconv.FormatBool(within)
-		case models.ConversationHoursWaiting, models.ConversationHoursSinceLastMessage,
-			models.ConversationHoursSinceLastIncoming, models.ConversationHoursSinceLastActivity:
-			var at time.Time
-			switch rule.Field {
-			case models.ConversationHoursWaiting:
-				at = conversation.WaitingSince.Time
-			case models.ConversationHoursSinceLastMessage:
-				at = conversation.LastInteractionAt.Time
-			case models.ConversationHoursSinceLastIncoming:
-				at = conversation.LastInboundAt.Time
-			case models.ConversationHoursSinceLastActivity:
-				at = conversation.LastMessageAt.Time
-			}
-			if !at.IsZero() {
-				valueToCompare = strconv.FormatFloat(time.Since(at).Hours(), 'f', -1, 64)
-			}
+		case models.ConversationHoursWaiting:
+			return evaluateDurationRule(conversation.WaitingSince, rule)
+		case models.ConversationHoursSinceLastMessage:
+			return evaluateDurationRule(conversation.LastInteractionAt, rule)
+		case models.ConversationHoursSinceLastIncoming:
+			return evaluateDurationRule(conversation.LastInboundAt, rule)
+		case models.ConversationHoursSinceLastActivity:
+			return evaluateDurationRule(conversation.LastMessageAt, rule)
 		case models.ConversationAssignedTeam:
 			if conversation.AssignedTeamID.Valid {
 				valueToCompare = strconv.Itoa(conversation.AssignedTeamID.Int)
@@ -389,6 +380,43 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 	}
 	e.lo.Debug("conversation automation rule status", "has_met", conditionMet, "conversation_uuid", conversation.UUID)
 	return conditionMet
+}
+
+// Equality matches the first hour after the threshold is reached, counting down for SLA deadlines.
+func evaluateDurationRule(at null.Time, rule models.RuleDetail) bool {
+	if !at.Valid {
+		return rule.Operator == models.RuleOperatorNotSet
+	}
+	if rule.Operator == models.RuleOperatorSet {
+		return true
+	}
+	target, err := strconv.ParseFloat(rule.Value, 64)
+	if err != nil || math.IsNaN(target) || math.IsInf(target, 0) {
+		return false
+	}
+	hours := time.Since(at.Time).Hours()
+	countdown := rule.Field == models.ConversationHoursUntilSLADeadline
+	if countdown {
+		hours = -hours
+	}
+	switch rule.Operator {
+	case models.RuleOperatorGreaterThan:
+		return hours > target
+	case models.RuleOperatorLessThan:
+		return hours < target
+	case models.RuleOperatorEquals, models.RuleOperatorNotEqual:
+		elapsed := hours - target
+		if countdown {
+			elapsed = target - hours
+		}
+		matched := elapsed >= 0 && elapsed < 1
+		if rule.Operator == models.RuleOperatorNotEqual {
+			return !matched
+		}
+		return matched
+	default:
+		return false
+	}
 }
 
 // Tag conditions compare whole names, including names containing commas.

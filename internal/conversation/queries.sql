@@ -305,10 +305,9 @@ SELECT
    COALESCE(
        as_latest.first_response_breached_at IS NOT NULL
        OR as_latest.resolution_breached_at IS NOT NULL
-       OR as_latest.first_response_met_at > as_latest.first_response_deadline_at
-       OR as_latest.resolution_met_at > as_latest.resolution_deadline_at
-       OR (as_latest.first_response_met_at IS NULL AND as_latest.first_response_deadline_at <= NOW())
-       OR (as_latest.resolution_met_at IS NULL AND as_latest.resolution_deadline_at <= NOW()),
+       -- A met timestamp records when the worker processed the result. Pending metrics use the actual completion time.
+       OR (as_latest.first_response_met_at IS NULL AND COALESCE(c.first_reply_at, NOW()) > as_latest.first_response_deadline_at)
+       OR (as_latest.resolution_met_at IS NULL AND COALESCE(c.resolved_at, NOW()) > as_latest.resolution_deadline_at),
        false
    ) OR EXISTS (
        SELECT 1 FROM sla_events se

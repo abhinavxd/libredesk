@@ -141,28 +141,42 @@ func isWithinBusinessHours(hours models.BusinessHours, timezone string, at time.
 			return false, err
 		}
 	}
+	previous := at.AddDate(0, 0, -1)
+	previousHoliday := false
 	for _, holiday := range holidays {
 		if holiday.Date == at.Format(time.DateOnly) {
 			return false, nil
+		}
+		if holiday.Date == previous.Format(time.DateOnly) {
+			previousHoliday = true
 		}
 	}
 	var schedule map[string]models.WorkingHours
 	if err := json.Unmarshal(hours.Hours, &schedule); err != nil {
 		return false, err
 	}
-	day, ok := schedule[at.Weekday().String()]
-	if !ok {
-		return false, nil
+	// A shift can start the previous evening even when today has no scheduled hours.
+	for _, date := range []time.Time{at, previous} {
+		day, ok := schedule[date.Weekday().String()]
+		if !ok || (date == previous && previousHoliday) {
+			continue
+		}
+		open, err := parseTime(date, day.Open, loc)
+		if err != nil {
+			return false, err
+		}
+		close, err := parseTime(date, day.Close, loc)
+		if err != nil {
+			return false, err
+		}
+		if close.Before(open) {
+			close = close.AddDate(0, 0, 1)
+		}
+		if !at.Before(open) && at.Before(close) {
+			return true, nil
+		}
 	}
-	open, err := parseTime(at, day.Open, loc)
-	if err != nil {
-		return false, err
-	}
-	close, err := parseTime(at, day.Close, loc)
-	if err != nil {
-		return false, err
-	}
-	return !at.Before(open) && at.Before(close), nil
+	return false, nil
 }
 
 // nextDay advances the time to the start of the next day in the specified time zone.

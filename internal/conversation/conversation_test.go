@@ -31,6 +31,7 @@ import (
 	"github.com/jmoiron/sqlx/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
@@ -332,22 +333,72 @@ func TestAutomationSLABreachConditionData(t *testing.T) {
 	require.True(t, fresh.SLABreached)
 }
 
+func TestAutomationSLACompletionTimes(t *testing.T) {
+	m, conv, _ := automationActionFixture(t, "automation_sla_completion")
+	var policyID int
+	require.NoError(t, m.db.Get(&policyID, `INSERT INTO sla_policies (name, first_response_time, resolution_time) VALUES ('Test policy', '1h', '4h') RETURNING id`))
+	deadline := time.Now().Add(-time.Hour).Truncate(time.Second)
+	var id int
+	require.NoError(t, m.db.Get(&id, `INSERT INTO applied_slas (conversation_id, sla_policy_id, first_response_deadline_at, resolution_deadline_at)
+		VALUES ($1, $2, $3, $3) RETURNING id`, conv.ID, policyID, deadline))
+	early := deadline.Add(-time.Minute)
+	late := deadline.Add(time.Minute)
+	for _, tc := range []struct {
+		name              string
+		reply, resolution time.Time
+		breached          bool
+	}{
+		{"on time", early, early, false},
+		{"exact deadline", deadline, deadline, false},
+		{"late reply", late, early, true},
+		{"late resolution", early, late, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m.db.MustExec(`UPDATE conversations SET first_reply_at = $2, resolved_at = $3 WHERE id = $1`, conv.ID, tc.reply, tc.resolution)
+			m.db.MustExec(`UPDATE applied_slas SET first_response_met_at = NULL, resolution_met_at = NULL WHERE id = $1`, id)
+			check := func() {
+				t.Helper()
+				fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+				require.NoError(t, err)
+				assert.Equal(t, tc.breached, fresh.SLABreached)
+			}
+			check()
+			if !tc.breached {
+				m.db.MustExec(`UPDATE applied_slas SET first_response_met_at = NOW(), resolution_met_at = NOW() WHERE id = $1`, id)
+				check()
+			}
+		})
+	}
+}
+
 func TestAutomationChangeEvents(t *testing.T) {
 	data, err := os.ReadFile("../automation/testdata/rules.json")
 	require.NoError(t, err)
 	var rules map[string]amodels.RuleRecord
 	require.NoError(t, json.Unmarshal(data, &rules))
 
-	for _, name := range []string{"tags", "conversation", "contact", "csat"} {
-		t.Run(name, func(t *testing.T) {
-			m, conv, actor := automationActionFixture(t, "automation_events_"+name)
+	for _, tc := range []struct {
+		name  string
+		rules []string
+	}{
+		{"tags", []string{"tags"}},
+		{"conversation", []string{"conversation"}},
+		{"contact", []string{"contact"}},
+		{"csat", []string{"csat"}},
+		{"handoff_contact", []string{"contact"}},
+		{"handoff_both", []string{"contact", "conversation"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, conv, actor := automationActionFixture(t, "automation_events_"+tc.name)
 			// The saved actions refer to attribute definitions by ID, while conditions use keys.
 			m.db.MustExec(`INSERT INTO custom_attribute_definitions (id, name, description, applies_to, key, data_type, regex, regex_hint) VALUES
 				(101, 'Automation contact flag', '', 'contact', 'automation_contact', 'checkbox', '', ''),
 				(102, 'Automation conversation flag', '', 'conversation', 'automation_conversation', 'checkbox', '', ''),
 				(103, 'Automation amount', '', 'conversation', 'automation_amount', 'number', '', '')`)
-			_, err := m.automation.CreateRule(rules[name])
-			require.NoError(t, err)
+			for _, name := range tc.rules {
+				_, err := m.automation.CreateRule(rules[name])
+				require.NoError(t, err)
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			go func() {
@@ -360,7 +411,7 @@ func TestAutomationChangeEvents(t *testing.T) {
 				m.automation.Close()
 			})
 
-			switch name {
+			switch tc.name {
 			case "tags":
 				m.db.MustExec(`INSERT INTO tags (name) VALUES ('Billing, refunds')`)
 				require.NoError(t, m.SetConversationTags(conv.UUID, amodels.ActionAddTags, []string{"Billing, refunds"}, actor))
@@ -372,6 +423,17 @@ func TestAutomationChangeEvents(t *testing.T) {
 				require.NoError(t, m.db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Support', 'Manual') RETURNING id`))
 				m.db.MustExec(`UPDATE conversations SET assigned_team_id = $1 WHERE id = $2`, teamID, conv.ID)
 				require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetContactAttribute, Value: []string{"101", "false"}}, conv, actor))
+			case "handoff_contact", "handoff_both":
+				m.db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE id = $2`, actor.ID, conv.ID)
+				conv.AssignedUserID = null.IntFrom(actor.ID)
+				form := models.ChatForm{ContactAttributes: map[string]any{"automation_contact": false}}
+				if tc.name == "handoff_both" {
+					form.ConversationAttributes = map[string]any{"automation_conversation": false}
+				}
+				require.NoError(t, m.db.Get(&form.HandoffPromptID, `INSERT INTO conversation_messages
+					(type, status, conversation_id, sender_id, sender_type, content, meta)
+					VALUES ('outgoing', 'sent', $1, $2, 'agent', 'Please fill the form', '{"handoff_form_pending":true}') RETURNING id`, conv.ID, actor.ID))
+				require.NoError(t, m.SubmitHandoffForm(conv, form))
 			case "csat":
 				csats, err := csat.New(csat.Opts{DB: m.db, Lo: m.lo, I18n: m.i18n})
 				require.NoError(t, err)
@@ -384,7 +446,7 @@ func TestAutomationChangeEvents(t *testing.T) {
 			require.EventuallyWithT(t, func(check *assert.CollectT) {
 				fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
 				require.NoError(check, err)
-				switch name {
+				switch tc.name {
 				case "tags":
 					assert.Equal(check, "Refund requested", fresh.Subject.String)
 					assert.JSONEq(check, "[]", string(fresh.Tags.JSON))
@@ -396,6 +458,9 @@ func TestAutomationChangeEvents(t *testing.T) {
 					assert.JSONEq(check, `{"keep":"untouched","automation_amount":0}`, string(fresh.CustomAttributes))
 					assert.JSONEq(check, `{"keep":"untouched"}`, string(fresh.Contact.CustomAttributes))
 					assert.False(check, fresh.AssignedTeamID.Valid)
+				case "handoff_contact", "handoff_both":
+					assert.JSONEq(check, `{"keep":"untouched","automation_amount":0}`, string(fresh.CustomAttributes))
+					assert.Equal(check, tc.name == "handoff_contact", fresh.AssignedUserID.Valid)
 				case "csat":
 					assert.Equal(check, "Customer needs help", fresh.Subject.String)
 				}
