@@ -596,6 +596,7 @@
   "admin.webhook.events.conversationPriorityChanged": "Conversation priority changed",
   "admin.webhook.events.conversationStatusChanged": "Conversation status changed",
   "admin.webhook.events.conversationTagsChanged": "Conversation tags changed",
+  "admin.webhook.events.conversationTeamAssigned": "Conversation assigned to a team",
   "admin.webhook.events.conversationUnassigned": "Conversation unassigned",
   "admin.webhook.events.csatSubmitted": "CSAT rating submitted",
   "admin.webhook.events.description": "Select the events you want to subscribe to.",

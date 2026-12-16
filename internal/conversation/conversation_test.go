@@ -927,16 +927,21 @@ func TestConversationWebhooks(t *testing.T) {
 		expectNone(t, wmodels.EventConversationStatusChanged)
 	})
 
-	t.Run("team assignment keeps assigned_to for agents", func(t *testing.T) {
+	t.Run("team assignment has its own event", func(t *testing.T) {
 		conv := newConversation("Open")
 		if err := m.UpdateConversationTeamAssignee(conv.UUID, team, actor); err != nil {
 			t.Fatal(err)
 		}
-		expect(t, wmodels.EventConversationAssigned, conv.UUID, map[string]any{"assigned_to": nil, "assigned_team_id": team, "actor_id": agent})
+		for _, sent := range webhooks.sent {
+			if sent.event == wmodels.EventConversationAssigned {
+				t.Fatal("team assignment sent the agent assignment event")
+			}
+		}
+		expect(t, wmodels.EventConversationTeamAssigned, conv.UUID, map[string]any{"assigned_team_id": team, "actor_id": agent})
 		if err := m.UpdateConversationTeamAssignee(conv.UUID, team, actor); err != nil {
 			t.Fatal(err)
 		}
-		expectNone(t, wmodels.EventConversationAssigned)
+		expectNone(t, wmodels.EventConversationTeamAssigned)
 	})
 
 	t.Run("priority", func(t *testing.T) {

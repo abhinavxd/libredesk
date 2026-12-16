@@ -950,7 +950,6 @@ func (c *Manager) afterUserAssignedHooks(uuid string, assigneeID int, actor umod
 	c.webhookStore.TriggerEvent(wmodels.EventConversationAssigned, map[string]any{
 		"conversation_uuid": uuid,
 		"assigned_to":       assigneeID,
-		"assigned_team_id":  nil,
 		"actor_id":          actor.ID,
 		"conversation":      conversation,
 	})
@@ -1023,10 +1022,8 @@ func (c *Manager) UpdateConversationTeamAssignee(uuid string, teamID int, actor 
 		if err != nil {
 			c.lo.Error("error fetching conversation after team assignment", "uuid", uuid, "error", err)
 		} else {
-			// assigned_to always means an agent, so a team is sent in its own field.
-			c.webhookStore.TriggerEvent(wmodels.EventConversationAssigned, map[string]any{
+			c.webhookStore.TriggerEvent(wmodels.EventConversationTeamAssigned, map[string]any{
 				"conversation_uuid": uuid,
-				"assigned_to":       nil,
 				"assigned_team_id":  teamID,
 				"actor_id":          actor.ID,
 				"conversation":      updatedConversation,

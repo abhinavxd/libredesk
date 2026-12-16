@@ -10,6 +10,7 @@ func V2_10_1_RC2(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 	for _, event := range []string{
 		"conversation.priority_changed",
 		"conversation.attributes_changed",
+		"conversation.team_assigned",
 		"message.deleted",
 		"contact.created",
 		"contact.updated",

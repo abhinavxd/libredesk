@@ -164,6 +164,10 @@ const webhookEvents = ref([
         label: t('admin.webhook.events.conversationAssigned')
       },
       {
+        value: 'conversation.team_assigned',
+        label: t('admin.webhook.events.conversationTeamAssigned')
+      },
+      {
         value: 'conversation.unassigned',
         label: t('admin.webhook.events.conversationUnassigned')
       },
