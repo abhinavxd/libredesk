@@ -3,12 +3,13 @@ package email
 import (
 	"math/rand"
 	"net/textproto"
+	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/attachment"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/email"
 	"github.com/abhinavxd/libredesk/internal/inbox/models"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
-	"github.com/knadh/smtppool"
+	"github.com/knadh/smtppool/v2"
 	"github.com/zerodha/logf"
 )
 
@@ -27,7 +28,7 @@ type Opts struct {
 
 // New initializes a new Email sender.
 func New(smtpConfig []models.SMTPConfig, opts Opts) (*Email, error) {
-	pools, err := email.NewSmtpPool(smtpConfig, nil)
+	pools, err := email.NewSmtpPool(smtpConfig, "", false)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func (e *Email) prepareEmail(subject, content string, recipients []string, msg n
 	em := smtppool.Email{
 		From:        e.from,
 		To:          recipients,
-		Subject:     subject,
+		Subject:     strings.Join(strings.Fields(subject), " "),
 		Attachments: files,
 		Headers:     textproto.MIMEHeader{},
 	}

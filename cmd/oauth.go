@@ -62,6 +62,13 @@ func handleOAuthAuthorize(r *fastglue.Request) error {
 		req.FlowType = FlowTypeNewInbox
 	}
 
+	// App-only inboxes have no user to sign in; reconnecting would replace their credentials with delegated ones.
+	if req.FlowType == FlowTypeReconnect {
+		if target, err := app.inbox.GetDBRecord(req.InboxID); err == nil && isAppOnlyInbox(target) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.inbox.oauth.appOnly.reconnectNotSupported"), nil, envelope.InputError)
+		}
+	}
+
 	// Build redirect URI
 	redirectURI := app.consts.Load().(*constants).AppBaseURL + "/api/v1/inboxes/oauth/" + provider + "/callback"
 
@@ -128,7 +135,7 @@ func handleOAuthCallback(r *fastglue.Request) error {
 	if code == "" {
 		errorMsg := string(r.RequestCtx.QueryArgs().Peek("error"))
 		errorDesc := string(r.RequestCtx.QueryArgs().Peek("error_description"))
-		app.lo.Error("OAuth authorization failed", "error", errorMsg, "description", errorDesc)
+		app.lo.Warn("inbox OAuth authorization failed", "error", errorMsg, "description", errorDesc)
 		return r.Redirect("/admin/inboxes?error=oauth_denied", fasthttp.StatusFound, nil, "")
 	}
 
@@ -139,8 +146,13 @@ func handleOAuthCallback(r *fastglue.Request) error {
 	// Retrieve OAuth data from Redis
 	redisKey := "inbox_oauth:" + state
 	oauthData, err := app.redis.HGetAll(ctx, redisKey).Result()
-	if err != nil || len(oauthData) == 0 {
-		app.lo.Error("Invalid or expired OAuth state", "error", err, "state", state)
+	if err != nil {
+		app.lo.Error("error loading inbox OAuth state", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError,
+			app.i18n.Ts("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
+	}
+	if len(oauthData) == 0 {
+		app.lo.Warn("inbox OAuth callback rejected: state is invalid or expired")
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
 			app.i18n.Ts("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
@@ -219,7 +231,7 @@ func handleOAuthCallback(r *fastglue.Request) error {
 	// Validate flow type matches actual state
 	// New inbox flow: reject if inbox already exists
 	if flowType == FlowTypeNewInbox && existingInbox != nil {
-		app.lo.Error("Inbox already exists for email", "email", userEmail)
+		app.lo.Debug("Inbox already exists for email", "email", userEmail)
 		return r.Redirect("/admin/inboxes?error=inbox_already_exists", fasthttp.StatusFound, nil, "")
 	}
 
@@ -239,10 +251,16 @@ func handleOAuthCallback(r *fastglue.Request) error {
 			return r.Redirect("/admin/inboxes?error=inbox_not_found", fasthttp.StatusFound, nil, "")
 		}
 
+		// Re-checked here because the inbox may have switched to app-only after the flow started.
+		if isAppOnlyInbox(*targetInbox) {
+			app.lo.Error("Reconnect rejected for app-only inbox", "inbox_id", inboxIDStr)
+			return r.Redirect("/admin/inboxes?error=reconnect_not_supported", fasthttp.StatusFound, nil, "")
+		}
+
 		// Verify the authorized email matches the target inbox's email
 		targetEmailAddr, _ := stringutil.ExtractEmail(targetInbox.From)
 		if targetEmailAddr != userEmailAddr {
-			app.lo.Error("Email mismatch during reconnect", "target_email", targetEmailAddr, "authorized_email", userEmailAddr)
+			app.lo.Warn("inbox reconnect rejected: authorized email does not match inbox", "target_email", targetEmailAddr, "authorized_email", userEmailAddr)
 			return r.Redirect("/admin/inboxes?error=email_mismatch", fasthttp.StatusFound, nil, "")
 		}
 
@@ -270,27 +288,7 @@ func handleOAuthCallback(r *fastglue.Request) error {
 			ClientSecret: clientSecret,
 			TenantID:     tenantID,
 		}
-		existingConfig.OAuth = oauthConfig
-		existingConfig.AuthType = imodels.AuthTypeOAuth2
-
-		if username != "" {
-			for i := range existingConfig.SMTP {
-				existingConfig.SMTP[i].Username = username
-			}
-			for i := range existingConfig.IMAP {
-				existingConfig.IMAP[i].Username = username
-			}
-		}
-
-		// Marshal updated config
-		configJSON, err := json.Marshal(existingConfig)
-		if err != nil {
-			app.lo.Error("Failed to marshal updated config", "error", err)
-			return r.Redirect("/admin/inboxes?error=config_update_failed", fasthttp.StatusFound, nil, "")
-		}
-
-		// Update inbox config directly (bypasses preservation logic that could corrupt OAuth tokens)
-		if err := app.inbox.UpdateConfig(existingInbox.ID, json.RawMessage(configJSON)); err != nil {
+		if err := app.inbox.UpdateOAuthConfig(existingInbox.ID, existingConfig.AuthType, existingConfig.OAuth, oauthConfig, username); err != nil {
 			app.lo.Error("Failed to update inbox config", "error", err)
 			return r.Redirect("/admin/inboxes?error=inbox_update_failed", fasthttp.StatusFound, nil, "")
 		}
@@ -356,6 +354,18 @@ func handleOAuthCallback(r *fastglue.Request) error {
 	}
 
 	return r.Redirect("/admin/inboxes?success=oauth_connected", fasthttp.StatusFound, nil, "")
+}
+
+// isAppOnlyInbox reports whether an email inbox authenticates with client credentials.
+func isAppOnlyInbox(inb imodels.Inbox) bool {
+	if inb.Channel != inbox.ChannelEmail {
+		return false
+	}
+	var cfg imodels.Config
+	if err := json.Unmarshal(inb.Config, &cfg); err != nil {
+		return false
+	}
+	return cfg.IsAppOnly()
 }
 
 // getUserIdentityFromProvider returns the mailbox and an optional login so reconnects can preserve the saved username.

@@ -28,6 +28,45 @@ var testRenderers = FieldRenderers{
 	},
 }
 
+func TestCountedPaginationSortValidation(t *testing.T) {
+	for _, tt := range []struct {
+		name, orderBy, order string
+		wantError            bool
+	}{
+		{"lowercase direction", "users.email", "asc", false},
+		{"default direction", "users.email", "", false},
+		{"unsorted", "", "", false},
+		{"ignored direction without sort", "", "ASC; SELECT 1", false},
+		{"invalid direction", "users.email", "ASC; SELECT 1", true},
+		{"invalid field", "users.email; SELECT 1", "ASC", true},
+		{"unknown field", "users.password", "ASC", true},
+	} {
+		for _, reuse := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/reuse_%t", tt.name, reuse), func(t *testing.T) {
+				payload := "WITH page AS MATERIALIZED (%s) SELECT page.*, (SELECT COUNT(*) FROM (%s) matching) AS total FROM page ORDER BY page.sort_value %s NULLS LAST"
+				if reuse {
+					payload = "WITH matching AS MATERIALIZED (%[2]s), page AS MATERIALIZED (%[1]s) SELECT page.*, (SELECT COUNT(*) FROM matching) AS total FROM page ORDER BY page.sort_value %[3]s NULLS LAST"
+				}
+				query, _, err := BuildCountedPaginatedQuery(
+					payload,
+					"SELECT users.id, users.email AS sort_value FROM users WHERE users.deleted_at IS NULL",
+					nil, /** existingArgs **/
+					PaginationOptions{Page: 1, PageSize: 2, OrderBy: tt.orderBy, Order: tt.order, ReuseMatches: reuse},
+					"[]", testAllowed, nil /** renderers **/)
+				if (err != nil) != tt.wantError {
+					t.Fatalf("error = %v, want error %v", err, tt.wantError)
+				}
+				if strings.Contains(query, "SELECT 1") {
+					t.Fatal("unvalidated sort text reached the query")
+				}
+				if tt.name == "lowercase direction" && !strings.Contains(query, "ORDER BY page.sort_value ASC NULLS LAST") {
+					t.Fatalf("outer sort direction was lost: %s", query)
+				}
+			})
+		}
+	}
+}
+
 func build(t *testing.T, filtersJSON string) (string, []any, error) {
 	t.Helper()
 	return BuildPaginatedQuery("SELECT 1 FROM conversations WHERE 1=1", nil, PaginationOptions{Page: 1, PageSize: 30}, filtersJSON, testAllowed, testRenderers)
@@ -109,21 +148,21 @@ func TestEmptyFiltersNoClause(t *testing.T) {
 }
 
 func TestContainsOnPlainColumnIsILike(t *testing.T) {
-	q, args, err := build(t, `[{"model":"users","field":"email","operator":"contains","value":"gmail"}]`)
+	q, args, err := build(t, `[{"model":"users","field":"email","operator":"contains","value":"50%_off\\today"}]`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(q, "users.email ILIKE $1") {
+	if !strings.Contains(q, `users.email ILIKE $1 ESCAPE '\'`) {
 		t.Fatalf("expected ILIKE for contains, got: %s", q)
 	}
-	if args[0] != "%gmail%" {
-		t.Fatalf("expected wrapped pattern, got: %v", args[0])
+	if args[0] != `%50\%\_off\\today%` {
+		t.Fatalf("expected escaped and wrapped pattern, got: %v", args[0])
 	}
 	q, _, err = build(t, `[{"model":"users","field":"email","operator":"not contains","value":"gmail"}]`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(q, "users.email NOT ILIKE $1") {
+	if !strings.Contains(q, `users.email NOT ILIKE $1 ESCAPE '\'`) {
 		t.Fatalf("expected NOT ILIKE for not contains, got: %s", q)
 	}
 }

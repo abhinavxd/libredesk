@@ -1,21 +1,18 @@
 <template>
   <DropdownMenu>
     <DropdownMenuTrigger as-child>
-      <SidebarMenuButton
-        size="default"
-        class="p-0 !overflow-visible"
-      >
-        <div class="relative">
-          <Avatar class="h-8 w-8 rounded-md">
-            <AvatarImage :src="userStore.avatar" alt="U" class="rounded-md" />
-            <AvatarFallback class="rounded-md">
+      <SidebarMenuButton size="default" class="p-0">
+        <div class="relative flex shrink-0">
+          <Avatar class="h-8 w-8">
+            <AvatarImage :src="userStore.avatar" alt="U" />
+            <AvatarFallback>
               {{ userStore.getInitials }}
             </AvatarFallback>
           </Avatar>
           <StatusDot
             :status="userStore.user.availability_status"
             size="sm"
-            class="absolute bottom-0 right-0 border border-background"
+            class="absolute bottom-0 right-0"
           />
         </div>
         <div class="grid flex-1 text-left text-sm leading-tight">
@@ -35,9 +32,9 @@
       <DropdownMenuLabel class="font-normal space-y-2 px-2">
         <!-- User header -->
         <div class="flex items-center gap-2 py-1.5 text-left text-sm">
-          <Avatar class="h-8 w-8 rounded-md">
+          <Avatar class="h-8 w-8">
             <AvatarImage :src="userStore.avatar" alt="U" />
-            <AvatarFallback class="rounded-md">
+            <AvatarFallback>
               {{ userStore.getInitials }}
             </AvatarFallback>
           </Avatar>
@@ -48,13 +45,24 @@
         </div>
 
         <div class="space-y-2">
-          <!-- Dark-mode toggle -->
           <div class="flex items-center justify-between text-sm">
-            <span class="text-muted-foreground">{{ t('navigation.darkMode') }}</span>
-            <Switch
-              :checked="mode === 'dark'"
-              @update:checked="(val) => (mode = val ? 'dark' : 'light')"
-            />
+            <span class="text-muted-foreground">{{ t('globals.terms.theme') }}</span>
+            <Tabs v-model="themePreference">
+              <TabsList class="h-7 p-0.5">
+                <Tooltip v-for="option in THEME_OPTIONS" :key="option.value">
+                  <TooltipTrigger as-child>
+                    <TabsTrigger
+                      :value="option.value"
+                      class="px-2 py-1"
+                      :aria-label="t(option.label)"
+                    >
+                      <component :is="option.icon" class="size-3.5" />
+                    </TabsTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>{{ t(option.label) }}</TooltipContent>
+                </Tooltip>
+              </TabsList>
+            </Tabs>
           </div>
 
           <div class="border-t border-border pt-3 space-y-3">
@@ -95,7 +103,7 @@
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuItem @click="showShortcuts = true">
+        <DropdownMenuItem @click="shortcutsDialog.show">
           <Keyboard size="18" class="mr-2" />
           {{ t('navigation.keyboardShortcuts') }}
         </DropdownMenuItem>
@@ -107,8 +115,6 @@
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
-
-  <KeyboardShortcutsDialog v-model:open="showShortcuts" />
 </template>
 
 <script setup>
@@ -126,23 +132,37 @@ import { SidebarMenuButton } from '@shared-ui/components/ui/sidebar'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar'
 import StatusDot from '@shared-ui/components/StatusDot.vue'
 import { Switch } from '@shared-ui/components/ui/switch'
-import { ChevronsUpDown, CircleUserRound, Keyboard, LogOut } from 'lucide-vue-next'
+import { Tabs, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
+import {
+  ChevronsUpDown,
+  CircleUserRound,
+  Keyboard,
+  LogOut,
+  Monitor,
+  Moon,
+  Sun
+} from 'lucide-vue-next'
 import { useUserStore } from '@main/stores/user'
 import { useIsMobile } from '@shared-ui/composables'
 import { useRouter } from 'vue-router'
-import KeyboardShortcutsDialog from '@main/components/KeyboardShortcutsDialog.vue'
+import { useKeyboardShortcutsDialog } from '@main/composables/useKeyboardShortcutsDialog'
+import { useLogout } from '@main/composables/useLogout'
 
 import { useColorMode } from '@vueuse/core'
-import { ref } from 'vue'
+
+// 'auto' follows the OS color scheme.
+const THEME_OPTIONS = [
+  { value: 'auto', label: 'globals.terms.system', icon: Monitor },
+  { value: 'light', label: 'globals.terms.light', icon: Sun },
+  { value: 'dark', label: 'globals.terms.dark', icon: Moon }
+]
 
 const isMobile = useIsMobile()
-const mode = useColorMode()
+const { store: themePreference } = useColorMode()
 const userStore = useUserStore()
 const router = useRouter()
 const { t } = useI18n()
-const showShortcuts = ref(false)
-
-const logout = () => {
-  window.location.href = '/logout'
-}
+const shortcutsDialog = useKeyboardShortcutsDialog()
+const logout = useLogout()
 </script>

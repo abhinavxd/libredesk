@@ -1,15 +1,38 @@
 package user
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 )
+
+var ErrUnknownChannelIdentity = errors.New("no known owner for channel identity change")
+
+type ChannelIdentityOwner struct {
+	ContactID  int       `db:"contact_id"`
+	Identifier string    `db:"identifier"`
+	ValidFrom  null.Time `db:"valid_from"`
+}
+
+type ChannelIdentityChange struct {
+	OldPhone        string
+	NewPhone        string
+	OldUserID       string
+	NewUserID       string
+	OldParentUserID string
+	NewParentUserID string
+	AccountID       string
+	ChangedAt       time.Time
+}
 
 // ResolveContact resolves user.ID to a contact by external_user_id or email, creating one if absent; policy decides if a matched contact may be updated.
 func (u *Manager) ResolveContact(user *models.User, policy models.ContactPolicy) error {
@@ -25,6 +48,30 @@ func (u *Manager) ResolveContact(user *models.User, policy models.ContactPolicy)
 	return u.reuseContact(user)
 }
 
+// CreateContact inserts an agent-created contact. Channel-sourced contacts go through ResolveContact.
+func (u *Manager) CreateContact(user *models.User) error {
+	password, err := u.newContactPassword()
+	if err != nil {
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	user.Email = null.NewString(strings.ToLower(strings.TrimSpace(user.Email.String)), user.Email.Valid)
+	if user.Email.Valid {
+		if _, err := u.GetContactByEmail(user.Email.String); err == nil {
+			return envelope.NewError(envelope.InputError, u.i18n.T("contact.alreadyExistsWithEmail"), nil)
+		} else if envErr, ok := err.(envelope.Error); !ok || envErr.ErrorType != envelope.NotFoundError {
+			return err
+		}
+	}
+	if err := u.q.InsertContact.QueryRow(user.Email, user.FirstName, user.LastName, password, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country).Scan(&user.ID); err != nil {
+		if dbutil.IsUniqueViolationError(err) {
+			return envelope.NewError(envelope.InputError, u.i18n.T("contact.alreadyExistsWithEmail"), nil)
+		}
+		u.lo.Error("error creating contact", "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
 // UpdateContactBasicInfo updates only the name, email and phone of a contact.
 func (u *Manager) UpdateContactBasicInfo(id int, firstName, lastName, email, phoneNumber, phoneNumberCountryCode string) error {
 	if _, err := u.q.UpdateContactBasicInfo.Exec(id, firstName, lastName, strings.ToLower(strings.TrimSpace(email)), phoneNumber, phoneNumberCountryCode); err != nil {
@@ -34,8 +81,9 @@ func (u *Manager) UpdateContactBasicInfo(id int, firstName, lastName, email, pho
 	return nil
 }
 
-func (u *Manager) UpdateContact(id int, user models.User) error {
-	if _, err := u.q.UpdateContact.Exec(id, user.FirstName, user.LastName, user.Email, user.AvatarURL, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country); err != nil {
+func (u *Manager) UpdateContact(id int, user models.User, removeAvatar bool) error {
+	user.Email = null.NewString(strings.ToLower(strings.TrimSpace(user.Email.String)), user.Email.Valid)
+	if _, err := u.q.UpdateContact.Exec(id, user.FirstName, user.LastName, user.Email, removeAvatar, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return envelope.NewError(envelope.InputError, u.i18n.T("contact.alreadyExistsWithEmail"), nil)
 		}
@@ -206,4 +254,212 @@ func (u *Manager) newContactPassword() ([]byte, error) {
 		return nil, fmt.Errorf("generating password: %w", err)
 	}
 	return password, nil
+}
+
+func (u *Manager) GetContactIDByChannelIdentity(channel, identifier string) (int, error) {
+	var id int
+	if err := u.q.GetContactIDByChannelIdentity.Get(&id, channel, identifier); err != nil {
+		if err == sql.ErrNoRows {
+			return 0, envelope.NewError(envelope.NotFoundError, u.i18n.T("validation.notFoundUser"), nil)
+		}
+		u.lo.Error("error fetching contact by channel identity", "channel", channel, "error", err)
+		return 0, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return id, nil
+}
+
+func (u *Manager) LinkChannelIdentity(contactID int, channel, identifier string) (int, error) {
+	return u.ActivateChannelIdentity(contactID, channel, identifier, time.Now().Truncate(time.Second) /** sentAt **/)
+}
+
+// ActivateChannelIdentity returns zero when the identifier was retired or belongs to another contact.
+func (u *Manager) ActivateChannelIdentity(contactID int, channel, identifier string, sentAt time.Time) (int, error) {
+	var linkedID int
+	err := u.q.ActivateChannelIdentity.Get(&linkedID, contactID, channel, identifier, null.NewTime(sentAt, !sentAt.IsZero()), false /** phone change **/)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("linking channel identity: %w", err)
+	}
+	return linkedID, nil
+}
+
+// UpdateChannelIdentities skips changes whose previous identifiers belong to different contacts.
+func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentityChange) error {
+	at := change.ChangedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	tx, err := u.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	previous := []string{change.OldPhone, change.OldUserID, change.OldParentUserID}
+	current := []string{change.NewPhone, change.NewUserID, change.NewParentUserID}
+	var owners []struct {
+		ContactID int `db:"contact_id"`
+		Previous  bool
+	}
+	if err := tx.Stmtx(u.q.FindContactsForIdentityChange).Select(&owners, channel, pq.Array(previous), pq.Array(current), at); err != nil {
+		return err
+	}
+	if len(owners) == 0 || (len(owners) > 1 && !owners[0].Previous) {
+		return ErrUnknownChannelIdentity
+	}
+	if len(owners) > 1 {
+		u.lo.Warn("skipping channel identity change with conflicting owners", "channel", channel, "owners", owners)
+		return nil
+	}
+	owner := owners[0].ContactID
+
+	var rotated bool
+	for i, newID := range current {
+		oldID := previous[i]
+		if newID == "" || newID == oldID {
+			continue
+		}
+		rotated = true
+		phone := newID == change.NewPhone
+		var linkedID int
+		// A later change may have retired the replacement before this event arrived.
+		err := tx.Stmtx(u.q.ActivateChannelIdentity).Get(&linkedID, owner, channel, newID, at, phone)
+		if err != nil && err != sql.ErrNoRows {
+			return fmt.Errorf("linking channel identity: %w", err)
+		}
+		if linkedID == owner && phone {
+			if _, err := tx.Stmtx(u.q.SetContactPhoneIfMissing).Exec(owner, newID, "" /** countryCode **/); err != nil {
+				return fmt.Errorf("setting contact phone number: %w", err)
+			}
+		} else if linkedID == owner {
+			if _, err := tx.Stmtx(u.q.RegisterChannelAccount).Exec(linkedID, channel, newID, change.AccountID, oldID); err != nil {
+				return fmt.Errorf("registering channel account: %w", err)
+			}
+		}
+		if oldID != "" {
+			if _, err := tx.Stmtx(u.q.RetireChannelIdentity).Exec(owner, channel, oldID, at); err != nil {
+				return fmt.Errorf("retiring channel identity: %w", err)
+			}
+		}
+	}
+
+	// When either number is hidden, retire older phones after confirming any replacement.
+	if owners[0].Previous && rotated && (change.OldPhone == "" || change.NewPhone == "") {
+		if _, err := tx.Stmtx(u.q.RetireWhatsAppPhoneNumbers).Exec(owner, channel, at); err != nil {
+			return fmt.Errorf("retiring channel phone: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// UpsertContactByChannelIdentity creates a contact only if the channel identifier is still unclaimed.
+func (u *Manager) UpsertContactByChannelIdentity(channel, identifier, firstName, lastName string, validFrom time.Time) (int, error) {
+	password, err := u.generatePassword()
+	if err != nil {
+		return 0, fmt.Errorf("generating password: %w", err)
+	}
+	var (
+		id         int
+		insertedID sql.NullInt64
+	)
+	if err := u.q.UpsertContactWithChannelIdentity.QueryRow(
+		channel, identifier, firstName, lastName, password, null.NewTime(validFrom, !validFrom.IsZero()),
+	).Scan(&id, &insertedID); err != nil {
+		u.lo.Error("error upserting contact with channel identity", "channel", channel, "identifier", identifier, "error", err)
+		return 0, fmt.Errorf("upserting contact with channel identity: %w", err)
+	}
+	// A concurrent upsert can win the identity insert. The row this statement created is then orphaned.
+	if insertedID.Valid && int(insertedID.Int64) != id {
+		if _, err := u.q.DeleteOrphanedContact.Exec(insertedID.Int64); err != nil {
+			u.lo.Error("error deleting orphaned contact after identity race", "user_id", insertedID.Int64, "error", err)
+		}
+	}
+	return id, nil
+}
+
+// UpdateChannelUsername keeps the last shared username for display only.
+func (u *Manager) UpdateChannelUsername(id int, channel, username string, sentAt time.Time) error {
+	_, err := u.q.UpdateChannelUsername.Exec(id, channel, username, null.NewTime(sentAt, !sentAt.IsZero()))
+	return err
+}
+
+// SetContactPhoneIfMissing sets phone_number only when it is empty, never clobbering an agent-curated value.
+func (u *Manager) SetContactPhoneIfMissing(id int, phone, countryCode string) error {
+	if id == 0 || phone == "" {
+		return nil
+	}
+	if _, err := u.q.SetContactPhoneIfMissing.Exec(id, phone, countryCode); err != nil {
+		u.lo.Error("error setting contact phone number", "id", id, "error", err)
+		return fmt.Errorf("setting contact phone number: %w", err)
+	}
+	return nil
+}
+
+func (u *Manager) GetChannelIdentities(contactID int) ([]models.ChannelIdentity, error) {
+	out := make([]models.ChannelIdentity, 0)
+	if err := u.q.GetChannelIdentitiesByContact.Select(&out, contactID); err != nil {
+		u.lo.Error("error fetching channel identities", "contact_id", contactID, "error", err)
+		return nil, fmt.Errorf("fetching channel identities: %w", err)
+	}
+	return out, nil
+}
+
+// FindContactsByChannelIdentities ranks blocked contacts first, then prefers open conversations in this inbox.
+func (u *Manager) FindContactsByChannelIdentities(channel string, identifiers []string, inboxID int) ([]ChannelIdentityOwner, error) {
+	var owners []ChannelIdentityOwner
+	err := u.q.FindContactsByChannelIdentities.Select(&owners, channel, pq.Array(identifiers), inboxID)
+	return owners, err
+}
+
+// GetChannelRecipient prefers an active phone number over an identifier known to the sending account.
+func (u *Manager) GetChannelRecipient(contactID int, channel, accountID string) (string, error) {
+	return u.GetChannelRecipientContext(context.Background(), contactID, channel, accountID)
+}
+
+// GetChannelRecipientContext applies the send deadline while waiting for a connection and looking up the recipient.
+func (u *Manager) GetChannelRecipientContext(ctx context.Context, contactID int, channel, accountID string) (string, error) {
+	var identifier string
+	if err := u.q.GetChannelRecipient.GetContext(ctx, &identifier, contactID, channel, accountID); err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+		return "", fmt.Errorf("fetching channel recipient: %w", err)
+	}
+	return identifier, nil
+}
+
+// ResolveHistoricalSender matches a sender at send time and records newly disclosed phones as retired.
+func (u *Manager) ResolveHistoricalSender(channel string, identifiers []string, sentAt time.Time, phone string) (int, error) {
+	if sentAt.IsZero() {
+		return 0, nil
+	}
+	var id int
+	err := u.q.ResolveHistoricalSender.Get(&id, channel, pq.Array(identifiers), sentAt, phone)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return id, err
+}
+
+// LinkChannelReceipt links a receipt's identifier without reactivating a retired identifier.
+func (u *Manager) LinkChannelReceipt(contactID int, channel, identifier, accountID string, at time.Time) error {
+	_, err := u.q.LinkChannelReceipt.Exec(contactID, channel, identifier, accountID, null.NewTime(at, !at.IsZero()))
+	return err
+}
+
+// RegisterChannelAccount records which accounts can use this identifier.
+func (u *Manager) RegisterChannelAccount(contactID int, channel, identifier, accountID string) error {
+	_, err := u.q.RegisterChannelAccount.Exec(contactID, channel, identifier, accountID, "" /** previousIdentifier **/)
+	return err
+}
+
+// UpdateContactNameIfDefault replaces the name only while it still equals defaultName, never over agent edits.
+func (u *Manager) UpdateContactNameIfDefault(id int, firstName, lastName, defaultName string) error {
+	if id == 0 || firstName == "" {
+		return nil
+	}
+	if _, err := u.q.UpdateContactNameIfDefault.Exec(id, firstName, lastName, defaultName); err != nil {
+		u.lo.Error("error updating contact name", "id", id, "error", err)
+		return fmt.Errorf("updating contact name: %w", err)
+	}
+	return nil
 }

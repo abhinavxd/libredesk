@@ -10,17 +10,15 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
-	realip "github.com/ferluci/fast-realip"
 	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
 
 const (
-	ctxWidgetContactID = "widget_contact_id"
-	ctxWidgetIsVisitor = "widget_is_visitor"
-	ctxWidgetInbox     = "widget_inbox"
-	ctxWidgetConfig    = "widget_config"
+	ctxWidgetContact = "widget_contact"
+	ctxWidgetInbox   = "widget_inbox"
+	ctxWidgetConfig  = "widget_config"
 
 	hdrWidgetInboxID      = "X-Libredesk-Inbox-ID"
 	hdrWidgetVisitorToken = "X-Libredesk-Visitor-Token"
@@ -48,7 +46,7 @@ func validateWidgetInbox(next func(*fastglue.Request) error) func(*fastglue.Requ
 
 		inbox, err := app.inbox.GetDBRecord(inboxUUID)
 		if err != nil {
-			app.lo.Error("error fetching inbox", "inbox_uuid", inboxUUID, "error", err)
+			app.lo.Debug("error fetching inbox", "inbox_uuid", inboxUUID, "error", err)
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("validation.notFoundInbox"), nil, envelope.InputError)
 		}
 		if !inbox.Enabled || inbox.Channel != livechat.ChannelLiveChat {
@@ -62,7 +60,7 @@ func validateWidgetInbox(next func(*fastglue.Request) error) func(*fastglue.Requ
 		}
 
 		if len(config.BlockedIPs) > 0 {
-			clientIP := realip.FromRequest(r.RequestCtx)
+			clientIP := httputil.ClientIP(r.RequestCtx, app.clientIPHeader)
 			if httputil.IsIPBlocked(clientIP, config.BlockedIPs) {
 				return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("widget.ipBlocked"), nil, envelope.PermissionError)
 			}
@@ -101,34 +99,21 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 		}
 		token := strings.TrimPrefix(authHeader, "Bearer ")
 
-		session, err := loadSession(app, token, config)
+		contact, err := loadSession(app, token, inbox.ID, config)
 		if err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
 		}
+		r.RequestCtx.SetUserValue(ctxWidgetContact, contact)
 
-		// Verify session belongs to this inbox.
-		if session.InboxID != inbox.ID {
-			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
-		}
-
-		// Verify user exists, is enabled, and is a contact or visitor.
-		u, err := app.user.Get(session.UserID, "", []string{umodels.UserTypeContact, umodels.UserTypeVisitor})
-		if err != nil || !u.Enabled {
-			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
-		}
-
-		r.RequestCtx.SetUserValue(ctxWidgetContactID, session.UserID)
-		r.RequestCtx.SetUserValue(ctxWidgetIsVisitor, session.IsVisitor)
-
-		// Merge visitor to contact if visitor token is provided.
 		visitorToken := string(r.RequestCtx.Request.Header.Peek(hdrWidgetVisitorToken))
-		if visitorToken != "" && session.ExternalUserID != "" && session.UserID > 0 {
-			visitorSession, vErr := loadSession(app, visitorToken, config)
-			if vErr == nil && visitorSession.IsVisitor && visitorSession.UserID > 0 && visitorSession.UserID != session.UserID && visitorSession.InboxID == inbox.ID {
-				if err := app.user.MergeVisitorToContact(visitorSession.UserID, session.UserID); err != nil {
-					app.lo.Error("error merging visitor to contact", "visitor_id", visitorSession.UserID, "contact_id", session.UserID, "error", err)
-				} else {
-					app.lo.Info("merged visitor to contact", "visitor_id", visitorSession.UserID, "contact_id", session.UserID)
+		if visitorToken != "" && contact.ExternalUserID.String != "" {
+			visitor, err := loadSession(app, visitorToken, inbox.ID, config)
+			if err == nil && visitor.Type == umodels.UserTypeVisitor && visitor.ID != contact.ID {
+				merged, err := app.user.MergeVisitorToContact(visitor.ID, contact.ID)
+				if err != nil {
+					app.lo.Error("error merging visitor to contact", "visitor_id", visitor.ID, "contact_id", contact.ID, "error", err)
+				} else if merged {
+					app.lo.Info("merged visitor to contact", "visitor_id", visitor.ID, "contact_id", contact.ID)
 					deleteSessionToken(app, visitorToken)
 					r.RequestCtx.Response.Header.Set(hdrClearVisitorToken, "true")
 				}
@@ -139,30 +124,22 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 	})
 }
 
-// getWidgetContactID extracts contact ID from request context.
-func getWidgetContactID(r *fastglue.Request) (int, error) {
-	val := r.RequestCtx.UserValue(ctxWidgetContactID)
-	if val == nil {
-		return 0, fmt.Errorf("widget middleware not applied: missing contact ID in context")
-	}
-	contactID, ok := val.(int)
-	if !ok {
-		return 0, fmt.Errorf("invalid contact ID type in context")
-	}
-	return contactID, nil
+// Anonymous requests have no contact until the widget starts a conversation.
+func widgetContact(r *fastglue.Request) umodels.User {
+	contact, _ := r.RequestCtx.UserValue(ctxWidgetContact).(umodels.User)
+	return contact
 }
 
-// getWidgetIsVisitor extracts the visitor flag from request context.
+func getWidgetContactID(r *fastglue.Request) (int, error) {
+	id := widgetContact(r).ID
+	if id == 0 {
+		return 0, fmt.Errorf("widget middleware not applied: missing contact ID in context")
+	}
+	return id, nil
+}
+
 func getWidgetIsVisitor(r *fastglue.Request) bool {
-	val := r.RequestCtx.UserValue(ctxWidgetIsVisitor)
-	if val == nil {
-		return true
-	}
-	v, ok := val.(bool)
-	if !ok {
-		return true
-	}
-	return v
+	return widgetContact(r).Type != umodels.UserTypeContact
 }
 
 // getWidgetInbox extracts inbox model from request context.

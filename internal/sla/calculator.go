@@ -22,9 +22,10 @@ func (m *Manager) CalculateDeadline(start time.Time, slaMinutes int, businessHou
 		return time.Time{}, ErrInvalidSLADuration
 	}
 
+	remaining := time.Duration(slaMinutes) * time.Minute
 	// If business is always open, return the deadline as the start time plus the SLA duration.
 	if businessHours.IsAlwaysOpen {
-		return start.Add(time.Duration(slaMinutes) * time.Minute), nil
+		return start.Add(remaining), nil
 	}
 
 	// Load the specified time zone.
@@ -35,7 +36,6 @@ func (m *Manager) CalculateDeadline(start time.Time, slaMinutes int, businessHou
 
 	// Convert start time to the specified time zone.
 	currentTime := start.In(loc)
-	remainingMinutes := slaMinutes
 	maxIterations := ((slaMinutes+59)/60)*24 + 1
 
 	// Unmarshal working hours.
@@ -59,7 +59,7 @@ func (m *Manager) CalculateDeadline(start time.Time, slaMinutes int, businessHou
 	}
 
 	iterations := 0
-	for remainingMinutes > 0 {
+	for remaining > 0 {
 		iterations++
 		if iterations > maxIterations {
 			return time.Time{}, ErrMaxIterations
@@ -105,17 +105,13 @@ func (m *Manager) CalculateDeadline(start time.Time, slaMinutes int, businessHou
 			continue
 		}
 
-		// Deduct minutes worked today from remaining SLA time.
-		workMinutesLeft := int(endOfWork.Sub(currentTime).Minutes())
-		if workMinutesLeft >= remainingMinutes {
-			return currentTime.Add(time.Duration(remainingMinutes) * time.Minute), nil
+		// Count partial minutes before closing when carrying the SLA into the next workday.
+		available := endOfWork.Sub(currentTime)
+		if available >= remaining {
+			return currentTime.Add(remaining), nil
 		}
 
-		remainingMinutes -= workMinutesLeft
-		if remainingMinutes == 0 {
-			return endOfWork, nil
-		}
-
+		remaining -= available
 		currentTime = nextDay(startOfWork, loc)
 	}
 

@@ -2,6 +2,7 @@ package models
 
 import (
 	"crypto/tls"
+	"database/sql/driver"
 	"encoding/json"
 	"net/smtp"
 	"strings"
@@ -15,6 +16,16 @@ import (
 const (
 	AuthTypePassword = "password"
 	AuthTypeOAuth2   = "oauth2"
+	// AuthTypeOAuth2App authenticates as the app itself (OAuth 2.0 client credentials), with no signed-in user.
+	AuthTypeOAuth2App = "oauth2_app"
+)
+
+// Alias send verification states.
+const (
+	AliasVerificationNotVerified = "not_verified"
+	AliasVerificationPending     = "pending"
+	AliasVerificationVerified    = "verified"
+	AliasVerificationFailed      = "failed"
 )
 
 // Inbox represents a inbox record in DB.
@@ -24,27 +35,75 @@ type Inbox struct {
 	CreatedAt          time.Time       `db:"created_at" json:"created_at"`
 	UpdatedAt          time.Time       `db:"updated_at" json:"updated_at"`
 	Name               string          `db:"name" json:"name"`
+	DeletedAt          *time.Time      `db:"deleted_at" json:"-"`
 	Channel            string          `db:"channel" json:"channel"`
 	Enabled            bool            `db:"enabled" json:"enabled"`
 	CSATEnabled        bool            `db:"csat_enabled" json:"csat_enabled"`
 	PromptTagsOnReply  bool            `db:"prompt_tags_on_reply" json:"prompt_tags_on_reply"`
+	ReopenWindowHours  int             `db:"reopen_window_hours" json:"reopen_window_hours"`
 	From               string          `db:"from" json:"from"`
+	Aliases            EmailAliases    `db:"aliases" json:"aliases"`
 	FromNameTemplate   string          `db:"from_name_template" json:"from_name_template"`
 	Config             json.RawMessage `db:"config" json:"config"`
 	Secret             null.String     `db:"secret" json:"secret"`
 	LinkedEmailInboxID null.Int        `db:"linked_email_inbox_id" json:"linked_email_inbox_id"`
+	// Computed, not persisted. The URL the admin pastes into Meta's webhook config.
+	WebhookURL string `db:"-" json:"webhook_url,omitempty"`
+	// Computed, not persisted. True when Meta recently rejected this inbox's access token.
+	TokenInvalid bool `db:"-" json:"token_invalid,omitempty"`
+}
+
+// EmailAlias is an owned non-primary inbox address.
+type EmailAlias struct {
+	Email              string     `json:"email"`
+	VerificationStatus string     `json:"verification_status"`
+	VerifiedAt         *time.Time `json:"verified_at,omitempty"`
+}
+
+type EmailAliases []EmailAlias
+
+func (a *EmailAliases) Scan(value any) error {
+	if value == nil {
+		*a = EmailAliases{}
+		return nil
+	}
+	var data []byte
+	switch v := value.(type) {
+	case []byte:
+		data = v
+	case string:
+		data = []byte(v)
+	default:
+		return nil
+	}
+	return json.Unmarshal(data, a)
+}
+
+func (a EmailAliases) Value() (driver.Value, error) {
+	data, err := json.Marshal(a)
+	return data, err
 }
 
 // Config holds the email inbox configuration with multiple SMTP servers and IMAP clients.
 type Config struct {
-	AuthType             string       `json:"auth_type"` // AuthTypePassword or AuthTypeOAuth2
-	OAuth                *OAuthConfig `json:"oauth"`     // OAuth config when auth_type is "oauth2"
+	AuthType             string       `json:"auth_type"` // AuthTypePassword, AuthTypeOAuth2 or AuthTypeOAuth2App
+	OAuth                *OAuthConfig `json:"oauth"`     // OAuth config when auth_type is "oauth2" or "oauth2_app"
 	SMTP                 []SMTPConfig `json:"smtp"`
 	IMAP                 []IMAPConfig `json:"imap"`
 	From                 string       `json:"from"`
 	FromNameTemplate     string       `json:"from_name_template"`
 	ReplyTo              string       `json:"reply_to"`
 	EnablePlusAddressing bool         `json:"enable_plus_addressing"`
+}
+
+// UsesXOAUTH2 reports whether IMAP and SMTP authenticate with SASL XOAUTH2.
+func (c Config) UsesXOAUTH2() bool {
+	return (c.AuthType == AuthTypeOAuth2 || c.AuthType == AuthTypeOAuth2App) && c.OAuth != nil
+}
+
+// IsAppOnly reports whether the inbox authenticates with the client credentials grant.
+func (c Config) IsAppOnly() bool {
+	return c.AuthType == AuthTypeOAuth2App
 }
 
 // OAuthConfig holds OAuth 2.0 authentication details.
@@ -141,6 +200,22 @@ func (m *Inbox) ClearPasswords() error {
 		if m.Secret.Valid && m.Secret.String != "" {
 			m.Secret = null.StringFrom(strings.Repeat(stringutil.PasswordDummy, 10))
 		}
+	case "whatsapp":
+		var cfg map[string]any
+		if err := json.Unmarshal(m.Config, &cfg); err != nil {
+			return err
+		}
+		dummy := strings.Repeat(stringutil.PasswordDummy, 10)
+		for _, field := range []string{"access_token", "app_secret", "webhook_verify_token"} {
+			if v, ok := cfg[field].(string); ok && v != "" {
+				cfg[field] = dummy
+			}
+		}
+		cleared, err := json.Marshal(cfg)
+		if err != nil {
+			return err
+		}
+		m.Config = cleared
 	default:
 		return nil
 	}

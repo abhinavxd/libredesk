@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
@@ -24,7 +25,10 @@ func (m *Manager) BroadcastNewConversation(conv *cmodels.ConversationListItem) {
 
 // BroadcastConvReassignment notifies the union of agents authorized under old and new assignee state, so agents losing access receive the updated payload and their frontend can filter the conv out.
 func (m *Manager) BroadcastConvReassignment(oldConv, newConv *cmodels.ConversationListItem) {
-	m.broadcastConvToAuthorized(newConv, oldConv)
+	allowed := m.broadcastConvToAuthorized(newConv, oldConv)
+	if newConv != nil {
+		m.wsHub.RetainSubscribers(newConv.UUID, allowed)
+	}
 }
 
 func (m *Manager) BroadcastNewMessage(message *cmodels.Message, conv *cmodels.ConversationListItem, preview string) {
@@ -36,19 +40,12 @@ func (m *Manager) BroadcastNewMessage(message *cmodels.Message, conv *cmodels.Co
 		"uuid":              message.UUID,
 		"type":              message.Type,
 		"preview":           preview,
-		"created_at":        message.CreatedAt.Format(time.RFC3339),
 		"sender_type":       message.SenderType,
+		"sender_id":         message.SenderID,
 		"conversation":      convToBroadcast(conv),
 	}
 
-	var meta map[string]any
-	if len(message.Meta) > 0 {
-		if err := json.Unmarshal(message.Meta, &meta); err == nil {
-			if echoID, ok := meta["echo_id"].(string); ok && echoID != "" {
-				data["echo_id"] = echoID
-			}
-		}
-	}
+	addMessageIdentity(data, message)
 
 	userIDs := m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID)
 	if len(userIDs) == 0 {
@@ -76,6 +73,14 @@ func (m *Manager) BroadcastConversationUpdate(conversationUUID string, data map[
 	m.broadcastToConversationListSubs(conversationUUID, wsmodels.Message{
 		Type: wsmodels.MessageTypeConversationUpdate,
 		Data: data,
+	})
+}
+
+// BroadcastConversationRead sends a user's new read state for a conversation to that user's open tabs.
+func (m *Manager) BroadcastConversationRead(userID int, state map[string]any) {
+	m.broadcastToUsers([]int{userID}, wsmodels.Message{
+		Type: wsmodels.MessageTypeConversationRead,
+		Data: state,
 	})
 }
 
@@ -144,12 +149,20 @@ func (m *Manager) BroadcastTypingToWidgetClientsOnly(conversationUUID string, is
 	m.broadcastTypingToWidgetClients(conversationUUID, isTyping)
 }
 
-func (m *Manager) broadcastConvToAuthorized(conv, oldConv *cmodels.ConversationListItem) {
+func (m *Manager) broadcastReplyUpdate(message *cmodels.Message, fields map[string]any) {
+	addMessageIdentity(fields, message)
+	m.BroadcastMessageUpdate(message.ConversationUUID, message.UUID, fields)
+}
+
+// broadcastConvToAuthorized returns the connected agents authorized under conv's current assignment.
+func (m *Manager) broadcastConvToAuthorized(conv, oldConv *cmodels.ConversationListItem) []int {
 	if conv == nil {
-		return
+		return nil
 	}
-	userIDs := m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID)
+	authorized := m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID)
+	userIDs := authorized
 	if oldConv != nil {
+		userIDs = slices.Clone(authorized)
 		seen := make(map[int]struct{}, len(userIDs))
 		for _, id := range userIDs {
 			seen[id] = struct{}{}
@@ -162,12 +175,21 @@ func (m *Manager) broadcastConvToAuthorized(conv, oldConv *cmodels.ConversationL
 		}
 	}
 	if len(userIDs) == 0 {
-		return
+		return authorized
 	}
 	m.broadcastToUsers(userIDs, wsmodels.Message{
 		Type: wsmodels.MessageTypeNewConversation,
 		Data: convToBroadcast(conv),
 	})
+	return authorized
+}
+
+// retainAuthorizedSubscribers drops live-update subscriptions of agents who can no longer read the conversation.
+func (m *Manager) retainAuthorizedSubscribers(conv *cmodels.ConversationListItem) {
+	if conv == nil {
+		return
+	}
+	m.wsHub.RetainSubscribers(conv.UUID, m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID))
 }
 
 // broadcastToUsers broadcasts a message to a list of users, if the list is empty it broadcasts to all users.
@@ -256,6 +278,18 @@ func (m *Manager) BroadcastConversationToWidget(conversationUUID string, contact
 	if liveChatInbox, ok := inboxInstance.(*livechat.LiveChat); ok {
 		data["uuid"] = conversationUUID
 		liveChatInbox.BroadcastConversationToClients(conversationUUID, contactID, data)
+	}
+}
+
+// Either event can arrive first, so both carry the fields that replace a pending reply.
+func addMessageIdentity(data map[string]any, message *cmodels.Message) {
+	data["id"] = message.ID
+	data["created_at"] = message.CreatedAt.Format(time.RFC3339Nano)
+	var meta struct {
+		EchoID string `json:"echo_id"`
+	}
+	if json.Unmarshal(message.Meta, &meta) == nil && meta.EchoID != "" {
+		data["echo_id"] = meta.EchoID
 	}
 }
 
