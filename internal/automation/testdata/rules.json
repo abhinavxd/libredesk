@@ -1,0 +1,88 @@
+{
+  "tags": {
+    "name": "Route billing refunds",
+    "type": "conversation_update",
+    "events": ["conversation.tags.change"],
+    "rules": [{
+      "group_operator": "OR",
+      "groups": [
+        {"logical_op": "OR", "rules": [
+          {"field": "tags", "field_type": "conversation", "operator": "contains", "value": "[\"Billing, refunds\"]", "case_sensitive_match": false}
+        ]},
+        {"logical_op": "OR", "rules": []}
+      ],
+      "actions": [
+        {"type": "set_subject", "value": ["Refund requested"]},
+        {"type": "clear_tags", "value": []}
+      ]
+    }]
+  },
+  "conversation": {
+    "name": "Transfer a conversation flag to the contact",
+    "type": "conversation_update",
+    "events": ["conversation.custom_attributes.change"],
+    "rules": [{
+      "group_operator": "OR",
+      "groups": [
+        {"logical_op": "OR", "rules": [
+          {"field": "automation_conversation", "field_type": "conversation_custom_attribute", "operator": "equals", "value": "false", "case_sensitive_match": false}
+        ]},
+        {"logical_op": "OR", "rules": []}
+      ],
+      "actions": [
+        {"type": "set_contact_custom_attribute", "value": ["101", "false"]},
+        {"type": "remove_conversation_custom_attribute", "value": ["102"]},
+        {"type": "unassign_user", "value": []}
+      ]
+    }]
+  },
+  "contact": {
+    "name": "Reset the amount when the contact flag changes",
+    "type": "conversation_update",
+    "events": ["conversation.contact.custom_attributes.change"],
+    "rules": [{
+      "group_operator": "OR",
+      "groups": [
+        {"logical_op": "OR", "rules": [
+          {"field": "automation_contact", "field_type": "contact_custom_attribute", "operator": "equals", "value": "false", "case_sensitive_match": false}
+        ]},
+        {"logical_op": "OR", "rules": []}
+      ],
+      "actions": [
+        {"type": "set_conversation_custom_attribute", "value": ["103", "0"]},
+        {"type": "remove_contact_custom_attribute", "value": ["101"]},
+        {"type": "unassign_team", "value": []}
+      ]
+    }]
+  },
+  "csat": {
+    "name": "Follow up on CSAT feedback",
+    "type": "conversation_update",
+    "events": ["conversation.csat.submitted"],
+    "rules": [{
+      "group_operator": "OR",
+      "groups": [
+        {"logical_op": "OR", "rules": [
+          {"field": "csat_feedback", "field_type": "conversation", "operator": "contains", "value": "help", "case_sensitive_match": false}
+        ]},
+        {"logical_op": "OR", "rules": []}
+      ],
+      "actions": [{"type": "set_subject", "value": ["Customer needs help"]}]
+    }]
+  },
+  "waiting": {
+    "name": "Set amount after half an hour",
+    "type": "time_trigger",
+    "events": [],
+    "rules": [{
+      "group_operator": "OR",
+      "groups": [
+        {"logical_op": "OR", "rules": [
+          {"field": "hours_waiting", "field_type": "conversation", "operator": "greater than", "value": "0.5", "case_sensitive_match": false}
+        ]},
+        {"logical_op": "OR", "rules": []}
+      ],
+      "actions": [{"type": "set_conversation_custom_attribute", "value": ["103", "1.5"]}]
+    }]
+  }
+}

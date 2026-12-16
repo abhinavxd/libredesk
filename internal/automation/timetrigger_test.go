@@ -1,15 +1,49 @@
 package automation
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/automation/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	"github.com/volatiletech/null/v9"
 )
+
+func TestTimeTriggerWaitingForReply(t *testing.T) {
+	data, err := os.ReadFile("testdata/rules.json")
+	require.NoError(t, err)
+	var rules map[string]models.RuleRecord
+	require.NoError(t, json.Unmarshal(data, &rules))
+
+	store := &mockConversationStore{}
+	engine := createTestEngine(store)
+	record := rules["waiting"]
+	require.NoError(t, json.Unmarshal(record.Rules, &engine.rules))
+	engine.rules[0].Type = record.Type
+
+	refs := makeRefs(1 /** fromID **/, 2 /** n **/)
+	store.On("GetConversationsCreatedAfter", mock.Anything, 0 /** afterID **/, timeTriggerBatchSize).Return(refs, nil).Once()
+	for i, minutes := range []int{29, 31} {
+		conv := cmodels.Conversation{
+			UUID:         refs[i].UUID,
+			WaitingSince: null.TimeFrom(time.Now().Add(-time.Duration(minutes) * time.Minute)),
+		}
+		store.On("GetConversation", 0 /** id **/, conv.UUID, "" /** refNum **/).Return(conv, nil).Once()
+		if minutes == 31 {
+			action := models.RuleAction{Type: models.ActionSetConversationAttribute, Value: []string{"103", "1.5"}}
+			store.On("ApplyAction", action, conv, mock.Anything).Return(nil).Once()
+		}
+	}
+
+	engine.handleTimeTrigger()
+	store.AssertExpectations(t)
+}
 
 func TestTimeTrigger_NoRules_SkipsFetch(t *testing.T) {
 	store := &mockConversationStore{}

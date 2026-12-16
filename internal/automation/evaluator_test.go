@@ -3,6 +3,7 @@ package automation
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -62,35 +64,26 @@ func TestAdditionalConversationConditions(t *testing.T) {
 		c.Contact.PhoneNumber = null.StringFrom("9876543210")
 		c.Contact.Type = "contact"
 	})
-	for _, tc := range []struct {
-		field, operator, value string
-		want                   bool
-	}{
-		{models.ConversationChannel, models.RuleOperatorEquals, "whatsapp", true},
-		{models.ConversationChannel, models.RuleOperatorEquals, "email", false},
-		{models.ConversationStatusCategory, models.RuleOperatorEquals, "waiting", true},
-		{models.ConversationLastMessageSender, models.RuleOperatorEquals, "contact", true},
-		{models.ContactCountry, models.RuleOperatorEquals, "india", true},
-		{models.ContactExternalID, models.RuleOperatorEquals, "customer-123", true},
-		{models.ContactPhone, models.RuleOperatorStartsWith, "987", true},
-		{models.ContactType, models.RuleOperatorEquals, "contact", true},
-		{models.ConversationSLAPolicy, models.RuleOperatorEquals, "7", true},
-		{models.ConversationSLABreached, models.RuleOperatorEquals, "true", true},
-		{models.ConversationHoursWaiting, models.RuleOperatorGreaterThan, "1.25", true},
-		{models.ConversationHoursWaiting, models.RuleOperatorGreaterThan, "2", false},
-		{models.ConversationHoursSinceLastMessage, models.RuleOperatorGreaterThan, "24", true},
-		{models.ConversationHoursSinceLastIncoming, models.RuleOperatorGreaterThan, "2", true},
-		{models.ConversationHoursSinceLastActivity, models.RuleOperatorLessThan, "1", true},
-		{models.ConversationHoursUntilSLADeadline, models.RuleOperatorLessThan, "1", true},
-		{models.ConversationHoursUntilSLADeadline, models.RuleOperatorLessThan, "0", false},
-		{models.ConversationCSATRating, models.RuleOperatorEquals, "1", true},
-		{models.ConversationCSATRating, models.RuleOperatorLessThan, "3", true},
-		{models.ConversationCSATFeedback, models.RuleOperatorContains, "HELP", true},
-	} {
-		t.Run(tc.field+"/"+tc.operator+"/"+tc.value, func(t *testing.T) {
-			assert.Equal(t, tc.want, engine.evaluateRule(models.RuleDetail{Field: tc.field, Operator: tc.operator, Value: tc.value}, conv, nil))
+	data, err := os.ReadFile("testdata/conditions.json")
+	require.NoError(t, err)
+	var conditions []models.RuleDetail
+	require.NoError(t, json.Unmarshal(data, &conditions))
+	require.NotEmpty(t, conditions)
+	engine.SetBusinessHoursChecker(func(int, time.Time) (bool, error) { return false, nil })
+	for _, condition := range conditions {
+		t.Run(condition.Field, func(t *testing.T) {
+			assert.True(t, engine.evaluateRule(condition, conv, nil /** previousValues **/))
 		})
 	}
+
+	for _, condition := range []models.RuleDetail{
+		{Field: models.ConversationChannel, Operator: models.RuleOperatorEquals, Value: "email"},
+		{Field: models.ConversationHoursWaiting, Operator: models.RuleOperatorGreaterThan, Value: "2"},
+		{Field: models.ConversationHoursUntilSLADeadline, Operator: models.RuleOperatorLessThan, Value: "0"},
+	} {
+		assert.False(t, engine.evaluateRule(condition, conv, nil /** previousValues **/), condition.Field)
+	}
+	assert.True(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorEquals, Value: "1"}, conv, nil /** previousValues **/))
 	for _, field := range []string{models.ConversationHoursWaiting, models.ConversationHoursSinceLastMessage,
 		models.ConversationHoursSinceLastIncoming, models.ConversationHoursSinceLastActivity,
 		models.ConversationHoursUntilSLADeadline, models.ConversationCSATRating} {

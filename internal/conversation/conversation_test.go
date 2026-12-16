@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/ws"
 	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/jmoiron/sqlx/types"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerodha/logf"
 )
@@ -331,62 +333,73 @@ func TestAutomationSLABreachConditionData(t *testing.T) {
 }
 
 func TestAutomationChangeEvents(t *testing.T) {
-	m, conv, actor := automationActionFixture(t, "automation_events")
-	csats, err := csat.New(csat.Opts{DB: m.db, Lo: m.lo, I18n: m.i18n})
+	data, err := os.ReadFile("../automation/testdata/rules.json")
 	require.NoError(t, err)
-	m.csatStore = csats
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		m.automation.Run(ctx, 1)
-		close(done)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-		m.automation.Close()
-	})
+	var rules map[string]amodels.RuleRecord
+	require.NoError(t, json.Unmarshal(data, &rules))
 
-	for _, event := range []string{amodels.EventConversationTagsChange, amodels.EventConversationAttributesChange,
-		amodels.EventConversationContactAttributesChange, amodels.EventConversationCSATSubmitted} {
-		t.Run(event, func(t *testing.T) {
-			condition := amodels.RuleDetail{Field: amodels.ConversationSubject, Operator: amodels.RuleOperatorSet}
-			marker := "Matched " + event
-			if event == amodels.EventConversationCSATSubmitted {
-				condition = amodels.RuleDetail{Field: amodels.ConversationCSATFeedback, Operator: amodels.RuleOperatorContains, Value: "help"}
-			}
-			rules, err := json.Marshal([]amodels.Rule{{
-				GroupOperator: amodels.OperatorAnd,
-				Groups:        []amodels.RuleGroup{{LogicalOp: amodels.OperatorAnd, Rules: []amodels.RuleDetail{condition}}},
-				Actions:       []amodels.RuleAction{{Type: amodels.ActionSetSubject, Value: []string{marker}}},
-			}})
+	for _, name := range []string{"tags", "conversation", "contact", "csat"} {
+		t.Run(name, func(t *testing.T) {
+			m, conv, actor := automationActionFixture(t, "automation_events_"+name)
+			// The saved actions refer to attribute definitions by ID, while conditions use keys.
+			m.db.MustExec(`INSERT INTO custom_attribute_definitions (id, name, description, applies_to, key, data_type, regex, regex_hint) VALUES
+				(101, 'Automation contact flag', '', 'contact', 'automation_contact', 'checkbox', '', ''),
+				(102, 'Automation conversation flag', '', 'conversation', 'automation_conversation', 'checkbox', '', ''),
+				(103, 'Automation amount', '', 'conversation', 'automation_amount', 'number', '', '')`)
+			_, err := m.automation.CreateRule(rules[name])
 			require.NoError(t, err)
-			record, err := m.automation.CreateRule(amodels.RuleRecord{Name: event, Type: amodels.RuleTypeConversationUpdate, Events: []string{event}, Rules: rules})
-			require.NoError(t, err)
-			switch event {
-			case amodels.EventConversationTagsChange:
-				_, err = m.db.Exec(`INSERT INTO tags (name) VALUES ('vip')`)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				m.automation.Run(ctx, 1 /** workerCount **/)
+				close(done)
+			}()
+			t.Cleanup(func() {
+				cancel()
+				<-done
+				m.automation.Close()
+			})
+
+			switch name {
+			case "tags":
+				m.db.MustExec(`INSERT INTO tags (name) VALUES ('Billing, refunds')`)
+				require.NoError(t, m.SetConversationTags(conv.UUID, amodels.ActionAddTags, []string{"Billing, refunds"}, actor))
+			case "conversation":
+				m.db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE id = $2`, actor.ID, conv.ID)
+				require.NoError(t, m.UpdateConversationCustomAttributes(conv.UUID, map[string]any{"automation_conversation": false}, actor))
+			case "contact":
+				var teamID int
+				require.NoError(t, m.db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Support', 'Manual') RETURNING id`))
+				m.db.MustExec(`UPDATE conversations SET assigned_team_id = $1 WHERE id = $2`, teamID, conv.ID)
+				require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetContactAttribute, Value: []string{"101", "false"}}, conv, actor))
+			case "csat":
+				csats, err := csat.New(csat.Opts{DB: m.db, Lo: m.lo, I18n: m.i18n})
 				require.NoError(t, err)
-				err = m.SetConversationTags(conv.UUID, amodels.ActionAddTags, []string{"vip", "vip"}, actor)
-			case amodels.EventConversationAttributesChange:
-				err = m.UpdateConversationCustomAttributes(conv.UUID, map[string]any{"issue": "billing"}, actor)
-			case amodels.EventConversationContactAttributesChange:
-				attribute, attrErr := m.customAttributeStore.(*customAttribute.Manager).Create(custommodels.CustomAttribute{
-					Name: "Plan", Key: "plan", AppliesTo: "contact", DataType: "text", Description: "Test", Values: []string{},
-				})
-				require.NoError(t, attrErr)
-				err = m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetContactAttribute, Value: []string{strconv.Itoa(attribute.ID), "vip"}}, conv, actor)
-			case amodels.EventConversationCSATSubmitted:
-				response, responseErr := csats.Create(conv.ID)
-				require.NoError(t, responseErr)
-				err = m.UpdateCSATResponse(response.UUID, 0 /** rating **/, "Need help", nil /** meta **/)
+				m.csatStore = csats
+				response, err := csats.Create(conv.ID)
+				require.NoError(t, err)
+				require.NoError(t, m.UpdateCSATResponse(response.UUID, 0 /** rating **/, "Need help", nil /** meta **/))
 			}
-			require.NoError(t, err)
-			require.Eventually(t, func() bool {
-				var subject string
-				return m.db.Get(&subject, `SELECT subject FROM conversations WHERE id = $1`, conv.ID) == nil && subject == marker
+
+			require.EventuallyWithT(t, func(check *assert.CollectT) {
+				fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+				require.NoError(check, err)
+				switch name {
+				case "tags":
+					assert.Equal(check, "Refund requested", fresh.Subject.String)
+					assert.JSONEq(check, "[]", string(fresh.Tags.JSON))
+				case "conversation":
+					assert.JSONEq(check, `{"keep":"untouched","automation_contact":false}`, string(fresh.Contact.CustomAttributes))
+					assert.JSONEq(check, `{}`, string(fresh.CustomAttributes))
+					assert.False(check, fresh.AssignedUserID.Valid)
+				case "contact":
+					assert.JSONEq(check, `{"keep":"untouched","automation_amount":0}`, string(fresh.CustomAttributes))
+					assert.JSONEq(check, `{"keep":"untouched"}`, string(fresh.Contact.CustomAttributes))
+					assert.False(check, fresh.AssignedTeamID.Valid)
+				case "csat":
+					assert.Equal(check, "Customer needs help", fresh.Subject.String)
+				}
 			}, 2*time.Second, 10*time.Millisecond)
-			require.NoError(t, m.automation.DeleteRule(record.ID))
 		})
 	}
 }
