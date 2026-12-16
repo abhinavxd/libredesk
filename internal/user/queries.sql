@@ -290,7 +290,8 @@ WHERE id = $1
   AND type = 'contact'
   AND deleted_at IS NULL
   AND first_name = $4
-  AND COALESCE(last_name, '') = '';
+  AND COALESCE(last_name, '') = ''
+  AND (first_name != $2 OR $3 != '');
 
 -- name: get-contact-id-by-channel-identity
 SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $2 AND retired_at IS NULL;

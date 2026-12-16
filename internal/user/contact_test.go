@@ -707,6 +707,12 @@ func TestContactWebhooks(t *testing.T) {
 			_, err := u.UpsertContactByChannelIdentity("whatsapp", "15550001", "Wes", "" /** lastName **/, time.Now())
 			return err
 		}, nil},
+		{"WhatsApp name picked up later", func() error {
+			return u.UpdateContactNameIfDefault(whatsApp, "Contact", "" /** lastName **/, "Wes")
+		}, []string{"contact.updated"}},
+		{"WhatsApp name same as the default", func() error {
+			return u.UpdateContactNameIfDefault(whatsApp, "Contact", "" /** lastName **/, "Contact")
+		}, nil},
 		{"phone filled in", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550001", "" /** countryCode **/) }, []string{"contact.updated"}},
 		{"phone already set", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550002", "" /** countryCode **/) }, nil},
 		{"chat visitor", func() error {
