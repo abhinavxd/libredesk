@@ -39,6 +39,22 @@ read_buffer_size = 65536
 # Keepalive settings.
 keepalive_timeout = "10s"
 
+# Prometheus metrics.
+[app.metrics]
+# Enable the Prometheus metrics HTTP server.
+enabled = false
+# Address to bind the metrics HTTP server to.
+address = "127.0.0.1:9090"
+# HTTP path where Prometheus metrics are exposed.
+path = "/metrics"
+# Include matched route patterns as labels on HTTP request metrics.
+add_route_labels = true
+# Custom histogram duration buckets in seconds.
+# buckets = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]
+# Optional HTTP request header values to include as metric labels (label_name = "Header-Name").
+# [app.metrics.header_labels]
+# tenant = "X-Tenant-ID"
+
 [auth]
 # Allow users to sign in with their libredesk email and password.
 # Disable this only after configuring and enabling at least one OIDC provider.
