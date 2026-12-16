@@ -10,7 +10,7 @@ import (
 )
 
 // DeletePrivateMessage soft-deletes a private note, unlinks its media for GC, and returns the tombstone text. A senderID of 0 skips the author check.
-func (m *Manager) DeletePrivateMessage(conversationUUID, messageUUID string, senderID, actorID int) (string, error) {
+func (m *Manager) DeletePrivateMessage(conversationUUID, messageUUID string, senderID int) (string, error) {
 	m.lo.Info("deleting private note", "conversation_uuid", conversationUUID, "message_uuid", messageUUID)
 
 	var previewUpdated bool
@@ -31,9 +31,6 @@ func (m *Manager) DeletePrivateMessage(conversationUUID, messageUUID string, sen
 	if previewUpdated {
 		m.BroadcastConversationUpdate(conversationUUID, map[string]any{"last_message": deletedPreview})
 	}
-	m.sendConversationWebhook(wmodels.EventMessageDeleted, 0 /** id **/, conversationUUID, map[string]any{
-		"message_uuid": messageUUID,
-		"actor_id":     actorID,
-	})
+	m.sendMessageWebhook(wmodels.EventMessageDeleted, messageUUID)
 	return deletedPreview, nil
 }

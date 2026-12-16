@@ -477,7 +477,7 @@ VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7)
 RETURNING id;
 
 -- name: update-contact
--- The old row in RETURNING is the one from before this statement, so changed is false when a save rewrites the same values.
+-- old is the row before this update, so changed is false when the same values are saved again.
 UPDATE users
 SET first_name = COALESCE($2, first_name),
     last_name = COALESCE($3, last_name),

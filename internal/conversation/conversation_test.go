@@ -44,8 +44,9 @@ type webhookTeamStore struct{ teamStore }
 type webhookSLAStore struct{ slaStore }
 
 type sentWebhook struct {
-	event wmodels.WebhookEvent
-	data  map[string]any
+	event   wmodels.WebhookEvent
+	data    map[string]any
+	message models.Message
 }
 
 type webhookRecorder struct {
@@ -55,7 +56,8 @@ type webhookRecorder struct {
 
 func (w *webhookRecorder) TriggerEvent(event wmodels.WebhookEvent, data any) {
 	payload, _ := data.(map[string]any)
-	w.sent = append(w.sent, sentWebhook{event, payload})
+	message, _ := data.(models.Message)
+	w.sent = append(w.sent, sentWebhook{event, payload, message})
 }
 
 func (webhookSLAStore) EvaluateConversationSLA(int) error { return nil }
@@ -984,15 +986,21 @@ func TestConversationWebhooks(t *testing.T) {
 	t.Run("deleted private note", func(t *testing.T) {
 		conv := newConversation("Open")
 		var note string
-		if err := db.Get(&note, `INSERT INTO conversation_messages (type, status, conversation_id, sender_id, sender_type, content, private)
-			VALUES ('outgoing', 'sent', $1, $2, 'agent', 'Internal', true) RETURNING uuid`, conv.ID, agent); err != nil {
+		if err := db.Get(&note, `INSERT INTO conversation_messages (type, status, conversation_id, sender_id, sender_type, content, text_content, content_type, private)
+			VALUES ('outgoing', 'sent', $1, $2, 'agent', 'Internal', 'Internal', 'text', true) RETURNING uuid`, conv.ID, agent); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.DeletePrivateMessage(conv.UUID, note, 0 /** senderID **/, agent); err != nil {
+		if _, err := m.DeletePrivateMessage(conv.UUID, note, 0 /** senderID **/); err != nil {
 			t.Fatal(err)
 		}
-		expect(t, wmodels.EventMessageDeleted, conv.UUID, map[string]any{"message_uuid": note, "actor_id": agent})
-		if _, err := m.DeletePrivateMessage(conv.UUID, note, 0 /** senderID **/, agent); err == nil {
+		sent := webhooks.take()
+		if len(sent) != 1 || sent[0].event != wmodels.EventMessageDeleted || sent[0].message.UUID != note || sent[0].message.ConversationUUID != conv.UUID {
+			t.Fatalf("webhooks = %+v, want one message.deleted", sent)
+		}
+		if sent[0].message.Content == "Internal" || sent[0].message.TextContent == "Internal" {
+			t.Fatal("message.deleted sent the deleted text")
+		}
+		if _, err := m.DeletePrivateMessage(conv.UUID, note, 0 /** senderID **/); err == nil {
 			t.Fatal("deleted the same note twice")
 		}
 		expectNone(t, wmodels.EventMessageDeleted)

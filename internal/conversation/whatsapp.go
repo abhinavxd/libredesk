@@ -19,6 +19,7 @@ import (
 	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/abhinavxd/libredesk/internal/whatsapp"
 	wtmodels "github.com/abhinavxd/libredesk/internal/whatsapp/template/models"
 	"github.com/jmoiron/sqlx"
@@ -116,7 +117,7 @@ func (m *Manager) ApplyWhatsAppMessageStatus(st whatsapp.ParsedStatus) (int, err
 	m.broadcastReplyUpdate(&row.Message, map[string]any{"status": row.Status, "meta": stripCSATUUID(row.Meta)})
 	// Meta repeats status updates, and one that arrives late is not stored.
 	if row.Changed {
-		m.sendMessageUpdatedWebhook(row.UUID)
+		m.sendMessageWebhook(wmodels.EventMessageUpdated, row.UUID)
 	}
 	if row.Status == models.MessageStatusFailed {
 		return 0, nil

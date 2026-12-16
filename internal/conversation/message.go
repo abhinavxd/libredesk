@@ -469,18 +469,18 @@ func (m *Manager) UpdateMessageStatus(message *models.Message, status string) er
 
 	m.broadcastReplyUpdate(message, map[string]any{"status": status})
 
-	m.sendMessageUpdatedWebhook(message.UUID)
+	m.sendMessageWebhook(wmodels.EventMessageUpdated, message.UUID)
 
 	return nil
 }
 
-func (m *Manager) sendMessageUpdatedWebhook(uuid string) {
-	updated, err := m.GetMessage(uuid)
+func (m *Manager) sendMessageWebhook(event wmodels.WebhookEvent, uuid string) {
+	message, err := m.GetMessage(uuid)
 	if err != nil {
 		m.lo.Error("error fetching message for webhook event", "uuid", uuid, "error", err)
 		return
 	}
-	m.webhookStore.TriggerEvent(wmodels.EventMessageUpdated, updated)
+	m.webhookStore.TriggerEvent(event, message)
 }
 
 func (m *Manager) UpdateMessageSourceID(messageUUID, sourceID string) error {
