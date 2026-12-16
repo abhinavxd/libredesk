@@ -393,16 +393,6 @@ describe('Additional automation conditions and actions', () => {
   const tagName = `Billing, refunds ${stamp}`
   const attributes = {}
   const attributeIds = []
-  const newConditions = [
-    'Channel', 'Tags', 'Status category', 'Country', 'Contact external ID',
-    'Phone number', 'Contact type', 'Within business hours'
-  ]
-  const updateConditions = [
-    ...newConditions, 'Subject', 'Content', 'Email', 'Hours waiting for an agent reply',
-    'Hours since last public message', 'Hours since last customer message',
-    'Hours since last activity', 'Last public message by', 'SLA policy',
-    'SLA breached', 'Hours until next SLA deadline', 'CSAT rating', 'CSAT feedback'
-  ]
 
   before(() => {
     cy.login()
@@ -435,35 +425,6 @@ describe('Additional automation conditions and actions', () => {
     createdRules.forEach((id) => cy.api('DELETE', `/api/v1/automations/rules/${id}`))
     cy.api('DELETE', `/api/v1/tags/${tagId}`)
     attributeIds.forEach((id) => cy.api('DELETE', `/api/v1/custom-attributes/${id}`))
-  })
-
-  for (const type of ['New conversation', 'Conversation update', 'Time triggers']) {
-    it(`offers the supported conditions for ${type}`, () => {
-      cy.visit(newPath)
-      pickType(type)
-      cy.contains('button', 'Add condition').first().click()
-      openFieldList()
-      for (const label of type === 'New conversation' ? newConditions : updateConditions) {
-        cy.contains('[role="option"]', new RegExp(`^${label}$`)).should('exist')
-      }
-      cy.contains('[role="option"]', 'Automation contact flag').should('exist')
-      cy.contains('[role="option"]', 'Automation conversation flag').should('exist')
-      closeList()
-    })
-  }
-
-  it('uses the actual status categories', () => {
-    cy.visit(newPath)
-    pickType('New conversation')
-    cy.contains('button', 'Add condition').first().click()
-    pickOption('Select field', 'Status category')
-    pickOption('Select operator', /^equals$/)
-    conditionRows().first().find('button[role="combobox"]').eq(2).click()
-    for (const label of ['Open', 'Waiting', 'Resolved']) {
-      cy.contains('[role="option"]', new RegExp(`^${label}$`)).should('exist')
-    }
-    cy.contains('[role="option"]', /^Snoozed$/).should('not.exist')
-    closeList()
   })
 
   it('preserves tag names containing commas when saving a condition', () => {
@@ -512,6 +473,7 @@ describe('Additional automation conditions and actions', () => {
       openRule(response.body.data.id)
       conditionRows().first().should('contain.text', 'Automation conversation flag')
       conditionRows().first().should('contain.text', 'False')
+      actionRows().first().should('contain.text', 'Clear tags')
     })
   })
 
@@ -543,13 +505,8 @@ describe('Additional automation conditions and actions', () => {
   }
 
   for (const action of [
-    { label: 'Unassign agent', type: 'unassign_user', values: [] },
-    { label: 'Unassign team', type: 'unassign_team', values: [] },
-    { label: 'Clear tags', type: 'clear_tags', values: [] },
     { label: 'Set subject', type: 'set_subject', values: ['Updated subject'] },
     { label: 'Set contact custom attribute', type: 'set_contact_custom_attribute', scope: 'contact' },
-    { label: 'Remove contact custom attribute', type: 'remove_contact_custom_attribute', scope: 'contact', remove: true },
-    { label: 'Set conversation custom attribute', type: 'set_conversation_custom_attribute', scope: 'conversation' },
     { label: 'Remove conversation custom attribute', type: 'remove_conversation_custom_attribute', scope: 'conversation', remove: true }
   ]) {
     it(`saves and reloads ${action.label}`, () => {

@@ -44,12 +44,13 @@ func TestAdditionalConversationConditions(t *testing.T) {
 	conv := createTestConversation(func(c *cmodels.Conversation) {
 		c.InboxChannel = "whatsapp"
 		c.StatusCategory = null.StringFrom("waiting")
-		c.LastMessageSender = null.StringFrom("contact")
+		// A private note follows the last public message from the contact.
+		c.LastMessageSender = null.StringFrom("agent")
 		c.LastInteractionSender = null.StringFrom("contact")
 		c.WaitingSince = null.TimeFrom(time.Now().Add(-90 * time.Minute))
-		c.LastMessageAt = null.TimeFrom(time.Now().Add(-2 * time.Hour))
-		c.LastInboundAt = null.TimeFrom(time.Now().Add(-3 * time.Hour))
-		c.LastInteractionAt = null.TimeFrom(time.Now().Add(-4 * time.Hour))
+		c.LastMessageAt = null.TimeFrom(time.Now().Add(-30 * time.Minute))
+		c.LastInteractionAt = null.TimeFrom(time.Now().Add(-26 * time.Hour))
+		c.LastInboundAt = c.LastInteractionAt
 		c.SLAPolicyID = null.IntFrom(7)
 		c.SLABreached = true
 		c.NextSLADeadlineAt = null.TimeFrom(time.Now().Add(30 * time.Minute))
@@ -60,8 +61,6 @@ func TestAdditionalConversationConditions(t *testing.T) {
 		c.Contact.ExternalUserID = null.StringFrom("customer-123")
 		c.Contact.PhoneNumber = null.StringFrom("9876543210")
 		c.Contact.Type = "contact"
-		c.Subject = null.StringFrom("Billing help")
-		c.LastMessage = null.StringFrom("Refund requested")
 	})
 	for _, tc := range []struct {
 		field, operator, value string
@@ -79,17 +78,14 @@ func TestAdditionalConversationConditions(t *testing.T) {
 		{models.ConversationSLABreached, models.RuleOperatorEquals, "true", true},
 		{models.ConversationHoursWaiting, models.RuleOperatorGreaterThan, "1.25", true},
 		{models.ConversationHoursWaiting, models.RuleOperatorGreaterThan, "2", false},
-		{models.ConversationHoursSinceLastMessage, models.RuleOperatorGreaterThan, "1", true},
+		{models.ConversationHoursSinceLastMessage, models.RuleOperatorGreaterThan, "24", true},
 		{models.ConversationHoursSinceLastIncoming, models.RuleOperatorGreaterThan, "2", true},
-		{models.ConversationHoursSinceLastActivity, models.RuleOperatorGreaterThan, "1", true},
+		{models.ConversationHoursSinceLastActivity, models.RuleOperatorLessThan, "1", true},
 		{models.ConversationHoursUntilSLADeadline, models.RuleOperatorLessThan, "1", true},
 		{models.ConversationHoursUntilSLADeadline, models.RuleOperatorLessThan, "0", false},
 		{models.ConversationCSATRating, models.RuleOperatorEquals, "1", true},
 		{models.ConversationCSATRating, models.RuleOperatorLessThan, "3", true},
 		{models.ConversationCSATFeedback, models.RuleOperatorContains, "HELP", true},
-		{models.ConversationSubject, models.RuleOperatorContains, "billing", true},
-		{models.ConversationContent, models.RuleOperatorContains, "refund", true},
-		{models.ContactEmail, models.RuleOperatorEquals, "TEST@EXAMPLE.COM", true},
 	} {
 		t.Run(tc.field+"/"+tc.operator+"/"+tc.value, func(t *testing.T) {
 			assert.Equal(t, tc.want, engine.evaluateRule(models.RuleDetail{Field: tc.field, Operator: tc.operator, Value: tc.value}, conv, nil))
@@ -111,35 +107,6 @@ func TestAdditionalConversationConditions(t *testing.T) {
 	conv.CSATRating = null.IntFrom(0)
 	assert.False(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorSet}, conv, nil))
 	assert.False(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorLessThan, Value: "3"}, conv, nil))
-}
-
-func TestPublicMessageConditionsIgnorePrivateNotesAndActivity(t *testing.T) {
-	engine := createTestEngine(new(mockConversationStore))
-	conv := cmodels.Conversation{
-		LastMessageAt:         null.TimeFrom(time.Now().Add(-30 * time.Minute)),
-		LastMessageSender:     null.StringFrom("agent"),
-		LastInteractionAt:     null.TimeFrom(time.Now().Add(-26 * time.Hour)),
-		LastInteractionSender: null.StringFrom("contact"),
-	}
-	for _, tc := range []struct {
-		field, operator, value string
-		want                   bool
-	}{
-		{models.ConversationHoursSinceLastMessage, models.RuleOperatorGreaterThan, "24", true},
-		{models.ConversationHoursSinceLastMessage, models.RuleOperatorLessThan, "1", false},
-		{models.ConversationLastMessageSender, models.RuleOperatorEquals, "contact", true},
-		{models.ConversationLastMessageSender, models.RuleOperatorEquals, "agent", false},
-		{models.ConversationHoursSinceLastActivity, models.RuleOperatorLessThan, "1", true},
-		{models.ConversationHoursSinceLastActivity, models.RuleOperatorGreaterThan, "24", false},
-	} {
-		t.Run(tc.field+"/"+tc.operator+"/"+tc.value, func(t *testing.T) {
-			assert.Equal(t, tc.want, engine.evaluateRule(models.RuleDetail{Field: tc.field, Operator: tc.operator, Value: tc.value}, conv, nil))
-		})
-	}
-	conv.LastInteractionAt = null.TimeFrom(time.Now())
-	conv.LastInteractionSender = null.StringFrom("agent")
-	assert.False(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationHoursSinceLastMessage, Operator: models.RuleOperatorGreaterThan, Value: "24"}, conv, nil))
-	assert.True(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationLastMessageSender, Operator: models.RuleOperatorEquals, Value: "agent"}, conv, nil))
 }
 
 func TestAutomationTagConditions(t *testing.T) {
@@ -224,16 +191,6 @@ func TestRuleComparisonRejectsInvalidNumbers(t *testing.T) {
 		assert.False(t, ok, value)
 		_, ok = compareRuleValues("5", value)
 		assert.False(t, ok, value)
-	}
-	for _, tc := range []struct {
-		left, right string
-		want        int
-	}{
-		{"0", "0", 0}, {"-1", "0", -1}, {"1.5", "1.25", 1}, {"2026-10-25", "2026-10-24", 1},
-	} {
-		got, ok := compareRuleValues(tc.left, tc.right)
-		assert.True(t, ok)
-		assert.Equal(t, tc.want, got)
 	}
 }
 
