@@ -313,7 +313,6 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 	owner := owners[0].ContactID
 
 	var rotated bool
-	var replacementPhone string
 	for i, newID := range current {
 		oldID := previous[i]
 		if newID == "" || newID == oldID {
@@ -328,7 +327,9 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 			return fmt.Errorf("linking channel identity: %w", err)
 		}
 		if linkedID == owner && phone {
-			replacementPhone = newID
+			if _, err := tx.Stmtx(u.q.SetContactPhoneIfMissing).Exec(owner, newID, "" /** countryCode **/); err != nil {
+				return fmt.Errorf("setting contact phone number: %w", err)
+			}
 		} else if linkedID == owner {
 			if _, err := tx.Stmtx(u.q.RegisterChannelAccount).Exec(linkedID, channel, newID, change.AccountID, oldID); err != nil {
 				return fmt.Errorf("registering channel account: %w", err)
@@ -345,11 +346,6 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 	if owners[0].Previous && rotated && (change.OldPhone == "" || change.NewPhone == "") {
 		if _, err := tx.Stmtx(u.q.RetireChannelPhones).Exec(owner, channel, at); err != nil {
 			return fmt.Errorf("retiring channel phone: %w", err)
-		}
-	}
-	if change.NewPhone != "" && change.NewPhone != change.OldPhone {
-		if _, err := tx.Stmtx(u.q.ReplaceChannelPhone).Exec(owner, channel, change.OldPhone, replacementPhone, at); err != nil {
-			return fmt.Errorf("updating channel phone: %w", err)
 		}
 	}
 	return tx.Commit()

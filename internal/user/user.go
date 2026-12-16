@@ -117,7 +117,6 @@ type queries struct {
 	SetExternalUserID                *sqlx.Stmt `query:"set-external-user-id"`
 	SetContactPhoneIfMissing         *sqlx.Stmt `query:"set-contact-phone-if-missing"`
 	UpdateChannelUsername            *sqlx.Stmt `query:"update-channel-username"`
-	ReplaceChannelPhone              *sqlx.Stmt `query:"replace-channel-phone"`
 	UpdateContactNameIfDefault       *sqlx.Stmt `query:"update-contact-name-if-default"`
 	GetContactIDByChannelIdentity    *sqlx.Stmt `query:"get-contact-id-by-channel-identity"`
 	GetChannelIdentitiesByContact    *sqlx.Stmt `query:"get-channel-identities-by-contact"`

@@ -279,18 +279,6 @@ FROM (SELECT $2::channels::text || '_username' AS username, $2::channels::text |
 WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
     AND (meta->>keys.seen_at IS NULL OR (meta->>keys.seen_at)::timestamptz < $4);
 
--- name: replace-channel-phone
--- Preserve numbers entered by an agent or shared after the change.
-UPDATE users SET phone_number = NULLIF($4, ''), updated_at = now()
-WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
-    AND COALESCE(phone_number_country_code, '') = ''
-    AND (COALESCE(phone_number, '') = '' OR phone_number = $3)
-    AND NOT EXISTS (
-        SELECT 1 FROM contact_channel_identities
-        WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3
-            AND retired_at IS NULL AND valid_from > $5
-    );
-
 -- name: update-contact-name-if-default
 UPDATE users SET first_name = $2, last_name = $3, updated_at = now()
 WHERE id = $1
@@ -410,16 +398,10 @@ WHERE ci.contact_id = EXCLUDED.contact_id
 RETURNING contact_id;
 
 -- name: retire-channel-phones
-WITH retired AS (
-    UPDATE contact_channel_identities SET retired_at = $3
-    WHERE contact_id = $1 AND channel = $2::channels AND identifier ~ '^[0-9]+$' AND retired_at IS NULL
-        AND (valid_from IS NULL OR valid_from < $3)
-        AND (confirmed_at IS NULL OR confirmed_at < $3)
-    RETURNING identifier
-)
-UPDATE users SET phone_number = NULL, updated_at = now()
-WHERE id = $1 AND COALESCE(phone_number_country_code, '') = ''
-    AND phone_number IN (SELECT identifier FROM retired);
+UPDATE contact_channel_identities SET retired_at = $3
+WHERE contact_id = $1 AND channel = $2::channels AND identifier ~ '^[0-9]+$' AND retired_at IS NULL
+    AND (valid_from IS NULL OR valid_from < $3)
+    AND (confirmed_at IS NULL OR confirmed_at < $3);
 
 -- name: retire-channel-identity
 -- A channel can disclose an old identifier for the first time in the change event.

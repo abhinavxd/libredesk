@@ -189,8 +189,8 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 	if to, err := app.user.GetChannelRecipient(contactID, inbox.ChannelWhatsApp, "WABA-A"); err != nil || to != "CO.200" {
 		t.Fatalf("outbound identity = %q, %v, want the new BSUID", to, err)
 	}
-	if phone := phoneOf(contactID); phone != "" {
-		t.Fatalf("private change left the old profile phone %q", phone)
+	if phone := phoneOf(contactID); phone != "573001112233" {
+		t.Fatalf("private change altered the saved profile phone to %q", phone)
 	}
 	for _, retired := range []string{"573001112233", "CO.100"} {
 		if _, err := app.user.GetContactIDByChannelIdentity("whatsapp", retired); err == nil {
@@ -222,7 +222,7 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if phone := phoneOf(contactID); phone != numChange.SystemNewWAID {
+	if phone := phoneOf(contactID); phone != "573001112233" {
 		t.Fatalf("profile phone after number change = %q", phone)
 	}
 	for _, identifier := range []string{"573009998877", "CO.300"} {
@@ -254,6 +254,9 @@ func TestIngestWhatsAppMessageBSUIDContact(t *testing.T) {
 			}
 			if contactFor(tc.newPhone) != other || (tc.claimedID != "" && contactFor(tc.claimedID) != other) {
 				t.Fatal("moved another contact's identifiers")
+			}
+			if got := phoneOf(owner); got != tc.oldPhone {
+				t.Fatalf("conflicting change altered the saved profile phone to %q", got)
 			}
 			if to, err := app.user.GetChannelRecipient(owner, inbox.ChannelWhatsApp, "WABA-A"); err != nil || to != tc.want {
 				t.Fatalf("recipient = %q, %v, want %q", to, err, tc.want)
@@ -544,7 +547,7 @@ func TestWhatsAppIdentityHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	contact, err := app.user.GetContactOrVisitor(first, "" /** email **/)
-	if err != nil || contact.PhoneNumber.String != current {
+	if err != nil || contact.PhoneNumber.String != "573001112233" {
 		t.Fatalf("profile phone after delayed notice = %q, %v", contact.PhoneNumber.String, err)
 	}
 	if got, err := app.user.GetChannelRecipient(first, inbox.ChannelWhatsApp, "A"); err != nil || got != current {
@@ -659,7 +662,7 @@ func TestWhatsAppNumberChangeWithoutFrom(t *testing.T) {
 		contactID                   int
 		oldPhone, newPhone, profile string
 	}{
-		{id, msg.From, "16505550002", "16505550002"},
+		{id, msg.From, "16505550002", msg.From},
 		{agentContact, "15552223333", "15552224444", "5552223333"},
 	} {
 		if got, err := app.user.GetContactIDByChannelIdentity("whatsapp", tc.oldPhone); err == nil {
@@ -938,6 +941,9 @@ func TestWhatsAppNumberChangeAcrossAccounts(t *testing.T) {
 	}
 	if owner, err := app.user.GetContactIDByChannelIdentity("whatsapp", move.SystemNewWAID); err != nil || owner != original {
 		t.Fatalf("new phone linked to %d, %v, want %d", owner, err, original)
+	}
+	if contact, err := app.user.GetContactOrVisitor(original, "" /** email **/); err != nil || contact.PhoneNumber.String != move.SystemNewWAID {
+		t.Fatalf("expected the new phone on the empty profile, got %q, %v", contact.PhoneNumber.String, err)
 	}
 
 	// Only one account sees the new number. It must stay active in either delivery order.
