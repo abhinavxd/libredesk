@@ -73,6 +73,19 @@ func WithCollector(c stdprometheus.Collector) Option {
 	}
 }
 
+// WithRedis registers a pull-based Redis connection pool collector when statsFn is non-nil.
+func WithRedis(statsFn func() *RedisPoolStats) Option {
+	if statsFn == nil {
+		return func(*prometheusOptions) {}
+	}
+	return WithCollector(NewRedisCollector(statsFn))
+}
+
+// WithAppHealth registers a pull-based application health collector for WebSocket and queue metrics.
+func WithAppHealth(providers AppHealthProviders) Option {
+	return WithCollector(NewAppHealthCollector(providers))
+}
+
 // RegisterPrometheus creates an isolated Prometheus registry, registers runtime, optional,
 // and HTTP RED metric collectors, and returns a Registry backed by it.
 func RegisterPrometheus(cfg *otypes.Prometheus, opts ...Option) (Registry, error) {
