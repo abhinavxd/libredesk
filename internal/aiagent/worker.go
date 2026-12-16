@@ -276,7 +276,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		systemPrompt += "\n\n" + noContactIdentityNote
 	}
 	loc := m.ai.WorkspaceLocation()
-	history := m.buildHistory(msgs, conv.ContactID, loc)
+	history := m.buildHistory(msgs, conv.ContactID)
 	// Keep customer-controlled data (contact fields, subject, attributes) out of the system prompt; it
 	// stays in a user-role block so it ranks below the assistant's instructions, not beside them.
 	if block := customerContextBlock(conv, contactLines, loc); block != "" {
@@ -659,7 +659,8 @@ func latestInboundContact(msgs []cmodels.Message) *cmodels.Message {
 	return nil
 }
 
-func (m *Manager) buildHistory(msgs []cmodels.Message, contactID int, loc *time.Location) []aimodels.ChatMessage {
+// buildHistory keeps public messages from the primary contact and agents without adding timestamps the assistant could copy.
+func (m *Manager) buildHistory(msgs []cmodels.Message, contactID int) []aimodels.ChatMessage {
 	// Tools act as the primary contact, so a CC'd participant's message must never enter the prompt
 	// as a trusted user turn - it could inject instructions that drive those tools under the
 	// contact's identity. Keep the contact's own messages and the agent's replies; drop other contacts.
@@ -743,9 +744,6 @@ func (m *Manager) buildHistory(msgs []cmodels.Message, contactID int, loc *time.
 				text += "\n"
 			}
 			text += strings.Join(markers, "\n")
-		}
-		if !msg.CreatedAt.IsZero() {
-			text = "[" + msg.CreatedAt.In(loc).Format(time.RFC3339) + "]\n" + text
 		}
 		history = append(history, aimodels.ChatMessage{Role: role, Content: text, Images: images})
 	}
