@@ -1303,7 +1303,7 @@ func TestEvaluateConversationNextResponseOnlyRecomputes(t *testing.T) {
 func TestSLANotificationTemplateData(t *testing.T) {
 	m := &Manager{template: &template.Manager{}}
 	content := htmltemplate.Must(htmltemplate.New("content").Option("missingkey=error").Parse(
-		`{{ .Conversation.ReferenceNumber }}|{{ .Conversation.Subject }}|{{ .Conversation.UUID }}|{{ .Conversation.Priority }}|{{ .Inbox.Name }}|{{ .Inbox.Channel }}|{{ .Contact.FullName }}|{{ .Contact.Email }}|{{ .Recipient.FullName }}|{{ if .Recipient.Email.Valid }}{{ .Recipient.Email.String }}{{ end }}|{{ .Author.FirstName }}|{{ .Author.LastName }}|{{ .Author.FullName }}|{{ .Author.Email }}|{{ .IsAIComposed }}|{{ .SLA.Metric }}|{{ .SLA.DueIn }}|{{ .SLA.OverdueBy }}`))
+		`{{ .Conversation.ReferenceNumber }}|{{ .Conversation.Subject }}|{{ .Conversation.UUID }}|{{ .Conversation.Priority }}|{{ .Inbox.Name }}|{{ .Inbox.Channel }}|{{ .Contact.FullName }}|{{ .Contact.Email }}|{{ .Recipient.FullName }}|{{ .Recipient.Email }}|{{ if .Recipient.Email.Valid }}{{ .Recipient.Email.String }}{{ end }}|{{ .Author.FirstName }}|{{ .Author.LastName }}|{{ .Author.FullName }}|{{ .Author.Email }}|{{ .IsAIComposed }}|{{ .SLA.Metric }}|{{ .SLA.DueIn }}|{{ .SLA.OverdueBy }}`))
 	for _, tt := range []struct {
 		name         string
 		conversation cmodels.Conversation
@@ -1311,7 +1311,7 @@ func TestSLANotificationTemplateData(t *testing.T) {
 		want         string
 	}{
 		{
-			name: "conversation context and legacy email access",
+			name: "conversation context and recipient email access",
 			conversation: cmodels.Conversation{
 				ReferenceNumber: "C-42",
 				Subject:         null.StringFrom("Account <question>"),
@@ -1324,12 +1324,12 @@ func TestSLANotificationTemplateData(t *testing.T) {
 				},
 			},
 			recipient: umodels.User{FirstName: "Agent", LastName: "B", Email: null.StringFrom("agent@example.com")},
-			want:      "C-42|Account &lt;question&gt;|conversation-a|High|Support|email|Customer A|customer@example.com|Agent B|agent@example.com|||||false|First response|5 minutes|2 minutes",
+			want:      "C-42|Account &lt;question&gt;|conversation-a|High|Support|email|Customer A|customer@example.com|Agent B|agent@example.com|agent@example.com|||||false|First response|5 minutes|2 minutes",
 		},
 		{
 			name:      "missing optional fields",
 			recipient: umodels.User{FirstName: "Agent", LastName: "B"},
-			want:      "||||||||Agent B||||||false|First response|5 minutes|2 minutes",
+			want:      "||||||||Agent B|||||||false|First response|5 minutes|2 minutes",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

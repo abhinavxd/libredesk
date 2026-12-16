@@ -232,19 +232,22 @@ func TestStoredEmailSubjectAndBody(t *testing.T) {
 	}
 	saved, err := m.Create(models.Template{
 		Name: "Subject and body", Type: TypeEmailNotification,
-		Subject: null.StringFrom("Re: {{ .Conversation.Subject }}"),
+		Subject: null.StringFrom(`Re: {{ .Conversation.Subject }} [{{ index .Contact.CustomAttributes "missing" }}{{ .Contact.CustomAttributes.empty }}{{ .Contact.CustomAttributes.plan }}]`),
 		Body:    "<p>{{ .Conversation.Subject }}</p>",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	conv := cmodels.Conversation{Subject: null.StringFrom("A & <b>B</b>")}
+	conv := cmodels.Conversation{
+		Subject: null.StringFrom("A & <b>B</b>"),
+		Contact: cmodels.ConversationContact{CustomAttributes: json.RawMessage(`{"empty":null,"plan":"Pro"}`)},
+	}
 	data := m.BuildConversationData(conv, umodels.User{}, umodels.User{})
 	body, subject, err := m.RenderStoredEmailTemplate(saved.Name, data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if subject != "Re: A & <b>B</b>" || body != "<html><p>A &amp; &lt;b&gt;B&lt;/b&gt;</p></html>" {
+	if subject != "Re: A & <b>B</b> [Pro]" || body != "<html><p>A &amp; &lt;b&gt;B&lt;/b&gt;</p></html>" {
 		t.Fatalf("unexpected subject %q or body %q", subject, body)
 	}
 }

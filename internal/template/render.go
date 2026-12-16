@@ -161,7 +161,8 @@ func (m *Manager) RenderStoredEmailTemplate(name string, data any) (string, stri
 		if err := subjectTmpl.Execute(&sb, data); err != nil {
 			return "", fmt.Errorf("executing subject template: %w", err)
 		}
-		return sb.String(), nil
+		// text/template prints this marker for missing and null attributes.
+		return strings.ReplaceAll(sb.String(), "<no value>", ""), nil
 	}
 
 	content, err := m.RenderNotificationEmail(tmpl.Body, data)

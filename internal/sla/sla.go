@@ -63,6 +63,9 @@ var metricNotificationTypes = map[string]struct{ warning, breach nmodels.Notific
 	MetricResolution:    {nmodels.NotificationTypeSLAResolutionWarn, nmodels.NotificationTypeSLAResolutionBreach},
 }
 
+// templateEmail prints as plain text and keeps .Email.String and .Email.Valid working in saved templates.
+type templateEmail string
+
 type notificationDispatcher interface {
 	Send(nmodels.Notification) ([]nmodels.DeliveryResult, error)
 }
@@ -1029,7 +1032,7 @@ func (m *Manager) recomputeDeadlinesInBatches(conversationIDs []int) {
 
 func (m *Manager) slaNotificationTemplateData(conversation cmodels.Conversation, recipient umodels.User, metric, dueIn, overdueBy string) map[string]any {
 	data := m.template.BuildConversationData(conversation, recipient, umodels.User{} /** author **/)
-	data["Recipient"].(map[string]any)["Email"] = recipient.Email
+	data["Recipient"].(map[string]any)["Email"] = templateEmail(recipient.Email.String)
 	data["Author"].(map[string]any)["FullName"] = ""
 	data["SLA"] = map[string]any{
 		"DueIn":     dueIn,
@@ -1038,3 +1041,7 @@ func (m *Manager) slaNotificationTemplateData(conversation cmodels.Conversation,
 	}
 	return data
 }
+
+func (e templateEmail) String() string { return string(e) }
+
+func (e templateEmail) Valid() bool { return e != "" }
