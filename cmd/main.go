@@ -365,8 +365,8 @@ func main() {
 	}
 	app.consts.Store(constants)
 
-	metricsCfg := loadMetricsConfig(ko)
 	metricsLo := initLogger("metrics")
+	metricsCfg := loadMetricsConfig(ko, metricsLo)
 	metricsReg := initMetrics(metricsCfg, app, cmp.Or(versionString, "dev"), metricsLo)
 	metricsSrv, _ := startMetricsServer(metricsCfg, metricsReg, metricsLo)
 

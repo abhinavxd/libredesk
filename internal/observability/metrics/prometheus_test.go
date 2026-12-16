@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"database/sql"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -72,6 +73,8 @@ func TestRegisterPrometheusValidatesHeaderLabels(t *testing.T) {
 		{"reserved prefix", map[string]string{"__tenant": "X-Tenant"}},
 		{"collides with code", map[string]string{"code": "X-Code"}},
 		{"collides with route", map[string]string{"route": "X-Route"}},
+		{"empty header name", map[string]string{"tenant": ""}},
+		{"whitespace header name", map[string]string{"tenant": "   "}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -144,4 +147,57 @@ func TestRegisterPrometheusOptionsAndEdgeCases(t *testing.T) {
 	recNil := httptest.NewRecorder()
 	PrometheusHandler(nil).ServeHTTP(recNil, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	assert.Equal(t, http.StatusNotFound, recNil.Code)
+}
+
+func TestRegisterPrometheusValidatesBuckets(t *testing.T) {
+	cases := []struct {
+		name    string
+		buckets []float64
+	}{
+		{"decreasing", []float64{0.5, 0.1}},
+		{"duplicate", []float64{0.1, 0.1}},
+		{"negative", []float64{-0.1, 0.1}},
+		{"zero", []float64{0, 0.1}},
+		{"nan", []float64{math.NaN(), 0.1}},
+		{"pos inf", []float64{0.1, math.Inf(1)}},
+		{"neg inf", []float64{math.Inf(-1), 0.1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := otypes.DefaultPrometheus()
+			cfg.Buckets = tc.buckets
+			_, err := RegisterPrometheus(cfg)
+			assert.Error(t, err)
+		})
+	}
+}
+
+func TestPromCounterWithHeadersOddLabelValuesAlignment(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	cfg.AddRouteLabels = false
+	cfg.HeaderLabels = map[string]string{"tenant": "X-Tenant"}
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	reg.HTTPRequestsCounter().With(mapHeaderGetter{"X-Tenant": "acme"}, "code", "200", "method", "GET", "protocol").Add(1)
+
+	rec := httptest.NewRecorder()
+	PrometheusHandler(reg).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `libredesk_http_requests_total{code="200",method="GET",protocol="unknown",tenant="acme"} 1`)
+}
+
+func TestLabelNamesValuesSanitizesInvalidUTF8(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	assert.NotPanics(t, func() {
+		reg.HTTPResponseSizeBytesCounter().With("code", "200", "method", "GET", "protocol", "http", "route", "a"+string([]byte{0xff, 0xfe})+"b").Add(12)
+	})
+
+	rec := httptest.NewRecorder()
+	PrometheusHandler(reg).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "libredesk_http_response_size_bytes_total{code=\"200\",method=\"GET\",protocol=\"http\",route=\"a\uFFFDb\"} 12")
 }

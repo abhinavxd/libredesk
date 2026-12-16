@@ -4,11 +4,13 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	otypes "github.com/abhinavxd/libredesk/internal/observability/types"
 	stdprometheus "github.com/prometheus/client_golang/prometheus"
@@ -91,6 +93,10 @@ func WithAppHealth(providers AppHealthProviders) Option {
 func RegisterPrometheus(cfg *otypes.Prometheus, opts ...Option) (Registry, error) {
 	resolvedCfg := clonePrometheusConfig(cfg)
 	resolvedCfg.SetDefaults()
+
+	if err := validateBuckets(resolvedCfg.Buckets); err != nil {
+		return nil, err
+	}
 
 	headerKeys, err := validateHeaderLabels(resolvedCfg.HeaderLabels, resolvedCfg.AddRouteLabels)
 	if err != nil {
@@ -214,6 +220,21 @@ func clonePrometheusConfig(cfg *otypes.Prometheus) *otypes.Prometheus {
 	return &cp
 }
 
+func validateBuckets(buckets []float64) error {
+	for i, b := range buckets {
+		if math.IsNaN(b) || math.IsInf(b, 0) {
+			return fmt.Errorf("invalid histogram bucket at index %d: must be finite", i)
+		}
+		if b <= 0 {
+			return fmt.Errorf("invalid histogram bucket %v at index %d: must be positive", b, i)
+		}
+		if i > 0 && b <= buckets[i-1] {
+			return fmt.Errorf("invalid histogram buckets: %v at index %d must be greater than %v", b, i, buckets[i-1])
+		}
+	}
+	return nil
+}
+
 func validateHeaderLabels(headerLabels map[string]string, addRouteLabels bool) ([]string, error) {
 	if len(headerLabels) == 0 {
 		return nil, nil
@@ -229,7 +250,10 @@ func validateHeaderLabels(headerLabels map[string]string, addRouteLabels bool) (
 	}
 
 	keys := make([]string, 0, len(headerLabels))
-	for k := range headerLabels {
+	for k, headerName := range headerLabels {
+		if strings.TrimSpace(headerName) == "" {
+			return nil, fmt.Errorf("invalid header label %q: header name must not be empty", k)
+		}
 		if strings.HasPrefix(k, "__") {
 			return nil, fmt.Errorf("invalid header label %q: must not start with \"__\"", k)
 		}
@@ -309,17 +333,22 @@ type promCounterWithHeaders struct {
 }
 
 func (c *promCounterWithHeaders) With(headers HeaderGetter, labelValues ...string) CounterWithHeaders {
-	combined := make([]string, 0, len(labelValues)+2*len(c.headerKeys))
-	combined = append(combined, labelValues...)
-	for _, headerLabel := range c.headerKeys {
-		val := ""
-		if headers != nil {
-			val = headers.Get(c.headers[headerLabel])
+	lnv := c.labelNamesValues.With(labelValues...)
+	if len(c.headerKeys) > 0 {
+		headerPairs := make([]string, 0, 2*len(c.headerKeys))
+		for _, headerLabel := range c.headerKeys {
+			val := ""
+			if headers != nil {
+				val = headers.Get(c.headers[headerLabel])
+				if !utf8.ValidString(val) {
+					val = "NON_UTF8_HEADER_VALUE"
+				}
+			}
+			headerPairs = append(headerPairs, headerLabel, val)
 		}
-		combined = append(combined, headerLabel, val)
+		lnv = lnv.With(headerPairs...)
 	}
 
-	lnv := c.labelNamesValues.With(combined...)
 	return &promCounterWithHeaders{
 		cv:               c.cv,
 		labelNamesValues: lnv,
@@ -457,7 +486,11 @@ func (lvs labelNamesValues) With(labelValues ...string) labelNamesValues {
 func (lvs labelNamesValues) ToLabels() stdprometheus.Labels {
 	labels := make(stdprometheus.Labels, len(lvs)/2)
 	for i := 0; i < len(lvs); i += 2 {
-		labels[lvs[i]] = lvs[i+1]
+		val := lvs[i+1]
+		if !utf8.ValidString(val) {
+			val = strings.ToValidUTF8(val, "\uFFFD")
+		}
+		labels[lvs[i]] = val
 	}
 	return labels
 }

@@ -13,10 +13,15 @@ import (
 	"github.com/zerodha/logf"
 )
 
-func loadMetricsConfig(k *koanf.Koanf) *otypes.Prometheus {
+func loadMetricsConfig(k *koanf.Koanf, lo *logf.Logger) *otypes.Prometheus {
 	cfg := otypes.DefaultPrometheus()
 	if k != nil && k.Exists("app.metrics") {
-		_ = k.UnmarshalWithConf("app.metrics", cfg, koanf.UnmarshalConf{Tag: "toml"})
+		if err := k.UnmarshalWithConf("app.metrics", cfg, koanf.UnmarshalConf{Tag: "toml"}); err != nil {
+			if lo != nil {
+				lo.Error("error unmarshalling app.metrics config; disabling metrics", "error", err)
+			}
+			return otypes.DefaultPrometheus()
+		}
 	}
 	cfg.SetDefaults()
 	return cfg
@@ -99,11 +104,17 @@ func startMetricsServer(cfg *otypes.Prometheus, reg metrics.Registry, lo *logf.L
 	}
 
 	path := cfg.NormalizedPath()
-	mux := http.NewServeMux()
-	mux.Handle(path, metrics.PrometheusHandler(reg))
+	promHandler := metrics.PrometheusHandler(reg)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		promHandler.ServeHTTP(w, r)
+	})
 
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,

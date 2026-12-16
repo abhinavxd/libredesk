@@ -51,6 +51,7 @@ func TestHTTPMiddlewareRecordsMatchedAndUnmatchedRoutes(t *testing.T) {
 
 	body := scrapeMetrics(t, reg)
 	assert.Contains(t, body, `libredesk_http_requests_total{client="web",code="200",method="GET",protocol="http",route="/api/v1/conversations/{uuid}"} 1`)
+	assert.Contains(t, body, `libredesk_http_request_duration_seconds_count{code="200",method="GET",protocol="http",route="/api/v1/conversations/{uuid}"} 1`)
 	assert.NotContains(t, body, "abc-123-uuid")
 	assert.Contains(t, body, `libredesk_http_request_size_bytes_total{code="200",method="GET",protocol="http",route="/api/v1/conversations/{uuid}"} 3`)
 	assert.Contains(t, body, `libredesk_http_response_size_bytes_total{code="200",method="GET",protocol="http",route="/api/v1/conversations/{uuid}"} 7`)
@@ -91,6 +92,26 @@ func TestHTTPMiddlewareSanitizesMethodsAndDetectsProtocols(t *testing.T) {
 	assert.Contains(t, body, `libredesk_http_requests_total{code="101",method="NON_UTF8_HTTP_METHOD",protocol="http",route="unmatched"} 1`)
 }
 
+func TestHTTPMiddlewareSanitizesNonUTF8HeaderValues(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	cfg.HeaderLabels = map[string]string{"client": "X-Client"}
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	handler := HTTPMiddleware(func(ctx *fasthttp.RequestCtx) {
+		ctx.SetStatusCode(fasthttp.StatusOK)
+	}, reg)
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Request.Header.SetMethod(fasthttp.MethodGet)
+	ctx.Request.Header.SetBytesV("X-Client", []byte{0xff, 0xfe})
+
+	assert.NotPanics(t, func() { handler(ctx) })
+
+	body := scrapeMetrics(t, reg)
+	assert.Contains(t, body, `libredesk_http_requests_total{client="NON_UTF8_HEADER_VALUE",code="200",method="GET",protocol="http",route="unmatched"} 1`)
+}
+
 func TestHTTPMiddlewareHandlesPanicAndRestoresInFlight(t *testing.T) {
 	cfg := otypes.DefaultPrometheus()
 	reg, err := RegisterPrometheus(cfg)
@@ -107,6 +128,25 @@ func TestHTTPMiddlewareHandlesPanicAndRestoresInFlight(t *testing.T) {
 	body := scrapeMetrics(t, reg)
 	assert.Contains(t, body, `libredesk_http_requests_in_flight 0`)
 	assert.Contains(t, body, `libredesk_http_requests_total{code="500",method="POST",protocol="http",route="unmatched"} 1`)
+}
+
+func TestHTTPMiddlewareHandlesPanicPreservesErrorStatus(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	handler := HTTPMiddleware(func(ctx *fasthttp.RequestCtx) {
+		ctx.SetStatusCode(fasthttp.StatusBadGateway)
+		panic("downstream failed")
+	}, reg)
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Request.Header.SetMethod(fasthttp.MethodGet)
+	assert.Panics(t, func() { handler(ctx) })
+
+	body := scrapeMetrics(t, reg)
+	assert.Contains(t, body, `libredesk_http_requests_in_flight 0`)
+	assert.Contains(t, body, `libredesk_http_requests_total{code="502",method="GET",protocol="http",route="unmatched"} 1`)
 }
 
 func TestHTTPMiddlewareCountsNotFoundRewriteOnce(t *testing.T) {

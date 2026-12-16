@@ -16,6 +16,11 @@ func TestDefaultPrometheus(t *testing.T) {
 	assert.Equal(t, DefaultBuckets, cfg.Buckets)
 	assert.True(t, cfg.AddRouteLabels)
 	assert.Nil(t, cfg.HeaderLabels)
+
+	// Mutating DefaultPrometheus().Buckets must not affect DefaultBuckets or future calls.
+	cfg.Buckets[0] = 999
+	assert.Equal(t, 0.005, DefaultBuckets[0])
+	assert.Equal(t, 0.005, DefaultPrometheus().Buckets[0])
 }
 
 func TestPrometheusSetDefaultsPreservesExplicitValues(t *testing.T) {
@@ -52,4 +57,8 @@ func TestNormalizedPath(t *testing.T) {
 	assert.Equal(t, "/metrics", (&Prometheus{Path: "   "}).NormalizedPath())
 	assert.Equal(t, "/prom", (&Prometheus{Path: "prom"}).NormalizedPath())
 	assert.Equal(t, "/prom", (&Prometheus{Path: "/prom"}).NormalizedPath())
+
+	var nilCfg *Prometheus
+	nilCfg.SetDefaults()
+	assert.Equal(t, DefaultPath, nilCfg.NormalizedPath())
 }

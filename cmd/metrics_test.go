@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"testing"
 
@@ -22,8 +23,9 @@ import (
 )
 
 func TestLoadMetricsConfigDefaultsAndOverrides(t *testing.T) {
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
 	k := koanf.New(".")
-	cfg := loadMetricsConfig(k)
+	cfg := loadMetricsConfig(k, &lo)
 	assert.False(t, cfg.Enabled)
 	assert.Equal(t, otypes.DefaultAddress, cfg.Address)
 	assert.Equal(t, otypes.DefaultPath, cfg.Path)
@@ -40,7 +42,7 @@ buckets = [0.05, 0.5]
 tenant = "X-Tenant"
 `)
 	require.NoError(t, k.Load(rawbytes.Provider(raw), toml.Parser()))
-	cfg = loadMetricsConfig(k)
+	cfg = loadMetricsConfig(k, &lo)
 	assert.True(t, cfg.Enabled)
 	assert.Equal(t, "127.0.0.1:0", cfg.Address)
 	assert.Equal(t, "/prom", cfg.NormalizedPath())
@@ -53,10 +55,25 @@ tenant = "X-Tenant"
 	require.NoError(t, kEnv.Set("app.metrics.enabled", "true"))
 	require.NoError(t, kEnv.Set("app.metrics.add_route_labels", "false"))
 	require.NoError(t, kEnv.Set("app.metrics.address", "127.0.0.1:9091"))
-	cfgEnv := loadMetricsConfig(kEnv)
+	cfgEnv := loadMetricsConfig(kEnv, &lo)
 	assert.True(t, cfgEnv.Enabled)
 	assert.False(t, cfgEnv.AddRouteLabels)
 	assert.Equal(t, "127.0.0.1:9091", cfgEnv.Address)
+
+	// Malformed config returns disabled defaults rather than partially mutated values.
+	kBad := koanf.New(".")
+	badRaw := []byte(`
+[app.metrics]
+enabled = true
+address = "0.0.0.0:9999"
+buckets = ["not-a-number"]
+`)
+	require.NoError(t, kBad.Load(rawbytes.Provider(badRaw), toml.Parser()))
+	cfgBad := loadMetricsConfig(kBad, &lo)
+	assert.False(t, cfgBad.Enabled)
+	assert.Equal(t, otypes.DefaultAddress, cfgBad.Address)
+	assert.Equal(t, otypes.DefaultPath, cfgBad.Path)
+	assert.Equal(t, otypes.DefaultBuckets, cfgBad.Buckets)
 }
 
 func TestMetricsServerEndToEndScrapeAndShutdown(t *testing.T) {
@@ -136,4 +153,57 @@ func TestInitMetricsInvalidConfigFallsBackToVoidRegistry(t *testing.T) {
 
 	reg := initMetrics(cfg, &App{lo: &lo}, "v1.0.0", &lo)
 	assert.False(t, reg.IsHTTPEnabled())
+}
+
+func TestStartMetricsServerExactPathAndPortConflictAndShutdown(t *testing.T) {
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+
+	// Path containing Go 1.22+ ServeMux pattern syntax must not panic and must match exact path only.
+	cfg := otypes.DefaultPrometheus()
+	cfg.Enabled = true
+	cfg.Address = "127.0.0.1:0"
+	cfg.Path = "/metrics/{bad"
+
+	reg := initMetrics(cfg, &App{lo: &lo}, "v1.0.0", &lo)
+	require.True(t, reg.IsHTTPEnabled())
+
+	var srv *http.Server
+	var addr string
+	require.NotPanics(t, func() {
+		srv, addr = startMetricsServer(cfg, reg, &lo)
+	})
+	require.NotNil(t, srv)
+	require.NotEmpty(t, addr)
+
+	respMatch, err := http.Get("http://" + addr + "/metrics/%7Bbad")
+	require.NoError(t, err)
+	respMatch.Body.Close()
+	assert.Equal(t, http.StatusOK, respMatch.StatusCode)
+
+	respOther, err := http.Get("http://" + addr + "/other")
+	require.NoError(t, err)
+	respOther.Body.Close()
+	assert.Equal(t, http.StatusNotFound, respOther.StatusCode)
+
+	respRoot, err := http.Get("http://" + addr + "/metrics")
+	require.NoError(t, err)
+	respRoot.Body.Close()
+	assert.Equal(t, http.StatusNotFound, respRoot.StatusCode)
+
+	// After shutdown, requests must fail.
+	shutdownMetricsServer(srv, &lo)
+	_, err = http.Get("http://" + addr + "/metrics/%7Bbad")
+	assert.Error(t, err)
+
+	// Port bind failure returns nil server and empty addr.
+	occupiedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer occupiedLn.Close()
+
+	conflictCfg := otypes.DefaultPrometheus()
+	conflictCfg.Enabled = true
+	conflictCfg.Address = occupiedLn.Addr().String()
+	conflictSrv, conflictAddr := startMetricsServer(conflictCfg, reg, &lo)
+	assert.Nil(t, conflictSrv)
+	assert.Empty(t, conflictAddr)
 }
