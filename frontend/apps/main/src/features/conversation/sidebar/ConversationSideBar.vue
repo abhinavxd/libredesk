@@ -425,7 +425,12 @@ const updateContactCustomAttributes = async (attributes) => {
   let previousAttributes = conv.contact.custom_attributes
   try {
     conv.contact.custom_attributes = attributes
-    await api.updateContactCustomAttribute(conv.uuid, attributes)
+    // The API merges attributes, so a removed one has to be sent as null.
+    const removed = Object.keys(previousAttributes || {}).filter((key) => !(key in attributes))
+    await api.updateContactCustomAttribute(conv.uuid, {
+      ...attributes,
+      ...Object.fromEntries(removed.map((key) => [key, null]))
+    })
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('globals.messages.savedSuccessfully')
     })
