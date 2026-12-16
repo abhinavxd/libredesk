@@ -203,6 +203,7 @@ type Conversation struct {
 	AssignedUserID            null.Int               `db:"assigned_user_id" json:"assigned_user_id"`
 	AssignedTeamID            null.Int               `db:"assigned_team_id" json:"assigned_team_id"`
 	AssignedTeamName          null.String            `db:"assigned_team_name" json:"-"`
+	AssigneeEmail             null.String            `db:"assignee_email" json:"-"`
 	Assignee                  json.RawMessage        `db:"assignee" json:"assignee"`
 	WaitingSince              null.Time              `db:"waiting_since" json:"waiting_since"`
 	SnoozedUntil              null.Time              `db:"snoozed_until" json:"snoozed_until"`

@@ -244,11 +244,11 @@ SELECT
    c.assigned_user_id,
    c.assigned_team_id,
    at.name AS assigned_team_name,
+   assignee.email AS assignee_email,
    CASE WHEN assignee.id IS NULL THEN 'null'::json ELSE json_build_object(
        'id', assignee.id,
        'first_name', assignee.first_name,
        'last_name', assignee.last_name,
-       'email', assignee.email,
        'avatar_url', assignee.avatar_url,
        'type', assignee.type,
        'availability_status', assignee.availability_status

@@ -330,7 +330,6 @@ func initConversations(
 	if err != nil {
 		log.Fatalf("error initializing conversation manager: %v", err)
 	}
-	sla.SetConversationStore(c)
 	return c
 }
 

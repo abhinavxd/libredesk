@@ -69,6 +69,10 @@ const conversationFields = [
 
 const fields = (object, names) => names.map((name) => `.${object}.${name}`)
 
+// API keys can contain punctuation that Go templates reject in dotted paths.
+const customFields = (object, options) =>
+  options.map(({ key }) => `index .${object}.CustomAttributes ${JSON.stringify(key)}`)
+
 // Only show fields that the selected message or notification receives.
 const variables = computed(() => {
   const name = props.outgoing ? undefined : props.templateName
@@ -82,14 +86,8 @@ const variables = computed(() => {
       'ExternalUserID'
     ]),
     ...fields('Conversation', conversationFields),
-    ...fields(
-      'Contact.CustomAttributes',
-      attributes.contactAttributeOptions.map((attr) => attr.key)
-    ),
-    ...fields(
-      'Conversation.CustomAttributes',
-      attributes.conversationAttributeOptions.map((attr) => attr.key)
-    ),
+    ...customFields('Contact', attributes.contactAttributeOptions),
+    ...customFields('Conversation', attributes.conversationAttributeOptions),
     ...fields('Assignee', personFields),
     '.Team.Name',
     ...fields('Inbox', ['Name', 'Channel', 'Email', 'ReplyTo']),

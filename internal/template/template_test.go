@@ -594,6 +594,34 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	})
 }
 
+func TestOutgoingTemplateWholeObjects(t *testing.T) {
+	db := testutil.NewDB(t, "outgoing_whole_objects")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := cmodels.Conversation{
+		CustomAttributes: json.RawMessage(`{"plan":"internal"}`),
+		Contact:          cmodels.ConversationContact{PhoneNumber: null.StringFrom("5551234"), CustomAttributes: json.RawMessage(`{"tier":"gold"}`)},
+		AssigneeEmail:    null.StringFrom("agent@example.com"),
+	}
+	data := m.BuildConversationData(conv, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+	data["Recipient"] = data["Contact"]
+	const body = `{{ .Contact }}|{{ range .Recipient }}{{ . }}{{ end }}|{{ range .Conversation }}{{ . }}{{ end }}|{{ .Inbox }}|{{ template "content" . }}`
+	if _, err := m.Create(models.Template{Name: "Objects", Type: TypeEmailOutgoing, IsDefault: true, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.RenderEmailWithTemplate(data, "reply")
+	if err != nil || got != "map[Email: FirstName: FullName: LastName:]|||map[Channel: Name:]|reply" {
+		t.Fatalf("whole objects = %q, %v", got, err)
+	}
+	const explicit = `{{ with .Contact }}{{ .PhoneNumber }}{{ end }}|{{ index .Contact.CustomAttributes "tier" }}|{{ $.Conversation.CustomAttributes.plan }}|{{ .Assignee.Email }}`
+	if got := m.RenderString(data, explicit); got != "5551234|gold|internal|agent@example.com" {
+		t.Fatalf("selected fields = %q", got)
+	}
+}
+
 func TestOutgoingTemplateTimestamps(t *testing.T) {
 	db := testutil.NewDB(t, "outgoing_template_timestamps")
 	lo := logf.New(logf.Opts{})
@@ -774,13 +802,16 @@ func TestConversationTemplateValueFormatting(t *testing.T) {
 	at := time.Date(2026, time.December, 7, 10, 30, 0, 123000000, time.FixedZone("IST", 19800))
 	conversation := cmodels.Conversation{
 		CreatedAt:        at,
+		Contact:          cmodels.ConversationContact{CustomAttributes: json.RawMessage(`{"account-tier":"gold","order_id":1234567,"values":[-1234567,0,1.25,1234567.0,18446744073709551615]}`)},
 		Tags:             null.JSONFrom([]byte(`["billing","日本語"]`)),
-		CustomAttributes: json.RawMessage(`{"order":{"id":123},"paid":true,"items":["book","pen"]}`),
+		CustomAttributes: json.RawMessage(`{"order.ref":"AB","order":{"id":9007199254740993},"paid":true,"items":["book","pen"]}`),
 	}
 	data := m.BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
 	for _, tc := range []struct{ body, want string }{
 		{`{{ range .Conversation.Tags }}{{ . }}|{{ end }}`, "billing|日本語|"},
-		{`{{ if .Conversation.CustomAttributes.paid }}Paid{{ end }}|{{ .Conversation.CustomAttributes.order.id }}|{{ range .Conversation.CustomAttributes.items }}{{ . }}|{{ end }}`, "Paid|123|book|pen|"},
+		{`{{ if .Conversation.CustomAttributes.paid }}Paid{{ end }}|{{ .Conversation.CustomAttributes.order.id }}|{{ range .Conversation.CustomAttributes.items }}{{ . }}|{{ end }}`, "Paid|9007199254740993|book|pen|"},
+		{`{{ index .Contact.CustomAttributes "account-tier" }}|{{ index .Conversation.CustomAttributes "order.ref" }}`, "gold|AB"},
+		{`{{ .Contact.CustomAttributes.order_id }}|{{ range .Contact.CustomAttributes.values }}{{ if . }}{{ . }}{{ else }}zero{{ end }}|{{ end }}`, "1234567|-1234567|zero|1.25|1234567|18446744073709551615|"},
 		{`{{ .Conversation.CreatedAt }}`, "07 Dec 2026, 5:00 AM UTC"},
 		{`{{ .Conversation.CreatedAt.Format "15:04:05.000" }}`, "05:00:00.123"},
 	} {

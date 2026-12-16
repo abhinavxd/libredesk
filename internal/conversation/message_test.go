@@ -15,6 +15,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/sla"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/template"
 	tmodels "github.com/abhinavxd/libredesk/internal/template/models"
@@ -47,10 +48,20 @@ type citationArticleStore struct {
 	lookups    *int
 }
 
+type replySLAStore struct {
+	slaStore
+	deadline time.Time
+	err      error
+}
+
 type citationSettingsStore struct {
 	settingsStore
 	rootURL string
 	lookups *int
+}
+
+func (s replySLAStore) CreateNextResponseSLAEvent(int, int, int, int) (time.Time, error) {
+	return s.deadline, s.err
 }
 
 func (s citationArticleStore) GetArticleReferences(ids []int) ([]hcmodels.ArticleReference, error) {
@@ -106,6 +117,14 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 	}
 	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at) VALUES ($1, $2, 'next_response', $3)`, appliedID, policyID, at)
 	m.userStore = replyUserStore{agent: umodels.User{ID: agentID, FirstName: "Agent", LastName: "B", Email: null.StringFrom("template-agent@example.com")}}
+	loaded, err := m.GetConversation(conversation.ID, "" /** uuid **/, "" /** refNum **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(loaded)
+	if err != nil || strings.Contains(string(payload), "template-agent@example.com") {
+		t.Fatalf("assignee email should stay out of the conversation payload: %v", err)
+	}
 	data, err := m.BuildTemplateData(conversation.UUID, agentID)
 	if err != nil {
 		t.Fatal(err)
@@ -114,6 +133,18 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 	want := "Open|premium|123|ja|false|9876543210|customer-10|template-agent@example.com|Billing|Standard|" + strings.Repeat("07 Dec 2026, 10:30 AM IST|", 3) + "07 Dec 2026, 10:30 AM IST"
 	if got := m.template.RenderString(data, body); got != want {
 		t.Fatalf("loaded template data rendered %q, want %q", got, want)
+	}
+	next := at.Add(time.Hour)
+	db.MustExec(`UPDATE sla_events SET met_at = NOW(), created_at = NOW() - INTERVAL '1 hour' WHERE applied_sla_id = $1`, appliedID)
+	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at) VALUES ($1, $2, 'next_response', $3)`, appliedID, policyID, next)
+	db.MustExec(`UPDATE conversations SET next_sla_deadline_at = $1 WHERE id = $2`, next, conversation.ID)
+	m.wsHub = ws.NewHub(&lo, nil /** userStore **/)
+	for _, store := range []replySLAStore{{deadline: next}, {err: sla.ErrUnmetSLAEventAlreadyExists}} {
+		m.slaStore = store
+		updated := m.startNextResponseCycle(loaded)
+		if !updated.NextResponseDueAt.Time.Equal(next) || !updated.NextSLADeadlineAt.Time.Equal(next) {
+			t.Fatalf("reply deadlines = %v, %v, want %v", updated.NextResponseDueAt, updated.NextSLADeadlineAt, next)
+		}
 	}
 	db.MustExec(`UPDATE conversations SET assigned_user_id = NULL, assigned_team_id = NULL WHERE id = $1`, conversation.ID)
 	data, err = m.BuildTemplateData(conversation.UUID, agentID)
@@ -134,6 +165,10 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 		t.Fatalf("incorrect history escaping: %+v", history)
 	}
 	data["PreviousMessages"] = history
+	data["Later"] = template.Time{Time: at.Add(time.Hour)}
+	if got := m.template.RenderString(data, `{{ range .PreviousMessages }}{{ .CreatedAt.Before $.Later }}|{{ $.Later.Sub .CreatedAt }}|{{ .CreatedAt.Equal .CreatedAt.UTC }}{{ end }}`); got != "true|1h0m0s|true" {
+		t.Fatalf("incorrect history comparison: %q", got)
+	}
 	if got := m.template.RenderString(data, `{{ range .PreviousMessages }}{{ .CreatedAt }}|{{ .CreatedAt.Format "15:04" }}{{ end }}`); got != "07 Dec 2026, 10:30 AM IST|10:30" {
 		t.Fatalf("incorrect history timestamp: %q", got)
 	}
@@ -1169,7 +1204,18 @@ func TestOutgoingEmailRendering(t *testing.T) {
 	t.Run("omit history for continuity emails", func(t *testing.T) {
 		continuity := msg
 		continuity.Meta = json.RawMessage(`{"continuity_email":true}`)
+		continuity.MessageReceiverID = conv.ContactID
+		continuity.To = []string{"sam@example.com"}
 		render(t, continuity, header+wantReply+footer)
+		continuity.MessageReceiverID = agent.ID
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &continuity); err == nil {
+			t.Fatal("rendered continuity email for a different contact")
+		}
+		continuity.MessageReceiverID = conv.ContactID
+		continuity.To = []string{"old@example.com"}
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &continuity); err == nil {
+			t.Fatal("rendered continuity email for an outdated address")
+		}
 	})
 	t.Run("missing conversation preserves the draft and stops email delivery", func(t *testing.T) {
 		missing := msg

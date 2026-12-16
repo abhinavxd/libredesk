@@ -3,11 +3,15 @@ package template
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
+	"slices"
+	"strconv"
 	"strings"
 	texttemplate "text/template"
 	"text/template/parse"
@@ -38,6 +42,23 @@ const (
 	TmplContent = "content"
 )
 
+// Whole objects in existing customer emails must keep their original fields.
+var legacyFields = map[string][]string{
+	"Contact":      {"FirstName", "LastName", "FullName", "Email"},
+	"Recipient":    {"FirstName", "LastName", "FullName", "Email"},
+	"Conversation": {"ReferenceNumber", "Subject", "Priority", "UUID"},
+	"Inbox":        {"Name", "Channel"},
+}
+
+var attributeNumbers = json.WithUnmarshalers(json.UnmarshalFromFunc(decodeAttributeNumber))
+
+type attributeFloat float64
+
+// Both time.Time and template timestamps can be compared through their UTC instant.
+type instant interface {
+	UTC() time.Time
+}
+
 // An empty string stays false in template conditions and supports Format on missing dates.
 type emptyTime string
 
@@ -46,11 +67,21 @@ type Time struct {
 	time.Time
 }
 
+func (n attributeFloat) String() string {
+	return strconv.FormatFloat(float64(n), 'f', -1, 64)
+}
+
 func (emptyTime) Format(string) string { return "" }
 
 func (t Time) String() string {
 	return t.Format("02 Jan 2006, 3:04 PM MST")
 }
+
+func (t Time) Before(u instant) bool       { return t.Time.Before(u.UTC()) }
+func (t Time) After(u instant) bool        { return t.Time.After(u.UTC()) }
+func (t Time) Equal(u instant) bool        { return t.Time.Equal(u.UTC()) }
+func (t Time) Compare(u instant) int       { return t.Time.Compare(u.UTC()) }
+func (t Time) Sub(u instant) time.Duration { return t.Time.Sub(u.UTC()) }
 
 // RenderString escapes interpolated values in staff HTML and preserves the original content on error.
 func (m *Manager) RenderString(data any, content string) string {
@@ -100,7 +131,7 @@ func (m *Manager) RenderEmailWithTemplate(data any, content string) (string, err
 	template.Must(baseTemplate.New(TmplContent).Parse(`{{_libredeskReplyMarker}}`))
 
 	var rendered strings.Builder
-	if err := baseTemplate.ExecuteTemplate(&rendered, TmplBase, data); err != nil {
+	if err := baseTemplate.ExecuteTemplate(&rendered, TmplBase, customerTemplateData(baseTemplate, data)); err != nil {
 		return "", fmt.Errorf("executing base template: %w", err)
 	}
 
@@ -252,7 +283,7 @@ func (m *Manager) BuildConversationData(conversation cmodels.Conversation, recip
 			"FirstName": assignee.FirstName,
 			"LastName":  assignee.LastName,
 			"FullName":  strings.TrimSpace(assignee.FirstName + " " + assignee.LastName),
-			"Email":     assignee.Email.String,
+			"Email":     conversation.AssigneeEmail.String,
 		},
 		"Team": map[string]any{
 			"Name": conversation.AssignedTeamName.String,
@@ -275,10 +306,33 @@ func personData(person umodels.User) map[string]any {
 // templateAttributes decodes attribute objects and treats missing or invalid data as empty.
 func templateAttributes(raw []byte) map[string]any {
 	var attributes map[string]any
-	if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
+	if err := json.Unmarshal(raw, &attributes, attributeNumbers); err != nil || attributes == nil {
 		return map[string]any{}
 	}
 	return attributes
+}
+
+// decodeAttributeNumber preserves integer IDs at any nesting depth and keeps zero false in template conditions.
+func decodeAttributeNumber(dec *jsontext.Decoder, dst *any) error {
+	if dec.PeekKind() != '0' {
+		return errors.ErrUnsupported
+	}
+	token, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if n, err := token.Int(); err == nil {
+		*dst = n
+	} else if errors.Is(err, strconv.ErrRange) {
+		*dst = token.String()
+	} else {
+		n, err := token.Float()
+		if err != nil {
+			return err
+		}
+		*dst = attributeFloat(n)
+	}
+	return nil
 }
 
 // templateTime keeps dates in the workspace timezone and leaves missing dates blank.
@@ -338,6 +392,90 @@ func countContentTemplates(node parse.Node) int {
 	return 0
 }
 
+// customerTemplateData adds only explicitly selected fields to the maps that older templates print or range over.
+func customerTemplateData(t *template.Template, data any) any {
+	root, ok := data.(map[string]any)
+	if !ok || root["Conversation"] == nil {
+		return data
+	}
+	fields := make(map[string]bool)
+	for _, part := range t.Templates() {
+		collectTemplateFields(part.Tree.Root, fields)
+	}
+	out := maps.Clone(root)
+	for _, name := range []string{"Assignee", "Team"} {
+		if !fields[name] {
+			delete(out, name)
+		}
+	}
+	for name, keep := range legacyFields {
+		values, ok := root[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		selected := make(map[string]any)
+		for key, value := range values {
+			if slices.Contains(keep, key) || fields[name+"."+key] || fields[key] {
+				selected[key] = value
+			}
+		}
+		out[name] = selected
+	}
+	return out
+}
+
+// collectTemplateFields reads selectors and literal index keys from template actions, ignoring comments and HTML.
+func collectTemplateFields(node parse.Node, fields map[string]bool) {
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n != nil {
+			for _, child := range n.Nodes {
+				collectTemplateFields(child, fields)
+			}
+		}
+	case *parse.ActionNode:
+		collectTemplateFields(n.Pipe, fields)
+	case *parse.TemplateNode:
+		collectTemplateFields(n.Pipe, fields)
+	case *parse.IfNode:
+		collectTemplateFields(&n.BranchNode, fields)
+	case *parse.WithNode:
+		collectTemplateFields(&n.BranchNode, fields)
+	case *parse.RangeNode:
+		collectTemplateFields(&n.BranchNode, fields)
+	case *parse.BranchNode:
+		collectTemplateFields(n.Pipe, fields)
+		collectTemplateFields(n.List, fields)
+		collectTemplateFields(n.ElseList, fields)
+	case *parse.PipeNode:
+		if n != nil {
+			for _, cmd := range n.Cmds {
+				for i, arg := range cmd.Args {
+					if key, ok := arg.(*parse.StringNode); ok && i >= 2 && cmd.Args[0].String() == "index" {
+						fields[key.Text] = true
+					}
+					collectTemplateFields(arg, fields)
+				}
+			}
+		}
+	case *parse.FieldNode:
+		fields[n.Ident[0]] = true
+		if len(n.Ident) > 1 {
+			fields[n.Ident[0]+"."+n.Ident[1]] = true
+		}
+	case *parse.VariableNode:
+		if len(n.Ident) > 1 {
+			fields[n.Ident[1]] = true
+			if len(n.Ident) > 2 {
+				fields[n.Ident[1]+"."+n.Ident[2]] = true
+			}
+		}
+	case *parse.ChainNode:
+		collectTemplateFields(n.Node, fields)
+		fields[n.Field[0]] = true
+	}
+}
+
 // renderString renders HTML fragments without applying the outgoing email layout.
 func renderString(data any, content string, funcs template.FuncMap) (string, error) {
 	t, err := template.New("content").Funcs(funcs).Parse(content)
@@ -345,7 +483,7 @@ func renderString(data any, content string, funcs template.FuncMap) (string, err
 		return content, err
 	}
 	var buf strings.Builder
-	if err := t.Execute(&buf, data); err != nil {
+	if err := t.Execute(&buf, customerTemplateData(t, data)); err != nil {
 		return content, err
 	}
 	return buf.String(), nil

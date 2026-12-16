@@ -3,7 +3,6 @@ package sla
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
@@ -34,11 +33,6 @@ type stubUserStore struct{}
 
 type stubAppSettingsStore struct{}
 
-type stubConversationStore struct {
-	conversation cmodels.Conversation
-	err          error
-}
-
 type stubBusinessHrsStore struct{ bh bmodels.BusinessHours }
 
 type stubNotificationDispatcher struct {
@@ -63,10 +57,6 @@ func (stubTeamStore) Get(id int) (tmodels.Team, error) { return tmodels.Team{}, 
 
 func (stubUserStore) GetAgent(int, string) (umodels.User, error) {
 	return umodels.User{Enabled: true}, nil
-}
-
-func (s stubConversationStore) GetConversation(int, string, string) (cmodels.Conversation, error) {
-	return s.conversation, s.err
 }
 
 func (stubAppSettingsStore) GetByPrefix(prefix string) (types.JSONText, error) {
@@ -554,12 +544,10 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 	if err := m.q.GetScheduledSLANotifications.Select(&pending); err != nil {
 		t.Fatal(err)
 	}
-	m.SetConversationStore(stubConversationStore{conversation: cmodels.Conversation{
-		CustomAttributes:  json.RawMessage(`{"order":123}`),
-		NextResponseDueAt: null.TimeFrom(time.Date(2026, time.December, 7, 5, 0, 0, 0, time.UTC)),
-		AssignedTeamName:  null.StringFrom("Billing"),
-		Contact:           cmodels.ConversationContact{CustomAttributes: json.RawMessage(`{"language":"ja"}`)},
-	}})
+	db.MustExec(`INSERT INTO teams (name, conversation_assignment_type) VALUES ('Billing', 'Manual')`)
+	db.MustExec(`UPDATE conversations SET custom_attributes = '{"order":1234567}', assigned_team_id = (SELECT id FROM teams WHERE name = 'Billing') WHERE id = $1`, conv)
+	db.MustExec(`UPDATE users SET custom_attributes = '{"language":"ja"}' WHERE id = (SELECT contact_id FROM conversations WHERE id = $1)`, conv)
+	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at) VALUES ($1, $2, 'next_response', '2026-12-07 05:00:00+00')`, appliedID, policy)
 	db.MustExec(`UPDATE templates SET body = '{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Team.Name }}|{{ .Conversation.NextResponseDueAt }}|{{ .SLA.Metric }}' WHERE name = $1`, template.TmplSLABreachWarning)
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
 	renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n, "Asia/Kolkata")
@@ -574,7 +562,7 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 		t.Fatalf("error = %v, want %v", err, dispatchErr)
 	}
 	deliveries := m.dispatcher.(*stubNotificationDispatcher).notifications
-	if len(deliveries) != 1 || deliveries[0].Recipients[0].Email == nil || !strings.Contains(deliveries[0].Recipients[0].Email.Content, "123|ja|Billing|07 Dec 2026, 10:30 AM IST|First response") {
+	if len(deliveries) != 1 || deliveries[0].Recipients[0].Email == nil || !strings.Contains(deliveries[0].Recipients[0].Email.Content, "1234567|ja|Billing|07 Dec 2026, 10:30 AM IST|First response") {
 		t.Fatalf("notification did not render the full conversation context: %+v", deliveries)
 	}
 	if got := queryStr(t, db, `SELECT array_to_string(recipients, ',') FROM scheduled_sla_notifications WHERE id = $1`, pending[0].ID); got != "2,3" {
@@ -582,6 +570,32 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 	}
 	if queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE id = $1 AND processed_at IS NOT NULL`, pending[0].ID) != 0 {
 		t.Fatal("partially delivered notification was marked processed")
+	}
+}
+
+func TestBreachUsesScheduledPolicyAndEvent(t *testing.T) {
+	m, db := newTestManager(t)
+	original := insertPolicy(t, db, "Original", "1h", "2h", "30m")
+	successor := insertPolicy(t, db, "Successor", "3h", "4h", "1h")
+	conv := insertConversation(t, db, "old-breach")
+	applySLA(t, m, conv, original)
+	first := fetchApplied(t, db, conv)[0]
+	deadline := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	event := queryInt(t, db, `INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at, breached_at, status)
+		VALUES ($1, $2, 'next_response', $3, $3, 'breached') RETURNING id`, first.ID, original, deadline)
+	applySLA(t, m, conv, successor)
+	agent := queryInt(t, db, `INSERT INTO users (type, email, first_name) VALUES ('agent', 'assigned@example.com', 'Agent') RETURNING id`)
+	db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE id = $2`, agent, conv)
+	var alert models.NotificationData
+	if err := m.q.GetNotificationData.Get(&alert, first.ID, event); err != nil {
+		t.Fatal(err)
+	}
+	if alert.SlaPolicyName.String != "Original" || !alert.NextResponseDueAt.Time.Equal(deadline) ||
+		!alert.FirstResponseDueAt.Time.Equal(first.FRDeadline.Time) || !alert.ResolutionDueAt.Time.Equal(first.ResDeadline.Time) || alert.NextSLADeadlineAt.Valid {
+		t.Fatalf("wrong policy or deadlines: %s, %v, %v, %v, %v", alert.SlaPolicyName.String, alert.NextResponseDueAt, alert.FirstResponseDueAt, alert.ResolutionDueAt, alert.NextSLADeadlineAt)
+	}
+	if alert.AssignedUserID.Int != agent || alert.AssigneeEmail.String != "assigned@example.com" {
+		t.Fatalf("wrong assignee: %d %s", alert.AssignedUserID.Int, alert.AssigneeEmail.String)
 	}
 }
 
@@ -1352,7 +1366,6 @@ func newTestManagerBH(t *testing.T, bh bmodels.BusinessHours) (*Manager, *sqlx.D
 	if err != nil {
 		t.Fatalf("creating sla manager: %v", err)
 	}
-	mgr.SetConversationStore(stubConversationStore{})
 	return mgr, db
 }
 
