@@ -81,6 +81,7 @@ import (
 // constants holds the app constants.
 type constants struct {
 	AppBaseURL                  string
+	Timezone                    string
 	FaviconURL                  string
 	LogoURL                     string
 	SiteName                    string
@@ -167,6 +168,7 @@ func initFlags() {
 func initConstants() *constants {
 	return &constants{
 		AppBaseURL:                  ko.String("app.root_url"),
+		Timezone:                    ko.String("app.timezone"),
 		FaviconURL:                  ko.String("app.favicon_url"),
 		LogoURL:                     ko.String("app.logo_url"),
 		SiteName:                    ko.String("app.site_name"),
@@ -451,7 +453,7 @@ func initTemplate(db *sqlx.DB, fs stuffbin.FileSystem, consts *constants, i18n *
 		log.Fatalf("error parsing web templates: %v", err)
 	}
 
-	m, err := tmpl.New(lo, db, webTpls, tpls, funcMap, i18n)
+	m, err := tmpl.New(lo, db, webTpls, tpls, funcMap, i18n, consts.Timezone)
 	if err != nil {
 		log.Fatalf("error initializing template manager: %v", err)
 	}
@@ -534,7 +536,8 @@ func reloadSettings(app *App) error {
 // reloadTemplates reloads the templates from the filesystem.
 func reloadTemplates(app *App) error {
 	app.lo.Info("reloading templates")
-	funcMap := getTmplFuncs(app.consts.Load().(*constants), app.i18n, app.fs)
+	consts := app.consts.Load().(*constants)
+	funcMap := getTmplFuncs(consts, app.i18n, app.fs)
 	tpls, err := stuffbin.ParseTemplatesGlob(funcMap, app.fs, "/static/email-templates/*.html")
 	if err != nil {
 		app.lo.Error("error parsing email templates", "error", err)
@@ -546,7 +549,7 @@ func reloadTemplates(app *App) error {
 		return err
 	}
 
-	return app.tmpl.Reload(webTpls, tpls, funcMap)
+	return app.tmpl.Reload(webTpls, tpls, funcMap, consts.Timezone)
 }
 
 // parseWebTemplates parses the top-level web templates and the per-template help center pages.

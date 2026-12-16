@@ -243,6 +243,8 @@ SELECT
    c.snoozed_until,
    c.assigned_user_id,
    c.assigned_team_id,
+   at.name AS assigned_team_name,
+   assignee.email AS assignee_email,
    CASE WHEN assignee.id IS NULL THEN 'null'::json ELSE json_build_object(
        'id', assignee.id,
        'first_name', assignee.first_name,

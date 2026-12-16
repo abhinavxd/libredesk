@@ -62,7 +62,7 @@ type fromNameInbox struct{ Name string }
 type previousMessage struct {
 	SenderName  string
 	SenderEmail string
-	CreatedAt   time.Time
+	CreatedAt   tmpl.Time
 	IsIncoming  bool
 	Content     htmltemplate.HTML
 }
@@ -300,6 +300,10 @@ func (m *Manager) BuildTemplateData(conversationUUID string, senderID int) (map[
 		return nil, fmt.Errorf("fetching conversation: %w", err)
 	}
 
+	return m.messageTemplateData(conversation, senderID)
+}
+
+func (m *Manager) messageTemplateData(conversation models.Conversation, senderID int) (map[string]any, error) {
 	sender, err := m.userStore.GetAgentCachedOrLoad(senderID)
 	if err != nil {
 		return nil, fmt.Errorf("fetching message sender user: %w", err)
@@ -310,7 +314,7 @@ func (m *Manager) BuildTemplateData(conversationUUID string, senderID int) (map[
 		LastName:  conversation.Contact.LastName,
 		Email:     conversation.Contact.Email,
 	}
-	data := tmpl.BuildConversationData(conversation, recipient, sender)
+	data := m.template.BuildConversationData(conversation, recipient, sender)
 	data["Recipient"] = data["Contact"]
 	return data, nil
 }
@@ -318,13 +322,21 @@ func (m *Manager) BuildTemplateData(conversationUUID string, senderID int) (map[
 func (m *Manager) RenderMessageInTemplate(channel string, message *models.Message) error {
 	switch channel {
 	case inbox.ChannelEmail:
-		data, err := m.BuildTemplateData(message.ConversationUUID, message.SenderID)
+		conversation, err := m.GetConversation(0 /** id **/, message.ConversationUUID, "" /** refNum **/)
+		if err != nil {
+			return fmt.Errorf("fetching conversation: %w", err)
+		}
+		data, err := m.messageTemplateData(conversation, message.SenderID)
 		if err != nil {
 			return err
 		}
 
 		content := m.emailTemplateContent(message, data)
 		isContinuity, _ := data["IsContinuityEmail"].(bool)
+		// A live chat can transfer to another contact after the offline scan selected the recipient.
+		if isContinuity && (message.MessageReceiverID != conversation.ContactID || len(message.To) != 1 || message.To[0] != conversation.Contact.Email.String) {
+			return errors.New("continuity email recipient changed since the offline scan")
+		}
 		if !isContinuity && m.template.DefaultOutgoingEmailTemplateContains("PreviousMessages") {
 			data["PreviousMessages"] = m.previousMessagesData(message.ConversationID, message.ID)
 		}
@@ -367,6 +379,7 @@ func (m *Manager) previousMessagesData(conversationID, messageID int) []previous
 		m.lo.Error("error fetching previous messages", "conversation_id", conversationID, "error", err)
 		return out
 	}
+	loc := m.template.WorkspaceLocation()
 	for _, r := range rows {
 		text := strings.TrimSpace(r.TextContent)
 		if r.IsIncoming {
@@ -379,7 +392,7 @@ func (m *Manager) previousMessagesData(conversationID, messageID int) []previous
 		out = append(out, previousMessage{
 			SenderName:  strings.TrimSpace(sender.FullName()),
 			SenderEmail: r.Email,
-			CreatedAt:   r.CreatedAt,
+			CreatedAt:   tmpl.Time{Time: r.CreatedAt.In(loc)},
 			IsIncoming:  r.IsIncoming,
 			Content:     htmltemplate.HTML(strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")),
 		})
@@ -1692,37 +1705,42 @@ func (m *Manager) ProcessIncomingMessageHooks(message models.Message, isNewConve
 		}
 	}
 
-	// Create SLA event for next response if a SLA is applied and has next response time set, subsequent agent replies will mark this event as met.
-	// This cycle continues for next response time SLA metric.
-	conversation, err := m.GetConversation(0, conversationUUID, "")
+	conversation, err := m.GetConversation(0 /** id **/, conversationUUID, "" /** refNum **/)
 	if err != nil {
 		m.lo.Error("error fetching conversation for incoming message hooks", "conversation_uuid", conversationUUID, "error", err)
-	} else {
-		// Trigger automations on incoming message event.
-		m.automation.EvaluateConversationUpdateRules(conversation, amodels.EventConversationMessageIncoming, previousValues, umodels.User{ID: conversation.ContactID})
+		return nil
+	}
+	if conversation.SLAPolicyID.Int != 0 {
+		conversation = m.startNextResponseCycle(conversation)
+	}
+	m.automation.EvaluateConversationUpdateRules(conversation, amodels.EventConversationMessageIncoming, previousValues, umodels.User{ID: conversation.ContactID})
+	go m.NotifyNewReply(conversation, message, reopened)
 
-		go m.NotifyNewReply(conversation, message, reopened)
-
-		// If assigned to an AI assistant, let it respond to this inbound customer message.
-		if m.aiAgent != nil && conversation.AssignedUserID.Valid {
-			m.aiAgent.HandleConversationEvent(conversation.ID, conversation.AssignedUserID.Int)
-		}
-
-		if conversation.SLAPolicyID.Int == 0 {
-			m.lo.Debug("no SLA policy applied to conversation, skipping next response SLA event creation")
-			return nil
-		}
-		if deadline, err := m.slaStore.CreateNextResponseSLAEvent(conversation.ID, conversation.AppliedSLAID.Int, conversation.SLAPolicyID.Int, conversation.AssignedTeamID.Int); err != nil && !errors.Is(err, sla.ErrUnmetSLAEventAlreadyExists) {
-			m.lo.Error("error creating next response SLA event", "conversation_id", conversation.ID, "error", err)
-		} else if !deadline.IsZero() {
-			m.lo.Info("next response SLA event created for conversation", "conversation_id", conversation.ID, "deadline", deadline, "sla_policy_id", conversation.SLAPolicyID.Int)
-			m.BroadcastConversationUpdate(conversationUUID, map[string]any{
-				"next_response_deadline_at": deadline.Format(time.RFC3339),
-				"next_response_met_at":      nil,
-			})
-		}
+	if m.aiAgent != nil && conversation.AssignedUserID.Valid {
+		m.aiAgent.HandleConversationEvent(conversation.ID, conversation.AssignedUserID.Int)
 	}
 	return nil
+}
+
+// startNextResponseCycle refreshes both deadlines before reply notifications and automations read them.
+func (m *Manager) startNextResponseCycle(conversation models.Conversation) models.Conversation {
+	deadline, err := m.slaStore.CreateNextResponseSLAEvent(conversation.ID, conversation.AppliedSLAID.Int, conversation.SLAPolicyID.Int, conversation.AssignedTeamID.Int)
+	if err != nil && !errors.Is(err, sla.ErrUnmetSLAEventAlreadyExists) {
+		m.lo.Error("error creating next response SLA event", "conversation_id", conversation.ID, "error", err)
+		return conversation
+	}
+	if !deadline.IsZero() {
+		m.BroadcastConversationUpdate(conversation.UUID, map[string]any{
+			"next_response_deadline_at": deadline.Format(time.RFC3339),
+			"next_response_met_at":      nil,
+		})
+	}
+	updated, err := m.GetConversation(conversation.ID, "" /** uuid **/, "" /** refNum **/)
+	if err != nil {
+		m.lo.Error("error refreshing reply deadlines", "conversation_id", conversation.ID, "error", err)
+		return conversation
+	}
+	return updated
 }
 
 // broadcastMessageToWidgetClients sends a message to widget clients if the conversation belongs to a livechat inbox.
