@@ -87,6 +87,19 @@ func TestTranscriptMessageContext(t *testing.T) {
 	}
 }
 
+func TestTranscriptWithoutTimestamps(t *testing.T) {
+	at := time.Date(2026, time.December, 16, 3, 38, 0, 0, time.UTC)
+	msgs := []Message{
+		{SenderType: SenderTypeContact, CreatedAt: at, TextContent: "Payment failed at 03:38."},
+		{SenderType: SenderTypeAgent, CreatedAt: at.Add(time.Minute), TextContent: "Can you share the error?"},
+	}
+	got := TranscriptWithoutTimestamps(msgs, 50 /** max **/)
+	want := "Customer: Payment failed at 03:38.\nAgent: Can you share the error?\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestTranscriptReportsOmittedHistory(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
