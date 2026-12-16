@@ -749,7 +749,7 @@ func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANoti
 		}
 
 		recipient := nmodels.Recipient{UserID: recipientID}
-		data := slaNotificationTemplateData(conversation, agent, metricLabel, dueIn, overdueBy)
+		data := m.slaNotificationTemplateData(conversation, agent, metricLabel, dueIn, overdueBy)
 		content, subject, err := m.template.RenderStoredEmailTemplate(tmpl, data)
 
 		if err != nil {
@@ -1048,8 +1048,8 @@ func (m *Manager) recomputeDeadlinesInBatches(conversationIDs []int) {
 	}
 }
 
-func slaNotificationTemplateData(conversation cmodels.Conversation, recipient umodels.User, metric, dueIn, overdueBy string) map[string]any {
-	data := template.BuildConversationData(conversation, recipient, umodels.User{} /** author **/)
+func (m *Manager) slaNotificationTemplateData(conversation cmodels.Conversation, recipient umodels.User, metric, dueIn, overdueBy string) map[string]any {
+	data := m.template.BuildConversationData(conversation, recipient, umodels.User{} /** author **/)
 	data["Recipient"].(map[string]any)["Email"] = recipient.Email
 	data["Author"].(map[string]any)["FullName"] = ""
 	data["SLA"] = map[string]any{

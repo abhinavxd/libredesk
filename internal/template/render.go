@@ -37,6 +37,20 @@ const (
 	TmplContent = "content"
 )
 
+// An empty string stays false in template conditions and supports Format on missing dates.
+type emptyTime string
+
+// Time gives templates a readable default while retaining time.Time methods for custom layouts.
+type Time struct {
+	time.Time
+}
+
+func (emptyTime) Format(string) string { return "" }
+
+func (t Time) String() string {
+	return t.Format("02 Jan 2006, 3:04 PM MST")
+}
+
 // RenderString renders Go template variables in the given content string
 // without wrapping it in the base email template. Returns original content on any error.
 func (m *Manager) RenderString(data any, content string) string {
@@ -194,7 +208,8 @@ func (m *Manager) RenderNotificationEmail(content string, data any) (string, err
 }
 
 // BuildConversationData exposes display fields and decoded custom attributes to conversation templates.
-func BuildConversationData(conversation cmodels.Conversation, recipient, author umodels.User) map[string]any {
+func (m *Manager) BuildConversationData(conversation cmodels.Conversation, recipient, author umodels.User) map[string]any {
+	loc := m.WorkspaceLocation()
 	isAIComposed := author.Type == umodels.UserTypeAIAssistant
 	authorData := personData(author)
 	if author.IsSystemUser() {
@@ -220,14 +235,14 @@ func BuildConversationData(conversation cmodels.Conversation, recipient, author 
 			"Status":             conversation.Status.String,
 			"Tags":               tags,
 			"CustomAttributes":   templateAttributes(conversation.CustomAttributes),
-			"CreatedAt":          templateTime(&conversation.CreatedAt),
-			"ClosedAt":           templateTime(conversation.ClosedAt.Ptr()),
-			"ResolvedAt":         templateTime(conversation.ResolvedAt.Ptr()),
+			"CreatedAt":          templateTime(&conversation.CreatedAt, loc),
+			"ClosedAt":           templateTime(conversation.ClosedAt.Ptr(), loc),
+			"ResolvedAt":         templateTime(conversation.ResolvedAt.Ptr(), loc),
 			"SLAPolicyName":      conversation.SlaPolicyName.String,
-			"NextSLADeadlineAt":  templateTime(conversation.NextSLADeadlineAt.Ptr()),
-			"FirstResponseDueAt": templateTime(conversation.FirstResponseDueAt.Ptr()),
-			"ResolutionDueAt":    templateTime(conversation.ResolutionDueAt.Ptr()),
-			"NextResponseDueAt":  templateTime(conversation.NextResponseDueAt.Ptr()),
+			"NextSLADeadlineAt":  templateTime(conversation.NextSLADeadlineAt.Ptr(), loc),
+			"FirstResponseDueAt": templateTime(conversation.FirstResponseDueAt.Ptr(), loc),
+			"ResolutionDueAt":    templateTime(conversation.ResolutionDueAt.Ptr(), loc),
+			"NextResponseDueAt":  templateTime(conversation.NextResponseDueAt.Ptr(), loc),
 		},
 		"Inbox": map[string]any{
 			"Name":    conversation.InboxName,
@@ -279,12 +294,12 @@ func templateAttributes(raw []byte) map[string]any {
 	return attributes
 }
 
-// templateTime formats timestamps in UTC and leaves unset values empty.
-func templateTime(value *time.Time) string {
+// templateTime keeps dates in the workspace timezone and leaves missing dates blank.
+func templateTime(value *time.Time, loc *time.Location) any {
 	if value == nil || value.IsZero() {
-		return ""
+		return emptyTime("")
 	}
-	return value.UTC().Format(time.RFC3339Nano)
+	return Time{Time: value.In(loc)}
 }
 
 // parseOutgoingTemplate checks HTML contexts and requires a reply placeholder.

@@ -60,7 +60,7 @@ type fromNameInbox struct{ Name string }
 type previousMessage struct {
 	SenderName  string
 	SenderEmail string
-	CreatedAt   time.Time
+	CreatedAt   tmpl.Time
 	IsIncoming  bool
 	Content     htmltemplate.HTML
 }
@@ -310,7 +310,7 @@ func (m *Manager) BuildTemplateData(conversationUUID string, senderID int) (map[
 		LastName:  conversation.Contact.LastName,
 		Email:     conversation.Contact.Email,
 	}
-	data := tmpl.BuildConversationData(conversation, recipient, sender)
+	data := m.template.BuildConversationData(conversation, recipient, sender)
 	data["Recipient"] = data["Contact"]
 	return data, nil
 }
@@ -367,6 +367,7 @@ func (m *Manager) previousMessagesData(conversationID, messageID int) []previous
 		m.lo.Error("error fetching previous messages", "conversation_id", conversationID, "error", err)
 		return out
 	}
+	loc := m.template.WorkspaceLocation()
 	for _, r := range rows {
 		text := strings.TrimSpace(r.TextContent)
 		if r.IsIncoming {
@@ -379,7 +380,7 @@ func (m *Manager) previousMessagesData(conversationID, messageID int) []previous
 		out = append(out, previousMessage{
 			SenderName:  strings.TrimSpace(sender.FullName()),
 			SenderEmail: r.Email,
-			CreatedAt:   r.CreatedAt,
+			CreatedAt:   tmpl.Time{Time: r.CreatedAt.In(loc)},
 			IsIncoming:  r.IsIncoming,
 			Content:     htmltemplate.HTML(strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")),
 		})

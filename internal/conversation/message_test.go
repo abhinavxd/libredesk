@@ -65,7 +65,10 @@ func (s citationSettingsStore) GetAppRootURL() (string, error) {
 func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 	db := testutil.NewDB(t, "template_conversation_data")
 	lo := logf.New(logf.Opts{})
-	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t)}
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t), template: &template.Manager{}}
+	if err := m.template.Reload(nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, "Asia/Kolkata"); err != nil {
+		t.Fatal(err)
+	}
 	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +106,8 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := `{{ .Conversation.Status }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.PhoneNumber }}|{{ .Contact.ExternalUserID }}|{{ .Assignee.Email }}|{{ .Team.Name }}|{{ .Conversation.SLAPolicyName }}|{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}`
-	want := "Open|premium|123|ja|false|9876543210|customer-10|template-agent@example.com|Billing|Standard|" + strings.Repeat("2026-12-07T05:00:00Z|", 3) + "2026-12-07T05:00:00Z"
-	if got := (&template.Manager{}).RenderString(data, body); got != want {
+	want := "Open|premium|123|ja|false|9876543210|customer-10|template-agent@example.com|Billing|Standard|" + strings.Repeat("07 Dec 2026, 10:30 AM IST|", 3) + "07 Dec 2026, 10:30 AM IST"
+	if got := m.template.RenderString(data, body); got != want {
 		t.Fatalf("loaded template data rendered %q, want %q", got, want)
 	}
 	db.MustExec(`UPDATE conversations SET assigned_user_id = NULL, assigned_team_id = NULL WHERE id = $1`, conversation.ID)
@@ -112,18 +115,22 @@ func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := (&template.Manager{}).RenderString(data, `{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.Name }}`); got != "||" {
+	if got := m.template.RenderString(data, `{{ .Assignee.FullName }}|{{ .Assignee.Email }}|{{ .Team.Name }}`); got != "||" {
 		t.Fatalf("unassigned template data rendered %q", got)
 	}
 	db.MustExec(`UPDATE users SET first_name = 'Customer & <One>', email = 'customer&alias@example.com' WHERE id = $1`, contactID)
 	var messageID int
-	if err := db.Get(&messageID, `INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content, text_content, content_type)
-		VALUES ($1, $2, 'contact', 'incoming', 'received', $3, $3, 'text') RETURNING id`, conversation.ID, contactID, "First <text>\nSecond"); err != nil {
+	if err := db.Get(&messageID, `INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content, text_content, content_type, created_at)
+		VALUES ($1, $2, 'contact', 'incoming', 'received', $3, $3, 'text', $4) RETURNING id`, conversation.ID, contactID, "First <text>\nSecond", at); err != nil {
 		t.Fatal(err)
 	}
 	history := m.previousMessagesData(conversation.ID, messageID+1)
 	if len(history) != 1 || history[0].SenderName != "Customer & <One>" || history[0].SenderEmail != "customer&alias@example.com" || history[0].Content != htmltemplate.HTML("First &lt;text&gt;<br>Second") {
 		t.Fatalf("incorrect history escaping: %+v", history)
+	}
+	data["PreviousMessages"] = history
+	if got := m.template.RenderString(data, `{{ range .PreviousMessages }}{{ .CreatedAt }}|{{ .CreatedAt.Format "15:04" }}{{ end }}`); got != "07 Dec 2026, 10:30 AM IST|10:30" {
+		t.Fatalf("incorrect history timestamp: %q", got)
 	}
 }
 

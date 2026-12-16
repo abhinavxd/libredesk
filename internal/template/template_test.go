@@ -25,7 +25,7 @@ var notificationSeedPattern = regexp.MustCompile(`(?s)VALUES\s*\(\s*'email_notif
 func TestDefaultTemplateConflict(t *testing.T) {
 	db := testutil.NewDB(t, "default_template_conflict")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestDefaultTemplateConflict(t *testing.T) {
 func TestUpdateDefaultTemplateType(t *testing.T) {
 	db := testutil.NewDB(t, "default_template_type")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestValidateOutgoingTemplateDoesNotExecuteFunctions(t *testing.T) {
 func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	db := testutil.NewDB(t, "outgoing_template_content")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,10 +267,37 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	}
 }
 
+func TestOutgoingTemplateTimestamps(t *testing.T) {
+	db := testutil.NewDB(t, "outgoing_template_timestamps")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{{ template "content" . }}{{ with .Conversation.NextSLADeadlineAt }}{{ . }}|{{ .Format "2006-01-02" }}{{ end }}|{{ .Conversation.ResolvedAt.Format "15:04" }}`
+	if _, err := m.Create(models.Template{Name: "Deadlines", Type: TypeEmailOutgoing, IsDefault: true, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	conversation := cmodels.Conversation{NextSLADeadlineAt: null.TimeFrom(time.Date(2026, time.December, 16, 20, 30, 0, 0, time.UTC))}
+	check := func(want string) {
+		t.Helper()
+		data := m.BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+		got, err := m.RenderEmailWithTemplate(data, "Due: ")
+		if err != nil || got != want {
+			t.Fatalf("rendered %q, want %q, error %v", got, want, err)
+		}
+	}
+	check("Due: 17 Dec 2026, 2:00 AM IST|2026-12-17|")
+	if err := m.Reload(nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, "America/New_York"); err != nil {
+		t.Fatal(err)
+	}
+	check("Due: 16 Dec 2026, 3:30 PM EST|2026-12-16|")
+}
+
 func TestOutgoingTemplateMissingAttributes(t *testing.T) {
 	db := testutil.NewDB(t, "outgoing_template_attributes")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +305,7 @@ func TestOutgoingTemplateMissingAttributes(t *testing.T) {
 	if _, err := m.Create(models.Template{Name: "Optional attributes", Type: TypeEmailOutgoing, IsDefault: true, Body: body}); err != nil {
 		t.Fatal(err)
 	}
-	data := BuildConversationData(cmodels.Conversation{Contact: cmodels.ConversationContact{
+	data := m.BuildConversationData(cmodels.Conversation{Contact: cmodels.ConversationContact{
 		FirstName:        "Customer <one> & two",
 		CustomAttributes: json.RawMessage(`{"nested":{},"empty":null,"enabled":false,"count":0}`),
 	}}, umodels.User{}, umodels.User{})
@@ -333,7 +360,7 @@ func TestRenderNotificationEmailUsesCurrentFunctions(t *testing.T) {
 	m := &Manager{}
 	for _, rootURL := range []string{"https://support.example.com", "https://updated.example.com"} {
 		funcs := template.FuncMap{"RootURL": func() string { return rootURL }}
-		if err := m.Reload(nil /** webTpls **/, layout, funcs); err != nil {
+		if err := m.Reload(nil /** webTpls **/, layout, funcs, "UTC"); err != nil {
 			t.Fatal(err)
 		}
 		got, err := m.RenderNotificationEmail(`<a href="{{ RootURL }}">View conversation</a>`, nil /** data **/)
@@ -347,6 +374,7 @@ func TestRenderNotificationEmailUsesCurrentFunctions(t *testing.T) {
 }
 
 func TestBuildConversationData(t *testing.T) {
+	m := &Manager{}
 	conversation := cmodels.Conversation{
 		ReferenceNumber: "C-42",
 		Subject:         null.StringFrom("Account <question>"),
@@ -401,7 +429,7 @@ func TestBuildConversationData(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			data := BuildConversationData(conversation, tt.recipient, tt.author)
+			data := m.BuildConversationData(conversation, tt.recipient, tt.author)
 			var rendered strings.Builder
 			if err := content.Execute(&rendered, data); err != nil {
 				t.Fatal(err)
@@ -415,18 +443,19 @@ func TestBuildConversationData(t *testing.T) {
 }
 
 func TestConversationTemplateValueFormatting(t *testing.T) {
+	m := &Manager{}
 	at := time.Date(2026, time.December, 7, 10, 30, 0, 123000000, time.FixedZone("IST", 19800))
 	conversation := cmodels.Conversation{
 		CreatedAt:        at,
 		Tags:             null.JSONFrom([]byte(`["billing","日本語"]`)),
 		CustomAttributes: json.RawMessage(`{"order":{"id":123},"paid":true,"items":["book","pen"]}`),
 	}
-	data := BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
-	m := &Manager{}
+	data := m.BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
 	for _, tc := range []struct{ body, want string }{
 		{`{{ range .Conversation.Tags }}{{ . }}|{{ end }}`, "billing|日本語|"},
 		{`{{ if .Conversation.CustomAttributes.paid }}Paid{{ end }}|{{ .Conversation.CustomAttributes.order.id }}|{{ range .Conversation.CustomAttributes.items }}{{ . }}|{{ end }}`, "Paid|123|book|pen|"},
-		{`{{ .Conversation.CreatedAt }}`, "2026-12-07T05:00:00.123Z"},
+		{`{{ .Conversation.CreatedAt }}`, "07 Dec 2026, 5:00 AM UTC"},
+		{`{{ .Conversation.CreatedAt.Format "15:04:05.000" }}`, "05:00:00.123"},
 	} {
 		if got := m.RenderString(data, tc.body); got != tc.want {
 			t.Errorf("rendering %s: got %q, want %q", tc.body, got, tc.want)
@@ -435,10 +464,13 @@ func TestConversationTemplateValueFormatting(t *testing.T) {
 }
 
 func TestEmptyConversationTemplateData(t *testing.T) {
+	m := &Manager{}
 	conversation := cmodels.Conversation{InboxChannel: "livechat", InboxMail: "Live chat"}
-	data := BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
-	body := `{{ with .Conversation.CustomAttributes.language }}unexpected{{ end }}{{ with .Contact.CustomAttributes.language }}unexpected{{ end }}{{ range .Conversation.Tags }}unexpected{{ end }}{{ .Inbox.Email }}|{{ .Conversation.CreatedAt }}|{{ .Conversation.NextSLADeadlineAt }}`
-	if got := (&Manager{}).RenderString(data, body); got != "||" {
+	data := m.BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+	body := `{{ with .Conversation.CustomAttributes.language }}unexpected{{ end }}{{ with .Contact.CustomAttributes.language }}unexpected{{ end }}` +
+		`{{ range .Conversation.Tags }}unexpected{{ end }}{{ .Inbox.Email }}|{{ .Conversation.CreatedAt }}|{{ .Conversation.NextSLADeadlineAt }}` +
+		`{{ with .Conversation.NextSLADeadlineAt }}unexpected{{ end }}{{ .Conversation.ClosedAt.Format "2006-01-02" }}`
+	if got := m.RenderString(data, body); got != "||" {
 		t.Fatalf("empty template data rendered %q", got)
 	}
 }
@@ -468,7 +500,7 @@ func TestDefaultNotificationTemplatesRenderForRecipient(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing default template %q", name)
 			}
-			data := BuildConversationData(conversation, recipient, umodels.User{FirstName: "Customer", LastName: "A"})
+			data := m.BuildConversationData(conversation, recipient, umodels.User{FirstName: "Customer", LastName: "A"})
 			data["MentionedBy"] = data["Author"]
 			data["Message"] = map[string]any{"UUID": "message-a", "Content": "Latest <reply>"}
 			data["SLA"] = map[string]any{"Metric": "First response", "DueIn": "5 minutes", "OverdueBy": "2 minutes"}
@@ -553,7 +585,7 @@ func emailTemplateManager(t *testing.T) *Manager {
 		t.Fatal(err)
 	}
 	m := &Manager{}
-	if err := m.Reload(nil /** webTpls **/, layout, funcs); err != nil {
+	if err := m.Reload(nil /** webTpls **/, layout, funcs, "UTC"); err != nil {
 		t.Fatal(err)
 	}
 	return m

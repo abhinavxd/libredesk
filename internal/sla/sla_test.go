@@ -526,7 +526,7 @@ func TestSendNotificationKeepsPendingWhenDispatchFails(t *testing.T) {
 		t.Fatalf("pending notifications = %d, want 1", len(pending))
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n)
+	renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n, "Asia/Kolkata")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +562,7 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 	}})
 	db.MustExec(`UPDATE templates SET body = '{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Team.Name }}|{{ .Conversation.NextResponseDueAt }}|{{ .SLA.Metric }}' WHERE name = $1`, template.TmplSLABreachWarning)
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n)
+	renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n, "Asia/Kolkata")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +574,7 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 		t.Fatalf("error = %v, want %v", err, dispatchErr)
 	}
 	deliveries := m.dispatcher.(*stubNotificationDispatcher).notifications
-	if len(deliveries) != 1 || deliveries[0].Recipients[0].Email == nil || !strings.Contains(deliveries[0].Recipients[0].Email.Content, "123|ja|Billing|2026-12-07T05:00:00Z|First response") {
+	if len(deliveries) != 1 || deliveries[0].Recipients[0].Email == nil || !strings.Contains(deliveries[0].Recipients[0].Email.Content, "123|ja|Billing|07 Dec 2026, 10:30 AM IST|First response") {
 		t.Fatalf("notification did not render the full conversation context: %+v", deliveries)
 	}
 	if got := queryStr(t, db, `SELECT array_to_string(recipients, ',') FROM scheduled_sla_notifications WHERE id = $1`, pending[0].ID); got != "2,3" {
@@ -610,7 +610,7 @@ func TestSendNotificationSurvivesBrokenEmailTemplate(t *testing.T) {
 				t.Fatalf("pending notifications = %d, want 1", len(pending))
 			}
 			layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-			renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{}, m.i18n)
+			renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{}, m.i18n, "UTC")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1287,6 +1287,7 @@ func TestEvaluateConversationNextResponseOnlyRecomputes(t *testing.T) {
 }
 
 func TestSLANotificationTemplateData(t *testing.T) {
+	m := &Manager{template: &template.Manager{}}
 	content := htmltemplate.Must(htmltemplate.New("content").Option("missingkey=error").Parse(
 		`{{ .Conversation.ReferenceNumber }}|{{ .Conversation.Subject }}|{{ .Conversation.UUID }}|{{ .Conversation.Priority }}|{{ .Inbox.Name }}|{{ .Inbox.Channel }}|{{ .Contact.FullName }}|{{ .Contact.Email }}|{{ .Recipient.FullName }}|{{ if .Recipient.Email.Valid }}{{ .Recipient.Email.String }}{{ end }}|{{ .Author.FirstName }}|{{ .Author.LastName }}|{{ .Author.FullName }}|{{ .Author.Email }}|{{ .IsAIComposed }}|{{ .SLA.Metric }}|{{ .SLA.DueIn }}|{{ .SLA.OverdueBy }}`))
 	for _, tt := range []struct {
@@ -1318,7 +1319,7 @@ func TestSLANotificationTemplateData(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			data := slaNotificationTemplateData(tt.conversation, tt.recipient, "First response", "5 minutes", "2 minutes")
+			data := m.slaNotificationTemplateData(tt.conversation, tt.recipient, "First response", "5 minutes", "2 minutes")
 			var rendered strings.Builder
 			if err := content.Execute(&rendered, data); err != nil {
 				t.Fatal(err)
