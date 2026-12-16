@@ -264,7 +264,10 @@ func (e *Email) refreshOAuthIfNeeded() (*models.OAuthConfig, bool, error) {
 		}
 		e.oauth = newOAuth
 		e.oauthMu.Unlock()
-		e.clearAuthError()
+		// Microsoft issues tokens even without mailbox access, so inboxes with IMAP wait for a successful login.
+		if len(e.imapCfg) == 0 {
+			e.clearAuthError()
+		}
 		return newOAuth, true, nil
 	}
 
@@ -325,6 +328,18 @@ func (e *Email) acquireAppOnlyToken() (*models.OAuthConfig, error) {
 	updated.ExpiresAt = token.Expiry
 	updated.RefreshToken = ""
 	return &updated, nil
+}
+
+// discardAppOnlyToken drops a rejected token so the next use requests one with the app's current permissions.
+func (e *Email) discardAppOnlyToken(rejected string) {
+	e.oauthMu.Lock()
+	defer e.oauthMu.Unlock()
+	if !e.appOnly || e.oauth.AccessToken != rejected {
+		return
+	}
+	updated := *e.oauth
+	updated.AccessToken, updated.ExpiresAt = "", time.Time{}
+	e.oauth = &updated
 }
 
 // closeSMTPPool closes the smtp pool.

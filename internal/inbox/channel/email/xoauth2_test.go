@@ -84,6 +84,36 @@ func TestAppOnlyIMAPAuthenticatesAsMailbox(t *testing.T) {
 	require.False(t, status.last(), "rejected credentials are flagged")
 }
 
+func TestAppOnlyIMAPRejectionRequestsNewToken(t *testing.T) {
+	tokens := &stubAppOnlyTokens{}
+	tokens.install(t)
+	status := &authStatusRecorder{}
+	e := newAppOnlyEmail(t, nil, status)
+	e.imapCfg = []imodels.IMAPConfig{{Username: "shared@contoso.com"}}
+
+	for i, token := range []string{"before-consent", "after-consent"} {
+		tokens.set(token, time.Hour, nil)
+		host, port, commands := startXOAUTH2IMAPServer(t)
+		err := e.processMailbox(context.Background(), time.Hour, imodels.IMAPConfig{
+			Host: host, Port: port, TLSType: "none", Username: "shared@contoso.com", Mailbox: "INBOX",
+		})
+		require.Error(t, err)
+		require.Equal(t, "AUTHENTICATE XOAUTH2 "+base64.StdEncoding.EncodeToString([]byte("user=shared@contoso.com\x01auth=Bearer "+token+"\x01\x01")), <-commands)
+		require.Equal(t, i+1, tokens.count())
+	}
+
+	tokens.set("current", time.Hour, nil)
+	_, _, err := e.refreshOAuthIfNeeded()
+	require.NoError(t, err)
+	require.False(t, status.last(), "a new token alone must not clear a rejected mailbox login")
+
+	e.discardAppOnlyToken("after-consent")
+	cfg, refreshed, err := e.refreshOAuthIfNeeded()
+	require.NoError(t, err)
+	require.False(t, refreshed, "a late rejection of an old token keeps the current one")
+	require.Equal(t, "current", cfg.AccessToken)
+}
+
 func TestAppOnlyFirstSendBuildsPool(t *testing.T) {
 	tokens := &stubAppOnlyTokens{}
 	tokens.install(t)

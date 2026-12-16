@@ -129,6 +129,7 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 			token:    oauthConfig.AccessToken,
 		}
 		if err := client.Authenticate(saslClient); err != nil {
+			e.discardAppOnlyToken(oauthConfig.AccessToken)
 			e.flagAuthError()
 			return fmt.Errorf("error authenticating with OAuth to IMAP server: %w", err)
 		}
