@@ -221,6 +221,17 @@ func (h *Hub) ConnectedUserIDs() []int {
 	return out
 }
 
+// ConnectedClients returns the total number of active WebSocket client connections.
+func (h *Hub) ConnectedClients() int {
+	h.clientsMutex.RLock()
+	defer h.clientsMutex.RUnlock()
+	total := 0
+	for _, clients := range h.clients {
+		total += len(clients)
+	}
+	return total
+}
+
 // PushToClients sends a raw payload directly to the given client connections.
 func (h *Hub) PushToClients(clients []*Client, data []byte) {
 	for _, c := range clients {

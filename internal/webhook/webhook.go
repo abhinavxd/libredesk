@@ -325,6 +325,11 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+// QueueStats returns the current depth and capacity of the webhook delivery queue.
+func (m *Manager) QueueStats() (depth, capacity int) {
+	return len(m.deliveryQueue), cap(m.deliveryQueue)
+}
+
 // Close signals the manager to stop processing and waits for all workers to finish.
 func (m *Manager) Close() {
 	m.closedMu.Lock()

@@ -8,6 +8,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	camodels "github.com/abhinavxd/libredesk/internal/custom_attribute/models"
 	"github.com/volatiletech/null/v9"
+	"github.com/zerodha/logf"
 )
 
 func TestResolvePreChatFormFallsBackToLegacyValues(t *testing.T) {
@@ -281,5 +282,33 @@ func TestUnmarshalFillsValuesAConfigWrittenOutsideTheFormLacks(t *testing.T) {
 	}
 	if config.Branding.Dark.HomeScreen.HeaderTextColor != "white" {
 		t.Fatalf("dark header text = %q", config.Branding.Dark.HomeScreen.HeaderTextColor)
+	}
+}
+
+func TestLiveChatConnectedClients(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	lc, err := New(nil, nil, Opts{Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c1, err := lc.AddClient("u1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lc.AddClient("u1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lc.AddClient("u2", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := lc.ConnectedClients(); got != 3 {
+		t.Fatalf("ConnectedClients() = %d, want 3", got)
+	}
+
+	lc.RemoveClient(c1)
+	if got := lc.ConnectedClients(); got != 2 {
+		t.Fatalf("ConnectedClients() after remove = %d, want 2", got)
 	}
 }

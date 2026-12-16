@@ -175,6 +175,11 @@ func (e *Engine) worker(ctx context.Context) {
 	}
 }
 
+// QueueStats returns the current depth and capacity of the automation task queue.
+func (e *Engine) QueueStats() (depth, capacity int) {
+	return len(e.taskQueue), cap(e.taskQueue)
+}
+
 // Close signals the Engine to stop accepting any more messages and waits for all workers to finish.
 func (e *Engine) Close() {
 	e.closedMu.Lock()
