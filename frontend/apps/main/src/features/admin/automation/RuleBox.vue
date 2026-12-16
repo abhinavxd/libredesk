@@ -62,7 +62,7 @@
                       v-if="!contactsOnly && Object.keys(conversationCustomAttributes).length"
                     >
                       <SelectLabel>{{
-                        $t('admin.automation.conversationCustomAttributes')
+                        $t('globals.terms.conversationCustomAttribute', 2)
                       }}</SelectLabel>
                       <SelectItem
                         v-for="(field, key) in conversationCustomAttributes"

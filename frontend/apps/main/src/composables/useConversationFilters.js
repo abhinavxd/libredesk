@@ -285,22 +285,22 @@ export function useConversationFilters () {
             operators: FIELD_OPERATORS.NUMBER
         },
         hours_waiting: {
-            label: t('admin.automation.timeWaiting'),
+            label: t('globals.messages.timeWaiting'),
             type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
         hours_since_last_message: {
-            label: t('admin.automation.timeSinceLastMessage'),
+            label: t('globals.messages.timeSinceLastMessage'),
             type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
         hours_since_last_incoming: {
-            label: t('admin.automation.timeSinceLastIncoming'),
+            label: t('globals.messages.timeSinceLastIncoming'),
             type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
         hours_since_last_activity: {
-            label: t('admin.automation.timeSinceLastActivity'),
+            label: t('globals.messages.timeSinceLastActivity'),
             type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
@@ -317,12 +317,12 @@ export function useConversationFilters () {
             options: slaStore.options
         },
         sla_breached: {
-            label: t('admin.automation.slaBreached'),
+            label: t('globals.terms.slaBreached'),
             type: FIELD_TYPE.BOOLEAN,
             operators: FIELD_OPERATORS.BOOLEAN
         },
         hours_until_sla_deadline: {
-            label: t('admin.automation.timeUntilSlaDeadline'),
+            label: t('globals.messages.timeUntilSlaDeadline'),
             type: FIELD_TYPE.DURATION,
             operators: FIELD_OPERATORS.NUMBER_OPTIONAL
         },
