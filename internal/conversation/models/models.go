@@ -240,6 +240,21 @@ type Conversation struct {
 	IncomingTo                []string               `db:"-" json:"-"`
 }
 
+type HandoffPrompt struct {
+	ID     int            `db:"id"`
+	Fields pq.StringArray `db:"fields"`
+}
+
+type ChatForm struct {
+	HandoffPromptID        int
+	Name                   string
+	Email                  string
+	Phone                  string
+	PhoneCountryCode       string
+	ContactAttributes      map[string]any
+	ConversationAttributes map[string]any
+}
+
 type ConversationContact struct {
 	ID                     int             `db:"id" json:"id"`
 	CreatedAt              time.Time       `db:"created_at" json:"created_at"`
@@ -253,6 +268,7 @@ type ConversationContact struct {
 	PhoneNumber            null.String     `db:"phone_number" json:"phone_number"`
 	PhoneNumberCountryCode null.String     `db:"phone_number_country_code" json:"phone_number_country_code"`
 	Country                null.String     `db:"country" json:"country"`
+	Meta                   json.RawMessage `db:"meta" json:"meta"`
 	CustomAttributes       json.RawMessage `db:"custom_attributes" json:"custom_attributes"`
 	Enabled                bool            `db:"enabled" json:"enabled"`
 	LastActiveAt           null.Time       `db:"last_active_at" json:"last_active_at"`
@@ -625,8 +641,18 @@ type MentionInput struct {
 	ID   int    `json:"id"`
 }
 
-// Transcript renders the last max messages as a plaintext "Customer:/Agent:" transcript for AI context.
+// Transcript renders recent messages with workspace timestamps for agent tools.
 func Transcript(msgs []Message, max int, loc *time.Location) string {
+	return transcript(msgs, max, loc)
+}
+
+// TranscriptWithoutTimestamps keeps message times out of the customer assistant's conversation history.
+func TranscriptWithoutTimestamps(msgs []Message, max int) string {
+	return transcript(msgs, max, nil /** loc **/)
+}
+
+// transcript labels the latest messages by sender and includes timestamps only when a location is provided.
+func transcript(msgs []Message, max int, loc *time.Location) string {
 	truncated := len(msgs) > max || (len(msgs) > 0 && msgs[0].Total > len(msgs))
 	if len(msgs) > max {
 		msgs = msgs[len(msgs)-max:]
@@ -655,7 +681,7 @@ func Transcript(msgs []Message, max int, loc *time.Location) string {
 			}
 			text = "[The customer sent a message with no readable text.]"
 		}
-		if !msg.CreatedAt.IsZero() {
+		if loc != nil && !msg.CreatedAt.IsZero() {
 			fmt.Fprintf(&b, "[%s] ", msg.CreatedAt.In(loc).Format(time.RFC3339))
 		}
 		b.WriteString(role)

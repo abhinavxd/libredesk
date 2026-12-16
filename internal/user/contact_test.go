@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
@@ -91,6 +92,46 @@ func insertVisitor(t *testing.T, db *sqlx.DB, email string) int {
 		t.Fatalf("inserting visitor: %v", err)
 	}
 	return id
+}
+
+func TestChannelIdentityIsolation(t *testing.T) {
+	u, db := newTestManager(t)
+	first := newContact("first@example.com", "", "First", "")
+	second := newContact("second@example.com", "", "Second", "")
+	resolve(t, u, first, models.ContactReuse)
+	resolve(t, u, second, models.ContactReuse)
+	before := time.Unix(100, 0)
+	if err := u.LinkChannelReceipt(first.ID, "email", "shared", "account", before); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.LinkChannelReceipt(second.ID, "livechat", "shared", "account", before); err != nil {
+		t.Fatal(err)
+	}
+	change := ChannelIdentityChange{OldUserID: "shared", NewUserID: "new", AccountID: "account", ChangedAt: time.Unix(200, 0)}
+	if err := u.UpdateChannelIdentities("livechat", change); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		channel, recipient       string
+		contactID, previousOwner int
+	}{
+		{"email", "shared", first.ID, 0},
+		{"livechat", "new", second.ID, second.ID},
+	} {
+		if got, err := u.GetChannelRecipient(tc.contactID, tc.channel, "account"); err != nil || got != tc.recipient {
+			t.Errorf("%s recipient = %q, want %q, %v", tc.channel, got, tc.recipient, err)
+		}
+		if got, err := u.ResolveHistoricalSender(tc.channel, []string{"shared"}, before, "" /** phone **/); err != nil || got != tc.previousOwner {
+			t.Errorf("%s previous owner = %d, want %d, %v", tc.channel, got, tc.previousOwner, err)
+		}
+		if err := u.UpdateChannelUsername(first.ID, tc.channel, tc.recipient, before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var namesMatch bool
+	if err := db.Get(&namesMatch, `SELECT meta->>'email_username' = 'shared' AND meta->>'livechat_username' = 'new' FROM users WHERE id = $1`, first.ID); err != nil || !namesMatch {
+		t.Fatalf("channel usernames were not stored separately: %v", err)
+	}
 }
 
 func TestResolveContactReuse(t *testing.T) {
@@ -416,6 +457,47 @@ func TestResolveContactConcurrent(t *testing.T) {
 	race(models.ContactReuse, "race-reuse-ext@example.com", "ext-race-reuse")
 	race(models.ContactSync, "race-sync@example.com", "")
 	race(models.ContactSync, "race-sync-ext@example.com", "ext-race-sync")
+}
+
+func TestUpdateContactPreservesConcurrentAvatarChanges(t *testing.T) {
+	u, _ := newTestManager(t)
+	contact := newContact("alice@example.com", "", "Alice", "Original")
+	resolve(t, u, contact, models.ContactReuse)
+	if err := u.UpdateAvatar(contact.ID, "/uploads/first"); err != nil {
+		t.Fatal(err)
+	}
+	edit, err := u.GetContactOrVisitor(contact.ID, "" /** email **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.LastName = "Updated"
+
+	for _, tc := range []struct {
+		name         string
+		current      string
+		removeAvatar bool
+		want         null.String
+	}{
+		{"keep replacement", "/uploads/second", false, null.StringFrom("/uploads/second")},
+		{"explicit removal", "/uploads/first", true, null.String{}},
+		{"keep removed", "", false, null.String{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := u.UpdateAvatar(contact.ID, tc.current); err != nil {
+				t.Fatal(err)
+			}
+			if err := u.UpdateContact(contact.ID, edit, tc.removeAvatar); err != nil {
+				t.Fatal(err)
+			}
+			got, err := u.GetContactOrVisitor(contact.ID, "" /** email **/)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.LastName != edit.LastName || got.AvatarURL != tc.want {
+				t.Fatalf("last name = %q, avatar = %v, want %q and %v", got.LastName, got.AvatarURL, edit.LastName, tc.want)
+			}
+		})
+	}
 }
 
 func TestContactListSearch(t *testing.T) {

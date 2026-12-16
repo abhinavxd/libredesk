@@ -52,6 +52,10 @@ export class WebSocketClient {
 
   handleOpen (event) {
     if (event.target !== this.socket) return
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
     console.log('WebSocket connected')
     const wasReconnect = this.reconnectAttempts > 0
     this.reconnectInterval = 1000
@@ -68,6 +72,7 @@ export class WebSocketClient {
       this.subscribeListReplace(uuids)
       const openUUID = this.convStore.conversation.data?.uuid
       if (openUUID) this.subscribeToConversation(openUUID)
+      this.convStore.refreshMessagesAfterReconnect()
     }
   }
 
@@ -210,6 +215,7 @@ export class WebSocketClient {
     })
 
     window.addEventListener('focus', () => {
+      if (this.isReconnecting) return
       if (this.socket?.readyState !== WebSocket.OPEN) {
         this.reconnectAttempts = 0
         this.reconnectInterval = 1000

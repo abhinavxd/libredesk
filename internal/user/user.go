@@ -96,6 +96,7 @@ type queries struct {
 	UpdateAvatar                     *sqlx.Stmt `query:"update-avatar"`
 	UpdateAvailability               *sqlx.Stmt `query:"update-availability"`
 	UpdateLastActiveAt               *sqlx.Stmt `query:"update-last-active-at"`
+	UpdateWidgetLastActiveAt         *sqlx.Stmt `query:"update-widget-last-active-at"`
 	UpdateInactiveOffline            *sqlx.Stmt `query:"update-inactive-offline"`
 	SetAgentOffline                  *sqlx.Stmt `query:"set-agent-offline"`
 	GetAvailabilityStatus            *sqlx.Stmt `query:"get-availability-status"`
@@ -115,17 +116,25 @@ type queries struct {
 	IsEmailBlocked                   *sqlx.Stmt `query:"is-email-blocked"`
 	SetExternalUserID                *sqlx.Stmt `query:"set-external-user-id"`
 	SetContactPhoneIfMissing         *sqlx.Stmt `query:"set-contact-phone-if-missing"`
+	UpdateChannelUsername            *sqlx.Stmt `query:"update-channel-username"`
 	UpdateContactNameIfDefault       *sqlx.Stmt `query:"update-contact-name-if-default"`
 	GetContactIDByChannelIdentity    *sqlx.Stmt `query:"get-contact-id-by-channel-identity"`
 	GetChannelIdentitiesByContact    *sqlx.Stmt `query:"get-channel-identities-by-contact"`
-	GetChannelIdentity               *sqlx.Stmt `query:"get-channel-identity"`
-	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
-	UpdateChannelIdentity            *sqlx.Stmt `query:"update-channel-identity"`
+	FindContactsByChannelIdentities  *sqlx.Stmt `query:"find-contacts-by-channel-identities"`
+	GetChannelRecipient              *sqlx.Stmt `query:"get-channel-recipient"`
+	FindContactsForIdentityChange    *sqlx.Stmt `query:"find-contacts-for-identity-change"`
+	ResolveHistoricalSender          *sqlx.Stmt `query:"resolve-historical-sender"`
+	LinkChannelReceipt               *sqlx.Stmt `query:"link-channel-receipt"`
+	RegisterChannelAccount           *sqlx.Stmt `query:"register-channel-account"`
+	ActivateChannelIdentity          *sqlx.Stmt `query:"activate-channel-identity"`
+	RetireWhatsAppPhoneNumbers       *sqlx.Stmt `query:"retire-whatsapp-phone-numbers"`
+	RetireChannelIdentity            *sqlx.Stmt `query:"retire-channel-identity"`
 	UpsertContactWithChannelIdentity *sqlx.Stmt `query:"upsert-contact-with-channel-identity"`
 	DeleteOrphanedContact            *sqlx.Stmt `query:"delete-orphaned-contact"`
 	InsertNote                       *sqlx.Stmt `query:"insert-note"`
 	InsertVisitor                    *sqlx.Stmt `query:"insert-visitor"`
 	GetVisitorByEmail                *sqlx.Stmt `query:"get-visitor-by-email"`
+	UpdateVisitorEmail               *sqlx.Stmt `query:"update-visitor-email"`
 	UpgradeVisitorToContact          *sqlx.Stmt `query:"upgrade-visitor-to-contact"`
 	ToggleEnable                     *sqlx.Stmt `query:"toggle-enable"`
 
@@ -293,13 +302,24 @@ func (u *Manager) GetVisitorByEmail(email string) (models.User, error) {
 	return user, nil
 }
 
-// UpgradeVisitorToContact changes a visitor's type to contact.
-func (u *Manager) UpgradeVisitorToContact(visitorID int) error {
-	if _, err := u.q.UpgradeVisitorToContact.Exec(visitorID); err != nil {
+// UpdateVisitorEmail rejects changes if the visitor became a contact during an assistant run.
+func (u *Manager) UpdateVisitorEmail(id int, email string) error {
+	var updatedID int
+	return u.q.UpdateVisitorEmail.Get(&updatedID, id, email)
+}
+
+// UpgradeVisitorToContact reports whether the visitor still matched the reply address and was upgraded.
+func (u *Manager) UpgradeVisitorToContact(visitorID int, email string) (bool, error) {
+	res, err := u.q.UpgradeVisitorToContact.Exec(visitorID, email)
+	if err != nil {
 		u.lo.Error("error upgrading visitor to contact", "visitor_id", visitorID, "error", err)
-		return fmt.Errorf("upgrading visitor to contact: %w", err)
+		return false, fmt.Errorf("upgrading visitor to contact: %w", err)
 	}
-	return nil
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("upgrading visitor to contact: %w", err)
+	}
+	return rows > 0, nil
 }
 
 // SetExternalUserID sets the external_user_id on an existing contact, reporting whether a row was updated.
@@ -397,6 +417,15 @@ func (u *Manager) UpdateLastActive(id int) (wasOffline bool, err error) {
 		u.InvalidateAgentCache(id)
 	}
 	return wasOffline, nil
+}
+
+// UpdateWidgetLastActive returns sql.ErrNoRows if the socket no longer matches an enabled visitor or contact.
+func (u *Manager) UpdateWidgetLastActive(id int, externalUserID string) (wasOffline bool, err error) {
+	err = u.q.UpdateWidgetLastActiveAt.Get(&wasOffline, id, externalUserID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		u.lo.Error("error updating widget user activity", "user_id", id, "error", err)
+	}
+	return wasOffline, err
 }
 
 // IsOffline returns true if the user's availability status is offline.
@@ -507,13 +536,13 @@ func (u *Manager) RevokeAPIKey(userID int) error {
 	return nil
 }
 
-// MergeVisitorToContact transfers conversations from visitor to contact and deletes the visitor.
-func (u *Manager) MergeVisitorToContact(visitorID, contactID int) error {
-	if _, err := u.q.MergeVisitorToContact.Exec(visitorID, contactID); err != nil {
-		u.lo.Error("error merging visitor to contact", "visitor_id", visitorID, "contact_id", contactID, "error", err)
-		return fmt.Errorf("merging visitor to contact: %w", err)
+// MergeVisitorToContact reports whether an active visitor was merged into the contact.
+func (u *Manager) MergeVisitorToContact(visitorID, contactID int) (bool, error) {
+	var merged bool
+	if err := u.q.MergeVisitorToContact.Get(&merged, visitorID, contactID); err != nil {
+		return false, fmt.Errorf("merging visitor to contact: %w", err)
 	}
-	return nil
+	return merged, nil
 }
 
 func (u *Manager) GetUserIDsByRole(roleID int) ([]int, error) {

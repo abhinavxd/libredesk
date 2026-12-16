@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"html"
@@ -57,6 +58,7 @@ type fromNameAgent struct{ FirstName, LastName, FullName string }
 
 type fromNameInbox struct{ Name string }
 
+// previousMessage is one earlier message exposed to the outgoing email template. Only the body contains formatted HTML.
 type previousMessage struct {
 	SenderName  string
 	SenderEmail string
@@ -176,7 +178,7 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 	handleError := func(err error, errorMsg string) bool {
 		if err != nil {
 			m.lo.Error(errorMsg, "error", err, "message_id", message.ID, "message_uuid", message.UUID, "conversation_uuid", message.ConversationUUID, "inbox_id", message.InboxID)
-			m.UpdateMessageStatus(message.UUID, models.MessageStatusFailed)
+			m.UpdateMessageStatus(&message, models.MessageStatusFailed)
 			return true
 		}
 		return false
@@ -217,9 +219,7 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 			return
 		}
 		outbound.From = m.emailFromAddress(inb, message, selected)
-		if len(messageArticleIDs(message.Meta)) > 0 {
-			outbound.AltContent = stringutil.HTML2TextMarkdownLinks(message.Content)
-		}
+		outbound.AltContent = stringutil.HTML2TextMarkdownLinks(message.Content)
 
 		// Emails with no subject (e.g. arrived via IMAP with an empty Subject header) are
 		// rejected by some SMTP servers. Fall back to the reference number so replies go through.
@@ -247,7 +247,7 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 		m.lo.Info("outgoing message accepted by channel", "message_uuid", message.UUID, "conversation_uuid", message.ConversationUUID, "inbox_id", message.InboxID, "channel", inb.Channel())
 	}
 	// Update status as sent.
-	m.UpdateMessageStatus(message.UUID, models.MessageStatusSent)
+	m.UpdateMessageStatus(&message, models.MessageStatusSent)
 
 	// Skip system user replies since we only update timestamps and SLA for human replies.
 	systemUser, err := m.userStore.GetSystemUser()
@@ -443,11 +443,11 @@ func (m *Manager) SignAttachmentURLs(attachments attachment.Attachments) {
 	}
 }
 
-// UpdateMessageStatus updates the status of a message.
-func (m *Manager) UpdateMessageStatus(messageUUID string, status string) error {
-	res, err := m.q.UpdateMessageStatus.Exec(status, messageUUID)
+// UpdateMessageStatus broadcasts the result with the identity of the queued reply.
+func (m *Manager) UpdateMessageStatus(message *models.Message, status string) error {
+	res, err := m.q.UpdateMessageStatus.Exec(status, message.UUID)
 	if err != nil {
-		m.lo.Error("error updating message status", "message_uuid", messageUUID, "error", err)
+		m.lo.Error("error updating message status", "message_uuid", message.UUID, "error", err)
 		return err
 	}
 	// The sent-onto-failed guard can make this a no-op. A status that wasn't applied must not be broadcast.
@@ -455,15 +455,13 @@ func (m *Manager) UpdateMessageStatus(messageUUID string, status string) error {
 		return nil
 	}
 
-	// Broadcast message status update to all conversation subscribers.
-	conversationUUID, _ := m.getConversationUUIDFromMessageUUID(messageUUID)
-	m.BroadcastMessageUpdate(conversationUUID, messageUUID, map[string]any{"status": status})
+	m.broadcastReplyUpdate(message, map[string]any{"status": status})
 
 	// Trigger webhook for message update.
-	if message, err := m.GetMessage(messageUUID); err != nil {
-		m.lo.Error("error fetching message for webhook event", "uuid", messageUUID, "error", err)
+	if updated, err := m.GetMessage(message.UUID); err != nil {
+		m.lo.Error("error fetching message for webhook event", "uuid", message.UUID, "error", err)
 	} else {
-		m.webhookStore.TriggerEvent(wmodels.EventMessageUpdated, message)
+		m.webhookStore.TriggerEvent(wmodels.EventMessageUpdated, updated)
 	}
 
 	return nil
@@ -554,15 +552,44 @@ func (m *Manager) MarkMessageAsPending(uuid string) error {
 	return nil
 }
 
-// ClearHandoffFormPending clears the handoff form flag on a message and reports whether it was set.
-func (m *Manager) ClearHandoffFormPending(messageUUID string) (bool, error) {
-	res, err := m.q.ClearMessageHandoffFormPending.Exec(messageUUID)
-	if err != nil {
-		m.lo.Error("error clearing handoff form flag", "message_uuid", messageUUID, "error", err)
-		return false, err
+// GetPendingHandoffPrompt loads the field keys requested by the assigned assistant.
+func (m *Manager) GetPendingHandoffPrompt(conv models.Conversation) (models.HandoffPrompt, error) {
+	var prompt models.HandoffPrompt
+	err := m.q.GetPendingHandoffPrompt.Get(&prompt, conv.ID, conv.AssignedUserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return prompt, envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil {
+		m.lo.Error("error loading handoff prompt", "conversation_uuid", conv.UUID, "error", err)
+		return prompt, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return prompt, nil
+}
+
+// SubmitHandoffForm saves the fields only if the validated prompt is still the latest public message.
+func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatForm) error {
+	contactAttrs, err := jsonv2.Marshal(form.ContactAttributes)
+	if err != nil {
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	conversationAttrs, err := jsonv2.Marshal(form.ConversationAttributes)
+	if err != nil {
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	var merged json.RawMessage
+	err = m.q.SubmitHandoffForm.Get(&merged, conv.ID, conv.ContactID, conv.AssignedUserID, conv.Contact.Type,
+		form.Name, strings.ToLower(strings.TrimSpace(form.Email)), form.Phone, form.PhoneCountryCode, contactAttrs, conversationAttrs, form.HandoffPromptID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
+	}
+	if err != nil {
+		m.lo.Error("error saving handoff form", "conversation_uuid", conv.UUID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if len(form.ConversationAttributes) > 0 {
+		m.BroadcastConversationUpdate(conv.UUID, map[string]any{"custom_attributes": merged})
+	}
+	return nil
 }
 
 // RenderStaffTemplate fills template variables in text written by staff. Returns content unchanged on any error.
@@ -1140,15 +1167,21 @@ func (m *Manager) resolveByPlusAddress(in *models.IncomingMessage) (senderID, co
 		return 0, conversationID, conversationUUID, nil
 	}
 
-	// Upgrade visitor as no contact exist with this email.
-	if err := m.userStore.UpgradeVisitorToContact(conversation.Contact.ID); err != nil {
+	upgraded, err := m.userStore.UpgradeVisitorToContact(conversation.Contact.ID, in.Contact.Email.String)
+	if err != nil {
 		return 0, 0, "", fmt.Errorf("upgrading visitor to contact: %w", err)
+	}
+	if !upgraded {
+		return 0, conversationID, conversationUUID, nil
 	}
 
 	m.lo.Debug("upgraded visitor to contact", "conversation_uuid", conversation.UUID, "contact_id", conversation.Contact.ID)
 
 	// Notify conversation subscribers that the contact type has changed.
 	m.BroadcastContactUpdate(conversation.ContactID, map[string]any{"type": umodels.UserTypeContact})
+	m.BroadcastConversationToWidget(conversation.UUID, conversation.ContactID, conversation.InboxID, map[string]any{
+		"contact_type": umodels.UserTypeContact,
+	})
 
 	return senderID, conversationID, conversationUUID, nil
 }
@@ -1232,18 +1265,21 @@ func (m *Manager) MessageExists(messageID string) (bool, error) {
 	return true, nil
 }
 
+// AdvanceWhatsAppWindowForMessage detects duplicates but only updates the reply window for enabled contacts.
 func (m *Manager) AdvanceWhatsAppWindowForMessage(messageID string, inboundAt time.Time) (bool, error) {
-	conversationID, err := m.messageExistsBySourceID([]string{messageID})
-	if errors.Is(err, errConversationNotFound) {
+	var conversationID int
+	var enabled bool
+	err := m.q.GetWhatsAppInboundMessage.QueryRow(messageID).Scan(&conversationID, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if err := m.UpdateConversationLastInboundAt(conversationID, inboundAt); err != nil {
-		return true, err
+	if !enabled {
+		return true, nil
 	}
-	return true, nil
+	return true, m.UpdateConversationLastInboundAt(conversationID, inboundAt)
 }
 
 // EnqueueIncoming enqueues an incoming message for inserting in db.

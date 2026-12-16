@@ -62,7 +62,6 @@ import (
 	"github.com/knadh/koanf/v2"
 	"github.com/knadh/stuffbin"
 	"github.com/valyala/fasthttp"
-	"github.com/zerodha/fastcache/v4"
 	"github.com/zerodha/fastglue"
 	"github.com/zerodha/logf"
 )
@@ -142,7 +141,6 @@ type App struct {
 	clientIPHeader     string
 	redis              *redis.Client
 	db                 *sqlx.DB
-	fc                 *fastcache.FastCache
 	importer           *importer.Importer
 	whatsappTemplate   *whatsappTemplate.Manager
 	whatsappClient     *whatsappapi.Client
@@ -274,7 +272,8 @@ func main() {
 		ai                          = initAI(ctx, db, i18n, ssrfControl, settings)
 		sla                         = initSLA(db, team, settings, businessHours, template, user, i18n, notifDispatcher)
 		conversation                = initConversations(i18n, sla, status, priority, wsHub, db, inbox, user, team, media, settings, csat, automation, template, webhook, notifDispatcher)
-		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, notifier, rdb)
+		attributes                  = initCustomAttribute(db, i18n)
+		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, attributes, notifier, rdb)
 		helpCenter                  = initHelpCenter(db, i18n, ai)
 		autoassigner                = initAutoAssigner(team, user, conversation)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
@@ -293,12 +292,6 @@ func main() {
 	waTemplates := initWhatsAppTemplates(db, i18n, waClient, inbox)
 	conversation.SetWhatsAppTemplateStore(waTemplates)
 	conversation.SetArticleReferenceStore(helpCenter)
-
-	fc := initFastCache(rdb)
-	// Help center pages cached in Redis outlive restarts and can predate the current config.
-	if err := fc.DelGroup(helpCenterCacheNamespace, helpCenterCacheGroup); err != nil {
-		log.Fatalf("error clearing help center cache: %v", err)
-	}
 
 	go automation.Run(ctx, automationWorkers)
 	go autoassigner.Run(ctx, autoAssignInterval)
@@ -344,7 +337,7 @@ func main() {
 		automation:       automation,
 		businessHours:    businessHours,
 		activityLog:      initActivityLog(db, i18n),
-		customAttribute:  initCustomAttribute(db, i18n),
+		customAttribute:  attributes,
 		authz:            initAuthz(i18n),
 		view:             initView(db, i18n),
 		report:           initReport(db, i18n),
@@ -362,7 +355,6 @@ func main() {
 		rateLimit:        rateLimiter,
 		redis:            rdb,
 		db:               db,
-		fc:               fc,
 		userNotification: userNotification,
 		whatsappClient:   waClient,
 		whatsappTemplate: waTemplates,
@@ -371,7 +363,6 @@ func main() {
 		wsHub:            wsHub,
 	}
 	app.consts.Store(constants)
-	helpCenterCacheOpts.Logger = log.New(helpCenterCacheLogWriter{lo: app.lo}, "", 0)
 
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
 	if err := ensureWhatsAppIngester(app); err != nil {
