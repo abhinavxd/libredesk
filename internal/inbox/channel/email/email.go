@@ -85,14 +85,14 @@ type Opts struct {
 
 // New returns a new instance of the email inbox.
 func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email, error) {
-	// App-only tokens are never stored, so any token in the config belongs to something else. Fetch our own.
+	// Discard stored tokens so the first poll or send requests a token for this mailbox.
 	if opts.Config.UsesXOAUTH2() && opts.Config.IsAppOnly() {
 		appOAuth := *opts.Config.OAuth
 		appOAuth.AccessToken, appOAuth.RefreshToken, appOAuth.ExpiresAt = "", "", time.Time{}
 		opts.Config.OAuth = &appOAuth
 	}
 
-	// XOAUTH2 pools need a token; without one they are built on the first Send, never with an empty credential.
+	// Send builds the SMTP pool when the inbox starts without an OAuth token.
 	var (
 		pools      []*smtppool.Pool
 		poolsToken string
@@ -128,7 +128,7 @@ func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email
 		receiveSet[address] = struct{}{}
 	}
 
-	e := &Email{
+	return &Email{
 		id:                        opts.ID,
 		uuid:                      opts.UUID,
 		name:                      opts.Name,
@@ -154,21 +154,7 @@ func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email
 		aliasVerificationCallback: opts.AliasVerificationCallback,
 		aliasExpiryCallback:       opts.AliasExpiryCallback,
 		authStatusCallback:        opts.AuthStatusCallback,
-	}
-
-	// Fetch the app-only token up front so the first SMTP pool authenticates with it. A failure is
-	// already logged and flagged; Send retries and builds the pools later.
-	if e.appOnly {
-		if oauthCfg, _, err := e.refreshOAuthIfNeeded(); err == nil {
-			pools, err := NewSmtpPool(e.smtpCfg, oauthCfg.AccessToken, true)
-			if err != nil {
-				return nil, err
-			}
-			e.smtpPools = pools
-			e.smtpPoolsToken = oauthCfg.AccessToken
-		}
-	}
-	return e, nil
+	}, nil
 }
 
 // Identifier returns the unique identifier of the inbox which is the database ID.

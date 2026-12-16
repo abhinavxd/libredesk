@@ -105,12 +105,16 @@ func TestAppOnlyTokenLifecycle(t *testing.T) {
 	smtpCfg := []imodels.SMTPConfig{{Host: "smtp.office365.com", Port: 587, TLSType: "starttls", Username: "shared@contoso.com", MaxConns: 1}}
 
 	e := newAppOnlyEmail(t, smtpCfg, status)
-	require.Equal(t, 1, tokens.count(), "token fetched at start")
-	require.Len(t, e.smtpPools, 1)
-	require.Equal(t, "first", e.smtpPoolsToken)
-	require.True(t, status.last())
+	require.Zero(t, tokens.count(), "initializing an inbox must not contact Microsoft")
+	require.Empty(t, e.smtpPools)
 
 	cfg, refreshed, err := e.refreshOAuthIfNeeded()
+	require.NoError(t, err)
+	require.True(t, refreshed)
+	require.Equal(t, "first", cfg.AccessToken)
+	require.True(t, status.last())
+
+	cfg, refreshed, err = e.refreshOAuthIfNeeded()
 	require.NoError(t, err)
 	require.False(t, refreshed)
 	require.Equal(t, "first", cfg.AccessToken)
@@ -142,7 +146,7 @@ func TestAppOnlyTokenLifecycle(t *testing.T) {
 	require.True(t, status.last())
 }
 
-func TestAppOnlyStartsWithoutToken(t *testing.T) {
+func TestAppOnlyFirstTokenFailure(t *testing.T) {
 	tokens := &stubAppOnlyTokens{}
 	tokens.install(t)
 	tokens.set("", 0, errors.New("network unreachable"))
@@ -150,6 +154,8 @@ func TestAppOnlyStartsWithoutToken(t *testing.T) {
 	smtpCfg := []imodels.SMTPConfig{{Host: "smtp.office365.com", Port: 587, TLSType: "starttls", Username: "shared@contoso.com", MaxConns: 1}}
 
 	e := newAppOnlyEmail(t, smtpCfg, status)
+	_, _, err := e.refreshOAuthIfNeeded()
+	require.Error(t, err)
 	require.Equal(t, 1, tokens.count())
 	require.Empty(t, e.smtpPools, "no pool without a token")
 	require.False(t, status.last())
@@ -158,7 +164,6 @@ func TestAppOnlyStartsWithoutToken(t *testing.T) {
 func TestAppOnlyRuntimeErrorsAreSafe(t *testing.T) {
 	tokens := &stubAppOnlyTokens{}
 	tokens.install(t)
-	tokens.set("first", time.Hour, nil)
 	e := newAppOnlyEmail(t, nil, &authStatusRecorder{})
 	var logs bytes.Buffer
 	logger := logf.New(logf.Opts{Writer: &logs})
@@ -167,9 +172,6 @@ func TestAppOnlyRuntimeErrorsAreSafe(t *testing.T) {
 		ErrorCode: "invalid_client", ErrorDescription: "AADSTS7000215: reflected-secret",
 		Body: []byte(`{"access_token":"reflected-token"}`),
 	})
-	e.oauthMu.Lock()
-	e.oauth.ExpiresAt = time.Time{}
-	e.oauthMu.Unlock()
 	_, _, err := e.refreshOAuthIfNeeded()
 	require.ErrorContains(t, err, "AADSTS7000215")
 	require.NotEmpty(t, logs.String())
