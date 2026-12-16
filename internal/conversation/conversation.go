@@ -193,7 +193,7 @@ type userStore interface {
 	GetSystemUser() (umodels.User, error)
 	ResolveContact(user *umodels.User, policy umodels.ContactPolicy) error
 	UpgradeVisitorToContact(visitorID int, email string) (bool, error)
-	GetChannelIdentity(contactID int, channel string) (string, error)
+	GetChannelRecipient(contactID int, channel, accountID string) (string, error)
 	LinkChannelIdentity(contactID int, channel, identifier string) (int, error)
 }
 
@@ -404,11 +404,13 @@ type queries struct {
 	InsertMessage                      *sqlx.Stmt `query:"insert-message"`
 	UpdateMessageStatus                *sqlx.Stmt `query:"update-message-status"`
 	MarkMessagePendingForRetry         *sqlx.Stmt `query:"mark-message-pending-for-retry"`
+	GetPendingHandoffPrompt            *sqlx.Stmt `query:"get-pending-handoff-prompt"`
 	SubmitHandoffForm                  *sqlx.Stmt `query:"submit-handoff-form"`
 	UpdateMessageSourceID              *sqlx.Stmt `query:"update-message-source-id"`
 	UpdateMessageSourceIDByUUID        *sqlx.Stmt `query:"update-message-source-id-by-uuid"`
 	ApplyWhatsAppMessageStatus         *sqlx.Stmt `query:"apply-whatsapp-message-status"`
 	MergeMessageMetaByUUID             *sqlx.Stmt `query:"merge-message-meta-by-uuid"`
+	GetWhatsAppInboundMessage          *sqlx.Stmt `query:"get-whatsapp-inbound-message"`
 	GetWhatsAppReadReceiptTarget       *sqlx.Stmt `query:"get-whatsapp-read-receipt-target"`
 	UpdateConversationLastInboundAt    *sqlx.Stmt `query:"update-conversation-last-inbound-at"`
 	GetContactWindowInboundAt          *sqlx.Stmt `query:"get-contact-window-inbound-at"`

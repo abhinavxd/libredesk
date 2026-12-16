@@ -116,12 +116,19 @@ type queries struct {
 	IsEmailBlocked                   *sqlx.Stmt `query:"is-email-blocked"`
 	SetExternalUserID                *sqlx.Stmt `query:"set-external-user-id"`
 	SetContactPhoneIfMissing         *sqlx.Stmt `query:"set-contact-phone-if-missing"`
+	UpdateChannelUsername            *sqlx.Stmt `query:"update-channel-username"`
 	UpdateContactNameIfDefault       *sqlx.Stmt `query:"update-contact-name-if-default"`
 	GetContactIDByChannelIdentity    *sqlx.Stmt `query:"get-contact-id-by-channel-identity"`
 	GetChannelIdentitiesByContact    *sqlx.Stmt `query:"get-channel-identities-by-contact"`
-	GetChannelIdentity               *sqlx.Stmt `query:"get-channel-identity"`
-	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
-	UpdateChannelIdentity            *sqlx.Stmt `query:"update-channel-identity"`
+	FindContactsByChannelIdentities  *sqlx.Stmt `query:"find-contacts-by-channel-identities"`
+	GetChannelRecipient              *sqlx.Stmt `query:"get-channel-recipient"`
+	FindContactsForIdentityChange    *sqlx.Stmt `query:"find-contacts-for-identity-change"`
+	ResolveHistoricalSender          *sqlx.Stmt `query:"resolve-historical-sender"`
+	LinkChannelReceipt               *sqlx.Stmt `query:"link-channel-receipt"`
+	RegisterChannelAccount           *sqlx.Stmt `query:"register-channel-account"`
+	ActivateChannelIdentity          *sqlx.Stmt `query:"activate-channel-identity"`
+	RetireWhatsAppPhoneNumbers       *sqlx.Stmt `query:"retire-whatsapp-phone-numbers"`
+	RetireChannelIdentity            *sqlx.Stmt `query:"retire-channel-identity"`
 	UpsertContactWithChannelIdentity *sqlx.Stmt `query:"upsert-contact-with-channel-identity"`
 	DeleteOrphanedContact            *sqlx.Stmt `query:"delete-orphaned-contact"`
 	InsertNote                       *sqlx.Stmt `query:"insert-note"`

@@ -239,7 +239,13 @@ type Conversation struct {
 	IncomingTo                []string               `db:"-" json:"-"`
 }
 
+type HandoffPrompt struct {
+	ID     int            `db:"id"`
+	Fields pq.StringArray `db:"fields"`
+}
+
 type ChatForm struct {
+	HandoffPromptID        int
 	Name                   string
 	Email                  string
 	Phone                  string
@@ -261,6 +267,7 @@ type ConversationContact struct {
 	PhoneNumber            null.String     `db:"phone_number" json:"phone_number"`
 	PhoneNumberCountryCode null.String     `db:"phone_number_country_code" json:"phone_number_country_code"`
 	Country                null.String     `db:"country" json:"country"`
+	Meta                   json.RawMessage `db:"meta" json:"meta"`
 	CustomAttributes       json.RawMessage `db:"custom_attributes" json:"custom_attributes"`
 	Enabled                bool            `db:"enabled" json:"enabled"`
 	LastActiveAt           null.Time       `db:"last_active_at" json:"last_active_at"`
