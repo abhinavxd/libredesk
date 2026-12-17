@@ -64,6 +64,8 @@ type webhookRecorder struct {
 	sent []sentWebhook
 }
 
+func (*webhookRecorder) HasSubscribers(wmodels.WebhookEvent) bool { return true }
+
 func (w *webhookRecorder) TriggerEvent(event wmodels.WebhookEvent, data any) {
 	payload, _ := data.(map[string]any)
 	message, _ := data.(models.Message)
@@ -85,6 +87,8 @@ func (w *webhookRecorder) take() []sentWebhook {
 	return sent
 }
 
+func (*unassignWebhook) HasSubscribers(wmodels.WebhookEvent) bool { return true }
+
 func (w *unassignWebhook) TriggerEvent(event wmodels.WebhookEvent, _ any) {
 	w.events = append(w.events, event)
 }
@@ -97,6 +101,8 @@ type countingWebhook struct {
 	webhookStore
 	unassigned int
 }
+
+func (*countingWebhook) HasSubscribers(wmodels.WebhookEvent) bool { return true }
 
 func (w *countingWebhook) TriggerEvent(event wmodels.WebhookEvent, _ any) {
 	if event == wmodels.EventConversationUnassigned {

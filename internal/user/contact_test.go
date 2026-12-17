@@ -27,6 +27,8 @@ type userRow struct {
 
 type contactWebhooks struct{ events []string }
 
+func (*contactWebhooks) HasSubscribers(wmodels.WebhookEvent) bool { return true }
+
 func (w *contactWebhooks) TriggerEvent(event wmodels.WebhookEvent, data any) {
 	payload := data.(map[string]any)
 	line := string(event)

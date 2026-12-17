@@ -97,7 +97,14 @@ func (u *Manager) UpdateContact(id int, user models.User, removeAvatar bool) err
 
 // DeleteContact permanently deletes a contact or visitor; conversations, messages, and notes are removed by DB cascades.
 func (u *Manager) DeleteContact(id int) error {
-	contact, contactErr := u.GetContactOrVisitor(id, "" /** email **/)
+	var (
+		contact    models.User
+		contactErr error
+		notify     = u.hasSubscribers(wmodels.EventContactDeleted)
+	)
+	if notify {
+		contact, contactErr = u.GetContactOrVisitor(id, "" /** email **/)
+	}
 	res, err := u.q.DeleteContact.Exec(id)
 	if err != nil {
 		u.lo.Error("error deleting contact", "contact_id", id, "error", err)
@@ -106,7 +113,7 @@ func (u *Manager) DeleteContact(id int) error {
 	if rows, _ := res.RowsAffected(); rows == 0 {
 		return envelope.NewError(envelope.NotFoundError, u.i18n.T("validation.notFoundUser"), nil)
 	}
-	if contactErr == nil {
+	if notify && contactErr == nil {
 		u.sendContactDeletedWebhook(contact, 0 /** mergedIntoID **/)
 	}
 	return nil

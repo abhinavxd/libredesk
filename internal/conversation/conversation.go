@@ -242,6 +242,7 @@ type csatStore interface {
 }
 
 type webhookStore interface {
+	HasSubscribers(event wmodels.WebhookEvent) bool
 	TriggerEvent(event wmodels.WebhookEvent, data any)
 	TriggerWebhook(webhookID int, event wmodels.WebhookEvent, data any)
 }
@@ -2213,6 +2214,9 @@ func (m *Manager) sendStatusReopenedWebhook(uuid, previousStatus string, actorID
 
 // sendConversationWebhook adds the current conversation to the payload, and sends nothing if it no longer exists.
 func (m *Manager) sendConversationWebhook(event wmodels.WebhookEvent, id int, uuid string, payload map[string]any) {
+	if !m.webhookStore.HasSubscribers(event) {
+		return
+	}
 	conversation, err := m.GetConversation(id, uuid, "" /** refNum **/)
 	if err != nil {
 		m.lo.Error("error fetching conversation for webhook", "conversation_id", id, "conversation_uuid", uuid, "event", event, "error", err)

@@ -74,6 +74,7 @@ type cachedAgent struct {
 }
 
 type webhookStore interface {
+	HasSubscribers(event wmodels.WebhookEvent) bool
 	TriggerEvent(event wmodels.WebhookEvent, data any)
 }
 
@@ -578,12 +579,19 @@ func (u *Manager) RevokeAPIKey(userID int) error {
 // MergeVisitorToContact reports whether an active visitor was merged into the contact.
 func (u *Manager) MergeVisitorToContact(visitorID, contactID int) (bool, error) {
 	// The merge deletes the visitor, so its details are read first.
-	visitor, visitorErr := u.GetVisitor(visitorID)
+	var (
+		visitor    models.User
+		visitorErr error
+		notify     = u.hasSubscribers(wmodels.EventContactDeleted)
+	)
+	if notify {
+		visitor, visitorErr = u.GetVisitor(visitorID)
+	}
 	var merged bool
 	if err := u.q.MergeVisitorToContact.Get(&merged, visitorID, contactID); err != nil {
 		return false, fmt.Errorf("merging visitor to contact: %w", err)
 	}
-	if merged && visitorErr == nil {
+	if merged && notify && visitorErr == nil {
 		u.sendContactDeletedWebhook(visitor, contactID)
 	}
 	return merged, nil
@@ -591,7 +599,7 @@ func (u *Manager) MergeVisitorToContact(visitorID, contactID int) (bool, error) 
 
 // SendContactWebhook sends the stored contact with the event, and does nothing for agents and AI assistants.
 func (u *Manager) SendContactWebhook(event wmodels.WebhookEvent, id int) {
-	if u.webhookStore == nil {
+	if !u.hasSubscribers(event) {
 		return
 	}
 	contact, err := u.GetContactOrVisitor(id, "" /** email **/)
@@ -801,11 +809,13 @@ func (u *Manager) updateContactRow(event wmodels.WebhookEvent, stmt *sqlx.Stmt, 
 	return true, nil
 }
 
+// hasSubscribers reports whether a webhook wants the event, and is false when no webhook store is set.
+func (u *Manager) hasSubscribers(event wmodels.WebhookEvent) bool {
+	return u.webhookStore != nil && u.webhookStore.HasSubscribers(event)
+}
+
 // sendContactDeletedWebhook takes the details read before the delete. mergedIntoID is 0 unless the visitor was merged into a contact.
 func (u *Manager) sendContactDeletedWebhook(contact models.User, mergedIntoID int) {
-	if u.webhookStore == nil {
-		return
-	}
 	u.webhookStore.TriggerEvent(wmodels.EventContactDeleted, map[string]any{
 		"contact_id":     contact.ID,
 		"merged_into_id": null.NewInt(mergedIntoID, mergedIntoID > 0),

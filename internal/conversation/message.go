@@ -475,6 +475,9 @@ func (m *Manager) UpdateMessageStatus(message *models.Message, status string) er
 }
 
 func (m *Manager) sendMessageWebhook(event wmodels.WebhookEvent, uuid string) {
+	if !m.webhookStore.HasSubscribers(event) {
+		return
+	}
 	message, err := m.GetMessage(uuid)
 	if err != nil {
 		m.lo.Error("error fetching message for webhook event", "uuid", uuid, "error", err)
