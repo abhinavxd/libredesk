@@ -1465,6 +1465,31 @@
                     </FormItem>
                   </FormField>
                 </FormGrid>
+
+                <FormGrid>
+                  <FormField v-slot="{ componentField }" name="config.turnstile_site_key">
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.inbox.livechat.turnstile.siteKey') }}</FormLabel>
+                      <FormControl>
+                        <Input type="text" v-bind="componentField" />
+                      </FormControl>
+                      <FormDescription>{{
+                        $t('admin.inbox.livechat.turnstile.siteKey.description')
+                      }}</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+
+                  <FormField v-slot="{ componentField }" name="config.turnstile_secret_key">
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.inbox.livechat.turnstile.secretKey') }}</FormLabel>
+                      <FormControl>
+                        <Input type="password" v-bind="componentField" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+                </FormGrid>
               </AccordionContent>
             </AccordionItem>
           </Accordion>
@@ -1819,6 +1844,8 @@ const form = useForm({
       direct_to_conversation: false,
       trusted_domains: '',
       blocked_ips: '',
+      turnstile_site_key: '',
+      turnstile_secret_key: '',
       home_apps: [],
       visitors: {
         start_conversation_button_text: 'Start conversation',

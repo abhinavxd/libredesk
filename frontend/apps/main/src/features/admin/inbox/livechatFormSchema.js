@@ -318,6 +318,8 @@ export const createFormSchema = (t) =>
       direct_to_conversation: z.boolean().default(false),
       trusted_domains: z.string().optional(),
       blocked_ips: z.string().optional(),
+      turnstile_site_key: z.string().trim().optional(),
+      turnstile_secret_key: z.string().trim().optional(),
       home_apps: z.array(
         z.object({
           type: z.enum(['announcement', 'external_link', 'help']),

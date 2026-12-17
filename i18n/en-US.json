@@ -423,6 +423,10 @@
   "admin.inbox.livechat.tabs.prechat": "Pre-chat form",
   "admin.inbox.livechat.trustedDomains.description": "One domain per line. *.example.com matches subdomains only, add the bare domain example.com separately. Leave empty to allow any domain.",
   "admin.inbox.livechat.trustedDomains.list": "Domain list",
+  "admin.inbox.livechat.turnstile.bothKeysRequired": "Enter both the site key and the secret key, or leave both empty to turn the check off.",
+  "admin.inbox.livechat.turnstile.secretKey": "Turnstile secret key",
+  "admin.inbox.livechat.turnstile.siteKey": "Turnstile site key",
+  "admin.inbox.livechat.turnstile.siteKey.description": "Keys from a Cloudflare Turnstile widget. Visitors are checked before they start a new chat, and signed-in contacts are not. Add this libredesk domain as the hostname in Cloudflare.",
   "admin.inbox.livechat.userSettings.visitors": "Visitors",
   "admin.inbox.livechat.websiteUrl": "Website URL",
   "admin.inbox.livechat.websiteUrl.description": "URL where the chat widget is installed. Used in continuity emails to link back to chat.",
@@ -1878,5 +1882,6 @@
   "widget.replyTeam": "Route replies to team",
   "widget.searchArticles": "Search for help",
   "widget.showHelpTab": "Show Help tab",
-  "widget.urlPatternsHint": "One URL or path per line. Use * to match any characters. Empty includes match every page."
+  "widget.urlPatternsHint": "One URL or path per line. Use * to match any characters. Empty includes match every page.",
+  "widget.verificationFailed": "Verification failed. Your message was not sent. Try again."
 }

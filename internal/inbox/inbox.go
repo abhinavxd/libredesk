@@ -507,6 +507,11 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			}
 			inbox.Secret = null.StringFrom(encryptedSecret)
 		}
+		inbox.Config, err = restoreMaskedTurnstileSecret(current.Config, inbox.Config)
+		if err != nil {
+			m.lo.Error("error restoring turnstile secret", "id", id, "error", err)
+			return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
 	case ChannelWhatsApp:
 		merged, err := m.MergeWhatsAppSecrets(current.Config, inbox.Config)
 		if err != nil {
@@ -1015,11 +1020,11 @@ func (m *Manager) encryptInboxConfig(config json.RawMessage) (json.RawMessage, e
 		}
 	}
 
-	for _, fieldName := range []string{"access_token", "app_secret", "webhook_verify_token"} {
+	for _, fieldName := range []string{"access_token", "app_secret", "webhook_verify_token", "turnstile_secret_key"} {
 		if value, ok := cfg[fieldName].(string); ok && value != "" && !crypto.IsEncrypted(value) {
 			encrypted, err := crypto.Encrypt(value, m.encryptionKey)
 			if err != nil {
-				return nil, fmt.Errorf("encrypting whatsapp %s: %w", fieldName, err)
+				return nil, fmt.Errorf("encrypting %s: %w", fieldName, err)
 			}
 			cfg[fieldName] = encrypted
 		}
@@ -1091,11 +1096,11 @@ func (m *Manager) decryptInboxConfig(config json.RawMessage) (json.RawMessage, e
 		}
 	}
 
-	for _, fieldName := range []string{"access_token", "app_secret", "webhook_verify_token"} {
+	for _, fieldName := range []string{"access_token", "app_secret", "webhook_verify_token", "turnstile_secret_key"} {
 		if value, ok := cfg[fieldName].(string); ok && crypto.IsEncrypted(value) {
 			decrypted, err := crypto.Decrypt(value, m.encryptionKey)
 			if err != nil {
-				m.lo.Error("error decrypting whatsapp credential, clearing field", "field", fieldName, "error", err)
+				m.lo.Error("error decrypting inbox credential, clearing field", "field", fieldName, "error", err)
 				cfg[fieldName] = ""
 				continue
 			}
@@ -1150,4 +1155,20 @@ func normalizedAuthType(authType string) string {
 		return imodels.AuthTypePassword
 	}
 	return authType
+}
+
+// restoreMaskedTurnstileSecret puts the stored Turnstile secret back when the update still carries the masked placeholder.
+func restoreMaskedTurnstileSecret(current, update json.RawMessage) (json.RawMessage, error) {
+	var currentCfg, updateCfg map[string]any
+	if err := json.Unmarshal(update, &updateCfg); err != nil {
+		return nil, err
+	}
+	if secret, _ := updateCfg["turnstile_secret_key"].(string); !strings.Contains(secret, stringutil.PasswordDummy) {
+		return update, nil
+	}
+	if err := json.Unmarshal(current, &currentCfg); err != nil {
+		return nil, err
+	}
+	updateCfg["turnstile_secret_key"] = currentCfg["turnstile_secret_key"]
+	return json.Marshal(updateCfg)
 }

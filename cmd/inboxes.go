@@ -580,6 +580,9 @@ func validateInbox(app *App, inbox imodels.Inbox, isUpdate bool) error {
 		if err := validateWidgetFeatures(app, config); err != nil {
 			return err
 		}
+		if (config.TurnstileSiteKey == "") != (config.TurnstileSecretKey == "") {
+			return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.livechat.turnstile.bothKeysRequired"), nil)
+		}
 		// ShowOfficeHoursAfterAssignment cannot be enabled if ShowOfficeHoursInChat is disabled
 		if config.ShowOfficeHoursAfterAssignment && !config.ShowOfficeHoursInChat {
 			return envelope.NewError(envelope.InputError, "`show_office_hours_after_assignment` cannot be enabled when `show_office_hours_in_chat` is disabled", nil)

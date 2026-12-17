@@ -73,11 +73,12 @@ type customAttributeWidget struct {
 }
 
 type chatInitReq struct {
-	DeliveryID string         `json:"delivery_id"`
-	BrowserKey string         `json:"browser_key"`
-	Message    string         `json:"message"`
-	Subject    string         `json:"subject"`
-	FormData   map[string]any `json:"form_data"`
+	DeliveryID     string         `json:"delivery_id"`
+	BrowserKey     string         `json:"browser_key"`
+	Message        string         `json:"message"`
+	Subject        string         `json:"subject"`
+	FormData       map[string]any `json:"form_data"`
+	TurnstileToken string         `json:"turnstile_token"`
 }
 
 type handoffFormReq struct {
@@ -94,6 +95,7 @@ type chatSettingsResponse struct {
 	BlockedIPs             *struct{}                     `json:"blocked_ips,omitempty"`
 	Continuity             *struct{}                     `json:"continuity,omitempty"`
 	SessionDuration        *struct{}                     `json:"session_duration,omitempty"`
+	TurnstileSecretKey     *struct{}                     `json:"turnstile_secret_key,omitempty"`
 	BusinessHours          []bhmodels.BusinessHours      `json:"business_hours,omitempty"`
 	DefaultBusinessHoursID int                           `json:"default_business_hours_id,omitempty"`
 	WorkingHoursUTCOffset  *int                          `json:"working_hours_utc_offset,omitempty"`
@@ -207,6 +209,11 @@ func handleChatInit(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
 	}
 	isVisitor := getWidgetIsVisitor(r)
+	if isVisitor {
+		if err := verifyTurnstile(app, config, req.TurnstileToken, clientIP); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
 	initialConfig := resolveInitialChatConfig(config, isVisitor)
 
 	if req.DeliveryID != "" {
