@@ -314,8 +314,21 @@ func TestHTTPMiddlewareDoesNotBufferOrConsumeStreams(t *testing.T) {
 		mpCtx.Request.Header.SetContentLength(4096)
 		mpHandler(mpCtx)
 
+		// Chunked multipart request (Content-Length == -1, buffered body) uses buffered body length.
+		chunkedMPHandler := HTTPMiddleware(func(ctx *fasthttp.RequestCtx) {
+			ctx.SetStatusCode(fasthttp.StatusOK)
+		}, reg4)
+		chunkedBody := "--abc\r\nContent-Disposition: form-data; name=\"k\"\r\n\r\nv\r\n--abc--\r\n"
+		chunkedMPCtx := &fasthttp.RequestCtx{}
+		chunkedMPCtx.Request.Header.SetMethod(fasthttp.MethodPost)
+		chunkedMPCtx.Request.Header.SetContentType("multipart/form-data; boundary=abc")
+		chunkedMPCtx.Request.Header.SetContentLength(-1)
+		chunkedMPCtx.Request.SetBodyString(chunkedBody)
+		chunkedMPHandler(chunkedMPCtx)
+
 		body := scrapeMetrics(t, reg4)
 		assert.Contains(t, body, `libredesk_http_request_size_bytes_total{code="202",method="POST",protocol="http",route="unmatched"} 15`)
 		assert.Contains(t, body, `libredesk_http_request_size_bytes_total{code="201",method="POST",protocol="http",route="unmatched"} 4096`)
+		assert.Contains(t, body, `libredesk_http_request_size_bytes_total{code="200",method="POST",protocol="http",route="unmatched"} 63`)
 	})
 }

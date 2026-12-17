@@ -139,7 +139,7 @@ func captureRequestSize(ctx *fasthttp.RequestCtx) (int, *requestCountingReader) 
 	if cl > 0 {
 		return cl, nil
 	}
-	if isMultipartContentType(ctx.Request.Header.ContentType()) {
+	if cl != -1 && isMultipartContentType(ctx.Request.Header.ContentType()) {
 		return 0, nil
 	}
 	return len(ctx.Request.Body()), nil
