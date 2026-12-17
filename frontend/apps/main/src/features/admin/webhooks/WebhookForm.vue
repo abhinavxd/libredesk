@@ -210,6 +210,10 @@ const webhookEvents = ref([
         label: t('admin.webhook.events.contactUpdated')
       },
       {
+        value: 'contact.attributes_changed',
+        label: t('admin.webhook.events.contactAttributesChanged')
+      },
+      {
         value: 'contact.deleted',
         label: t('activityLog.entryType.contactDeleted')
       },

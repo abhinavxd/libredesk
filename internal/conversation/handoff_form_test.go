@@ -57,13 +57,13 @@ func TestSubmitHandoffForm(t *testing.T) {
 	if err != nil || !slices.Equal(prompt.Fields, []string{"email"}) {
 		t.Fatalf("pending prompt = %+v, %v", prompt, err)
 	}
-	form := models.ChatForm{HandoffPromptID: prompt.ID, Email: "sam@example.com", ConversationAttributes: map[string]any{"topic": "billing"}}
+	form := models.ChatForm{HandoffPromptID: prompt.ID, Email: "sam@example.com", ContactAttributes: map[string]any{"plan": "pro"}, ConversationAttributes: map[string]any{"topic": "billing"}}
 	if err := m.SubmitHandoffForm(conv, form); err != nil {
 		t.Fatal(err)
 	}
 	sent := webhooks.take()
-	if len(sent) != 2 || sent[0].event != wmodels.EventContactUpdated || sent[1].event != wmodels.EventConversationAttributesChanged {
-		t.Fatalf("webhooks = %+v, want contact.updated and conversation.attributes_changed", sent)
+	if len(sent) != 3 || sent[0].event != wmodels.EventContactUpdated || sent[1].event != wmodels.EventContactAttributesChanged || sent[2].event != wmodels.EventConversationAttributesChanged {
+		t.Fatalf("webhooks = %+v, want contact.updated, contact.attributes_changed and conversation.attributes_changed", sent)
 	}
 	var flag, savedAssistant string
 	if err := db.QueryRow(`SELECT meta->>'handoff_form_pending', meta->>'ai_assistant_id' FROM conversation_messages WHERE uuid = $1`, pending).Scan(&flag, &savedAssistant); err != nil {

@@ -14,6 +14,7 @@ func V2_10_1_RC2(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 		"message.deleted",
 		"contact.created",
 		"contact.updated",
+		"contact.attributes_changed",
 		"contact.deleted",
 		"contact.blocked",
 		"sla.applied",

@@ -40,6 +40,7 @@ DROP TYPE IF EXISTS "webhook_event" CASCADE; CREATE TYPE webhook_event AS ENUM (
 	'message.deleted',
 	'contact.created',
 	'contact.updated',
+	'contact.attributes_changed',
 	'contact.deleted',
 	'contact.blocked',
 	'sla.applied',

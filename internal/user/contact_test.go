@@ -33,6 +33,9 @@ func (w *contactWebhooks) TriggerEvent(event wmodels.WebhookEvent, data any) {
 	if blocked, ok := payload["blocked"]; ok {
 		line += fmt.Sprintf(" blocked=%v", blocked)
 	}
+	if attributes, ok := payload["custom_attributes"]; ok {
+		line += fmt.Sprintf(" %s", attributes)
+	}
 	if merged, ok := payload["merged_into_id"].(null.Int); ok && merged.Valid {
 		line += " merged"
 	}
@@ -680,13 +683,16 @@ func TestContactWebhooks(t *testing.T) {
 		}, nil},
 		{"attribute added", func() error {
 			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, false /** replace **/)
-		}, []string{"contact.updated"}},
+		}, []string{`contact.attributes_changed {"plan": "pro"}`}},
 		{"same attribute", func() error {
 			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, false /** replace **/)
 		}, nil},
 		{"same attributes replaced", func() error {
 			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, true /** replace **/)
 		}, nil},
+		{"second attribute added", func() error {
+			return u.SaveCustomAttributes(email.ID, map[string]any{"city": "Pune"}, false /** replace **/)
+		}, []string{`contact.attributes_changed {"city": "Pune", "plan": "pro"}`}},
 		{"details edited", func() error {
 			return u.UpdateContact(email.ID, *newContact("ann@example.com", "" /** extID **/, "Ann", "Ode"), false /** removeAvatar **/)
 		}, []string{"contact.updated"}},

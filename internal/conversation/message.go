@@ -593,9 +593,10 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	var saved struct {
-		CustomAttributes  json.RawMessage `db:"custom_attributes"`
-		AttributesChanged bool            `db:"attributes_changed"`
-		ContactChanged    bool            `db:"contact_changed"`
+		CustomAttributes         json.RawMessage `db:"custom_attributes"`
+		AttributesChanged        bool            `db:"attributes_changed"`
+		ContactChanged           bool            `db:"contact_changed"`
+		ContactAttributesChanged bool            `db:"contact_attributes_changed"`
 	}
 	err = m.q.SubmitHandoffForm.Get(&saved, conv.ID, conv.ContactID, conv.AssignedUserID, conv.Contact.Type,
 		form.Name, strings.ToLower(strings.TrimSpace(form.Email)), form.Phone, form.PhoneCountryCode, contactAttrs, conversationAttrs, form.HandoffPromptID)
@@ -611,6 +612,9 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 	}
 	if saved.ContactChanged {
 		m.userStore.SendContactWebhook(wmodels.EventContactUpdated, conv.ContactID)
+	}
+	if saved.ContactAttributesChanged {
+		m.userStore.SendContactWebhook(wmodels.EventContactAttributesChanged, conv.ContactID)
 	}
 	if saved.AttributesChanged {
 		m.sendConversationWebhook(wmodels.EventConversationAttributesChanged, conv.ID, "" /** uuid **/, map[string]any{

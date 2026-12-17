@@ -76,7 +76,7 @@ func (u *Manager) CreateContact(user *models.User) error {
 
 // UpdateContactBasicInfo updates only the name, email and phone of a contact.
 func (u *Manager) UpdateContactBasicInfo(id int, firstName, lastName, email, phoneNumber, phoneNumberCountryCode string) error {
-	if _, err := u.updateContactRow(u.q.UpdateContactBasicInfo, id, firstName, lastName, strings.ToLower(strings.TrimSpace(email)), phoneNumber, phoneNumberCountryCode); err != nil {
+	if _, err := u.updateContactRow(wmodels.EventContactUpdated, u.q.UpdateContactBasicInfo, id, firstName, lastName, strings.ToLower(strings.TrimSpace(email)), phoneNumber, phoneNumberCountryCode); err != nil {
 		u.lo.Error("error updating contact basic info", "error", err)
 		return fmt.Errorf("updating contact basic info: %w", err)
 	}
@@ -85,7 +85,7 @@ func (u *Manager) UpdateContactBasicInfo(id int, firstName, lastName, email, pho
 
 func (u *Manager) UpdateContact(id int, user models.User, removeAvatar bool) error {
 	user.Email = null.NewString(strings.ToLower(strings.TrimSpace(user.Email.String)), user.Email.Valid)
-	if _, err := u.updateContactRow(u.q.UpdateContact, id, user.FirstName, user.LastName, user.Email, removeAvatar, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country); err != nil {
+	if _, err := u.updateContactRow(wmodels.EventContactUpdated, u.q.UpdateContact, id, user.FirstName, user.LastName, user.Email, removeAvatar, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return envelope.NewError(envelope.InputError, u.i18n.T("contact.alreadyExistsWithEmail"), nil)
 		}

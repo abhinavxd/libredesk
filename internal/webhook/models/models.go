@@ -44,10 +44,11 @@ const (
 	EventMessageDeleted WebhookEvent = "message.deleted"
 
 	// Contact events
-	EventContactCreated WebhookEvent = "contact.created"
-	EventContactUpdated WebhookEvent = "contact.updated"
-	EventContactDeleted WebhookEvent = "contact.deleted"
-	EventContactBlocked WebhookEvent = "contact.blocked"
+	EventContactCreated           WebhookEvent = "contact.created"
+	EventContactUpdated           WebhookEvent = "contact.updated"
+	EventContactAttributesChanged WebhookEvent = "contact.attributes_changed"
+	EventContactDeleted           WebhookEvent = "contact.deleted"
+	EventContactBlocked           WebhookEvent = "contact.blocked"
 
 	// SLA events
 	EventSLAApplied  WebhookEvent = "sla.applied"

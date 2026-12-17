@@ -341,7 +341,7 @@ func (u *Manager) UpgradeVisitorToContact(visitorID int, email string) (bool, er
 
 // SetExternalUserID sets the external_user_id on an existing contact, reporting whether a row was updated.
 func (u *Manager) SetExternalUserID(id int, externalUserID string) (bool, error) {
-	found, err := u.updateContactRow(u.q.SetExternalUserID, id, externalUserID)
+	found, err := u.updateContactRow(wmodels.EventContactUpdated, u.q.SetExternalUserID, id, externalUserID)
 	if err != nil {
 		u.lo.Error("error setting external user ID", "id", id, "external_user_id", externalUserID, "error", err)
 		return false, fmt.Errorf("setting external user ID: %w", err)
@@ -351,7 +351,7 @@ func (u *Manager) SetExternalUserID(id int, externalUserID string) (bool, error)
 
 // UpdateAvatar updates the user avatar.
 func (u *Manager) UpdateAvatar(id int, path string) error {
-	if _, err := u.updateContactRow(u.q.UpdateAvatar, id, null.NewString(path, path != "")); err != nil {
+	if _, err := u.updateContactRow(wmodels.EventContactUpdated, u.q.UpdateAvatar, id, null.NewString(path, path != "")); err != nil {
 		u.lo.Error("error updating user avatar", "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -462,7 +462,7 @@ func (u *Manager) SaveCustomAttributes(id int, customAttributes map[string]any, 
 	if replace {
 		stmt = u.q.UpdateCustomAttributes
 	}
-	if _, err := u.updateContactRow(stmt, id, jsonb); err != nil {
+	if _, err := u.updateContactRow(wmodels.EventContactAttributesChanged, stmt, id, jsonb); err != nil {
 		u.lo.Error("error saving custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -575,8 +575,11 @@ func (u *Manager) SendContactWebhook(event wmodels.WebhookEvent, id int) {
 		return
 	}
 	payload := map[string]any{"contact_id": id, "contact": contact}
-	if event == wmodels.EventContactBlocked {
+	switch event {
+	case wmodels.EventContactBlocked:
 		payload["blocked"] = !contact.Enabled
+	case wmodels.EventContactAttributesChanged:
+		payload["custom_attributes"] = contact.CustomAttributes
 	}
 	u.webhookStore.TriggerEvent(event, payload)
 }
@@ -759,8 +762,8 @@ func renderUserFullNameFilter(operator, value string, paramIndex int) (string, [
 	}
 }
 
-// updateContactRow runs an update that returns whether any value changed, and reports whether the row exists.
-func (u *Manager) updateContactRow(stmt *sqlx.Stmt, id int, args ...any) (bool, error) {
+// updateContactRow sends the event if the update changed any value, and reports whether the row exists.
+func (u *Manager) updateContactRow(event wmodels.WebhookEvent, stmt *sqlx.Stmt, id int, args ...any) (bool, error) {
 	var changed bool
 	if err := stmt.Get(&changed, append([]any{id}, args...)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -769,7 +772,7 @@ func (u *Manager) updateContactRow(stmt *sqlx.Stmt, id int, args ...any) (bool, 
 		return false, err
 	}
 	if changed {
-		u.SendContactWebhook(wmodels.EventContactUpdated, id)
+		u.SendContactWebhook(event, id)
 	}
 	return true, nil
 }

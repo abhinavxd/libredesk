@@ -1278,14 +1278,17 @@ WITH pending AS (
         custom_attributes = custom_attributes || $9::jsonb,
         updated_at = NOW()
     WHERE id = $2 AND EXISTS (SELECT 1 FROM pending)
-    RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed
+    RETURNING
+        (SELECT to_jsonb(old) - '{updated_at,custom_attributes}'::text[] != to_jsonb(users) - '{updated_at,custom_attributes}'::text[] FROM users old WHERE old.id = users.id) AS changed,
+        (SELECT old.custom_attributes IS DISTINCT FROM users.custom_attributes FROM users old WHERE old.id = users.id) AS attributes_changed
 )
 UPDATE conversations
 SET custom_attributes = custom_attributes || $10::jsonb, updated_at = NOW()
 WHERE id = (SELECT conversation_id FROM pending)
 RETURNING custom_attributes,
     (SELECT old.custom_attributes != conversations.custom_attributes FROM conversations old WHERE old.id = conversations.id) AS attributes_changed,
-    COALESCE((SELECT changed FROM saved_contact), false) AS contact_changed;
+    COALESCE((SELECT changed FROM saved_contact), false) AS contact_changed,
+    COALESCE((SELECT attributes_changed FROM saved_contact), false) AS contact_attributes_changed;
 
 -- name: get-offline-livechat-conversations
 SELECT

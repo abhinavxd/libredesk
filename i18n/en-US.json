@@ -587,6 +587,7 @@
   "admin.template.onlyOneDefaultOutgoingTemplate": "You can have only one default outgoing email template.",
   "admin.template.outgoingEmailTemplates": "Outgoing email templates",
   "admin.webhook.events.aiHandedOff": "AI handed off to a human",
+  "admin.webhook.events.contactAttributesChanged": "Contact attributes changed",
   "admin.webhook.events.contactBlocked": "Contact blocked or unblocked",
   "admin.webhook.events.contactCreated": "Contact created",
   "admin.webhook.events.contactUpdated": "Contact updated",
