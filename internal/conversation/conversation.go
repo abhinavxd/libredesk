@@ -1380,7 +1380,7 @@ func (m *Manager) PrepareTransientEmail(inboxID, conversationID int, conversatio
 func (m *Manager) NotifyAssignment(userIDs []int, conversation models.Conversation) error {
 	recipients := m.buildNotificationRecipients(userIDs, func(recipient umodels.User) (string, string, error) {
 		content, subject, err := m.template.RenderStoredEmailTemplate(template.TmplConversationAssigned,
-			template.BuildConversationData(conversation, recipient, umodels.User{} /** author **/))
+			m.template.BuildConversationData(conversation, recipient, umodels.User{} /** author **/))
 		return subject, content, err
 	})
 
@@ -1489,7 +1489,7 @@ func (m *Manager) sendReplyNotification(conversation models.Conversation, messag
 	}
 
 	recipients := m.buildNotificationRecipients(candidateIDs, func(recipient umodels.User) (string, string, error) {
-		data := template.BuildConversationData(conversation, recipient, author)
+		data := m.template.BuildConversationData(conversation, recipient, author)
 		data["Message"] = map[string]any{
 			"UUID":    message.UUID,
 			"Content": htmltemplate.HTML(strings.ReplaceAll(html.EscapeString(messageText), "\n", "<br>")),
@@ -1568,7 +1568,7 @@ func (m *Manager) NotifyMention(conversationUUID string, message models.Message,
 	messageContent := htmltemplate.HTML(absolutizeConversationReferenceLinks(message.Content, rootURL))
 
 	recipients := m.buildNotificationRecipients(userIDs, func(recipient umodels.User) (string, string, error) {
-		data := template.BuildConversationData(conversation, recipient, author)
+		data := m.template.BuildConversationData(conversation, recipient, author)
 		data["Message"] = map[string]any{
 			"UUID":    message.UUID,
 			"Content": messageContent,
@@ -1820,7 +1820,7 @@ func (m *Manager) notifyAutomation(subject, message string, entries []string, co
 	}
 
 	recipients := m.buildNotificationRecipients(userIDs, func(recipient umodels.User) (string, string, error) {
-		data := template.BuildConversationData(conv, recipient, umodels.User{} /** author **/)
+		data := m.template.BuildConversationData(conv, recipient, umodels.User{} /** author **/)
 		data["Message"] = map[string]any{"Content": message}
 		content, err := m.template.RenderNotificationEmail(automationNotifyEmailContent, data)
 		return subject, content, err

@@ -9,6 +9,9 @@ const http = axios.create({
 // LLM calls can take 30-40s+, well past the default request timeout.
 const AI_TIMEOUT = 120000
 
+// Microsoft credential validation can take 15 seconds before the inbox is saved and reloaded.
+const INBOX_SAVE_TIMEOUT = 30000
+
 function getCSRFToken () {
   const name = 'csrf_token='
   const cookies = document.cookie.split(';')
@@ -415,6 +418,7 @@ const getLanguage = (lang) => http.get(`/api/v1/lang/${lang}`)
 const getAvailableLanguages = () => http.get('/api/v1/lang')
 const createInbox = (data) =>
   http.post('/api/v1/inboxes', data, {
+    timeout: INBOX_SAVE_TIMEOUT,
     headers: {
       'Content-Type': 'application/json'
     }
@@ -424,6 +428,7 @@ const getInbox = (id) => http.get(`/api/v1/inboxes/${id}`)
 const toggleInbox = (id) => http.put(`/api/v1/inboxes/${id}/toggle`)
 const updateInbox = (id, data) =>
   http.put(`/api/v1/inboxes/${id}`, data, {
+    timeout: INBOX_SAVE_TIMEOUT,
     headers: {
       'Content-Type': 'application/json'
     }

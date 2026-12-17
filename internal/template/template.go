@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/template/models"
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
@@ -33,6 +36,7 @@ type Manager struct {
 	notificationTpls *template.Template
 	webTpls          *template.Template
 	funcMap          template.FuncMap
+	location         *time.Location
 	q                queries
 	lo               *logf.Logger
 	i18n             *i18n.I18n
@@ -51,13 +55,13 @@ type queries struct {
 }
 
 // New creates and returns a new instance of the Manager.
-func New(lo *logf.Logger, db *sqlx.DB, webTpls *template.Template, tpls *template.Template, funcMap template.FuncMap, i18n *i18n.I18n) (*Manager, error) {
+func New(lo *logf.Logger, db *sqlx.DB, webTpls *template.Template, tpls *template.Template, funcMap template.FuncMap, i18n *i18n.I18n, timezone string) (*Manager, error) {
 	var q queries
 	if err := dbutil.ScanSQLFile("queries.sql", &q, db, efs); err != nil {
 		return nil, err
 	}
 	m := &Manager{q: q, lo: lo, i18n: i18n}
-	if err := m.Reload(webTpls, tpls, funcMap); err != nil {
+	if err := m.Reload(webTpls, tpls, funcMap, timezone); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -186,8 +190,8 @@ func (m *Manager) getByName(name string) (models.Template, error) {
 	return template, nil
 }
 
-// Reload reloads the templates and function map.
-func (m *Manager) Reload(webTpls, tpls *template.Template, funcMap template.FuncMap) error {
+// Reload updates the templates, functions and workspace timezone together.
+func (m *Manager) Reload(webTpls, tpls *template.Template, funcMap template.FuncMap, timezone string) error {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	var notificationTpls *template.Template
@@ -201,8 +205,20 @@ func (m *Manager) Reload(webTpls, tpls *template.Template, funcMap template.Func
 	m.webTpls = webTpls
 	m.tpls = tpls
 	m.notificationTpls = notificationTpls
-	m.funcMap = funcMap
+	m.funcMap = template.FuncMap{}
+	maps.Copy(m.funcMap, comparisonFuncs)
+	maps.Copy(m.funcMap, funcMap)
+	m.location, _ = time.LoadLocation(stringutil.NormalizeTimezone(timezone))
 	return nil
+}
+
+func (m *Manager) WorkspaceLocation() *time.Location {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+	if m.location == nil {
+		return time.UTC
+	}
+	return m.location
 }
 
 func (m *Manager) validateOutgoingTemplate(t models.Template) error {
