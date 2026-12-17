@@ -971,7 +971,7 @@ func identifyToIMAPServer(client *imapclient.Client, host string) error {
 	if !caps.Has(imap.CapID) {
 		return nil
 	}
-	if _, err := client.ID(&imap.IDData{Name: "Libredesk", Vendor: "Libredesk"}).Wait(); err != nil {
+	if _, err := client.ID(&imap.IDData{Name: "libredesk", Vendor: "libredesk"}).Wait(); err != nil {
 		return fmt.Errorf("error sending IMAP ID: %w", err)
 	}
 	return nil

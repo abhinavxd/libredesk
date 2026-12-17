@@ -281,11 +281,11 @@ func TestIdentifyToIMAPServer(t *testing.T) {
 	}{
 		{
 			name: "163Advertised", host: "imap.163.com", greetingCaps: "IMAP4rev1 ID", caps: "IMAP4rev1 ID",
-			wantCommands: []string{"CAPABILITY", `ID ("name" "Libredesk" "vendor" "Libredesk")`},
+			wantCommands: []string{"CAPABILITY", `ID ("name" "libredesk" "vendor" "libredesk")`},
 		},
 		{
 			name: "126AdvertisedAfterLogin", host: "IMAP.126.COM", greetingCaps: "IMAP4rev1", caps: "IMAP4rev1 ID",
-			wantCommands: []string{"CAPABILITY", `ID ("name" "Libredesk" "vendor" "Libredesk")`},
+			wantCommands: []string{"CAPABILITY", `ID ("name" "libredesk" "vendor" "libredesk")`},
 		},
 		{
 			name: "163NotAdvertised", host: "imap.163.com", greetingCaps: "IMAP4rev1", caps: "IMAP4rev1",
