@@ -19,11 +19,11 @@
 
 ## Translations
 
-Contribute translations through [Crowdin](https://crowdin.com/project/libredesk). Translations made there are synced to the `i18n/` directory by pull request.
+Contribute translations through [Crowdin](https://crowdin.com/project/libredesk).
 
 ## Documentation
 
-Send documentation changes as pull requests to the [docs repo](https://github.com/abhinavxd/docs.libredesk.io). In this repo, pull requests that only change `README.md` are still open for review.
+Send documentation changes as pull requests to the [docs repo](https://github.com/abhinavxd/docs.libredesk.io).
 
 ## Why code contributions are closed
 
