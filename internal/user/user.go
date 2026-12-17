@@ -598,7 +598,7 @@ func (u *Manager) SendContactWebhook(event wmodels.WebhookEvent, id int) {
 	if err != nil {
 		return
 	}
-	payload := map[string]any{"contact_id": id, "contact": contact}
+	payload := map[string]any{"contact_id": id, "contact": webhookContact(contact)}
 	switch event {
 	case wmodels.EventContactBlocked:
 		payload["blocked"] = !contact.Enabled
@@ -809,6 +809,30 @@ func (u *Manager) sendContactDeletedWebhook(contact models.User, mergedIntoID in
 	u.webhookStore.TriggerEvent(wmodels.EventContactDeleted, map[string]any{
 		"contact_id":     contact.ID,
 		"merged_into_id": null.NewInt(mergedIntoID, mergedIntoID > 0),
-		"contact":        contact,
+		"contact":        webhookContact(contact),
 	})
+}
+
+func webhookContact(user models.User) models.WebhookContact {
+	return models.WebhookContact{
+		ID:                     user.ID,
+		CreatedAt:              user.CreatedAt,
+		UpdatedAt:              user.UpdatedAt,
+		FirstName:              user.FirstName,
+		LastName:               user.LastName,
+		Email:                  user.Email,
+		Type:                   user.Type,
+		AvailabilityStatus:     user.AvailabilityStatus,
+		AvatarURL:              user.AvatarURL,
+		PhoneNumber:            user.PhoneNumber,
+		PhoneNumberCountryCode: user.PhoneNumberCountryCode,
+		Country:                user.Country,
+		Meta:                   user.Meta,
+		CustomAttributes:       user.CustomAttributes,
+		Enabled:                user.Enabled,
+		LastActiveAt:           user.LastActiveAt,
+		LastLoginAt:            user.LastLoginAt,
+		ExternalUserID:         user.ExternalUserID,
+		ChannelIdentities:      user.ChannelIdentities,
+	}
 }

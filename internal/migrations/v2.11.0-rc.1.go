@@ -27,6 +27,7 @@ func V2_11_0_RC1(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 		"conversation.priority_changed",
 		"conversation.attributes_changed",
 		"conversation.team_assigned",
+		"conversation.team_unassigned",
 		"message.deleted",
 		"contact.created",
 		"contact.updated",

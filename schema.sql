@@ -37,6 +37,7 @@ DROP TYPE IF EXISTS "webhook_event" CASCADE; CREATE TYPE webhook_event AS ENUM (
 	'conversation.priority_changed',
 	'conversation.attributes_changed',
 	'conversation.team_assigned',
+	'conversation.team_unassigned',
 	'message.deleted',
 	'contact.created',
 	'contact.updated',

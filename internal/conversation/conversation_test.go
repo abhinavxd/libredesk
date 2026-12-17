@@ -1348,6 +1348,16 @@ func TestConversationWebhooks(t *testing.T) {
 			t.Fatal(err)
 		}
 		expectNone(t, wmodels.EventConversationTeamAssigned)
+		for _, wantSent := range []bool{true, false} {
+			if err := m.RemoveConversationAssignee(conv.UUID, models.AssigneeTypeTeam, actor); err != nil {
+				t.Fatal(err)
+			}
+			if wantSent {
+				expect(t, wmodels.EventConversationTeamUnassigned, conv.UUID, map[string]any{"actor_id": agent})
+			} else {
+				expectNone(t, wmodels.EventConversationTeamUnassigned)
+			}
+		}
 	})
 
 	t.Run("priority", func(t *testing.T) {
@@ -1414,6 +1424,9 @@ func TestConversationWebhooks(t *testing.T) {
 				for _, sent := range webhooks.take() {
 					if sent.event == tt.event {
 						count++
+					}
+					if contact, ok := sent.data["contact"]; ok {
+						assert.Equal(t, testutil.JSONKeys(t, models.ConversationContact{}), testutil.JSONKeys(t, contact))
 					}
 				}
 				if want := 1 - i%2; count != want {

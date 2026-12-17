@@ -2014,6 +2014,8 @@ func (m *Manager) afterAssigneeRemoved(uuid, typ string, actor umodels.User, pre
 				"assignee": nil,
 			})
 		}
+	} else {
+		m.sendConversationWebhook(wmodels.EventConversationTeamUnassigned, 0 /** id **/, uuid, map[string]any{"actor_id": actor.ID})
 	}
 
 	m.broadcastReassignment(uuid, prev, prevErr)

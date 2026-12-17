@@ -36,6 +36,7 @@ const (
 	EventConversationAttributesChanged WebhookEvent = "conversation.attributes_changed"
 	EventConversationAssigned          WebhookEvent = "conversation.assigned"
 	EventConversationTeamAssigned      WebhookEvent = "conversation.team_assigned"
+	EventConversationTeamUnassigned    WebhookEvent = "conversation.team_unassigned"
 	EventConversationUnassigned        WebhookEvent = "conversation.unassigned"
 
 	// Message events
