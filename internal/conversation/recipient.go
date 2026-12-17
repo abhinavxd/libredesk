@@ -43,6 +43,14 @@ func (m *Manager) makeRecipients(conversationID int, contactEmail string, inboxA
 		to = stringutil.DedupAndExcludePlusVariants(to, inboxAddresses[2:]...)
 		cc = stringutil.DedupAndExcludePlusVariants(cc, inboxAddresses[2:]...)
 	}
+	if len(to) == 0 && contactEmail != "" {
+		// The alias exclusions can leave the reply without a usable To while the
+		// contact still sits in CC; move the contact back to To so the automated
+		// reply or CSAT survey has a primary recipient.
+		if entry, rest, ok := stringutil.ExtractAddress(cc, contactEmail); ok {
+			to, cc = []string{entry}, rest
+		}
+	}
 	return
 }
 

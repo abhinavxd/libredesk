@@ -32,6 +32,20 @@ func DedupAndExcludePlusVariants(list []string, excludeAddresses ...string) []st
 	return cleaned
 }
 
+// ExtractAddress removes and returns the first entry of the list that matches
+// the given address, comparing case-insensitively after stripping plus
+// addressing. rest holds the remaining entries in order; ok is false when no
+// entry matches.
+func ExtractAddress(list []string, address string) (found string, rest []string, ok bool) {
+	for i, entry := range list {
+		if strings.EqualFold(RemoveConvPlusAddress(entry), RemoveConvPlusAddress(address)) {
+			rest = append(append([]string{}, list[:i]...), list[i+1:]...)
+			return entry, rest, true
+		}
+	}
+	return "", list, false
+}
+
 // ComputeRecipients computes new recipients using last message's recipients and direction.
 func ComputeRecipients(
 	from, to, cc, bcc []string,

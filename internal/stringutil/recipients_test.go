@@ -165,3 +165,32 @@ func TestDedupAndExcludePlusVariants(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractAddress(t *testing.T) {
+	t.Run("extracts an exact match and preserves order of the rest", func(t *testing.T) {
+		found, rest, ok := ExtractAddress(
+			[]string{"manager@example.com", "contact@example.com", "other@example.com"},
+			"contact@example.com",
+		)
+		assert.True(t, ok)
+		assert.Equal(t, "contact@example.com", found)
+		assert.Equal(t, []string{"manager@example.com", "other@example.com"}, rest)
+	})
+
+	t.Run("matches case-insensitively across conv plus variants", func(t *testing.T) {
+		found, rest, ok := ExtractAddress(
+			[]string{"manager@example.com", "Contact+conv-3f2504e0-4f89-41d3-9a0c-0305e82c3301@Example.com"},
+			"contact@example.com",
+		)
+		assert.True(t, ok)
+		assert.Equal(t, "Contact+conv-3f2504e0-4f89-41d3-9a0c-0305e82c3301@Example.com", found)
+		assert.Equal(t, []string{"manager@example.com"}, rest)
+	})
+
+	t.Run("returns the list unchanged when nothing matches", func(t *testing.T) {
+		found, rest, ok := ExtractAddress([]string{"manager@example.com"}, "contact@example.com")
+		assert.False(t, ok)
+		assert.Empty(t, found)
+		assert.Equal(t, []string{"manager@example.com"}, rest)
+	})
+}
