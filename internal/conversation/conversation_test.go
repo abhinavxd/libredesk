@@ -1425,9 +1425,6 @@ func TestConversationWebhooks(t *testing.T) {
 					if sent.event == tt.event {
 						count++
 					}
-					if contact, ok := sent.data["contact"]; ok {
-						assert.Equal(t, testutil.JSONKeys(t, models.ConversationContact{}), testutil.JSONKeys(t, contact))
-					}
 				}
 				if want := 1 - i%2; count != want {
 					t.Fatalf("%s number %d sent %d webhooks, want %d", action.Type, i+1, count, want)

@@ -43,29 +43,6 @@ const (
 	ContactSync
 )
 
-// WebhookContact has the same fields as the contact inside a conversation.
-type WebhookContact struct {
-	ID                     int               `json:"id"`
-	CreatedAt              time.Time         `json:"created_at"`
-	UpdatedAt              time.Time         `json:"updated_at"`
-	FirstName              string            `json:"first_name"`
-	LastName               string            `json:"last_name"`
-	Email                  null.String       `json:"email"`
-	Type                   string            `json:"type"`
-	AvailabilityStatus     string            `json:"availability_status"`
-	AvatarURL              null.String       `json:"avatar_url"`
-	PhoneNumber            null.String       `json:"phone_number"`
-	PhoneNumberCountryCode null.String       `json:"phone_number_country_code"`
-	Country                null.String       `json:"country"`
-	Meta                   json.RawMessage   `json:"meta"`
-	CustomAttributes       json.RawMessage   `json:"custom_attributes"`
-	Enabled                bool              `json:"enabled"`
-	LastActiveAt           null.Time         `json:"last_active_at"`
-	LastLoginAt            null.Time         `json:"last_login_at"`
-	ExternalUserID         null.String       `json:"external_user_id"`
-	ChannelIdentities      ChannelIdentities `json:"channel_identities,omitempty"`
-}
-
 type UserCompact struct {
 	ID                 int         `db:"id" json:"id"`
 	Type               string      `db:"type" json:"type"`

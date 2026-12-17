@@ -39,7 +39,7 @@ func (w *contactWebhooks) TriggerEvent(event wmodels.WebhookEvent, data any) {
 	if merged, ok := payload["merged_into_id"].(null.Int); ok && merged.Valid {
 		line += " merged"
 	}
-	if payload["contact"].(models.WebhookContact).ID != payload["contact_id"] {
+	if payload["contact"].(models.User).ID != payload["contact_id"] {
 		line += " wrong contact"
 	}
 	w.events = append(w.events, line)
