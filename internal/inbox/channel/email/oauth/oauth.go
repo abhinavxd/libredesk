@@ -29,6 +29,7 @@ var (
 		"https://outlook.office.com/SMTP.Send",
 		"offline_access",
 		"openid",
+		"profile",
 		"email",
 	}
 	GoogleScopes = []string{

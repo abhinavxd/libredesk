@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,4 +87,19 @@ func TestSafeTokenError(t *testing.T) {
 
 func TestMicrosoftTokenURL(t *testing.T) {
 	require.Equal(t, "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token", microsoftTokenURL("contoso.onmicrosoft.com"))
+}
+
+func TestMicrosoftAuthorizationRequestsProfile(t *testing.T) {
+	raw, err := BuildAuthorizationURL(ProviderMicrosoft, "client", "https://desk.example.com/callback", "state", "common")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := strings.Fields(u.Query().Get("scope"))
+	if !slices.Contains(scopes, "profile") {
+		t.Fatalf("missing profile scope for preferred_username in %v", scopes)
+	}
 }

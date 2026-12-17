@@ -316,12 +316,14 @@ const removeAssignee = (uuid, assignee_type) =>
   http.put(`/api/v1/conversations/${uuid}/assignee/${assignee_type}/remove`)
 const updateContactCustomAttribute = (uuid, data) =>
   http.put(`/api/v1/conversations/${uuid}/contacts/custom-attributes`, data, {
+    params: { merge: true },
     headers: {
       'Content-Type': 'application/json'
     }
   })
 const updateConversationCustomAttribute = (uuid, data) =>
   http.put(`/api/v1/conversations/${uuid}/custom-attributes`, data, {
+    params: { merge: true },
     headers: {
       'Content-Type': 'application/json'
     }

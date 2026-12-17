@@ -285,12 +285,14 @@ func main() {
 
 	wsHub.SetConversationStore(conversation)
 	automation.SetConversationStore(conversation)
+	automation.SetBusinessHoursChecker(sla.IsWithinBusinessHours)
 	systemUser, err := user.GetSystemUser()
 	if err != nil {
 		log.Fatalf("error fetching system user: %v", err)
 	}
 	automation.SetSystemUserID(systemUser.ID)
 	conversation.SetAIAgent(aiAgent)
+	conversation.SetCustomAttributeStore(attributes)
 
 	waClient := initWhatsAppClient()
 	waTemplates := initWhatsAppTemplates(db, i18n, waClient, inbox)

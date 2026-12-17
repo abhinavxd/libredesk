@@ -94,6 +94,8 @@ type queries struct {
 	UpdateUserMeta                   *sqlx.Stmt `query:"update-user-meta"`
 	UpdateCustomAttributes           *sqlx.Stmt `query:"update-custom-attributes"`
 	UpsertCustomAttributes           *sqlx.Stmt `query:"upsert-custom-attributes"`
+	MergeCustomAttributes            *sqlx.Stmt `query:"merge-custom-attributes"`
+	RemoveCustomAttribute            *sqlx.Stmt `query:"remove-custom-attribute"`
 	UpdateAvatar                     *sqlx.Stmt `query:"update-avatar"`
 	UpdateAvailability               *sqlx.Stmt `query:"update-availability"`
 	UpdateLastActiveAt               *sqlx.Stmt `query:"update-last-active-at"`
@@ -454,6 +456,28 @@ func (u *Manager) SaveCustomAttributes(id int, customAttributes map[string]any, 
 	}
 	if execErr != nil {
 		u.lo.Error("error saving custom attributes", "error", execErr)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+// MergeCustomAttributes merges the given attributes into the saved ones and removes those sent as nil.
+func (u *Manager) MergeCustomAttributes(id int, customAttributes map[string]any) error {
+	jsonb, err := json.Marshal(customAttributes)
+	if err != nil {
+		u.lo.Error("error marshalling custom attributes", "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if _, err := u.q.MergeCustomAttributes.Exec(id, jsonb); err != nil {
+		u.lo.Error("error merging custom attributes", "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+func (u *Manager) RemoveCustomAttribute(id int, key string) error {
+	if _, err := u.q.RemoveCustomAttribute.Exec(id, key); err != nil {
+		u.lo.Error("error removing custom attribute", "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil

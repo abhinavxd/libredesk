@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -189,8 +190,7 @@ func handleOAuthCallback(r *fastglue.Request) error {
 		return r.Redirect("/admin/inboxes?error=token_exchange_failed", fasthttp.StatusFound, nil, "")
 	}
 
-	// Get user email from provider
-	userEmail, err := getUserEmailFromProvider(provider, token)
+	userEmail, username, err := getUserIdentityFromProvider(r.RequestCtx, provider, token)
 	if err != nil {
 		app.lo.Error("Failed to get user email from provider", "error", err)
 		return r.Redirect("/admin/inboxes?error=email_fetch_failed", fasthttp.StatusFound, nil, "")
@@ -288,7 +288,7 @@ func handleOAuthCallback(r *fastglue.Request) error {
 			ClientSecret: clientSecret,
 			TenantID:     tenantID,
 		}
-		if err := app.inbox.UpdateOAuthConfig(existingInbox.ID, existingConfig.AuthType, existingConfig.OAuth, oauthConfig); err != nil {
+		if err := app.inbox.UpdateOAuthConfig(existingInbox.ID, existingConfig.AuthType, existingConfig.OAuth, oauthConfig, username); err != nil {
 			app.lo.Error("Failed to update inbox config", "error", err)
 			return r.Redirect("/admin/inboxes?error=inbox_update_failed", fasthttp.StatusFound, nil, "")
 		}
@@ -302,7 +302,7 @@ func handleOAuthCallback(r *fastglue.Request) error {
 	}
 
 	// Get provider-specific defaults
-	smtpConfig, imapConfig := getProviderDefaults(provider, userEmail)
+	smtpConfig, imapConfig := getProviderDefaults(provider, cmp.Or(username, userEmail))
 
 	// Create OAuth config for tokens
 	oauthConfig := &imodels.OAuthConfig{
@@ -368,42 +368,48 @@ func isAppOnlyInbox(inb imodels.Inbox) bool {
 	return cfg.IsAppOnly()
 }
 
-// getUserEmailFromProvider fetches the user's email from the OAuth provider.
-func getUserEmailFromProvider(provider string, token *oauth2.Token) (string, error) {
+// getUserIdentityFromProvider returns the mailbox and an optional login so reconnects can preserve the saved username.
+func getUserIdentityFromProvider(ctx context.Context, provider string, token *oauth2.Token) (string, string, error) {
 	switch provider {
 	case string(oauth.ProviderMicrosoft):
 		idToken, ok := token.Extra("id_token").(string)
 		if !ok {
-			return "", fmt.Errorf("no id_token")
+			return "", "", fmt.Errorf("no id_token")
 		}
 
 		parts := strings.Split(idToken, ".")
 		if len(parts) < 2 {
-			return "", fmt.Errorf("invalid id_token")
+			return "", "", fmt.Errorf("invalid id_token")
 		}
 
 		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 
 		var claims map[string]any
 		json.Unmarshal(payload, &claims)
 
-		if email, ok := claims["email"].(string); ok && email != "" {
-			return email, nil
+		email, _ := claims["email"].(string)
+		preferred, _ := claims["preferred_username"].(string)
+		upn, _ := claims["upn"].(string)
+
+		// Existing inboxes used preferred_username as the mailbox when email was absent.
+		email = cmp.Or(email, preferred, upn)
+		if email == "" {
+			return "", "", fmt.Errorf("email not found")
 		}
-		if upn, ok := claims["preferred_username"].(string); ok {
-			return upn, nil
-		}
-		return "", fmt.Errorf("email not found")
+		return email, cmp.Or(upn, preferred), nil
 	case string(oauth.ProviderGoogle):
-		req, _ := http.NewRequest("GET", "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+		if err != nil {
+			return "", "", err
+		}
 		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 
 		resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		defer resp.Body.Close()
 
@@ -411,21 +417,21 @@ func getUserEmailFromProvider(provider string, token *oauth2.Token) (string, err
 		json.NewDecoder(resp.Body).Decode(&result)
 
 		if email, ok := result["email"].(string); ok {
-			return email, nil
+			return email, "", nil
 		}
-		return "", fmt.Errorf("email not found")
+		return "", "", fmt.Errorf("email not found")
 	}
 
-	return "", fmt.Errorf("unsupported provider")
+	return "", "", fmt.Errorf("unsupported provider")
 }
 
 // getProviderDefaults returns provider-specific SMTP and IMAP configurations.
-func getProviderDefaults(provider, emailAddr string) (imodels.SMTPConfig, imodels.IMAPConfig) {
+func getProviderDefaults(provider, username string) (imodels.SMTPConfig, imodels.IMAPConfig) {
 	var smtp imodels.SMTPConfig
 	var imap imodels.IMAPConfig
 
 	// Common settings
-	smtp.Username = emailAddr
+	smtp.Username = username
 	smtp.AuthProtocol = "login"
 	smtp.TLSSkipVerify = false
 	smtp.MaxConns = 5
@@ -433,7 +439,7 @@ func getProviderDefaults(provider, emailAddr string) (imodels.SMTPConfig, imodel
 	smtp.IdleTimeout = "20s"
 	smtp.PoolWaitTimeout = "120s"
 
-	imap.Username = emailAddr
+	imap.Username = username
 	imap.Mailbox = "INBOX"
 	imap.ReadInterval = "5m"
 	imap.ScanInboxSince = "24h"

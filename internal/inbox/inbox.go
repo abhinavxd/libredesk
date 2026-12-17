@@ -736,8 +736,8 @@ func (m *Manager) persistenceError(action string, err error) error {
 	return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 }
 
-// UpdateOAuthConfig replaces delegated credentials only if the originating authentication is still current.
-func (m *Manager) UpdateOAuthConfig(id int, expectedAuthType string, previous, updated *imodels.OAuthConfig) error {
+// UpdateOAuthConfig replaces delegated credentials only if the originating authentication is still current. An empty username keeps the saved logins.
+func (m *Manager) UpdateOAuthConfig(id int, expectedAuthType string, previous, updated *imodels.OAuthConfig, username string) error {
 	if expectedAuthType == imodels.AuthTypeOAuth2App || updated == nil {
 		return ErrOAuthConfigChanged
 	}
@@ -779,6 +779,13 @@ func (m *Manager) UpdateOAuthConfig(id int, expectedAuthType string, previous, u
 	if err != nil {
 		return m.persistenceError("encoding OAuth credentials", err)
 	}
+	if username != "" {
+		for _, key := range []string{"imap", "smtp"} {
+			if err := setLoginUsername(fields, key, username); err != nil {
+				return m.persistenceError("updating OAuth login username", err)
+			}
+		}
+	}
 	configJSON, err := json.Marshal(fields)
 	if err != nil {
 		return m.persistenceError("encoding OAuth config", err)
@@ -793,6 +800,26 @@ func (m *Manager) UpdateOAuthConfig(id int, expectedAuthType string, previous, u
 	if err := tx.Commit(); err != nil {
 		return m.persistenceError("committing OAuth update", err)
 	}
+	return nil
+}
+
+// setLoginUsername sets the username on every server entry under key and leaves the other entry fields as they are.
+func setLoginUsername(fields map[string]json.RawMessage, key, username string) error {
+	if len(fields[key]) == 0 {
+		return nil
+	}
+	var servers []map[string]any
+	if err := json.Unmarshal(fields[key], &servers); err != nil {
+		return err
+	}
+	for _, server := range servers {
+		server["username"] = username
+	}
+	raw, err := json.Marshal(servers)
+	if err != nil {
+		return err
+	}
+	fields[key] = raw
 	return nil
 }
 

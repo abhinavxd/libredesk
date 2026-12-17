@@ -367,6 +367,12 @@ func TestUpdateOAuthConfig(t *testing.T) {
 		require.NoError(t, json.Unmarshal(record.Config, &cfg))
 		return cfg
 	}
+	marshal := func(t *testing.T, v any) string {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		require.NoError(t, err)
+		return string(raw)
+	}
 	refreshed := *base.OAuth
 	refreshed.AccessToken, refreshed.RefreshToken = "new-token", "new-refresh"
 
@@ -379,7 +385,7 @@ func TestUpdateOAuthConfig(t *testing.T) {
 		raw, err := json.Marshal(fields)
 		require.NoError(t, err)
 		require.NoError(t, mgr.UpdateConfig(record.ID, raw))
-		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed))
+		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, ""))
 		cfg := read(t, record.ID)
 		require.Equal(t, "changed@example.com", cfg.ReplyTo)
 		require.Equal(t, &refreshed, cfg.OAuth)
@@ -395,7 +401,34 @@ func TestUpdateOAuthConfig(t *testing.T) {
 		require.True(t, crypto.IsEncrypted(stored.OAuth.ClientSecret))
 		require.True(t, crypto.IsEncrypted(stored.OAuth.AccessToken))
 		require.True(t, crypto.IsEncrypted(stored.OAuth.RefreshToken))
-		require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed), ErrOAuthConfigChanged)
+		require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, ""), ErrOAuthConfigChanged)
+	})
+
+	t.Run("username replaces every login and keeps other server fields", func(t *testing.T) {
+		record := create(t)
+		raw := json.RawMessage(`{"auth_type":"oauth2","oauth":` + marshal(t, base.OAuth) + `,
+			"imap":[{"host":"imap.example.com","username":"desk@example.com","port":993,"future_setting":true}],
+			"smtp":[{"host":"smtp1.example.com","username":"desk@example.com"},{"host":"smtp2.example.com","username":"other@example.com"}]}`)
+		require.NoError(t, mgr.UpdateConfig(record.ID, raw))
+		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, "login@example.com"))
+		record, err := mgr.GetDBRecord(record.ID)
+		require.NoError(t, err)
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(record.Config, &fields))
+		require.JSONEq(t, `[{"host":"imap.example.com","username":"login@example.com","port":993,"future_setting":true}]`, string(fields["imap"]))
+		require.JSONEq(t, `[{"host":"smtp1.example.com","username":"login@example.com"},{"host":"smtp2.example.com","username":"login@example.com"}]`, string(fields["smtp"]))
+	})
+
+	t.Run("empty username keeps saved logins", func(t *testing.T) {
+		record := create(t)
+		saved := base
+		saved.IMAP = []imodels.IMAPConfig{{Host: "imap.example.com", Username: "login@example.com"}}
+		saved.SMTP = []imodels.SMTPConfig{{Host: "smtp.example.com", Username: "login@example.com"}}
+		require.NoError(t, mgr.UpdateConfig(record.ID, json.RawMessage(marshal(t, saved))))
+		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, ""))
+		cfg := read(t, record.ID)
+		require.Equal(t, "login@example.com", cfg.IMAP[0].Username)
+		require.Equal(t, "login@example.com", cfg.SMTP[0].Username)
 	})
 
 	for _, writer := range []string{"refresh", "reconnect"} {
@@ -424,7 +457,7 @@ func TestUpdateOAuthConfig(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				done <- mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &incoming)
+				done <- mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &incoming, "")
 			}()
 			require.Eventually(t, func() bool {
 				var waiting bool
@@ -448,7 +481,7 @@ func TestUpdateOAuthConfig(t *testing.T) {
 			require.Empty(t, cfg.OAuth.AccessToken)
 			require.Empty(t, cfg.OAuth.RefreshToken)
 			require.True(t, cfg.OAuth.ExpiresAt.IsZero())
-			require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, appOnly.AuthType, appOnly.OAuth, &incoming), ErrOAuthConfigChanged)
+			require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, appOnly.AuthType, appOnly.OAuth, &incoming, ""), ErrOAuthConfigChanged)
 		})
 	}
 
@@ -456,8 +489,8 @@ func TestUpdateOAuthConfig(t *testing.T) {
 		record := create(t)
 		rotated := refreshed
 		rotated.ClientSecret = "rotated-secret"
-		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &rotated))
-		require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed), ErrOAuthConfigChanged)
+		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &rotated, ""))
+		require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, ""), ErrOAuthConfigChanged)
 		require.Equal(t, &rotated, read(t, record.ID).OAuth)
 	})
 }
