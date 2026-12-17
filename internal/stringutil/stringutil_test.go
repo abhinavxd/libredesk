@@ -61,6 +61,26 @@ func TestTruncateRunes(t *testing.T) {
 	}
 }
 
+func TestTruncateRunesInvalidUTF8(t *testing.T) {
+	tests := []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"\xff\xfeabc", 2, "��"},
+		{"a\xffb", 2, "a�"},
+		{"a\xff", 2, "a\xff"},
+		{"a\xff", 3, "a\xff"},
+		{"aé\xff", 2, "aé"},
+		{"�x", 1, "�"},
+	}
+	for _, tt := range tests {
+		if got := TruncateRunes(tt.in, tt.limit); got != tt.want {
+			t.Errorf("TruncateRunes(%q, %d) = %q, want %q", tt.in, tt.limit, got, tt.want)
+		}
+	}
+}
+
 func TestWhatsAppPhoneForDialCode(t *testing.T) {
 	tests := []struct {
 		name        string

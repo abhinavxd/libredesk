@@ -108,11 +108,21 @@ func TruncateRunes(s string, limit int) string {
 	if limit <= 0 {
 		return ""
 	}
-	runes := []rune(s)
-	if len(runes) <= limit {
+	if len(s) <= limit {
 		return s
 	}
-	return string(runes[:limit])
+	for i := range s {
+		if limit == 0 {
+			prefix := s[:i]
+			if !utf8.ValidString(prefix) {
+				return string([]rune(prefix))
+			}
+			// Avoid retaining the original string's backing storage.
+			return strings.Clone(prefix)
+		}
+		limit--
+	}
+	return s
 }
 
 // GenerateSlug generates a URL-friendly slug from a title; a script with no ASCII form falls back to a random slug.

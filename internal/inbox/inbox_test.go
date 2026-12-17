@@ -231,6 +231,8 @@ func TestEmailSendingConfigChanged(t *testing.T) {
 		{"password", func(c *imodels.Config) { c.SMTP[0].Password = "new" }, true},
 		{"auth protocol", func(c *imodels.Config) { c.SMTP[0].AuthProtocol = "login" }, true},
 		{"auth type", func(c *imodels.Config) { c.AuthType = imodels.AuthTypePassword }, true},
+		{"app-only auth type", func(c *imodels.Config) { c.AuthType = imodels.AuthTypeOAuth2App }, true},
+		{"OAuth tenant", func(c *imodels.Config) { c.OAuth.TenantID = "other-tenant" }, true},
 		{"additional server", func(c *imodels.Config) { c.SMTP = append(c.SMTP, imodels.SMTPConfig{Host: "extra.example.com"}) }, true},
 		{"OAuth account", func(c *imodels.Config) { c.OAuth.RefreshToken = "other-refresh" }, true},
 		{"OAuth client", func(c *imodels.Config) { c.OAuth.ClientID = "other-client" }, true},
@@ -248,4 +250,247 @@ func TestEmailSendingConfigChanged(t *testing.T) {
 			require.Equal(t, tt.want, emailSendingConfigChanged(base, updated))
 		})
 	}
+
+	password := imodels.Config{SMTP: base.SMTP}
+	explicit := password
+	explicit.AuthType = imodels.AuthTypePassword
+	require.False(t, emailSendingConfigChanged(password, explicit), "unset and password auth types are equivalent")
+
+	appOnly := base
+	appOnly.AuthType = imodels.AuthTypeOAuth2App
+	appOnly.OAuth = &imodels.OAuthConfig{Provider: "microsoft", TenantID: "tenant", ClientID: "client", ClientSecret: "secret"}
+	rotated := appOnly
+	rotatedOAuth := *appOnly.OAuth
+	rotatedOAuth.ClientSecret = "rotated"
+	rotated.OAuth = &rotatedOAuth
+	require.True(t, emailSendingConfigChanged(appOnly, rotated), "app-only secret rotation")
+	require.False(t, emailSendingConfigChanged(appOnly, appOnly))
+}
+
+func TestAppOnlyConfigSecrets(t *testing.T) {
+	db := testutil.NewDB(t, "inbox_app_only_secrets")
+	lo := logf.New(logf.Opts{})
+	mgr, err := New(&lo, db, testutil.NewI18n(t), "01234567890123456789012345678901")
+	require.NoError(t, err)
+
+	appOnly := func(secret string) json.RawMessage {
+		cfg, err := json.Marshal(imodels.Config{
+			AuthType: imodels.AuthTypeOAuth2App,
+			OAuth:    &imodels.OAuthConfig{Provider: "microsoft", TenantID: "contoso.onmicrosoft.com", ClientID: "app-id", ClientSecret: secret},
+			IMAP:     []imodels.IMAPConfig{{Host: "outlook.office365.com", Username: "shared@contoso.com"}},
+			SMTP:     []imodels.SMTPConfig{{Host: "smtp.office365.com", Username: "shared@contoso.com"}},
+		})
+		require.NoError(t, err)
+		return cfg
+	}
+	storedOAuth := func(id int) map[string]any {
+		var raw json.RawMessage
+		require.NoError(t, db.Get(&raw, `SELECT config FROM inboxes WHERE id = $1`, id))
+		var cfg struct {
+			OAuth map[string]any `json:"oauth"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &cfg))
+		return cfg.OAuth
+	}
+	decryptedOAuth := func(id int) imodels.OAuthConfig {
+		record, err := mgr.GetDBRecord(id)
+		require.NoError(t, err)
+		var cfg imodels.Config
+		require.NoError(t, json.Unmarshal(record.Config, &cfg))
+		return *cfg.OAuth
+	}
+
+	created, err := mgr.Create(imodels.Inbox{Name: "Shared", Channel: ChannelEmail, From: "shared@contoso.com", Enabled: true, Config: appOnly("s3cret")})
+	require.NoError(t, err)
+
+	stored := storedOAuth(created.ID)
+	require.True(t, crypto.IsEncrypted(stored["client_secret"].(string)))
+	require.Equal(t, "contoso.onmicrosoft.com", stored["tenant_id"])
+	require.Equal(t, "app-id", stored["client_id"])
+	require.Equal(t, "s3cret", decryptedOAuth(created.ID).ClientSecret)
+
+	created.Config = appOnly("")
+	_, err = mgr.Update(created.ID, created)
+	require.NoError(t, err)
+	require.Equal(t, "s3cret", decryptedOAuth(created.ID).ClientSecret)
+
+	delegated, err := json.Marshal(imodels.Config{
+		AuthType: imodels.AuthTypeOAuth2,
+		OAuth:    &imodels.OAuthConfig{Provider: "microsoft", TenantID: "contoso.onmicrosoft.com", ClientID: "app-id", ClientSecret: "s3cret", AccessToken: "access", RefreshToken: "refresh", ExpiresAt: time.Now().Add(time.Hour)},
+		IMAP:     []imodels.IMAPConfig{{Host: "outlook.office365.com", Username: "agent@contoso.com"}},
+		SMTP:     []imodels.SMTPConfig{{Host: "smtp.office365.com", Username: "agent@contoso.com"}},
+	})
+	require.NoError(t, err)
+	converted, err := mgr.Create(imodels.Inbox{Name: "Converted", Channel: ChannelEmail, From: "agent@contoso.com", Enabled: true, Config: delegated})
+	require.NoError(t, err)
+	converted.Config = appOnly("")
+	_, err = mgr.Update(converted.ID, converted)
+	require.NoError(t, err)
+
+	stored = storedOAuth(converted.ID)
+	require.Contains(t, stored, "access_token", "token keys stay present so config loaders overwrite earlier values")
+	require.Contains(t, stored, "expires_at")
+	oauth := decryptedOAuth(converted.ID)
+	require.Empty(t, oauth.AccessToken)
+	require.Empty(t, oauth.RefreshToken)
+	require.True(t, oauth.ExpiresAt.IsZero())
+	require.Equal(t, "s3cret", oauth.ClientSecret)
+}
+
+func TestUpdateOAuthConfig(t *testing.T) {
+	db := testutil.NewDB(t, "inbox_oauth_updates")
+	lo := logf.New(logf.Opts{})
+	mgr, err := New(&lo, db, testutil.NewI18n(t), "01234567890123456789012345678901")
+	require.NoError(t, err)
+	base := imodels.Config{
+		AuthType: imodels.AuthTypeOAuth2,
+		OAuth: &imodels.OAuthConfig{
+			Provider: "microsoft", TenantID: "tenant", ClientID: "client", ClientSecret: "delegated-secret",
+			AccessToken: "old-token", RefreshToken: "old-refresh", ExpiresAt: time.Now().UTC().Add(time.Hour),
+		},
+		IMAP: []imodels.IMAPConfig{{Host: "imap.example.com"}},
+		SMTP: []imodels.SMTPConfig{{Host: "smtp.example.com"}},
+	}
+	create := func(t *testing.T) imodels.Inbox {
+		t.Helper()
+		raw, err := json.Marshal(base)
+		require.NoError(t, err)
+		record, err := mgr.Create(imodels.Inbox{Name: "Shared", Channel: ChannelEmail, From: "shared@example.com", Config: raw, Enabled: true})
+		require.NoError(t, err)
+		return record
+	}
+	read := func(t *testing.T, id int) imodels.Config {
+		t.Helper()
+		record, err := mgr.GetDBRecord(id)
+		require.NoError(t, err)
+		var cfg imodels.Config
+		require.NoError(t, json.Unmarshal(record.Config, &cfg))
+		return cfg
+	}
+	marshal := func(t *testing.T, v any) string {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		require.NoError(t, err)
+		return string(raw)
+	}
+	refreshed := *base.OAuth
+	refreshed.AccessToken, refreshed.RefreshToken = "new-token", "new-refresh"
+
+	t.Run("refresh preserves live non-OAuth fields and encrypts tokens", func(t *testing.T) {
+		record := create(t)
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(record.Config, &fields))
+		fields["reply_to"] = json.RawMessage(`"changed@example.com"`)
+		fields["future_setting"] = json.RawMessage(`{"enabled":true}`)
+		raw, err := json.Marshal(fields)
+		require.NoError(t, err)
+		require.NoError(t, mgr.UpdateConfig(record.ID, raw))
+		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, ""))
+		cfg := read(t, record.ID)
+		require.Equal(t, "changed@example.com", cfg.ReplyTo)
+		require.Equal(t, &refreshed, cfg.OAuth)
+		require.Equal(t, imodels.AuthTypeOAuth2, cfg.AuthType)
+		record, err = mgr.GetDBRecord(record.ID)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(record.Config, &fields))
+		require.JSONEq(t, `{"enabled":true}`, string(fields["future_setting"]))
+		var encrypted json.RawMessage
+		require.NoError(t, db.Get(&encrypted, "SELECT config FROM inboxes WHERE id = $1", record.ID))
+		var stored imodels.Config
+		require.NoError(t, json.Unmarshal(encrypted, &stored))
+		require.True(t, crypto.IsEncrypted(stored.OAuth.ClientSecret))
+		require.True(t, crypto.IsEncrypted(stored.OAuth.AccessToken))
+		require.True(t, crypto.IsEncrypted(stored.OAuth.RefreshToken))
+		require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, ""), ErrOAuthConfigChanged)
+	})
+
+	t.Run("username replaces every login and keeps other server fields", func(t *testing.T) {
+		record := create(t)
+		raw := json.RawMessage(`{"auth_type":"oauth2","oauth":` + marshal(t, base.OAuth) + `,
+			"imap":[{"host":"imap.example.com","username":"desk@example.com","port":993,"future_setting":true}],
+			"smtp":[{"host":"smtp1.example.com","username":"desk@example.com"},{"host":"smtp2.example.com","username":"other@example.com"}]}`)
+		require.NoError(t, mgr.UpdateConfig(record.ID, raw))
+		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, "login@example.com"))
+		record, err := mgr.GetDBRecord(record.ID)
+		require.NoError(t, err)
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(record.Config, &fields))
+		require.JSONEq(t, `[{"host":"imap.example.com","username":"login@example.com","port":993,"future_setting":true}]`, string(fields["imap"]))
+		require.JSONEq(t, `[{"host":"smtp1.example.com","username":"login@example.com"},{"host":"smtp2.example.com","username":"login@example.com"}]`, string(fields["smtp"]))
+	})
+
+	t.Run("empty username keeps saved logins", func(t *testing.T) {
+		record := create(t)
+		saved := base
+		saved.IMAP = []imodels.IMAPConfig{{Host: "imap.example.com", Username: "login@example.com"}}
+		saved.SMTP = []imodels.SMTPConfig{{Host: "smtp.example.com", Username: "login@example.com"}}
+		require.NoError(t, mgr.UpdateConfig(record.ID, json.RawMessage(marshal(t, saved))))
+		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, ""))
+		cfg := read(t, record.ID)
+		require.Equal(t, "login@example.com", cfg.IMAP[0].Username)
+		require.Equal(t, "login@example.com", cfg.SMTP[0].Username)
+	})
+
+	for _, writer := range []string{"refresh", "reconnect"} {
+		t.Run("stale "+writer+" cannot overwrite app-only conversion", func(t *testing.T) {
+			record := create(t)
+			appOnly := base
+			appOnly.AuthType = imodels.AuthTypeOAuth2App
+			appOnly.OAuth = &imodels.OAuthConfig{
+				Provider: "microsoft", TenantID: "new-tenant", ClientID: "new-client", ClientSecret: "app-secret",
+			}
+			raw, err := json.Marshal(appOnly)
+			require.NoError(t, err)
+			encrypted, err := mgr.encryptInboxConfig(raw)
+			require.NoError(t, err)
+			tx, err := db.Beginx()
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			var id int
+			require.NoError(t, tx.Stmtx(mgr.queries.LockInbox).Get(&id, record.ID))
+			_, err = tx.Stmtx(mgr.queries.UpdateConfig).Exec(record.ID, encrypted)
+			require.NoError(t, err)
+
+			incoming := refreshed
+			if writer == "reconnect" {
+				incoming.ClientSecret = "reconnected-secret"
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &incoming, "")
+			}()
+			require.Eventually(t, func() bool {
+				var waiting bool
+				err := db.Get(&waiting, `SELECT EXISTS (
+					SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+					AND wait_event_type = 'Lock' AND query LIKE 'SELECT id FROM inboxes%'
+				)`)
+				require.NoError(t, err)
+				return waiting
+			}, 5*time.Second, 10*time.Millisecond, "stale writer must wait on the conversion's row lock")
+			require.NoError(t, tx.Commit())
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, ErrOAuthConfigChanged)
+			case <-time.After(5 * time.Second):
+				t.Fatal("stale writer did not finish after the conversion committed")
+			}
+			cfg := read(t, record.ID)
+			require.True(t, cfg.IsAppOnly())
+			require.Equal(t, appOnly.OAuth, cfg.OAuth)
+			require.Empty(t, cfg.OAuth.AccessToken)
+			require.Empty(t, cfg.OAuth.RefreshToken)
+			require.True(t, cfg.OAuth.ExpiresAt.IsZero())
+			require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, appOnly.AuthType, appOnly.OAuth, &incoming, ""), ErrOAuthConfigChanged)
+		})
+	}
+
+	t.Run("secret rotation rejects the old writer", func(t *testing.T) {
+		record := create(t)
+		rotated := refreshed
+		rotated.ClientSecret = "rotated-secret"
+		require.NoError(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &rotated, ""))
+		require.ErrorIs(t, mgr.UpdateOAuthConfig(record.ID, base.AuthType, base.OAuth, &refreshed, ""), ErrOAuthConfigChanged)
+		require.Equal(t, &rotated, read(t, record.ID).OAuth)
+	})
 }

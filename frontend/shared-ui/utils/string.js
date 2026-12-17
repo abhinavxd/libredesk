@@ -31,6 +31,19 @@ export const isGoDuration = (value) => {
   return regex.test(value)
 }
 
+// Accepts a negative duration as well, for time past a deadline.
+export const isSignedGoDuration = (value) => isGoDuration(value.replace(/^-/, ''))
+
+// Converts a plain number of hours to a duration, 1.5 becomes 1h30m. Any other value is returned unchanged.
+export const hoursToGoDuration = (value) => {
+  const hours = Number(value)
+  if (String(value).trim() === '' || !Number.isFinite(hours)) return value
+  const totalMinutes = Math.round(Math.abs(hours) * 60)
+  const minutes = totalMinutes % 60
+  const sign = hours < 0 ? '-' : ''
+  return `${sign}${Math.floor(totalMinutes / 60)}h${minutes ? `${minutes}m` : ''}`
+}
+
 export const isGoHourMinuteDuration = (value) => {
   const regex = /^([0-9]+h|[0-9]+m)$/
   return regex.test(value)

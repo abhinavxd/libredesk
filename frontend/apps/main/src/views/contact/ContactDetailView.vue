@@ -82,6 +82,10 @@
               {{ contact.external_user_id }}
             </div>
 
+            <div v-if="contact?.meta?.whatsapp_username" class="flex items-center gap-1.5 text-xs text-muted-foreground break-all">
+              <WhatsAppIcon class="size-3.5 flex-shrink-0" />
+              @{{ contact.meta.whatsapp_username }}
+            </div>
             <div
               v-for="identity in contact.channel_identities"
               :key="identity.channel + identity.identifier"
@@ -92,7 +96,7 @@
                 class="size-3.5 flex-shrink-0"
               />
               <IdCardIcon v-else size="14" class="flex-shrink-0" />
-              {{ identity.channel === 'whatsapp' ? '+' + identity.identifier : identity.identifier }}
+              {{ identity.channel === 'whatsapp' && /^\d+$/.test(identity.identifier) ? '+' + identity.identifier : identity.identifier }}
             </div>
 
             <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -217,7 +221,7 @@ const userStore = useUserStore()
 const contactStore = useContactStore()
 
 const form = useForm({
-  validationSchema: toTypedSchema(createFormSchema(t))
+  validationSchema: computed(() => toTypedSchema(createFormSchema(t, contact.value?.channel_identities)))
 })
 
 const canOpenActionsMenu = computed(

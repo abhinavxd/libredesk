@@ -1,13 +1,18 @@
 package email
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +31,9 @@ import (
 const (
 	defaultReadInterval      = time.Duration(5 * time.Minute)
 	defaultScanInboxSince    = time.Duration(48 * time.Hour)
+	imapIOTimeout            = 10 * time.Minute
+	imapDialTimeout          = 30 * time.Second
+	maxIMAPGreetingBytes     = 8192
 	aliasVerificationTimeout = 10 * time.Minute
 )
 
@@ -38,23 +46,42 @@ var mimeParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
 // NetEase 163/126 reject SELECT with "Unsafe Login" until the client identifies itself with ID (RFC 2971).
 var imapHostsRequiringID = []string{"imap.163.com", "imap.126.com"}
 
-// identifyToIMAPServer sends ID to the hosts in imapHostsRequiringID and leaves other servers untouched.
-func identifyToIMAPServer(client *imapclient.Client, host string) error {
-	if !slices.ContainsFunc(imapHostsRequiringID, func(h string) bool { return strings.EqualFold(h, host) }) {
-		return nil
+// imapConn renews network deadlines on each transfer, including reads after go-imap clears its deadline.
+type imapConn struct {
+	net.Conn
+	timeout time.Duration
+	cancel  context.CancelCauseFunc
+}
+
+type imapGreetingConn struct {
+	net.Conn
+	reader io.Reader
+}
+
+func (c *imapGreetingConn) Read(p []byte) (int, error) {
+	return c.reader.Read(p)
+}
+
+func (c *imapConn) Read(p []byte) (int, error) {
+	if err := c.Conn.SetReadDeadline(time.Now().Add(c.timeout)); err != nil {
+		return 0, err
 	}
-	// Ask for the capabilities again: logging in can change them, and Caps() may still return the pre-login set.
-	caps, err := client.Capability().Wait()
-	if err != nil {
-		return fmt.Errorf("error reading IMAP capabilities: %w", err)
+	n, err := c.Conn.Read(p)
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		c.cancel(err)
 	}
-	if !caps.Has(imap.CapID) {
-		return nil
+	return n, err
+}
+
+func (c *imapConn) Write(p []byte) (int, error) {
+	if err := c.Conn.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {
+		return 0, err
 	}
-	if _, err := client.ID(&imap.IDData{Name: "Libredesk", Vendor: "Libredesk"}).Wait(); err != nil {
-		return fmt.Errorf("error sending IMAP ID: %w", err)
+	n, err := c.Conn.Write(p)
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		c.cancel(err)
 	}
-	return nil
+	return n, err
 }
 
 // ReadIncomingMessages reads and processes incoming messages from an IMAP server based on the provided configuration.
@@ -108,57 +135,107 @@ func (e *Email) readMailbox(ctx context.Context, scanInboxSince time.Duration, c
 }
 
 // processMailbox processes emails in the specified mailbox.
-func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration, cfg imodels.IMAPConfig) error {
-	var (
-		client *imapclient.Client
-		err    error
-	)
+func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration, cfg imodels.IMAPConfig) (err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil /* cause */)
+	defer func() {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+	}()
 
-	address := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	switch cfg.TLSType {
+	case "none", "starttls", "tls":
+	default:
+		return fmt.Errorf("unknown IMAP TLS type: %q", cfg.TLSType)
+	}
+
+	// JoinHostPort adds its own brackets around IPv6 addresses.
+	host := strings.Trim(cfg.Host, "[]")
+	address := net.JoinHostPort(host, strconv.Itoa(cfg.Port))
+	dialer := net.Dialer{Timeout: imapDialTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return fmt.Errorf("failed to connect to IMAP server: %w", err)
+	}
+	defer conn.Close()
+	// IMAP waits do not accept a context, so cancellation must close the connection.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+
+	stream := &imapConn{Conn: conn, timeout: imapIOTimeout, cancel: cancel}
 	imapOptions := &imapclient.Options{
 		TLSConfig: &tls.Config{
+			ServerName:         host,
 			InsecureSkipVerify: cfg.TLSSkipVerify,
 		},
 		// The default decoder only knows UTF-8, ISO-8859-1 and US-ASCII, leaving other charsets in subjects and sender names undecoded.
 		WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader},
 	}
+	var client *imapclient.Client
 	switch cfg.TLSType {
 	case "none":
-		client, err = imapclient.DialInsecure(address, imapOptions)
+		client = imapclient.New(stream, imapOptions)
 	case "starttls":
-		client, err = imapclient.DialStartTLS(address, imapOptions)
+		stream.Conn, err = readStartTLSGreeting(conn)
+		if err != nil {
+			return err
+		}
+		client, err = imapclient.NewStartTLS(stream, imapOptions)
 	case "tls":
-		client, err = imapclient.DialTLS(address, imapOptions)
-	default:
-		return fmt.Errorf("unknown IMAP TLS type: %q", cfg.TLSType)
+		imapOptions.TLSConfig.NextProtos = []string{"imap"}
+		tlsConn := tls.Client(stream, imapOptions.TLSConfig)
+		handshakeCtx, cancelHandshake := context.WithTimeout(ctx, imapDialTimeout)
+		err = tlsConn.HandshakeContext(handshakeCtx)
+		cancelHandshake()
+		if err == nil {
+			client = imapclient.New(tlsConn, imapOptions)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("failed to connect to IMAP server: %w", err)
 	}
 
-	defer client.Logout()
+	if err := client.WaitGreeting(); err != nil {
+		client.Close()
+		return fmt.Errorf("error waiting for IMAP greeting: %w", err)
+	}
+	defer func() {
+		if ctx.Err() == nil {
+			// Waiting for the reply would let a silent server delay the next scan.
+			client.Logout()
+		}
+		client.Close()
+	}()
 
-	// Authenticate based on auth type
-	if e.authType == imodels.AuthTypeOAuth2 && e.oauth != nil {
-		// Refresh OAuth token if needed
-		oauthConfig, _, err := e.refreshOAuthIfNeeded()
-		if err != nil {
-			return err
-		}
+	// Only a PREAUTH greeting skips login, so a connection lost after the greeting cannot clear the auth error.
+	if client.State() != imap.ConnStateAuthenticated {
+		if e.usesXOAUTH2() {
+			// Refresh OAuth token if needed
+			oauthConfig, _, err := e.refreshOAuthIfNeeded()
+			if err != nil {
+				return err
+			}
 
-		// Use XOAUTH2 authentication
-		saslClient := &xoauth2IMAPClient{
-			username: cfg.Username,
-			token:    oauthConfig.AccessToken,
-		}
-		if err := client.Authenticate(saslClient); err != nil {
-			e.flagAuthError()
-			return fmt.Errorf("error authenticating with OAuth to IMAP server: %w", err)
-		}
-	} else {
-		if err := client.Login(cfg.Username, cfg.Password).Wait(); err != nil {
-			e.flagAuthError()
-			return fmt.Errorf("error logging in to the IMAP server: %w", err)
+			// Use XOAUTH2 authentication
+			saslClient := &xoauth2IMAPClient{
+				username: cfg.Username,
+				token:    oauthConfig.AccessToken,
+			}
+			if err := client.Authenticate(saslClient); err != nil {
+				if ctx.Err() == nil {
+					e.discardAppOnlyToken(oauthConfig.AccessToken)
+					e.flagAuthError()
+				}
+				return fmt.Errorf("error authenticating with OAuth to IMAP server: %w", err)
+			}
+		} else {
+			if err := client.Login(cfg.Username, cfg.Password).Wait(); err != nil {
+				if ctx.Err() == nil {
+					e.flagAuthError()
+				}
+				return fmt.Errorf("error logging in to the IMAP server: %w", err)
+			}
 		}
 	}
 	e.clearAuthError()
@@ -263,10 +340,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 
 	fetchCmd := client.Fetch(seqSet, fetchOptions)
 	defer func() {
-		// Close downloads the rest of the FETCH first, which would hold up shutdown.
-		if ctx.Err() != nil {
-			return
-		}
+		// Drain buffered FETCH data so the decoder can exit after the connection closes.
 		if err := fetchCmd.Close(); err != nil {
 			resultErr = errors.Join(resultErr, fmt.Errorf("fetching mailbox messages: %w", err))
 		}
@@ -318,7 +392,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 
 			// Body section.
 			if bs, ok := item.(imapclient.FetchItemDataBodySection); ok && bs.Literal != nil {
-				envelope, err := mimeParser.ReadEnvelope(bs.Literal)
+				envelope, err := readIMAPEnvelope(client, bs.Literal)
 				if err != nil {
 					e.lo.Error("error reading envelope", "error", err)
 					continue
@@ -515,10 +589,7 @@ func (e *Email) processEnvelope(ctx context.Context, client *imapclient.Client, 
 
 	fullFetchCmd := client.Fetch(seqSet, fetchOptions)
 	defer func() {
-		// Close downloads the rest of the message first, which would hold up shutdown.
-		if ctx.Err() != nil {
-			return
-		}
+		// Drain unread body data so the decoder can exit after the connection closes.
 		if err := fullFetchCmd.Close(); err != nil {
 			resultErr = errors.Join(resultErr, fmt.Errorf("fetching mailbox messages: %w", err))
 		}
@@ -544,14 +615,14 @@ func (e *Email) processEnvelope(ctx context.Context, client *imapclient.Client, 
 
 		if fullItem, ok := fullFetchItem.(imapclient.FetchItemDataBodySection); ok {
 			e.lo.Debug("fetching full message body", "message_id", messageID)
-			return e.processFullMessage(fullItem, incomingMsg)
+			return e.processFullMessage(client, fullItem, incomingMsg)
 		}
 	}
 }
 
 // processFullMessage processes the full message and enqueues it for inserting into the database.
-func (e *Email) processFullMessage(item imapclient.FetchItemDataBodySection, incomingMsg models.IncomingMessage) error {
-	envelope, err := mimeParser.ReadEnvelope(item.Literal)
+func (e *Email) processFullMessage(client *imapclient.Client, item imapclient.FetchItemDataBodySection, incomingMsg models.IncomingMessage) error {
+	envelope, err := readIMAPEnvelope(client, item.Literal)
 	if err != nil {
 		e.lo.Error("error parsing email envelope", "error", err, "message_id", incomingMsg.SourceID.String)
 		return fmt.Errorf("parsing email envelope: %w", err)
@@ -851,4 +922,57 @@ func extractConversationUUIDFromRecipient(envelope *enmime.Envelope) string {
 		}
 	}
 	return ""
+}
+
+// NewStartTLS writes immediately, so wait for an OK greeting and replay it for the IMAP decoder.
+func readStartTLSGreeting(conn net.Conn) (net.Conn, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(imapDialTimeout)); err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReaderSize(conn, maxIMAPGreetingBytes)
+	line, err := reader.ReadSlice('\n')
+	if err != nil {
+		return nil, fmt.Errorf("error reading IMAP greeting: %w", err)
+	}
+	fields := bytes.Fields(line)
+	if len(fields) < 2 || string(fields[0]) != "*" || !bytes.EqualFold(fields[1], []byte("OK")) {
+		return nil, fmt.Errorf("unexpected IMAP greeting before STARTTLS: %s", bytes.TrimSpace(line))
+	}
+	return &imapGreetingConn{Conn: conn, reader: io.MultiReader(bytes.NewReader(line), reader)}, nil
+}
+
+// Finish the download before MIME parsing can retry reads after a network error.
+func readIMAPEnvelope(client *imapclient.Client, literal imap.LiteralReader) (*enmime.Envelope, error) {
+	if literal == nil {
+		return nil, errors.New("IMAP server returned an empty message body")
+	}
+	data, err := io.ReadAll(literal)
+	// go-imap reports a connection closed partway through a message as a normal end of data.
+	if err == nil && int64(len(data)) != literal.Size() {
+		err = fmt.Errorf("message ended after %d of %d bytes: %w", len(data), literal.Size(), io.ErrUnexpectedEOF)
+	}
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	return mimeParser.ReadEnvelope(bytes.NewReader(data))
+}
+
+// identifyToIMAPServer sends ID to the hosts in imapHostsRequiringID and leaves other servers untouched.
+func identifyToIMAPServer(client *imapclient.Client, host string) error {
+	if !slices.ContainsFunc(imapHostsRequiringID, func(h string) bool { return strings.EqualFold(h, host) }) {
+		return nil
+	}
+	// Ask for the capabilities again: logging in can change them, and Caps() may still return the pre-login set.
+	caps, err := client.Capability().Wait()
+	if err != nil {
+		return fmt.Errorf("error reading IMAP capabilities: %w", err)
+	}
+	if !caps.Has(imap.CapID) {
+		return nil
+	}
+	if _, err := client.ID(&imap.IDData{Name: "Libredesk", Vendor: "Libredesk"}).Wait(); err != nil {
+		return fmt.Errorf("error sending IMAP ID: %w", err)
+	}
+	return nil
 }
