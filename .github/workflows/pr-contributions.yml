@@ -18,6 +18,6 @@ jobs:
           # A PR is closed when any changed file falls outside these paths.
           allowed_paths: |
             README.md
-            docs/**
+            i18n/**
           require_approval: 'false'
           pr_autoclose_message: 'Thank you, but libredesk no longer accepts code contributions. Please refer to [CONTRIBUTING.md](https://github.com/abhinavxd/libredesk/blob/main/CONTRIBUTING.md).'
