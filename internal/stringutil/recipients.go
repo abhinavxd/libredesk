@@ -61,6 +61,10 @@ func ComputeRecipients(
 		if contactEmail != "" && !slices.Contains(finalTo, contactEmail) && !slices.Contains(finalCC, contactEmail) {
 			finalCC = append(finalCC, contactEmail)
 		}
+	} else if contactEmail != "" && !slices.Contains(finalTo, contactEmail) && !slices.Contains(finalCC, contactEmail) {
+		// The last outgoing message may have gone to someone else entirely; automated
+		// replies and CSAT surveys must still reach the conversation contact.
+		finalTo = append(finalTo, contactEmail)
 	}
 
 	finalTo = DedupAndExcludePlusVariants(finalTo, inboxEmail, inboxReplyTo)

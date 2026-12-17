@@ -38,6 +38,16 @@ func TestComputeRecipients(t *testing.T) {
 		assert.Contains(t, cc, "contact@example.com")
 	})
 
+	t.Run("outgoing to a third party still reaches the contact", func(t *testing.T) {
+		to, cc, _ := ComputeRecipients(
+			nil, []string{"teammate@example.com"}, nil, nil,
+			"contact@example.com", "support@libredesk.io", "",
+			false,
+		)
+		assert.Equal(t, []string{"teammate@example.com", "contact@example.com"}, to)
+		assert.Empty(t, cc)
+	})
+
 	t.Run("empty to falls back to contact email", func(t *testing.T) {
 		to, _, _ := ComputeRecipients(
 			nil, nil, nil, nil,

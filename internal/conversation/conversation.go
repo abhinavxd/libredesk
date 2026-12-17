@@ -2006,6 +2006,21 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 		m.lo.Info("CSAT reply skipped: contact has no email for conversation: %s", "conversation_uuid", conversation.UUID)
 		return nil
 	}
+
+	// Recipients are computed before the survey is reserved so that a recipient
+	// lookup failure cannot leave a reserved-but-never-sent survey behind.
+	var (
+		message string
+		to, cc  []string
+	)
+	if isEmail {
+		to, cc, _, err = m.automatedReplyRecipients(conversation, inb)
+		if err != nil {
+			m.lo.Error("error making CSAT recipients", "conversation_uuid", conversation.UUID, "error", err)
+			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+	}
+
 	csatResp, err := m.csatStore.Create(conversation.ID)
 	if err != nil {
 		if errors.Is(err, csat.ErrCSATAlreadyExists) {
@@ -2028,10 +2043,6 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 		"csat_uuid":    csatResp.UUID,
 	}
 
-	var (
-		message string
-		to, cc  []string
-	)
 	if isEmail {
 		appRootURL, err := m.settingsStore.GetAppRootURL()
 		if err != nil {
@@ -2047,11 +2058,6 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 		message, err = m.template.RenderStoredTemplate(template.TmplCSATRequest, data)
 		if err != nil {
 			m.lo.Error("error rendering CSAT template", "conversation_uuid", conversation.UUID, "error", err)
-			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
-		}
-		to, cc, _, err = m.automatedReplyRecipients(conversation, inb)
-		if err != nil {
-			m.lo.Error("error making CSAT recipients", "conversation_uuid", conversation.UUID, "error", err)
 			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 	} else {
