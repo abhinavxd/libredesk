@@ -1143,7 +1143,7 @@ UPDATE conversation_messages m
 SET status = 'pending',
     source_id = CASE WHEN inb.channel = 'whatsapp' THEN NULL ELSE m.source_id END,
     meta = COALESCE(m.meta, '{}'::jsonb)
-             - 'provider_status' - 'provider_status_updated_at' - 'provider_sent_at'
+             - 'provider' - 'provider_status' - 'provider_status_updated_at' - 'provider_sent_at'
              - 'provider_delivered_at' - 'provider_read_at' - 'provider_failed_at'
              - 'provider_failure_reason',
     updated_at = NOW()

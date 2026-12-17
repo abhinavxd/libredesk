@@ -5,6 +5,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1041,8 +1042,12 @@ func TestWhatsAppStatusWebhooks(t *testing.T) {
 		if _, err := m.ApplyWhatsAppMessageStatus(whatsapp.ParsedStatus{MessageID: "wamid.1", Status: tt.status, Timestamp: at}); err != nil {
 			t.Fatal(err)
 		}
-		if sent := webhooks.take(); len(sent) != tt.want || (tt.want == 1 && sent[0].event != wmodels.EventMessageUpdated) {
+		sent := webhooks.take()
+		if len(sent) != tt.want || (tt.want == 1 && sent[0].event != wmodels.EventMessageUpdated) {
 			t.Fatalf("%s sent %+v, want %d message.updated", tt.name, sent, tt.want)
+		}
+		if tt.want == 1 && !strings.Contains(string(sent[0].message.Meta), `"provider": "whatsapp"`) {
+			t.Fatalf("%s sent no provider: %s", tt.name, sent[0].message.Meta)
 		}
 	}
 }

@@ -73,6 +73,7 @@ func (m *Manager) ApplyWhatsAppMessageStatus(st whatsapp.ParsedStatus) (int, err
 	ts := eventAt.Format(time.RFC3339)
 
 	patch := map[string]any{
+		"provider":                   whatsappChannel.ChannelWhatsApp,
 		"provider_status":            metaStatus,
 		"provider_status_updated_at": ts,
 	}
@@ -134,6 +135,7 @@ func (m *Manager) RecordWhatsAppSendFailure(messageUUID, errorMsg string) error 
 		return nil
 	}
 	patch := map[string]any{
+		"provider":                whatsappChannel.ChannelWhatsApp,
 		"provider_status":         WhatsAppStatusFailed,
 		"provider_failed_at":      time.Now().UTC().Format(time.RFC3339),
 		"provider_failure_reason": errorMsg,
