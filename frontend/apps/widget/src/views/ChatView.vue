@@ -46,7 +46,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { useWidgetStore } from '@widget/store/widget.js'
 import { useUserStore } from '@widget/store/user.js'
 import { useChatStore } from '@widget/store/chat.js'
@@ -60,11 +60,14 @@ import PreChatForm from '@widget/components/PreChatForm.vue'
 import ProactiveMessage from '@widget/components/ProactiveMessage.vue'
 
 import { useProactiveStore } from '@widget/store/proactive.js'
+import { cancelTurnstile } from '@widget/utils/turnstile.js'
 const proactive = useProactiveStore()
 const widgetStore = useWidgetStore()
 const userStore = useUserStore()
 const chatStore = useChatStore()
 const errorMessage = ref('')
+
+onBeforeUnmount(cancelTurnstile)
 const messageInput = ref(null)
 const preChatFormSubmitted = ref(false)
 const isInitializing = ref(false)
