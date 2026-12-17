@@ -47,6 +47,7 @@ export const createFormSchema = (t) => z.object({
   enabled: z.boolean().optional(),
   csat_enabled: z.boolean().optional(),
   prompt_tags_on_reply: z.boolean().optional(),
+  cc_on_automated_replies: z.boolean().optional(),
   enable_plus_addressing: z.boolean().optional(),
   auth_type: z.enum([AUTH_TYPE_PASSWORD, AUTH_TYPE_OAUTH2, AUTH_TYPE_OAUTH2_APP]),
   oauth: z.object({

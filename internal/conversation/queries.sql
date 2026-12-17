@@ -1189,6 +1189,26 @@ UPDATE conversation_messages SET source_id = $1 WHERE id = $2;
 -- name: update-message-source-id-by-uuid
 UPDATE conversation_messages SET source_id = $2, updated_at = NOW() WHERE uuid = $1;
 
+-- name: get-latest-message
+SELECT
+    m.created_at,
+    m.updated_at,
+    m.status,
+    m.type,
+    m.content,
+    m.uuid,
+    m.private,
+    m.sender_id,
+    m.sender_type,
+    m.meta
+FROM conversation_messages m
+WHERE m.conversation_id = $1
+AND m.type = ANY($2)
+AND m.status = ANY($3)
+AND m.private = NOT $4
+ORDER BY m.created_at DESC
+LIMIT 1;
+
 -- name: merge-message-meta-by-uuid
 UPDATE conversation_messages m
 SET meta = COALESCE(m.meta, '{}'::jsonb) || $2::jsonb,

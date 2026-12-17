@@ -857,6 +857,16 @@
                 />
               </FormItem>
             </FormField>
+            <FormField v-slot="{ componentField, handleChange, meta }" name="cc_on_automated_replies">
+              <FormItem>
+                <SwitchField
+                  :title="$t('admin.inbox.ccOnAutomatedReplies')"
+                  :description="$t('admin.inbox.ccOnAutomatedReplies.description')"
+                  :checked="componentField.modelValue"
+                  @update:checked="(v) => handleChange(v, meta.validated)"
+                />
+              </FormItem>
+            </FormField>
           </AccordionContent>
         </AccordionItem>
       </Accordion>
@@ -1183,6 +1193,7 @@ const form = useForm({
     enabled: true,
     csat_enabled: false,
     prompt_tags_on_reply: false,
+    cc_on_automated_replies: false,
     enable_plus_addressing: true,
     auth_type: AUTH_TYPE_PASSWORD,
     imap_enabled: true,
@@ -1265,7 +1276,8 @@ const getFieldSection = (key) => {
       'reply_to',
       'enable_plus_addressing',
       'csat_enabled',
-      'prompt_tags_on_reply'
+      'prompt_tags_on_reply',
+      'cc_on_automated_replies'
     ].includes(key)
   )
     return 'options'

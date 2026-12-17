@@ -404,6 +404,7 @@ type queries struct {
 	GetMessageSourceIDs                *sqlx.Stmt `query:"get-message-source-ids"`
 	GetPreviousMessages                *sqlx.Stmt `query:"get-previous-messages"`
 	GetEmailSenderMessage              *sqlx.Stmt `query:"get-email-sender-message"`
+	GetLatestMessage                   *sqlx.Stmt `query:"get-latest-message"`
 	GetConversationUUIDFromMessageUUID *sqlx.Stmt `query:"get-conversation-uuid-from-message-uuid"`
 	MessageExistsBySourceID            *sqlx.Stmt `query:"message-exists-by-source-id"`
 	GetConversationByMessageID         *sqlx.Stmt `query:"get-conversation-by-message-id"`
@@ -1735,16 +1736,21 @@ func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversatio
 			return fmt.Errorf("sending private note: %w", err)
 		}
 	case amodels.ActionReply:
-		// Automated replies always go to the contact only. CCs from the
-		// conversation history are deliberately not carried forward.
+		// Automated replies go to the contact. When the inbox is set to carry
+		// CC recipients on automated replies, the To and CC of the last message
+		// in the conversation are carried forward.
 		if conv.InboxChannel == inbox.ChannelEmail && conv.Contact.Email.String == "" {
 			return fmt.Errorf("auto-reply skipped: contact has no email for conversation: %s", conv.UUID)
 		}
-		var to []string
-		if conv.Contact.Email.String != "" {
-			to = []string{conv.Contact.Email.String}
+		inb, err := m.inboxStore.GetDBRecord(conv.InboxID)
+		if err != nil {
+			return fmt.Errorf("fetching inbox for reply action: %w", err)
 		}
-		_, err := m.QueueReply(
+		to, cc, bcc, err := m.automatedReplyRecipients(conv, inb)
+		if err != nil {
+			return fmt.Errorf("making recipients for reply action: %w", err)
+		}
+		_, err = m.QueueReply(
 			[]mmodels.Media{},
 			conv.InboxID,
 			user.ID,
@@ -1752,8 +1758,8 @@ func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversatio
 			conv.UUID,
 			m.RenderStaffTemplate(conv.UUID, user.ID, action.Value[0]),
 			to,
-			nil,
-			nil,
+			cc,
+			bcc,
 			"", /** sendFrom **/
 			map[string]any{"is_automated": true},
 		)
@@ -2024,7 +2030,7 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 
 	var (
 		message string
-		to      []string
+		to, cc  []string
 	)
 	if isEmail {
 		appRootURL, err := m.settingsStore.GetAppRootURL()
@@ -2043,13 +2049,17 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 			m.lo.Error("error rendering CSAT template", "conversation_uuid", conversation.UUID, "error", err)
 			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
-		to = []string{conversation.Contact.Email.String}
+		to, cc, _, err = m.automatedReplyRecipients(conversation, inb)
+		if err != nil {
+			m.lo.Error("error making CSAT recipients", "conversation_uuid", conversation.UUID, "error", err)
+			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
 	} else {
 		// The widget renders the rating form from the meta, the text is what the agent view shows.
 		message = m.i18n.T("globals.messages.pleaseRateConversation")
 	}
 
-	if _, err := m.QueueReply(nil /**media**/, conversation.InboxID, actorUserID, conversation.ContactID, conversation.UUID, message, to, nil, nil, "" /** sendFrom **/, meta); err != nil {
+	if _, err := m.QueueReply(nil /**media**/, conversation.InboxID, actorUserID, conversation.ContactID, conversation.UUID, message, to, cc, nil, "" /** sendFrom **/, meta); err != nil {
 		m.lo.Error("error sending CSAT reply", "conversation_uuid", conversation.UUID, "error", err)
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}

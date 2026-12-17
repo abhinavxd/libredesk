@@ -145,6 +145,7 @@ const submitForm = (values) => {
     enabled: values.enabled ?? true,
     csat_enabled: values.csat_enabled ?? false,
     prompt_tags_on_reply: values.prompt_tags_on_reply ?? false,
+    cc_on_automated_replies: values.cc_on_automated_replies ?? false,
     config: {
       reply_to: values.reply_to,
       enable_plus_addressing: values.enable_plus_addressing,

@@ -445,6 +445,19 @@ func (m *Manager) GetMessage(uuid string) (models.Message, error) {
 	return message, nil
 }
 
+// getLatestMessage returns the latest message in a conversation.
+func (m *Manager) getLatestMessage(conversationID int, typ []string, status []string, excludePrivate bool) (models.Message, error) {
+	var message models.Message
+	if err := m.q.GetLatestMessage.Get(&message, conversationID, pq.Array(typ), pq.Array(status), excludePrivate); err != nil {
+		if err == sql.ErrNoRows {
+			return message, sql.ErrNoRows
+		}
+		m.lo.Error("error fetching latest message from DB", "error", err)
+		return message, fmt.Errorf("fetching latest message: %w", err)
+	}
+	return message, nil
+}
+
 // SignAttachmentURLs adds access URLs for the original image and its thumbnail.
 func (m *Manager) SignAttachmentURLs(attachments attachment.Attachments) {
 	for i := range attachments {
