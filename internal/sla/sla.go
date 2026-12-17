@@ -1044,7 +1044,7 @@ func (m *Manager) sendBreachedWebhook(conversationID, slaPolicyID int, metric st
 		SLAPolicyID: slaPolicyID,
 		Metric:      metric,
 		DeadlineAt:  deadline,
-		BreachedAt:  time.Now(),
+		BreachedAt:  time.Now().UTC(),
 	})
 }
 
