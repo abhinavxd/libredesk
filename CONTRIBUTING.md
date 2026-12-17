@@ -11,7 +11,7 @@
 
 ## Feature requests
 
-* Open an issue that explains the problem and who needs the change.
+* Open an issue that describes the feature in detail.
 * New features need clear user demand or a demonstrated practical need. An idea sounding useful or being easy to generate with AI isn't enough reason to add it.
 * Every feature adds code that needs ongoing maintenance and support.
 * Whether a request fits the project's scope, goals, and technical direction is up to the maintainers.
