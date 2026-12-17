@@ -15,6 +15,14 @@ var (
 	ErrInvalidTime        = fmt.Errorf("invalid time")
 )
 
+func (m *Manager) IsWithinBusinessHours(assignedTeamID int, at time.Time) (bool, error) {
+	hours, timezone, err := m.getBusinessHoursAndTimezone(assignedTeamID)
+	if err != nil {
+		return false, err
+	}
+	return isWithinBusinessHours(hours, timezone, at)
+}
+
 // CalculateDeadline computes the SLA deadline from a start time and SLA duration in minutes
 // considering the provided holidays, working hours, and time zone.
 func (m *Manager) CalculateDeadline(start time.Time, slaMinutes int, businessHours models.BusinessHours, timeZone string) (time.Time, error) {
@@ -116,6 +124,59 @@ func (m *Manager) CalculateDeadline(start time.Time, slaMinutes int, businessHou
 	}
 
 	return currentTime, nil
+}
+
+func isWithinBusinessHours(hours models.BusinessHours, timezone string, at time.Time) (bool, error) {
+	if hours.IsAlwaysOpen {
+		return true, nil
+	}
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		return false, err
+	}
+	at = at.In(loc)
+	var holidays []models.Holiday
+	if len(hours.Holidays) > 0 {
+		if err := json.Unmarshal(hours.Holidays, &holidays); err != nil {
+			return false, err
+		}
+	}
+	previous := at.AddDate(0, 0, -1)
+	previousHoliday := false
+	for _, holiday := range holidays {
+		if holiday.Date == at.Format(time.DateOnly) {
+			return false, nil
+		}
+		if holiday.Date == previous.Format(time.DateOnly) {
+			previousHoliday = true
+		}
+	}
+	var schedule map[string]models.WorkingHours
+	if err := json.Unmarshal(hours.Hours, &schedule); err != nil {
+		return false, err
+	}
+	// A shift can start the previous evening even when today has no scheduled hours.
+	for _, date := range []time.Time{at, previous} {
+		day, ok := schedule[date.Weekday().String()]
+		if !ok || (date == previous && previousHoliday) {
+			continue
+		}
+		open, err := parseTime(date, day.Open, loc)
+		if err != nil {
+			return false, err
+		}
+		close, err := parseTime(date, day.Close, loc)
+		if err != nil {
+			return false, err
+		}
+		if close.Before(open) {
+			close = close.AddDate(0, 0, 1)
+		}
+		if !at.Before(open) && at.Before(close) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // nextDay advances the time to the start of the next day in the specified time zone.

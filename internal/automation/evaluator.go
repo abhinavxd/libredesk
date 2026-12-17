@@ -1,15 +1,20 @@
 package automation
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/automation/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	statusmodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/volatiletech/null/v9"
 )
 
 // evalConversationRules evaluates a list of rules against a given conversation.
@@ -118,6 +123,10 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		"rule_value", rule.Value, "conversation_uuid", conversation.UUID)
 
 	if rule.FieldType == models.FieldTypeConversationField {
+		// Values with a unit compare exact time. Plain numbers fall through and keep comparing whole hours.
+		if at, ok := roundedHourTime(rule.Field, conversation); ok && hasDurationUnit(rule.Value) {
+			return evaluateDurationRule(at, rule)
+		}
 		switch rule.Field {
 		case models.ContactEmail:
 			valueToCompare = conversation.Contact.Email.String
@@ -126,11 +135,73 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		case models.ConversationSubject:
 			valueToCompare = conversation.Subject.String
 		case models.ConversationContent:
-			valueToCompare = conversation.LastMessage.String
+			valueToCompare = conversation.LastInteraction.String
 		case models.ConversationStatus:
 			valueToCompare = strconv.Itoa(conversation.StatusID.Int)
 		case models.ConversationPriority:
 			valueToCompare = strconv.Itoa(conversation.PriorityID.Int)
+		case models.ConversationTags:
+			var tags []string
+			if len(conversation.Tags.JSON) > 0 {
+				if err := json.Unmarshal(conversation.Tags.JSON, &tags); err != nil {
+					e.lo.Error("error parsing conversation tags", "error", err)
+					return false
+				}
+			}
+			return evaluateTagRule(tags, rule)
+		case models.ConversationChannel:
+			valueToCompare = conversation.InboxChannel
+		case models.ConversationStatusCategory:
+			valueToCompare = conversation.StatusCategory.String
+		case models.ConversationLastMessageSender:
+			valueToCompare = conversation.LastInteractionSender.String
+		case models.ContactCountry:
+			valueToCompare = conversation.Contact.Country.String
+		case models.ContactExternalID:
+			valueToCompare = conversation.Contact.ExternalUserID.String
+		case models.ContactPhone:
+			valueToCompare = conversation.Contact.PhoneNumber.String
+		case models.ContactType:
+			valueToCompare = conversation.Contact.Type
+		case models.ConversationSLAPolicy:
+			if conversation.SLAPolicyID.Valid {
+				valueToCompare = strconv.Itoa(conversation.SLAPolicyID.Int)
+			}
+		case models.ConversationSLABreached:
+			valueToCompare = strconv.FormatBool(conversation.SLABreached)
+		case models.ConversationHoursUntilSLADeadline:
+			return evaluateDurationRule(conversation.NextSLADeadlineAt, rule)
+		case models.ConversationCSATRating:
+			if conversation.CSATRespondedAt.Valid && conversation.CSATRating.Valid && conversation.CSATRating.Int > 0 {
+				valueToCompare = strconv.Itoa(conversation.CSATRating.Int)
+			}
+		case models.ConversationCSATFeedback:
+			if conversation.CSATRespondedAt.Valid {
+				valueToCompare = conversation.CSATFeedback.String
+			}
+		case models.ConversationWithinBusinessHours:
+			if e.businessHoursChecker == nil {
+				return false
+			}
+			within, err := e.businessHoursChecker(conversation.AssignedTeamID.Int, time.Now())
+			if err != nil {
+				e.lo.Error("error checking business hours", "error", err, "conversation_uuid", conversation.UUID)
+				return false
+			}
+			valueToCompare = strconv.FormatBool(within)
+		case models.ConversationHoursWaiting:
+			// Resolving or snoozing without a reply keeps waiting_since, but the customer is no longer waiting.
+			waitingSince := conversation.WaitingSince
+			if conversation.StatusCategory.String != statusmodels.CategoryOpen {
+				waitingSince = null.Time{}
+			}
+			return evaluateDurationRule(waitingSince, rule)
+		case models.ConversationHoursSinceLastMessage:
+			return evaluateDurationRule(conversation.LastInteractionAt, rule)
+		case models.ConversationHoursSinceLastIncoming:
+			return evaluateDurationRule(conversation.LastIncomingAt, rule)
+		case models.ConversationHoursSinceLastActivity:
+			return evaluateDurationRule(conversation.LastMessageAt, rule)
 		case models.ConversationAssignedTeam:
 			if conversation.AssignedTeamID.Valid {
 				valueToCompare = strconv.Itoa(conversation.AssignedTeamID.Int)
@@ -176,9 +247,12 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 			e.lo.Error("error unrecognized conversation field", "field", rule.Field, "field_type", rule.FieldType, "conversation_uuid", conversation.UUID)
 			return false
 		}
-	} else if rule.FieldType == models.FieldTypeContactCustomAttribute {
+	} else if rule.FieldType == models.FieldTypeContactCustomAttribute || rule.FieldType == models.FieldTypeConversationCustomAttribute {
 		// If the field type is custom attribute, need to extract the value from the custom attributes
 		var attributes json.RawMessage = conversation.Contact.CustomAttributes
+		if rule.FieldType == models.FieldTypeConversationCustomAttribute {
+			attributes = conversation.CustomAttributes
+		}
 		if len(attributes) == 0 {
 			attributes = json.RawMessage(`{}`)
 		}
@@ -192,6 +266,9 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 
 		// Only the set/not set operators can act on an attribute the contact does not have.
 		val, ok := customAttributes[rule.Field]
+		if val == nil {
+			ok = false
+		}
 		if !ok && rule.Operator != models.RuleOperatorSet && rule.Operator != models.RuleOperatorNotSet {
 			e.lo.Warn("field not found in custom attribute", "field", rule.Field, "field_type", rule.FieldType, "conversation_uuid", conversation.UUID)
 			return false
@@ -203,9 +280,8 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 				valueToCompare = v
 			case int:
 				valueToCompare = strconv.Itoa(v)
-			// Float type does not exist in the custom attributes.
 			case float64:
-				valueToCompare = strconv.FormatInt(int64(v), 10)
+				valueToCompare = strconv.FormatFloat(v, 'f', -1, 64)
 			case bool:
 				valueToCompare = strconv.FormatBool(v)
 			default:
@@ -301,13 +377,11 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 	case models.RuleOperatorNotSet:
 		conditionMet = len(valueToCompare) == 0
 	case models.RuleOperatorGreaterThan:
-		value1, _ := strconv.Atoi(valueToCompare)
-		value2, _ := strconv.Atoi(rule.Value)
-		conditionMet = value1 > value2
+		comparison, ok := compareRuleValues(valueToCompare, rule.Value)
+		conditionMet = ok && comparison > 0
 	case models.RuleOperatorLessThan:
-		value1, _ := strconv.Atoi(valueToCompare)
-		value2, _ := strconv.Atoi(rule.Value)
-		conditionMet = value1 < value2
+		comparison, ok := compareRuleValues(valueToCompare, rule.Value)
+		conditionMet = ok && comparison < 0
 	case models.RuleOperatorStartsWith:
 		conditionMet = strings.HasPrefix(valueToCompare, rule.Value)
 	default:
@@ -316,6 +390,113 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 	}
 	e.lo.Debug("conversation automation rule status", "has_met", conditionMet, "conversation_uuid", conversation.UUID)
 	return conditionMet
+}
+
+// roundedHourTime returns the timestamp for fields that compare plain numbers as whole hours.
+func roundedHourTime(field string, conversation cmodels.Conversation) (null.Time, bool) {
+	switch field {
+	case models.ConversationHoursSinceCreated:
+		return null.TimeFrom(conversation.CreatedAt), true
+	case models.ConversationHoursSinceFirstReply:
+		return conversation.FirstReplyAt, true
+	case models.ConversationHoursSinceLastReply:
+		return conversation.LastReplyAt, true
+	case models.ConversationHoursSinceResolved:
+		return conversation.ResolvedAt, true
+	case models.ConversationHoursSinceLastResolved:
+		return conversation.LastResolvedAt, true
+	default:
+		return null.Time{}, false
+	}
+}
+
+func hasDurationUnit(value string) bool {
+	_, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	_, durationErr := time.ParseDuration(strings.TrimSpace(value))
+	return err != nil && durationErr == nil
+}
+
+// parseRuleHours reads a duration such as 1h30m, or a plain number of hours.
+func parseRuleHours(value string) (float64, bool) {
+	value = strings.TrimSpace(value)
+	if duration, err := time.ParseDuration(value); err == nil {
+		return duration.Hours(), true
+	}
+	hours, err := strconv.ParseFloat(value, 64)
+	return hours, err == nil && !math.IsNaN(hours) && !math.IsInf(hours, 0)
+}
+
+// Equality matches the first hour after the threshold is reached, counting down for SLA deadlines.
+func evaluateDurationRule(at null.Time, rule models.RuleDetail) bool {
+	if !at.Valid {
+		return rule.Operator == models.RuleOperatorNotSet
+	}
+	if rule.Operator == models.RuleOperatorSet {
+		return true
+	}
+	target, ok := parseRuleHours(rule.Value)
+	if !ok {
+		return false
+	}
+	hours := time.Since(at.Time).Hours()
+	countdown := rule.Field == models.ConversationHoursUntilSLADeadline
+	if countdown {
+		hours = -hours
+	}
+	switch rule.Operator {
+	case models.RuleOperatorGreaterThan:
+		return hours > target
+	case models.RuleOperatorLessThan:
+		return hours < target
+	case models.RuleOperatorEquals, models.RuleOperatorNotEqual:
+		elapsed := hours - target
+		if countdown {
+			elapsed = target - hours
+		}
+		matched := elapsed >= 0 && elapsed < 1
+		if rule.Operator == models.RuleOperatorNotEqual {
+			return !matched
+		}
+		return matched
+	default:
+		return false
+	}
+}
+
+// Tag conditions compare whole names, including names containing commas.
+func evaluateTagRule(tags []string, rule models.RuleDetail) bool {
+	if rule.Operator == models.RuleOperatorSet {
+		return len(tags) > 0
+	}
+	if rule.Operator == models.RuleOperatorNotSet {
+		return len(tags) == 0
+	}
+	if rule.Operator != models.RuleOperatorContains && rule.Operator != models.RuleOperatorNotContains {
+		return false
+	}
+	var values []string
+	if err := json.Unmarshal([]byte(rule.Value), &values); err != nil || len(values) == 0 {
+		return false
+	}
+	matched := slices.ContainsFunc(values, func(value string) bool { return slices.Contains(tags, value) })
+	if rule.Operator == models.RuleOperatorNotContains {
+		return !matched
+	}
+	return matched
+}
+
+func compareRuleValues(left, right string) (int, bool) {
+	a, errA := strconv.ParseFloat(left, 64)
+	b, errB := strconv.ParseFloat(right, 64)
+	if errA == nil && errB == nil && !math.IsNaN(a) && !math.IsNaN(b) && !math.IsInf(a, 0) && !math.IsInf(b, 0) {
+		return cmp.Compare(a, b), true
+	}
+	dateA, errA := time.Parse(time.DateOnly, left)
+	dateB, errB := time.Parse(time.DateOnly, right)
+	if errA == nil && errB == nil {
+		return dateA.Compare(dateB), true
+	}
+	return 0, false
 }
 
 func evaluateRecipientRule(recipients []string, rule models.RuleDetail) bool {

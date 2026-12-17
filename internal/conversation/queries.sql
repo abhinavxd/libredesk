@@ -301,9 +301,23 @@ SELECT
    c.last_continuity_email_sent_at,
    c.last_inbound_at,
    (SELECT MAX(c2.last_inbound_at) FROM conversations c2 WHERE c2.contact_id = c.contact_id AND c2.inbox_id = c.inbox_id) AS contact_last_inbound_at,
+   (SELECT MAX(m.created_at) FROM conversation_messages m WHERE m.conversation_id = c.id AND m.type = 'incoming') AS last_incoming_at,
    csat.rating as csat_rating,
    csat.feedback as csat_feedback,
-   csat.response_timestamp as csat_responded_at
+   csat.response_timestamp as csat_responded_at,
+   COALESCE(
+       as_latest.first_response_breached_at IS NOT NULL
+       OR as_latest.resolution_breached_at IS NOT NULL
+       -- A met timestamp records when the worker processed the result. Pending metrics use the actual completion time.
+       OR (as_latest.first_response_met_at IS NULL AND COALESCE(c.first_reply_at, NOW()) > as_latest.first_response_deadline_at)
+       OR (as_latest.resolution_met_at IS NULL AND COALESCE(c.resolved_at, NOW()) > as_latest.resolution_deadline_at),
+       false
+   ) OR EXISTS (
+       SELECT 1 FROM sla_events se
+       WHERE se.applied_sla_id = as_latest.id
+           AND (se.breached_at IS NOT NULL OR se.met_at > se.deadline_at
+               OR (se.met_at IS NULL AND se.deadline_at <= NOW()))
+   ) AS sla_breached
 FROM conversations c
 JOIN users ct ON c.contact_id = ct.id
 LEFT JOIN users assignee ON c.assigned_user_id = assignee.id
@@ -321,7 +335,8 @@ LEFT JOIN teams at ON at.id = c.assigned_team_id
 LEFT JOIN conversation_statuses s ON c.status_id = s.id
 LEFT JOIN conversation_priorities p ON c.priority_id = p.id
 LEFT JOIN LATERAL (
-    SELECT id, first_response_deadline_at, resolution_deadline_at
+    SELECT id, first_response_deadline_at, resolution_deadline_at,
+        first_response_met_at, resolution_met_at, first_response_breached_at, resolution_breached_at
     FROM applied_slas
     WHERE conversation_id = c.id 
     ORDER BY created_at DESC LIMIT 1
@@ -799,6 +814,24 @@ SET custom_attributes = $2,
     updated_at = NOW()
 WHERE uuid = $1;
 
+-- name: merge-conversation-custom-attributes
+-- Attributes sent as null are removed.
+UPDATE conversations
+SET custom_attributes = jsonb_strip_nulls(custom_attributes || $2::jsonb), updated_at = NOW()
+WHERE uuid = $1
+RETURNING custom_attributes;
+
+-- name: remove-conversation-custom-attribute
+UPDATE conversations
+SET custom_attributes = custom_attributes - $2::text, updated_at = NOW()
+WHERE uuid = $1
+RETURNING custom_attributes;
+
+-- name: update-conversation-subject
+UPDATE conversations
+SET subject = $2, updated_at = NOW()
+WHERE uuid = $1;
+
 -- name: start-conversation-waiting-since
 UPDATE conversations
 SET waiting_since = $2,
@@ -823,7 +856,8 @@ SET
     assigned_user_id = CASE WHEN $2 = 'user' THEN NULL ELSE assigned_user_id END,
     assigned_team_id = CASE WHEN $2 = 'team' THEN NULL ELSE assigned_team_id END,
     updated_at = NOW()
-WHERE uuid = $1;
+WHERE uuid = $1
+    AND (($2 = 'user' AND assigned_user_id IS NOT NULL) OR ($2 = 'team' AND assigned_team_id IS NOT NULL));
 
 -- name: re-open-conversation
 -- Open conversation if it is not already open and unset the assigned user if they are away and reassigning, disabled or deleted.

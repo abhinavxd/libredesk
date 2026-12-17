@@ -604,6 +604,17 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 	return nil
 }
 
+// EvaluateHandoffFormRules runs attribute change rules. Call it after the handoff so it cannot undo an assignment made by a rule.
+func (m *Manager) EvaluateHandoffFormRules(conv models.Conversation, form models.ChatForm) {
+	actor := umodels.User{ID: conv.ContactID}
+	if len(form.ConversationAttributes) > 0 {
+		m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationAttributesChange, actor)
+	}
+	if len(form.ContactAttributes) > 0 {
+		m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationContactAttributesChange, actor)
+	}
+}
+
 // RenderStaffTemplate fills template variables in text written by staff. Returns content unchanged on any error.
 func (m *Manager) RenderStaffTemplate(conversationUUID string, senderID int, content string) string {
 	data, err := m.BuildTemplateData(conversationUUID, senderID)
