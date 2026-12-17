@@ -134,6 +134,12 @@ updated_at = now()
 WHERE id = $1;
 
 -- name: upsert-custom-attributes
+UPDATE users
+SET custom_attributes = COALESCE(custom_attributes, '{}'::jsonb) || $2,
+updated_at = now()
+WHERE id = $1;
+
+-- name: merge-custom-attributes
 -- Attributes sent as null are removed.
 UPDATE users
 SET custom_attributes = jsonb_strip_nulls(COALESCE(custom_attributes, '{}'::jsonb) || $2),

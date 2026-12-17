@@ -178,13 +178,13 @@ func TestUserListCountMatchesFilteredPages(t *testing.T) {
 	}
 }
 
-func TestSaveCustomAttributesRemovesNulls(t *testing.T) {
+func TestMergeCustomAttributesRemovesNulls(t *testing.T) {
 	m, db := newTestManager(t)
 	id := insertVisitor(t, db, "visitor@example.com")
 	if err := m.SaveCustomAttributes(id, map[string]any{"plan": "basic", "website": "https://example.com"}, false /** replace **/); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SaveCustomAttributes(id, map[string]any{"website": nil, "paid": false}, false /** replace **/); err != nil {
+	if err := m.MergeCustomAttributes(id, map[string]any{"website": nil, "paid": false}); err != nil {
 		t.Fatal(err)
 	}
 	var got string

@@ -464,7 +464,7 @@ func TestAutomationChangeEvents(t *testing.T) {
 					assert.JSONEq(check, "[]", string(fresh.Tags.JSON))
 				case "conversation":
 					assert.JSONEq(check, `{"keep":"untouched","automation_contact":false}`, string(fresh.Contact.CustomAttributes))
-					assert.JSONEq(check, `{"keep":"untouched"}`, string(fresh.CustomAttributes))
+					assert.JSONEq(check, `{}`, string(fresh.CustomAttributes))
 					assert.False(check, fresh.AssignedUserID.Valid)
 				case "contact":
 					assert.JSONEq(check, `{"keep":"untouched","automation_amount":0}`, string(fresh.CustomAttributes))
@@ -1179,11 +1179,16 @@ func TestAutoassignmentQuerySkipsManualTeams(t *testing.T) {
 	}
 }
 
-func TestUpdateConversationCustomAttributesKeepsOthers(t *testing.T) {
+func TestConversationCustomAttributesMergeAndReplace(t *testing.T) {
 	m, conv, actor := automationActionFixture(t, "update_conversation_attributes")
-	require.NoError(t, m.UpdateConversationCustomAttributes(conv.UUID, map[string]any{"plan": "basic", "paid": false}, actor))
-	require.NoError(t, m.UpdateConversationCustomAttributes(conv.UUID, map[string]any{"plan": nil}, actor))
-	fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"keep":"untouched","paid":false}`, string(fresh.CustomAttributes))
+	saved := func() string {
+		fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+		require.NoError(t, err)
+		return string(fresh.CustomAttributes)
+	}
+	require.NoError(t, m.MergeConversationCustomAttributes(conv.UUID, map[string]any{"plan": "basic", "paid": false}, actor))
+	require.NoError(t, m.MergeConversationCustomAttributes(conv.UUID, map[string]any{"plan": nil}, actor))
+	assert.JSONEq(t, `{"keep":"untouched","paid":false}`, saved())
+	require.NoError(t, m.UpdateConversationCustomAttributes(conv.UUID, map[string]any{"plan": "pro"}, actor))
+	assert.JSONEq(t, `{"plan":"pro"}`, saved())
 }

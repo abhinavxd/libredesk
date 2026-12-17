@@ -266,7 +266,7 @@ const saveAttribute = (key, value = editingValue.value) => {
 }
 
 const deleteAttribute = (attribute) => {
-  // The API removes attributes sent as null.
+  // With merge=true the API removes attributes sent as null.
   emit('update:setattributes', { [attribute.key]: null })
   if (editingAttributeKey.value === attribute.key) cancelEditing()
 }

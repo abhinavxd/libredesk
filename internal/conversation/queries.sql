@@ -806,7 +806,13 @@ SET assigned_user_id = NULL,
     updated_at = NOW()
 WHERE uuid = $1 AND assigned_user_id = $2 AND status_id IN (SELECT id FROM conversation_statuses WHERE category != 'resolved');
 
--- name: upsert-conversation-custom-attributes
+-- name: update-conversation-custom-attributes
+UPDATE conversations
+SET custom_attributes = $2,
+    updated_at = NOW()
+WHERE uuid = $1;
+
+-- name: merge-conversation-custom-attributes
 -- Attributes sent as null are removed.
 UPDATE conversations
 SET custom_attributes = jsonb_strip_nulls(custom_attributes || $2::jsonb), updated_at = NOW()
