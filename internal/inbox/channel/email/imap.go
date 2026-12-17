@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ var recipientHeaders = []string{"To", "Cc", "Bcc", "X-Original-To", "Original-Re
 
 // Charset autodetection is disabled: it overrides the declared charset and misreads mostly-ASCII UTF-8 bodies as ISO-8859-1.
 var mimeParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
+
+// NetEase 163/126 reject SELECT with "Unsafe Login" until the client identifies itself with ID (RFC 2971).
+var imapHostsRequiringID = []string{"imap.163.com", "imap.126.com"}
 
 // imapConn renews network deadlines on each transfer, including reads after go-imap clears its deadline.
 type imapConn struct {
@@ -235,6 +239,10 @@ func (e *Email) processMailbox(ctx context.Context, scanInboxSince time.Duration
 		}
 	}
 	e.clearAuthError()
+
+	if err := identifyToIMAPServer(client, cfg.Host); err != nil {
+		return err
+	}
 
 	if _, err := client.Select(cfg.Mailbox, &imap.SelectOptions{ReadOnly: false}).Wait(); err != nil {
 		return fmt.Errorf("error selecting mailbox: %w", err)
@@ -948,4 +956,23 @@ func readIMAPEnvelope(client *imapclient.Client, literal imap.LiteralReader) (*e
 		return nil, err
 	}
 	return mimeParser.ReadEnvelope(bytes.NewReader(data))
+}
+
+// identifyToIMAPServer sends ID to the hosts in imapHostsRequiringID and leaves other servers untouched.
+func identifyToIMAPServer(client *imapclient.Client, host string) error {
+	if !slices.ContainsFunc(imapHostsRequiringID, func(h string) bool { return strings.EqualFold(h, host) }) {
+		return nil
+	}
+	// Ask for the capabilities again: logging in can change them, and Caps() may still return the pre-login set.
+	caps, err := client.Capability().Wait()
+	if err != nil {
+		return fmt.Errorf("error reading IMAP capabilities: %w", err)
+	}
+	if !caps.Has(imap.CapID) {
+		return nil
+	}
+	if _, err := client.ID(&imap.IDData{Name: "libredesk", Vendor: "libredesk"}).Wait(); err != nil {
+		return fmt.Errorf("error sending IMAP ID: %w", err)
+	}
+	return nil
 }

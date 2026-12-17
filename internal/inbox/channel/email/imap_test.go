@@ -273,6 +273,124 @@ func TestProcessMailboxDecodesEncodedSenderEnvelope(t *testing.T) {
 	}
 }
 
+func TestIdentifyToIMAPServer(t *testing.T) {
+	for _, tc := range []struct {
+		name, host, greetingCaps, caps string
+		wantCommands                   []string
+		wantSelectErr                  string
+	}{
+		{
+			name: "163Advertised", host: "imap.163.com", greetingCaps: "IMAP4rev1 ID", caps: "IMAP4rev1 ID",
+			wantCommands: []string{"CAPABILITY", `ID ("name" "libredesk" "vendor" "libredesk")`},
+		},
+		{
+			name: "126AdvertisedAfterLogin", host: "IMAP.126.COM", greetingCaps: "IMAP4rev1", caps: "IMAP4rev1 ID",
+			wantCommands: []string{"CAPABILITY", `ID ("name" "libredesk" "vendor" "libredesk")`},
+		},
+		{
+			name: "163NotAdvertised", host: "imap.163.com", greetingCaps: "IMAP4rev1", caps: "IMAP4rev1",
+			wantCommands: []string{"CAPABILITY"}, wantSelectErr: "Unsafe Login",
+		},
+		{name: "Subdomain", host: "imap.163.com.example.net", greetingCaps: "IMAP4rev1 ID", caps: "IMAP4rev1 ID", wantSelectErr: "Unsafe Login"},
+		{name: "OtherNetEaseHost", host: "mail.163.com", greetingCaps: "IMAP4rev1 ID", caps: "IMAP4rev1 ID", wantSelectErr: "Unsafe Login"},
+		{name: "BareDomain", host: "163.com", greetingCaps: "IMAP4rev1 ID", caps: "IMAP4rev1 ID", wantSelectErr: "Unsafe Login"},
+		{name: "LookAlike", host: "imap.1163.com", greetingCaps: "IMAP4rev1 ID", caps: "IMAP4rev1 ID", wantSelectErr: "Unsafe Login"},
+		{name: "TrailingDot", host: "imap.126.com.", greetingCaps: "IMAP4rev1 ID", caps: "IMAP4rev1 ID", wantSelectErr: "Unsafe Login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { listener.Close() })
+			commands := make(chan []string, 1)
+			go func() { commands <- serveIDScript(listener, tc.greetingCaps, tc.caps, "* ID NIL", true) }()
+
+			client, err := imapclient.DialInsecure(listener.Addr().String(), nil)
+			require.NoError(t, err)
+			require.NoError(t, client.Login("test", "secret").Wait())
+			require.NoError(t, identifyToIMAPServer(client, tc.host))
+			_, err = client.Select("INBOX", nil).Wait()
+			client.Logout().Wait()
+			require.Equal(t, tc.wantCommands, <-commands)
+			if tc.wantSelectErr != "" {
+				require.ErrorContains(t, err, tc.wantSelectErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// Servers other than NetEase must see the same commands as before ID support, even when they advertise ID
+// and would answer it with NIL values, which go-imap fails to parse.
+func TestProcessMailboxDoesNotIdentifyToOtherServers(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { listener.Close() })
+	commands := make(chan []string, 1)
+	go func() {
+		commands <- serveIDScript(listener, "IMAP4rev1 ID", "IMAP4rev1 ID", `* ID ("name" "Example" "version" NIL)`, false)
+	}()
+
+	logger := logf.New(logf.Opts{Writer: io.Discard})
+	e := &Email{primary: "support@example.com", uuid: "inbox-uuid", lo: &logger}
+	host, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	portNum, err := strconv.Atoi(port)
+	require.NoError(t, err)
+	cfg := imodels.IMAPConfig{
+		Host: host, Port: portNum, Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none",
+	}
+	require.NoError(t, e.processMailbox(t.Context(), time.Hour, cfg))
+	require.Empty(t, <-commands)
+}
+
+// serveIDScript greets with greetingCaps, answers CAPABILITY with caps and ID with idReply.
+// With refuseSelectWithoutID it mimics NetEase 163/126, which refuse SELECT until the client sends ID.
+// It returns the CAPABILITY and ID commands it received.
+func serveIDScript(listener net.Listener, greetingCaps, caps, idReply string, refuseSelectWithoutID bool) []string {
+	conn, err := listener.Accept()
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	io.WriteString(conn, "* OK [CAPABILITY "+greetingCaps+"] ready\r\n")
+	var commands []string
+	identified := false
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return commands
+		}
+		tag, command, _ := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+		var response string
+		switch {
+		case strings.HasPrefix(command, "LOGIN "):
+			response = tag + " OK [CAPABILITY " + greetingCaps + "] logged in\r\n"
+		case command == "CAPABILITY":
+			commands = append(commands, command)
+			response = "* CAPABILITY " + caps + "\r\n" + tag + " OK capabilities listed\r\n"
+		case strings.HasPrefix(command, "ID "):
+			commands = append(commands, command)
+			identified = true
+			response = idReply + "\r\n" + tag + " OK ID completed\r\n"
+		case strings.HasPrefix(command, "SELECT ") && refuseSelectWithoutID && !identified:
+			response = tag + " NO SELECT Unsafe Login. Please contact kefu@188.com for help\r\n"
+		case strings.HasPrefix(command, "SELECT "):
+			response = "* 0 EXISTS\r\n* OK [UIDVALIDITY 1] valid\r\n" + tag + " OK [READ-WRITE] selected\r\n"
+		case strings.HasPrefix(command, "SEARCH "), strings.HasPrefix(command, "UID SEARCH "):
+			response = "* SEARCH\r\n" + tag + " OK searched\r\n"
+		case command == "LOGOUT":
+			io.WriteString(conn, "* BYE closing\r\n"+tag+" OK logged out\r\n")
+			return commands
+		default:
+			response = tag + " BAD unexpected command\r\n"
+		}
+		io.WriteString(conn, response)
+	}
+}
+
 func FuzzProcessMailboxEncodedHeaders(f *testing.F) {
 	process := mailboxProcessor(f)
 	for charsetIndex := range uint8(7) {
