@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	htmltemplate "html/template"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,8 +15,13 @@ import (
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/sla"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	"github.com/abhinavxd/libredesk/internal/template"
+	tmodels "github.com/abhinavxd/libredesk/internal/template/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/abhinavxd/libredesk/internal/whatsapp"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/lib/pq"
@@ -42,10 +48,20 @@ type citationArticleStore struct {
 	lookups    *int
 }
 
+type replySLAStore struct {
+	slaStore
+	deadline time.Time
+	err      error
+}
+
 type citationSettingsStore struct {
 	settingsStore
 	rootURL string
 	lookups *int
+}
+
+func (s replySLAStore) CreateNextResponseSLAEvent(int, int, int, int) (time.Time, error) {
+	return s.deadline, s.err
 }
 
 func (s citationArticleStore) GetArticleReferences(ids []int) ([]hcmodels.ArticleReference, error) {
@@ -60,6 +76,102 @@ func (s citationSettingsStore) GetAppRootURL() (string, error) {
 		(*s.lookups)++
 	}
 	return s.rootURL, nil
+}
+
+func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
+	db := testutil.NewDB(t, "template_conversation_data")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t), template: &template.Manager{}}
+	if err := m.template.Reload(nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, "Asia/Kolkata"); err != nil {
+		t.Fatal(err)
+	}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var contactID, agentID, inboxID, teamID, policyID, appliedID int
+	for _, row := range []struct {
+		id    *int
+		query string
+	}{
+		{&contactID, `INSERT INTO users (type, email, first_name, last_name, phone_number, phone_number_country_code, country, external_user_id, custom_attributes)
+			VALUES ('contact', 'template-customer@example.com', 'Customer', '', '9876543210', '+91', 'IN', 'customer-10', '{"language":"ja","enabled":false}') RETURNING id`},
+		{&agentID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'template-agent@example.com', 'Agent', 'B') RETURNING id`},
+		{&inboxID, `INSERT INTO inboxes (name, channel, "from") VALUES ('Support', 'email', 'support@example.com') RETURNING id`},
+		{&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Billing', 'Manual') RETURNING id`},
+		{&policyID, `INSERT INTO sla_policies (name, first_response_time, resolution_time) VALUES ('Standard', '1h', '8h') RETURNING id`},
+	} {
+		if err := db.Get(row.id, row.query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Date(2026, time.December, 7, 5, 0, 0, 0, time.UTC)
+	var conversation models.Conversation
+	if err := db.Get(&conversation, `INSERT INTO conversations (contact_id, inbox_id, assigned_user_id, assigned_team_id, status_id, sla_policy_id, next_sla_deadline_at, custom_attributes)
+		VALUES ($1, $2, $3, $4, (SELECT id FROM conversation_statuses WHERE name = 'Open'), $5, $6, '{"client_type":"premium","order":123}') RETURNING id, uuid`,
+		contactID, inboxID, agentID, teamID, policyID, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&appliedID, `INSERT INTO applied_slas (conversation_id, sla_policy_id, first_response_deadline_at, resolution_deadline_at)
+		VALUES ($1, $2, $3, $3) RETURNING id`, conversation.ID, policyID, at); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at) VALUES ($1, $2, 'next_response', $3)`, appliedID, policyID, at)
+	m.userStore = replyUserStore{agent: umodels.User{ID: agentID, FirstName: "Agent", LastName: "B", Email: null.StringFrom("template-agent@example.com")}}
+	loaded, err := m.GetConversation(conversation.ID, "" /** uuid **/, "" /** refNum **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(loaded)
+	if err != nil || strings.Contains(string(payload), "template-agent@example.com") {
+		t.Fatalf("assignee email should stay out of the conversation payload: %v", err)
+	}
+	data, err := m.BuildTemplateData(conversation.UUID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{{ .Conversation.Status }}|{{ .Conversation.CustomAttributes.client_type }}|{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.PhoneNumber }}|{{ .Contact.ExternalUserID }}|{{ .Conversation.Assignee.Email }}|{{ .Conversation.AssignedTeam.Name }}|{{ .Conversation.SLAPolicyName }}|{{ .Conversation.NextSLADeadlineAt }}|{{ .Conversation.FirstResponseDueAt }}|{{ .Conversation.ResolutionDueAt }}|{{ .Conversation.NextResponseDueAt }}`
+	want := "Open|premium|123|ja|false|9876543210|customer-10|template-agent@example.com|Billing|Standard|" + strings.Repeat("07 Dec 2026, 10:30 AM IST|", 3) + "07 Dec 2026, 10:30 AM IST"
+	if got := m.template.RenderString(data, body); got != want {
+		t.Fatalf("loaded template data rendered %q, want %q", got, want)
+	}
+	next := at.Add(time.Hour)
+	db.MustExec(`UPDATE sla_events SET met_at = NOW(), created_at = NOW() - INTERVAL '1 hour' WHERE applied_sla_id = $1`, appliedID)
+	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at) VALUES ($1, $2, 'next_response', $3)`, appliedID, policyID, next)
+	db.MustExec(`UPDATE conversations SET next_sla_deadline_at = $1 WHERE id = $2`, next, conversation.ID)
+	m.wsHub = ws.NewHub(&lo, nil /** userStore **/)
+	for _, store := range []replySLAStore{{deadline: next}, {err: sla.ErrUnmetSLAEventAlreadyExists}} {
+		m.slaStore = store
+		updated := m.startNextResponseCycle(loaded)
+		if !updated.NextResponseDueAt.Time.Equal(next) || !updated.NextSLADeadlineAt.Time.Equal(next) {
+			t.Fatalf("reply deadlines = %v, %v, want %v", updated.NextResponseDueAt, updated.NextSLADeadlineAt, next)
+		}
+	}
+	db.MustExec(`UPDATE conversations SET assigned_user_id = NULL, assigned_team_id = NULL WHERE id = $1`, conversation.ID)
+	data, err = m.BuildTemplateData(conversation.UUID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.template.RenderString(data, `{{ .Conversation.Assignee.FullName }}|{{ .Conversation.Assignee.Email }}|{{ .Conversation.AssignedTeam.Name }}`); got != "||" {
+		t.Fatalf("unassigned template data rendered %q", got)
+	}
+	db.MustExec(`UPDATE users SET first_name = 'Customer & <One>', email = 'customer&alias@example.com' WHERE id = $1`, contactID)
+	var messageID int
+	if err := db.Get(&messageID, `INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content, text_content, content_type, created_at)
+		VALUES ($1, $2, 'contact', 'incoming', 'received', $3, $3, 'text', $4) RETURNING id`, conversation.ID, contactID, "First <text>\nSecond", at); err != nil {
+		t.Fatal(err)
+	}
+	history := m.previousMessagesData(conversation.ID, messageID+1)
+	if len(history) != 1 || history[0].SenderName != "Customer & <One>" || history[0].SenderEmail != "customer&alias@example.com" || history[0].Content != htmltemplate.HTML("First &lt;text&gt;<br>Second") {
+		t.Fatalf("incorrect history escaping: %+v", history)
+	}
+	data["PreviousMessages"] = history
+	data["Later"] = template.Time{Time: at.Add(time.Hour)}
+	if got := m.template.RenderString(data, `{{ range .PreviousMessages }}{{ .CreatedAt.Before $.Later }}|{{ $.Later.Sub .CreatedAt }}|{{ .CreatedAt.Equal .CreatedAt.UTC }}{{ end }}`); got != "true|1h0m0s|true" {
+		t.Fatalf("incorrect history comparison: %q", got)
+	}
+	if got := m.template.RenderString(data, `{{ range .PreviousMessages }}{{ .CreatedAt }}|{{ .CreatedAt.Format "15:04" }}{{ end }}`); got != "07 Dec 2026, 10:30 AM IST|10:30" {
+		t.Fatalf("incorrect history timestamp: %q", got)
+	}
 }
 
 func TestReplyStatusIdentifiesPendingMessage(t *testing.T) {
@@ -86,7 +198,9 @@ func TestReplyStatusIdentifiesPendingMessage(t *testing.T) {
 	if err := m.UpdateMessageStatus(&reply, models.MessageStatusSent); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.ApplyWhatsAppStatus(reply.SourceID.String, WhatsAppStatusFailed, time.Now() /** eventAt **/, "Rejected", 0 /** errorCode **/); err != nil {
+	if _, err := m.ApplyWhatsAppMessageStatus(whatsapp.ParsedStatus{
+		MessageID: reply.SourceID.String, Status: WhatsAppStatusFailed, Timestamp: time.Now(), UserMsg: "Rejected",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, status := range []string{models.MessageStatusSent, models.MessageStatusFailed} {
@@ -1011,6 +1125,146 @@ func TestContinuityEmailArticleReferences(t *testing.T) {
 		if got, _ := m.renderContinuityEmailContent(messages, "" /* websiteURL */); got != stored {
 			t.Fatal("unavailable references changed the offline email")
 		}
+	}
+}
+
+func TestOutgoingEmailRendering(t *testing.T) {
+	db := testutil.NewDB(t, "outgoing_email_rendering")
+	lo := logf.New(logf.Opts{})
+	lang := testutil.NewI18n(t)
+	templates, err := template.New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, lang, "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := umodels.User{FirstName: "Alex"}
+	if err := db.Get(&agent.ID, `INSERT INTO users (type, first_name, email) VALUES ('agent', $1, 'alex@example.com') RETURNING id`, agent.FirstName); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{lo: &lo, i18n: lang, template: templates, userStore: replyUserStore{agent: agent}}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var conv models.Conversation
+	if err := db.Get(&conv, `
+		WITH contact AS (
+			INSERT INTO users (type, first_name, last_name, email)
+			VALUES ('contact', '<i>Sam</i>', 'A & B', 'sam@example.com') RETURNING id
+		), mailbox AS (
+			INSERT INTO inboxes (channel, name, "from") VALUES ('email', 'Support', 'help@example.com') RETURNING id
+		)
+		INSERT INTO conversations (contact_id, inbox_id, status_id, subject)
+		SELECT contact.id, mailbox.id, (SELECT id FROM conversation_statuses LIMIT 1), 'A & <b>B</b> {{ .Author.FirstName }}'
+		FROM contact, mailbox
+		RETURNING id, uuid, contact_id`); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, content_type, text_content, private, meta)
+		VALUES ($1, $2, 'contact', 'incoming', 'received', 'text', $3, false, '{}'),
+		       ($1, $2, 'contact', 'incoming', 'received', 'text', '   ', false, '{}'),
+		       ($1, $4, 'agent', 'outgoing', 'sent', 'text', 'Earlier & public', false, '{"to":["sam@example.com"]}'),
+		       ($1, $4, 'agent', 'outgoing', 'sent', 'text', 'Private note', true, '{"to":["sam@example.com"]}')`,
+		conv.ID, conv.ContactID, "One & two\n<em>Three</em>\n\nOn Tue wrote:\n> Old reply", agent.ID)
+
+	const editor = `<p>Hello <strong>{{ .Contact.FirstName }}</strong></p><p>Regarding {{ .Conversation.Subject }}</p>`
+	const wantReply = `<p>Hello <strong>&lt;i&gt;Sam&lt;/i&gt;</strong></p><p>Regarding A &amp; &lt;b&gt;B&lt;/b&gt; {{ .Author.FirstName }}</p>`
+	reply := m.RenderStaffTemplate(conv.UUID, agent.ID, editor)
+	if reply != wantReply {
+		t.Fatalf("editor reply = %q, want %q", reply, wantReply)
+	}
+	msg := models.Message{
+		ID:             insertPendingMessage(t, db, conv.ID, agent.ID, reply),
+		ConversationID: conv.ID, ConversationUUID: conv.UUID, SenderID: agent.ID, Content: reply,
+	}
+	render := func(t *testing.T, message models.Message, want string) {
+		t.Helper()
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &message); err != nil {
+			t.Fatal(err)
+		}
+		if message.Content != want {
+			t.Fatalf("outgoing email = %q, want %q", message.Content, want)
+		}
+	}
+	t.Run("without a default layout", func(t *testing.T) {
+		render(t, msg, wantReply)
+	})
+
+	const layout = `<header>{{ .Recipient.FullName }}</header>{{ template "content" . }}` +
+		`{{ range .PreviousMessages }}<blockquote>{{ .SenderName }} ({{ .SenderEmail }})<br>{{ .Content }}</blockquote>{{ end }}` +
+		`<footer>{{ .Author.FirstName }}</footer>`
+	if _, err := templates.Create(tmodels.Template{Name: "With history", Type: template.TypeEmailOutgoing, Body: layout, IsDefault: true}); err != nil {
+		t.Fatal(err)
+	}
+	const header = `<header>&lt;i&gt;Sam&lt;/i&gt; A &amp; B</header>`
+	const history = `<blockquote>Alex (alex@example.com)<br>Earlier &amp; public</blockquote>` +
+		`<blockquote>&lt;i&gt;Sam&lt;/i&gt; A &amp; B (sam@example.com)<br>One &amp; two<br>&lt;em&gt;Three&lt;/em&gt;</blockquote>`
+	const footer = `<footer>Alex</footer>`
+	t.Run("include public history without quoted replies", func(t *testing.T) {
+		render(t, msg, header+wantReply+history+footer)
+	})
+	t.Run("omit history for continuity emails", func(t *testing.T) {
+		continuity := msg
+		continuity.Meta = json.RawMessage(`{"continuity_email":true}`)
+		continuity.MessageReceiverID = conv.ContactID
+		continuity.To = []string{"sam@example.com"}
+		render(t, continuity, header+wantReply+footer)
+		continuity.MessageReceiverID = agent.ID
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &continuity); err == nil {
+			t.Fatal("rendered continuity email for a different contact")
+		}
+		continuity.MessageReceiverID = conv.ContactID
+		continuity.To = []string{"old@example.com"}
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &continuity); err == nil {
+			t.Fatal("rendered continuity email for an outdated address")
+		}
+	})
+	t.Run("missing conversation preserves the draft and stops email delivery", func(t *testing.T) {
+		missing := msg
+		missing.ConversationUUID = testUUID
+		if got := m.RenderStaffTemplate(missing.ConversationUUID, agent.ID, editor); got != editor {
+			t.Fatalf("draft changed to %q", got)
+		}
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &missing); err == nil || missing.Content != reply {
+			t.Fatalf("missing conversation returned %q, %v", missing.Content, err)
+		}
+	})
+	t.Run("missing sender", func(t *testing.T) {
+		unavailable := errors.New("sender unavailable")
+		withoutSender := &Manager{q: m.q, lo: &lo, i18n: lang, userStore: replyUserStore{err: unavailable}}
+		if _, err := withoutSender.BuildTemplateData(conv.UUID, agent.ID); !errors.Is(err, unavailable) {
+			t.Fatalf("expected sender error, got %v", err)
+		}
+	})
+	t.Run("layout without a visible reply stops delivery", func(t *testing.T) {
+		const hidden = `{{ if .IsContinuityEmail }}{{ template "content" . }}{{ end }}`
+		db.MustExec(`UPDATE templates SET body = $1 WHERE is_default`, hidden)
+		t.Cleanup(func() { db.MustExec(`UPDATE templates SET body = $1 WHERE is_default`, layout) })
+		hiddenReply := msg
+		if err := m.RenderMessageInTemplate(inbox.ChannelEmail, &hiddenReply); err == nil || hiddenReply.Content != "" {
+			t.Fatalf("hidden reply returned %q, %v", hiddenReply.Content, err)
+		}
+	})
+	t.Run("missing history still sends the reply", func(t *testing.T) {
+		if err := m.q.GetPreviousMessages.Close(); err != nil {
+			t.Fatal(err)
+		}
+		render(t, msg, header+wantReply+footer)
+	})
+}
+
+func TestMessageRenderingOutsideEmail(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo}
+	for _, channel := range []string{inbox.ChannelLiveChat, inbox.ChannelWhatsApp} {
+		t.Run(channel, func(t *testing.T) {
+			const reply = "Thanks for your message"
+			msg := models.Message{Content: reply}
+			if err := m.RenderMessageInTemplate(channel, &msg); err != nil || msg.Content != reply {
+				t.Fatalf("chat reply = %q, %v", msg.Content, err)
+			}
+		})
+	}
+	if err := m.RenderMessageInTemplate("unknown", &models.Message{}); err == nil {
+		t.Fatal("accepted unknown inbox channel")
 	}
 }
 

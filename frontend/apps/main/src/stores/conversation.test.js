@@ -740,6 +740,22 @@ describe('conversation assignees', () => {
   })
 })
 
+describe('custom attribute updates', () => {
+  it('drops removed attributes from the open conversation and the list', () => {
+    const store = setup()
+    const contact = () => ({ first_name: 'Sam', custom_attributes: { plan: 'pro', region: 'IN' } })
+    for (const conv of [store.conversation.data, store.conversations.data[0]]) {
+      Object.assign(conv, { contact_id: 9, contact: contact(), custom_attributes: { plan: 'pro', region: 'IN' } })
+    }
+    store.mergeConversationUpdate({ uuid: 'conversation-a', custom_attributes: { region: 'IN' } })
+    store.mergeContactUpdate({ contact_id: 9, custom_attributes: {} })
+    for (const conv of [store.conversation.data, store.conversations.data[0]]) {
+      expect(conv.custom_attributes).toEqual({ region: 'IN' })
+      expect(conv.contact).toEqual({ first_name: 'Sam', custom_attributes: {} })
+    }
+  })
+})
+
 describe('conversation changes during navigation', () => {
   it('keeps a successful status change on its original conversation', async () => {
     const store = setup()
