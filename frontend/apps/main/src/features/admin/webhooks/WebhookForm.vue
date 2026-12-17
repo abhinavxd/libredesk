@@ -157,7 +157,7 @@ const webhookEvents = ref([
       },
       {
         value: 'conversation.attributes_changed',
-        label: t('admin.webhook.events.conversationAttributesChanged')
+        label: t('admin.automation.event.customAttributes.change')
       },
       {
         value: 'conversation.assigned',
@@ -177,7 +177,7 @@ const webhookEvents = ref([
       },
       {
         value: 'csat.submitted',
-        label: t('admin.webhook.events.csatSubmitted')
+        label: t('admin.automation.event.csat.submitted')
       },
       {
         value: 'ai.handed_off',
@@ -215,7 +215,7 @@ const webhookEvents = ref([
       },
       {
         value: 'contact.attributes_changed',
-        label: t('admin.webhook.events.contactAttributesChanged')
+        label: t('admin.automation.event.contactCustomAttributes.change')
       },
       {
         value: 'contact.deleted',
@@ -236,7 +236,7 @@ const webhookEvents = ref([
       },
       {
         value: 'sla.breached',
-        label: t('admin.webhook.events.slaBreached')
+        label: t('globals.terms.slaBreached')
       }
     ]
   }

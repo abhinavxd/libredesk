@@ -617,10 +617,7 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 		m.userStore.SendContactWebhook(wmodels.EventContactAttributesChanged, conv.ContactID)
 	}
 	if saved.AttributesChanged {
-		m.sendConversationWebhook(wmodels.EventConversationAttributesChanged, conv.ID, "" /** uuid **/, map[string]any{
-			"custom_attributes": saved.CustomAttributes,
-			"actor_id":          conv.ContactID,
-		})
+		m.sendAttributesChangedWebhook(conv.UUID, saved.CustomAttributes, conv.ContactID)
 	}
 	return nil
 }
