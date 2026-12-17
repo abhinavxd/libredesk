@@ -177,3 +177,21 @@ func TestUserListCountMatchesFilteredPages(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeCustomAttributesRemovesNulls(t *testing.T) {
+	m, db := newTestManager(t)
+	id := insertVisitor(t, db, "visitor@example.com")
+	if err := m.SaveCustomAttributes(id, map[string]any{"plan": "basic", "website": "https://example.com"}, false /** replace **/); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.MergeCustomAttributes(id, map[string]any{"website": nil, "paid": false}); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := db.Get(&got, `SELECT custom_attributes::text FROM users WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if got != `{"paid": false, "plan": "basic"}` {
+		t.Fatalf("expected only website to be removed, got %s", got)
+	}
+}

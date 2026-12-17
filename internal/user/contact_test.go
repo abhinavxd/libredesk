@@ -693,6 +693,14 @@ func TestContactWebhooks(t *testing.T) {
 		{"second attribute added", func() error {
 			return u.SaveCustomAttributes(email.ID, map[string]any{"city": "Pune"}, false /** replace **/)
 		}, []string{`contact.attributes_changed {"city": "Pune", "plan": "pro"}`}},
+		{"attribute removed by a merge", func() error {
+			return u.MergeCustomAttributes(email.ID, map[string]any{"city": nil})
+		}, []string{`contact.attributes_changed {"plan": "pro"}`}},
+		{"missing attribute removed by a merge", func() error {
+			return u.MergeCustomAttributes(email.ID, map[string]any{"city": nil})
+		}, nil},
+		{"attribute removed", func() error { return u.RemoveCustomAttribute(email.ID, "plan") }, []string{"contact.attributes_changed {}"}},
+		{"missing attribute removed", func() error { return u.RemoveCustomAttribute(email.ID, "plan") }, nil},
 		{"details edited", func() error {
 			return u.UpdateContact(email.ID, *newContact("ann@example.com", "" /** extID **/, "Ann", "Ode"), false /** removeAvatar **/)
 		}, []string{"contact.updated"}},

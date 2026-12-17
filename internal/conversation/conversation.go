@@ -128,6 +128,12 @@ type Manager struct {
 	continuityConfig           ContinuityConfig
 	subjectRefFormat           string
 	aiAgent                    AIAgentEngine
+	customAttributeStore       customAttributeStore
+}
+
+type savedAttributes struct {
+	CustomAttributes json.RawMessage `db:"custom_attributes"`
+	Changed          bool            `db:"changed"`
 }
 
 type replyNotificationGroup struct {
@@ -196,6 +202,8 @@ type userStore interface {
 	GetChannelRecipient(contactID int, channel, accountID string) (string, error)
 	LinkChannelIdentity(contactID int, channel, identifier string) (int, error)
 	SendContactWebhook(event wmodels.WebhookEvent, id int)
+	SaveCustomAttributes(id int, attributes map[string]any, replace bool) error
+	RemoveCustomAttribute(id int, key string) error
 }
 
 type mediaStore interface {
@@ -368,6 +376,9 @@ type queries struct {
 	ClaimUnassignedConversation         *sqlx.Stmt `query:"claim-unassigned-conversation"`
 	UpdateConversationAssignedTeam      *sqlx.Stmt `query:"update-conversation-assigned-team"`
 	UpdateConversationCustomAttributes  *sqlx.Stmt `query:"update-conversation-custom-attributes"`
+	MergeConversationCustomAttributes   *sqlx.Stmt `query:"merge-conversation-custom-attributes"`
+	RemoveConversationCustomAttribute   *sqlx.Stmt `query:"remove-conversation-custom-attribute"`
+	UpdateConversationSubject           *sqlx.Stmt `query:"update-conversation-subject"`
 	UpdateConversationPriority          *sqlx.Stmt `query:"update-conversation-priority"`
 	UpdateConversationStatus            *sqlx.Stmt `query:"update-conversation-status"`
 	UpdateConversationLastMessage       *sqlx.Stmt `query:"update-conversation-last-message"`
@@ -1325,6 +1336,9 @@ func (c *Manager) SetConversationTags(uuid string, action string, tagNames []str
 	}
 
 	c.BroadcastConversationUpdate(uuid, map[string]any{"tags": newTags})
+	if c.automation != nil && (len(prevTags) != len(newTags) || slices.ContainsFunc(prevTags, func(tag string) bool { return !slices.Contains(newTags, tag) })) {
+		c.automation.EvaluateConversationUpdateRulesByID(0 /** conversationID **/, uuid, amodels.EventConversationTagsChange, actor)
+	}
 
 	return nil
 }
@@ -1681,8 +1695,8 @@ func (m *Manager) ApplySLA(conversation models.Conversation, policyID int, actor
 // ApplyAction applies an action to a conversation, this can be called from multiple packages across the app to perform actions on conversations.
 // all actions are executed on behalf of the provided user if the user is not provided, system user is used.
 func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversation, user umodels.User) error {
-	// CSAT has no value; notify carries its data in dedicated fields.
-	if len(action.Value) == 0 && action.Type != amodels.ActionSendCSAT && action.Type != amodels.ActionNotify {
+	if len(action.Value) == 0 && !slices.Contains([]string{amodels.ActionSendCSAT, amodels.ActionNotify,
+		amodels.ActionUnassignUser, amodels.ActionUnassignTeam, amodels.ActionClearTags}, action.Type) {
 		m.lo.Warn("empty value for action", "type", action.Type, "conversation_uuid", conv.UUID)
 		return fmt.Errorf("empty value for action %s", action.Type)
 	}
@@ -1703,6 +1717,25 @@ func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversatio
 	)
 
 	switch action.Type {
+	case amodels.ActionUnassignUser:
+		return m.UnassignConversationUser(conv.UUID, user)
+	case amodels.ActionUnassignTeam:
+		return m.RemoveConversationAssignee(conv.UUID, models.AssigneeTypeTeam, user)
+	case amodels.ActionClearTags:
+		return m.SetConversationTags(conv.UUID, amodels.ActionSetTags, []string{}, user)
+	case amodels.ActionSetSubject:
+		subject := strings.TrimSpace(action.Value[0])
+		if subject == "" {
+			return fmt.Errorf("set subject action requires a subject")
+		}
+		if _, err := m.q.UpdateConversationSubject.Exec(conv.UUID, subject); err != nil {
+			return fmt.Errorf("updating conversation subject: %w", err)
+		}
+		m.BroadcastConversationUpdate(conv.UUID, map[string]any{"subject": subject})
+		return nil
+	case amodels.ActionSetContactAttribute, amodels.ActionRemoveContactAttribute,
+		amodels.ActionSetConversationAttribute, amodels.ActionRemoveConversationAttribute:
+		return m.applyCustomAttributeAction(action, conv, user)
 	case amodels.ActionAssignTeam:
 		teamID, err := strconv.Atoi(action.Value[0])
 		if err != nil {
@@ -1946,12 +1979,16 @@ func (m *Manager) UnassignConversationUser(uuid string, actor umodels.User) erro
 	return nil
 }
 
-// RemoveConversationAssignee removes assigned user from a conversation.
+// RemoveConversationAssignee clears the assigned user or team, and does nothing when it is already empty.
 func (m *Manager) RemoveConversationAssignee(uuid, typ string, actor umodels.User) error {
 	prev, prevErr := m.GetConversationListItem(uuid)
-	if _, err := m.q.RemoveConversationAssignee.Exec(uuid, typ); err != nil {
+	res, err := m.q.RemoveConversationAssignee.Exec(uuid, typ)
+	if err != nil {
 		m.lo.Error("error removing conversation assignee", "error", err)
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUpdatingConversation"), nil)
+	}
+	if removed, _ := res.RowsAffected(); removed == 0 {
+		return nil
 	}
 	m.afterAssigneeRemoved(uuid, typ, actor, prev, prevErr)
 	return nil
@@ -2055,7 +2092,7 @@ func (m *Manager) UpdateCSATResponse(uuid string, rating int, feedback string, m
 		return err
 	}
 	if response, err := m.csatStore.Get(uuid); err != nil {
-		m.lo.Error("error fetching CSAT response for webhook", "csat_uuid", uuid, "error", err)
+		m.lo.Error("error fetching submitted CSAT response", "csat_uuid", uuid, "error", err)
 	} else {
 		m.sendConversationWebhook(wmodels.EventCSATSubmitted, response.ConversationID, "" /** uuid **/, map[string]any{
 			"rating":       response.Rating,
@@ -2063,6 +2100,9 @@ func (m *Manager) UpdateCSATResponse(uuid string, rating int, feedback string, m
 			"meta":         response.Meta,
 			"submitted_at": response.ResponseTimestamp,
 		})
+		if m.automation != nil {
+			m.automation.EvaluateConversationUpdateRulesByID(response.ConversationID, "" /** conversationUUID **/, amodels.EventConversationCSATSubmitted, umodels.User{} /** actor **/)
+		}
 	}
 	var messages []models.Message
 	if err := m.q.GetCSATMessages.Select(&messages, uuid); err != nil {
@@ -2089,7 +2129,7 @@ func (m *Manager) DeleteConversation(uuid string) error {
 	return nil
 }
 
-// UpdateConversationCustomAttributes updates the custom attributes of a conversation.
+// UpdateConversationCustomAttributes replaces the custom attributes of a conversation.
 func (c *Manager) UpdateConversationCustomAttributes(uuid string, customAttributes map[string]any, actor umodels.User) error {
 	jsonb, err := json.Marshal(customAttributes)
 	if err != nil {
@@ -2101,15 +2141,36 @@ func (c *Manager) UpdateConversationCustomAttributes(uuid string, customAttribut
 		c.lo.Error("error updating conversation custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if rows, _ := res.RowsAffected(); rows == 0 {
-		return nil
+	if rows, _ := res.RowsAffected(); rows > 0 {
+		c.sendAttributesChangedWebhook(uuid, customAttributes, actor.ID)
 	}
-	c.sendConversationWebhook(wmodels.EventConversationAttributesChanged, 0 /** id **/, uuid, map[string]any{
-		"custom_attributes": customAttributes,
-		"actor_id":          actor.ID,
-	})
 	// Broadcast the custom attributes update.
 	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": customAttributes})
+	if c.automation != nil {
+		c.automation.EvaluateConversationUpdateRulesByID(0 /** conversationID **/, uuid, amodels.EventConversationAttributesChange, actor)
+	}
+	return nil
+}
+
+// MergeConversationCustomAttributes merges the given attributes into the saved ones and removes those sent as nil.
+func (c *Manager) MergeConversationCustomAttributes(uuid string, customAttributes map[string]any, actor umodels.User) error {
+	jsonb, err := json.Marshal(customAttributes)
+	if err != nil {
+		c.lo.Error("error marshalling custom attributes", "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	var saved savedAttributes
+	if err := c.q.MergeConversationCustomAttributes.Get(&saved, uuid, jsonb); err != nil {
+		c.lo.Error("error merging conversation custom attributes", "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if saved.Changed {
+		c.sendAttributesChangedWebhook(uuid, saved.CustomAttributes, actor.ID)
+	}
+	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": saved.CustomAttributes})
+	if c.automation != nil {
+		c.automation.EvaluateConversationUpdateRulesByID(0 /** conversationID **/, uuid, amodels.EventConversationAttributesChange, actor)
+	}
 	return nil
 }
 
@@ -2128,6 +2189,13 @@ func (m *Manager) SendAIHandedOffWebhook(conversationUUID string, assistantID in
 		"assistant_name": assistantName,
 		"reason":         reason,
 		"actor_id":       actorID,
+	})
+}
+
+func (m *Manager) sendAttributesChangedWebhook(uuid string, attributes any, actorID int) {
+	m.sendConversationWebhook(wmodels.EventConversationAttributesChanged, 0 /** id **/, uuid, map[string]any{
+		"custom_attributes": attributes,
+		"actor_id":          actorID,
 	})
 }
 

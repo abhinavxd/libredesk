@@ -1,10 +1,13 @@
 package conversation
 
 import (
+	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,10 +17,13 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/automation/models"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/csat"
+	customAttribute "github.com/abhinavxd/libredesk/internal/custom_attribute"
+	custommodels "github.com/abhinavxd/libredesk/internal/custom_attribute/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	slaModels "github.com/abhinavxd/libredesk/internal/sla/models"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
+	"github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -26,6 +32,9 @@ import (
 	"github.com/abhinavxd/libredesk/internal/ws"
 	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/jmoiron/sqlx/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
@@ -82,6 +91,17 @@ func (w *unassignWebhook) TriggerEvent(event wmodels.WebhookEvent, _ any) {
 
 func (s assigneeSettingsStore) Get(string) (types.JSONText, error) {
 	return types.JSONText(s.blockAwayReassigning), nil
+}
+
+type countingWebhook struct {
+	webhookStore
+	unassigned int
+}
+
+func (w *countingWebhook) TriggerEvent(event wmodels.WebhookEvent, _ any) {
+	if event == wmodels.EventConversationUnassigned {
+		w.unassigned++
+	}
 }
 
 func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
@@ -224,6 +244,388 @@ func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAutomationCustomAttributeActions(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "automation_attributes")
+	for _, tc := range []struct {
+		name, scope, dataType, value string
+		want                         any
+	}{
+		{"text", "conversation", "text", "Café 日本語", "Café 日本語"},
+		{"number", "conversation", "number", "1.5", float64(1.5)},
+		{"zero", "contact", "number", "0", float64(0)},
+		{"false", "conversation", "checkbox", "false", false},
+		{"date", "contact", "date", "2026-10-25", "2026-10-25"},
+		{"list", "contact", "list", "vip", "vip"},
+		{"link", "conversation", "link", "https://example.com", "https://example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attribute, err := m.customAttributeStore.(*customAttribute.Manager).Create(custommodels.CustomAttribute{
+				Name: tc.name, Key: "field_" + tc.name, AppliesTo: tc.scope, DataType: tc.dataType, Values: []string{"vip", "standard"}, Description: "Test",
+			})
+			require.NoError(t, err)
+			id := attribute.ID
+			actionType, removeType := amodels.ActionSetConversationAttribute, amodels.ActionRemoveConversationAttribute
+			if tc.scope == "contact" {
+				actionType, removeType = amodels.ActionSetContactAttribute, amodels.ActionRemoveContactAttribute
+			}
+			for range 2 {
+				err = m.ApplyAction(amodels.RuleAction{Type: actionType, Value: []string{strconv.Itoa(id), tc.value}}, conv, actor)
+				require.NoError(t, err)
+			}
+			fresh, err := m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+			require.NoError(t, err)
+			raw := fresh.CustomAttributes
+			if tc.scope == "contact" {
+				raw = fresh.Contact.CustomAttributes
+			}
+			var values map[string]any
+			require.NoError(t, json.Unmarshal(raw, &values))
+			require.Equal(t, tc.want, values["field_"+tc.name])
+			require.Equal(t, "untouched", values["keep"])
+			for range 2 {
+				require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: removeType, Value: []string{strconv.Itoa(id)}}, conv, actor))
+			}
+			fresh, err = m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+			require.NoError(t, err)
+			raw = fresh.CustomAttributes
+			if tc.scope == "contact" {
+				raw = fresh.Contact.CustomAttributes
+			}
+			values = nil
+			require.NoError(t, json.Unmarshal(raw, &values))
+			_, exists := values["field_"+tc.name]
+			require.False(t, exists)
+			require.Equal(t, "untouched", values["keep"])
+		})
+	}
+	attribute, err := m.customAttributeStore.(*customAttribute.Manager).Create(custommodels.CustomAttribute{
+		Name: "Scoped", Key: "scoped", AppliesTo: "contact", DataType: "text", Description: "Test", Values: []string{},
+	})
+	require.NoError(t, err)
+	id := attribute.ID
+	require.Error(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetConversationAttribute, Value: []string{strconv.Itoa(id), "wrong scope"}}, conv, actor))
+	for _, id := range []string{"", "0", "-1", "invalid", "999999999"} {
+		require.Error(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetContactAttribute, Value: []string{id, "value"}}, conv, actor))
+	}
+	require.Error(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetContactAttribute, Value: []string{strconv.Itoa(id)}}, conv, actor))
+}
+
+func TestAutomationAssignmentSubjectAndTagActions(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "automation_actions")
+	var teamID int
+	require.NoError(t, m.db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Support', 'Manual') RETURNING id`))
+	for _, action := range []string{amodels.ActionUnassignUser, amodels.ActionUnassignTeam} {
+		t.Run(action, func(t *testing.T) {
+			_, err := m.db.Exec(`UPDATE conversations SET assigned_user_id = $1, assigned_team_id = $2 WHERE id = $3`, actor.ID, teamID, conv.ID)
+			require.NoError(t, err)
+			for range 2 {
+				require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: action}, conv, actor))
+			}
+			fresh, err := m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+			require.NoError(t, err)
+			if action == amodels.ActionUnassignUser {
+				require.False(t, fresh.AssignedUserID.Valid)
+				require.Equal(t, teamID, fresh.AssignedTeamID.Int)
+			} else {
+				require.False(t, fresh.AssignedTeamID.Valid)
+				require.Equal(t, actor.ID, fresh.AssignedUserID.Int)
+			}
+		})
+	}
+	require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetSubject, Value: []string{"Updated subject"}}, conv, actor))
+	fresh, err := m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+	require.NoError(t, err)
+	require.Equal(t, "Updated subject", fresh.Subject.String)
+	require.Error(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetSubject, Value: []string{"  "}}, conv, actor))
+	_, err = m.db.Exec(`INSERT INTO tags (name) VALUES ('vip'), ('billing')`)
+	require.NoError(t, err)
+	require.NoError(t, m.SetConversationTags(conv.UUID, amodels.ActionAddTags, []string{"vip", "billing"}, actor))
+	for range 2 {
+		require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionClearTags}, conv, actor))
+	}
+	var remaining int
+	require.NoError(t, m.db.Get(&remaining, `SELECT COUNT(*) FROM conversation_tags WHERE conversation_id = $1`, conv.ID))
+	require.Zero(t, remaining)
+}
+
+func TestAutomationAttributeValueValidation(t *testing.T) {
+	for _, tc := range []struct{ dataType, value string }{
+		{"number", "NaN"}, {"number", "Inf"}, {"number", "text"},
+		{"checkbox", "0"}, {"date", "2026-02-30"}, {"list", "missing"}, {"unknown", "value"},
+	} {
+		t.Run(tc.dataType+"/"+tc.value, func(t *testing.T) {
+			_, err := parseAutomationAttributeValue(custommodels.CustomAttribute{DataType: tc.dataType, Values: []string{"vip"}}, tc.value)
+			require.Error(t, err)
+		})
+	}
+	_, err := parseAutomationAttributeValue(custommodels.CustomAttribute{DataType: "text", Regex: "^valid$"}, "invalid")
+	require.Error(t, err)
+	_, err = parseAutomationAttributeValue(custommodels.CustomAttribute{DataType: "text", Regex: "["}, "value")
+	require.Error(t, err)
+}
+
+func TestAutomationSLABreachConditionData(t *testing.T) {
+	m, conv, _ := automationActionFixture(t, "automation_sla_data")
+	var policyID, appliedID int
+	require.NoError(t, m.db.Get(&policyID, `INSERT INTO sla_policies (name, first_response_time, resolution_time) VALUES ('Test policy', '1h', '4h') RETURNING id`))
+	require.NoError(t, m.db.Get(&appliedID, `INSERT INTO applied_slas (conversation_id, sla_policy_id, first_response_deadline_at)
+		VALUES ($1, $2, NOW() - INTERVAL '1 hour') RETURNING id`, conv.ID, policyID))
+	fresh, err := m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+	require.NoError(t, err)
+	require.True(t, fresh.SLABreached)
+	_, err = m.db.Exec(`UPDATE applied_slas SET first_response_met_at = first_response_deadline_at - INTERVAL '1 minute' WHERE id = $1`, appliedID)
+	require.NoError(t, err)
+	fresh, err = m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+	require.NoError(t, err)
+	require.False(t, fresh.SLABreached)
+	_, err = m.db.Exec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at)
+		VALUES ($1, $2, 'next_response', NOW() - INTERVAL '1 hour')`, appliedID, policyID)
+	require.NoError(t, err)
+	fresh, err = m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+	require.NoError(t, err)
+	require.True(t, fresh.SLABreached)
+}
+
+func TestAutomationSLACompletionTimes(t *testing.T) {
+	m, conv, _ := automationActionFixture(t, "automation_sla_completion")
+	var policyID int
+	require.NoError(t, m.db.Get(&policyID, `INSERT INTO sla_policies (name, first_response_time, resolution_time) VALUES ('Test policy', '1h', '4h') RETURNING id`))
+	deadline := time.Now().Add(-time.Hour).Truncate(time.Second)
+	var id int
+	require.NoError(t, m.db.Get(&id, `INSERT INTO applied_slas (conversation_id, sla_policy_id, first_response_deadline_at, resolution_deadline_at)
+		VALUES ($1, $2, $3, $3) RETURNING id`, conv.ID, policyID, deadline))
+	early := deadline.Add(-time.Minute)
+	late := deadline.Add(time.Minute)
+	for _, tc := range []struct {
+		name              string
+		reply, resolution time.Time
+		breached          bool
+	}{
+		{"on time", early, early, false},
+		{"exact deadline", deadline, deadline, false},
+		{"late reply", late, early, true},
+		{"late resolution", early, late, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m.db.MustExec(`UPDATE conversations SET first_reply_at = $2, resolved_at = $3 WHERE id = $1`, conv.ID, tc.reply, tc.resolution)
+			m.db.MustExec(`UPDATE applied_slas SET first_response_met_at = NULL, resolution_met_at = NULL WHERE id = $1`, id)
+			check := func() {
+				t.Helper()
+				fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+				require.NoError(t, err)
+				assert.Equal(t, tc.breached, fresh.SLABreached)
+			}
+			check()
+			if !tc.breached {
+				m.db.MustExec(`UPDATE applied_slas SET first_response_met_at = NOW(), resolution_met_at = NOW() WHERE id = $1`, id)
+				check()
+			}
+		})
+	}
+}
+
+func TestAutomationChangeEvents(t *testing.T) {
+	data, err := os.ReadFile("../automation/testdata/rules.json")
+	require.NoError(t, err)
+	var rules map[string]amodels.RuleRecord
+	require.NoError(t, json.Unmarshal(data, &rules))
+
+	for _, tc := range []struct {
+		name  string
+		rules []string
+	}{
+		{"tags", []string{"tags"}},
+		{"conversation", []string{"conversation"}},
+		{"contact", []string{"contact"}},
+		{"csat", []string{"csat"}},
+		{"handoff_contact", []string{"contact"}},
+		{"handoff_both", []string{"contact", "conversation"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, conv, actor := automationActionFixture(t, "automation_events_"+tc.name)
+			// The saved actions refer to attribute definitions by ID, while conditions use keys.
+			m.db.MustExec(`INSERT INTO custom_attribute_definitions (id, name, description, applies_to, key, data_type, regex, regex_hint) VALUES
+				(101, 'Automation contact flag', '', 'contact', 'automation_contact', 'checkbox', '', ''),
+				(102, 'Automation conversation flag', '', 'conversation', 'automation_conversation', 'checkbox', '', ''),
+				(103, 'Automation amount', '', 'conversation', 'automation_amount', 'number', '', '')`)
+			for _, name := range tc.rules {
+				_, err := m.automation.CreateRule(rules[name])
+				require.NoError(t, err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				m.automation.Run(ctx, 1 /** workerCount **/)
+				close(done)
+			}()
+			t.Cleanup(func() {
+				cancel()
+				<-done
+				m.automation.Close()
+			})
+
+			switch tc.name {
+			case "tags":
+				m.db.MustExec(`INSERT INTO tags (name) VALUES ('Billing, refunds')`)
+				require.NoError(t, m.SetConversationTags(conv.UUID, amodels.ActionAddTags, []string{"Billing, refunds"}, actor))
+			case "conversation":
+				m.db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE id = $2`, actor.ID, conv.ID)
+				require.NoError(t, m.UpdateConversationCustomAttributes(conv.UUID, map[string]any{"automation_conversation": false}, actor))
+			case "contact":
+				var teamID int
+				require.NoError(t, m.db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Support', 'Manual') RETURNING id`))
+				m.db.MustExec(`UPDATE conversations SET assigned_team_id = $1 WHERE id = $2`, teamID, conv.ID)
+				require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: amodels.ActionSetContactAttribute, Value: []string{"101", "false"}}, conv, actor))
+			case "handoff_contact", "handoff_both":
+				m.db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE id = $2`, actor.ID, conv.ID)
+				conv.AssignedUserID = null.IntFrom(actor.ID)
+				form := models.ChatForm{ContactAttributes: map[string]any{"automation_contact": false}}
+				if tc.name == "handoff_both" {
+					form.ConversationAttributes = map[string]any{"automation_conversation": false}
+				}
+				require.NoError(t, m.db.Get(&form.HandoffPromptID, `INSERT INTO conversation_messages
+					(type, status, conversation_id, sender_id, sender_type, content, meta)
+					VALUES ('outgoing', 'sent', $1, $2, 'agent', 'Please fill the form', '{"handoff_form_pending":true}') RETURNING id`, conv.ID, actor.ID))
+				require.NoError(t, m.SubmitHandoffForm(conv, form))
+				m.EvaluateHandoffFormRules(conv, form)
+			case "csat":
+				csats, err := csat.New(csat.Opts{DB: m.db, Lo: m.lo, I18n: m.i18n})
+				require.NoError(t, err)
+				m.csatStore = csats
+				response, err := csats.Create(conv.ID)
+				require.NoError(t, err)
+				require.NoError(t, m.UpdateCSATResponse(response.UUID, 0 /** rating **/, "Need help", nil /** meta **/))
+			}
+
+			require.EventuallyWithT(t, func(check *assert.CollectT) {
+				fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+				require.NoError(check, err)
+				switch tc.name {
+				case "tags":
+					assert.Equal(check, "Refund requested", fresh.Subject.String)
+					assert.JSONEq(check, "[]", string(fresh.Tags.JSON))
+				case "conversation":
+					assert.JSONEq(check, `{"keep":"untouched","automation_contact":false}`, string(fresh.Contact.CustomAttributes))
+					assert.JSONEq(check, `{}`, string(fresh.CustomAttributes))
+					assert.False(check, fresh.AssignedUserID.Valid)
+				case "contact":
+					assert.JSONEq(check, `{"keep":"untouched","automation_amount":0}`, string(fresh.CustomAttributes))
+					assert.JSONEq(check, `{"keep":"untouched"}`, string(fresh.Contact.CustomAttributes))
+					assert.False(check, fresh.AssignedTeamID.Valid)
+				case "handoff_contact", "handoff_both":
+					assert.JSONEq(check, `{"keep":"untouched","automation_amount":0}`, string(fresh.CustomAttributes))
+					assert.Equal(check, tc.name == "handoff_contact", fresh.AssignedUserID.Valid)
+				case "csat":
+					assert.Equal(check, "Customer needs help", fresh.Subject.String)
+				}
+			}, 2*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+func TestAutomationUnassignRunsOnce(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "automation_unassign_once")
+	webhook := &countingWebhook{}
+	m.webhookStore = webhook
+	var teamID int
+	require.NoError(t, m.db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Support', 'Manual') RETURNING id`))
+	m.db.MustExec(`UPDATE conversations SET assigned_user_id = $1, assigned_team_id = $2 WHERE id = $3`, actor.ID, teamID, conv.ID)
+	for _, action := range []string{amodels.ActionUnassignUser, amodels.ActionUnassignTeam} {
+		require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: action}, conv, actor))
+	}
+	require.Equal(t, 1, webhook.unassigned)
+	before, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+	require.NoError(t, err)
+	require.False(t, before.AssignedUserID.Valid)
+	require.False(t, before.AssignedTeamID.Valid)
+
+	for _, action := range []string{amodels.ActionUnassignUser, amodels.ActionUnassignTeam} {
+		require.NoError(t, m.ApplyAction(amodels.RuleAction{Type: action}, conv, actor))
+	}
+	after, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+	require.NoError(t, err)
+	require.Equal(t, 1, webhook.unassigned)
+	require.True(t, before.UpdatedAt.Equal(after.UpdatedAt))
+}
+
+func TestLastIncomingTime(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "automation_last_incoming")
+	require.False(t, conv.LastIncomingAt.Valid)
+	insert := func(kind, senderType string, senderID int, hoursAgo int) {
+		m.db.MustExec(`INSERT INTO conversation_messages (type, status, conversation_id, sender_id, sender_type, content, created_at)
+			VALUES ($1, 'sent', $2, $3, $4, 'Hello', NOW() - make_interval(hours => $5))`, kind, conv.ID, senderID, senderType, hoursAgo)
+	}
+	insert(models.MessageIncoming, models.SenderTypeContact, conv.ContactID, 72)
+	insert(models.MessageIncoming, models.SenderTypeContact, conv.ContactID, 50)
+	insert(models.MessageOutgoing, models.SenderTypeAgent, actor.ID, 1)
+	fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now().Add(-50*time.Hour), fresh.LastIncomingAt.Time, time.Minute)
+	require.False(t, fresh.ContactLastInboundAt.Valid, "only WhatsApp messages open the reply window")
+}
+
+func TestAutomationPublicMessageTimestamps(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "automation_public_message")
+	publicAt := time.Now().Add(-26 * time.Hour).Truncate(time.Millisecond)
+	_, err := m.db.Exec(`UPDATE conversations SET last_message_at = $2, last_interaction_at = $2,
+		last_message_sender = 'contact', last_interaction_sender = 'contact' WHERE id = $1`, conv.ID, publicAt)
+	require.NoError(t, err)
+	for _, kind := range []string{models.MessageOutgoing, models.MessageActivity} {
+		message := models.Message{
+			ConversationID: conv.ID, ConversationUUID: conv.UUID, SenderID: actor.ID,
+			SenderType: models.SenderTypeAgent, Type: kind, Private: true, Content: "Internal update",
+		}
+		require.NoError(t, m.InsertMessage(&message))
+		fresh, err := m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+		require.NoError(t, err)
+		require.True(t, publicAt.Equal(fresh.LastInteractionAt.Time))
+		require.Equal(t, "contact", fresh.LastInteractionSender.String)
+		require.True(t, fresh.LastMessageAt.Time.After(publicAt))
+		require.Equal(t, "agent", fresh.LastMessageSender.String)
+	}
+	publicReply := models.Message{
+		ConversationID: conv.ID, ConversationUUID: conv.UUID, SenderID: actor.ID,
+		SenderType: models.SenderTypeAgent, Type: models.MessageOutgoing, Status: models.MessageStatusSent, Content: "Public reply",
+	}
+	require.NoError(t, m.InsertMessage(&publicReply))
+	fresh, err := m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+	require.NoError(t, err)
+	require.True(t, fresh.LastInteractionAt.Time.After(publicAt))
+	require.Equal(t, "agent", fresh.LastInteractionSender.String)
+}
+
+func automationActionFixture(t *testing.T, name string) (*Manager, models.Conversation, umodels.User) {
+	t.Helper()
+	db := testutil.NewDB(t, name)
+	lo := logf.New(logf.Opts{Level: logf.ErrorLevel})
+	lang := testutil.NewI18n(t)
+	users, err := user.New(lang, user.Opts{DB: db, Lo: &lo})
+	require.NoError(t, err)
+	attributes, err := customAttribute.New(customAttribute.Opts{DB: db, Lo: &lo, I18n: lang})
+	require.NoError(t, err)
+	inboxes, err := inbox.New(&lo, db, lang, "0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+	engine, err := automation.New(automation.Opts{DB: db, Lo: &lo, I18n: lang})
+	require.NoError(t, err)
+	m := &Manager{db: db, lo: &lo, i18n: lang, userStore: users, inboxStore: inboxes, automation: engine,
+		customAttributeStore: attributes, webhookStore: whatsAppReplyWebhook{}, wsHub: ws.NewHub(&lo, users),
+		mediaStore: whatsAppReplyMedia{}, template: &template.Manager{}}
+	require.NoError(t, dbutil.ScanSQLFile("queries.sql", &m.q, db, efs))
+	engine.SetConversationStore(m)
+	var contactID, actorID, inboxID int
+	require.NoError(t, db.Get(&contactID, `INSERT INTO users (type, first_name, last_name, custom_attributes)
+		VALUES ('contact', 'Customer', '', '{"keep":"untouched"}') RETURNING id`))
+	require.NoError(t, db.Get(&actorID, `INSERT INTO users (type, first_name, last_name, email) VALUES ('agent', 'Agent', '', 'System') RETURNING id`))
+	require.NoError(t, db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Test chat', 'livechat') RETURNING id`))
+	var uuid string
+	require.NoError(t, db.Get(&uuid, `INSERT INTO conversations (contact_id, inbox_id, status_id, subject, custom_attributes)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE category = 'open' LIMIT 1), 'Original', '{"keep":"untouched"}') RETURNING uuid`, contactID, inboxID))
+	conv, err := m.GetConversation(0 /** id **/, uuid, "" /** refNum **/)
+	require.NoError(t, err)
+	engine.SetSystemUserID(actorID)
+	return m, conv, umodels.User{ID: actorID, FirstName: "Agent"}
 }
 
 func TestDisabledAgentGetsNoConversations(t *testing.T) {
@@ -848,6 +1250,7 @@ func TestConversationWebhooks(t *testing.T) {
 		db: db, lo: &lo, i18n: lang, userStore: users, inboxStore: inboxes, teamStore: webhookTeamStore{}, slaStore: webhookSLAStore{},
 		automation: rules, mediaStore: whatsAppReplyMedia{}, webhookStore: webhooks, wsHub: ws.NewHub(&lo, nil /** userStore **/),
 	}
+	rules.SetConversationStore(m)
 	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 		t.Fatal(err)
 	}
@@ -970,6 +1373,54 @@ func TestConversationWebhooks(t *testing.T) {
 			t.Fatal(err)
 		}
 		expectNone(t, wmodels.EventConversationAttributesChanged)
+		for _, wantSent := range []bool{true, false} {
+			if err := m.MergeConversationCustomAttributes(conv.UUID, map[string]any{"plan": nil}, actor); err != nil {
+				t.Fatal(err)
+			}
+			if wantSent {
+				expect(t, wmodels.EventConversationAttributesChanged, conv.UUID, map[string]any{"custom_attributes": json.RawMessage(`{"seats": 3}`), "actor_id": agent})
+			} else {
+				expectNone(t, wmodels.EventConversationAttributesChanged)
+			}
+		}
+	})
+
+	t.Run("custom attributes changed by a rule", func(t *testing.T) {
+		attributes, err := customAttribute.New(customAttribute.Opts{DB: db, Lo: &lo, I18n: lang})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.customAttributeStore = attributes
+		conv := newConversation("Open")
+		conv.ContactID = contact
+		for _, tt := range []struct {
+			appliesTo, set, remove string
+			event                  wmodels.WebhookEvent
+		}{
+			{"conversation", amodels.ActionSetConversationAttribute, amodels.ActionRemoveConversationAttribute, wmodels.EventConversationAttributesChanged},
+			{"contact", amodels.ActionSetContactAttribute, amodels.ActionRemoveContactAttribute, wmodels.EventContactAttributesChanged},
+		} {
+			var id int
+			if err := db.Get(&id, `INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type, regex, regex_hint) VALUES ('Plan', '', $1, 'plan', 'text', '', '') RETURNING id`, tt.appliesTo); err != nil {
+				t.Fatal(err)
+			}
+			set := amodels.RuleAction{Type: tt.set, Value: []string{fmt.Sprint(id), "pro"}}
+			remove := amodels.RuleAction{Type: tt.remove, Value: []string{fmt.Sprint(id)}}
+			for i, action := range []amodels.RuleAction{set, set, remove, remove} {
+				if err := m.applyCustomAttributeAction(action, conv, actor); err != nil {
+					t.Fatal(err)
+				}
+				var count int
+				for _, sent := range webhooks.take() {
+					if sent.event == tt.event {
+						count++
+					}
+				}
+				if want := 1 - i%2; count != want {
+					t.Fatalf("%s number %d sent %d webhooks, want %d", action.Type, i+1, count, want)
+				}
+			}
+		}
 	})
 
 	t.Run("sla applied, sla breached and ai handoff", func(t *testing.T) {
@@ -1050,4 +1501,18 @@ func TestWhatsAppStatusWebhooks(t *testing.T) {
 			t.Fatalf("%s sent no provider: %s", tt.name, sent[0].message.Meta)
 		}
 	}
+}
+
+func TestConversationCustomAttributesMergeAndReplace(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "update_conversation_attributes")
+	saved := func() string {
+		fresh, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+		require.NoError(t, err)
+		return string(fresh.CustomAttributes)
+	}
+	require.NoError(t, m.MergeConversationCustomAttributes(conv.UUID, map[string]any{"plan": "basic", "paid": false}, actor))
+	require.NoError(t, m.MergeConversationCustomAttributes(conv.UUID, map[string]any{"plan": nil}, actor))
+	assert.JSONEq(t, `{"keep":"untouched","paid":false}`, saved())
+	require.NoError(t, m.UpdateConversationCustomAttributes(conv.UUID, map[string]any{"plan": "pro"}, actor))
+	assert.JSONEq(t, `{"plan":"pro"}`, saved())
 }

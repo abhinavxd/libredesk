@@ -740,7 +740,7 @@ func handleUpdateConversationtags(r *fastglue.Request) error {
 	return r.SendEnvelope(true)
 }
 
-// handleUpdateConversationCustomAttributes updates custom attributes of a conversation.
+// handleUpdateConversationCustomAttributes replaces the custom attributes of a conversation, or merges them when merge=true.
 func handleUpdateConversationCustomAttributes(r *fastglue.Request) error {
 	var (
 		app        = r.Context.(*App)
@@ -764,13 +764,18 @@ func handleUpdateConversationCustomAttributes(r *fastglue.Request) error {
 	}
 
 	// Update custom attributes.
-	if err := app.conversation.UpdateConversationCustomAttributes(uuid, attributes, user); err != nil {
+	if r.RequestCtx.QueryArgs().GetBool("merge") {
+		err = app.conversation.MergeConversationCustomAttributes(uuid, attributes, user)
+	} else {
+		err = app.conversation.UpdateConversationCustomAttributes(uuid, attributes, user)
+	}
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(true)
 }
 
-// handleUpdateContactCustomAttributes updates custom attributes of a contact.
+// handleUpdateContactCustomAttributes adds to the custom attributes of a contact, and removes those sent as null when merge=true.
 func handleUpdateContactCustomAttributes(r *fastglue.Request) error {
 	var (
 		app        = r.Context.(*App)
@@ -792,11 +797,21 @@ func handleUpdateContactCustomAttributes(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.user.SaveCustomAttributes(conversation.ContactID, attributes, false); err != nil {
+	if r.RequestCtx.QueryArgs().GetBool("merge") {
+		err = app.user.MergeCustomAttributes(conversation.ContactID, attributes)
+	} else {
+		err = app.user.SaveCustomAttributes(conversation.ContactID, attributes, false /** replace **/)
+	}
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	// Broadcast update.
-	app.conversation.BroadcastContactUpdate(conversation.ContactID, map[string]any{"custom_attributes": attributes})
+	// The request may hold only some attributes, so broadcast the full saved set.
+	if contact, err := app.user.Get(conversation.ContactID, "" /** email **/, []string{} /** userType **/); err != nil {
+		app.lo.Error("error fetching contact to broadcast custom attributes", "contact_id", conversation.ContactID, "error", err)
+	} else {
+		app.conversation.BroadcastContactUpdate(conversation.ContactID, map[string]any{"custom_attributes": contact.CustomAttributes})
+	}
+	app.automation.EvaluateConversationUpdateRulesByID(conversation.ID, uuid, models.EventConversationContactAttributesChange, user)
 	return r.SendEnvelope(true)
 }
 

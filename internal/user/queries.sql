@@ -141,6 +141,20 @@ updated_at = now()
 WHERE id = $1
 RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
+-- name: merge-custom-attributes
+-- Attributes sent as null are removed.
+UPDATE users
+SET custom_attributes = jsonb_strip_nulls(COALESCE(custom_attributes, '{}'::jsonb) || $2),
+updated_at = now()
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
+
+-- name: remove-custom-attribute
+UPDATE users
+SET custom_attributes = custom_attributes - $2::text, updated_at = NOW()
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
+
 -- name: update-avatar
 UPDATE users  
 SET avatar_url = $2, updated_at = now()

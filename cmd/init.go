@@ -749,7 +749,7 @@ func initEmailInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrS
 		Lo:                 lo,
 		AuthStatusCallback: authStatusHook,
 		TokenRefreshCallback: func(inboxID int, saved, updated *imodels.OAuthConfig) error {
-			return mgr.UpdateOAuthConfig(inboxID, imodels.AuthTypeOAuth2, saved, updated)
+			return mgr.UpdateOAuthConfig(inboxID, imodels.AuthTypeOAuth2, saved, updated, "" /** username **/)
 		},
 		AliasVerificationCallback: func(ctx context.Context, token, from string) error {
 			return mgr.CompleteAliasVerification(ctx, inboxRecord.ID, token, from)
