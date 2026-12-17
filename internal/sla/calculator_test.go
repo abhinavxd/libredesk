@@ -366,6 +366,19 @@ func TestCalculateDeadline(t *testing.T) {
 			expectedResult: time.Date(2023, 10, 11, 9, 30, 0, 0, locUTC),
 		},
 		{
+			name:       "Partial minute before closing counts across the weekend",
+			startTime:  time.Date(2023, 10, 13, 16, 59, 30, 0, locUTC),
+			slaMinutes: 1,
+			businessHours: models.BusinessHours{
+				Hours: mustMarshalJSON(map[string]models.WorkingHours{
+					"Friday": {Open: "09:00", Close: "17:00"},
+					"Monday": {Open: "09:00", Close: "17:00"},
+				}),
+			},
+			timeZone:       "UTC",
+			expectedResult: time.Date(2023, 10, 16, 9, 0, 30, 0, locUTC),
+		},
+		{
 			name:       "Start at End-of-Day",
 			startTime:  time.Date(2023, 10, 10, 23, 59, 0, 0, locUTC),
 			slaMinutes: 1,

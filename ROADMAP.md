@@ -5,9 +5,9 @@ One app for email, live chat, WhatsApp, and more — self-hosted, with no per-se
 
 ## In Progress
 - Customer portal for managing tickets
+- Advanced conversation reports
 - Contact merging
 - 2FA for password login
-- Advanced conversation reports
 - Telegram channel
 
 ## Planned

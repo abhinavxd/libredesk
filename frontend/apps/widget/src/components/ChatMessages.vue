@@ -126,7 +126,7 @@
               <MessageAttachment class="mt-1" :attachments="message.attachments" />
 
               <PreChatForm
-                v-if="message.uuid === pendingHandoffMessageUUID"
+                v-if="message.uuid === chatStore.pendingHandoffMessageUUID"
                 handoff-mode
                 :is-submitting="props.handoffFormSubmitting"
                 class="mt-3 border-t border-border pt-3"
@@ -341,10 +341,6 @@ const suggestedReplyMessageUUID = computed(() => {
     return lastMessage.uuid
   }
   return ''
-})
-const pendingHandoffMessageUUID = computed(() => {
-  const lastMessage = chatStore.getCurrentConversationLastMessage
-  return lastMessage?.meta?.handoff_form_pending ? lastMessage.uuid : ''
 })
 
 const getMessageTime = (timestamp) => {

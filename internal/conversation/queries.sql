@@ -243,6 +243,8 @@ SELECT
    c.snoozed_until,
    c.assigned_user_id,
    c.assigned_team_id,
+   at.name AS assigned_team_name,
+   assignee.email AS assignee_email,
    CASE WHEN assignee.id IS NULL THEN 'null'::json ELSE json_build_object(
        'id', assignee.id,
        'first_name', assignee.first_name,
@@ -283,13 +285,14 @@ SELECT
    ct.phone_number as "contact.phone_number",
    ct.phone_number_country_code as "contact.phone_number_country_code",
    ct.country as "contact.country",
+   ct.meta as "contact.meta",
    ct.custom_attributes as "contact.custom_attributes",
    ct.enabled as "contact.enabled",
    ct.last_active_at as "contact.last_active_at",
    ct.last_login_at as "contact.last_login_at",
    ct.external_user_id as "contact.external_user_id",
    (SELECT json_agg(json_build_object('channel', cci.channel, 'identifier', cci.identifier))
-      FROM contact_channel_identities cci WHERE cci.contact_id = ct.id) as "contact.channel_identities",
+      FROM contact_channel_identities cci WHERE cci.contact_id = ct.id AND cci.retired_at IS NULL) as "contact.channel_identities",
    as_latest.first_response_deadline_at,
    as_latest.resolution_deadline_at,
    as_latest.id as applied_sla_id,
@@ -559,7 +562,12 @@ LIMIT 200;
 SELECT uuid from conversations where id = $1;
 
 -- name: get-conversation-inbox-contact
-SELECT inbox_id, contact_id FROM conversations WHERE uuid = $1;
+SELECT c.inbox_id, c.contact_id, COALESCE(i.config->>'waba_id', '') AS waba_id, EXISTS (
+    SELECT 1 FROM contact_channel_identities
+    WHERE contact_id = c.contact_id AND channel = 'whatsapp'
+) AS has_whatsapp_history
+FROM conversations c JOIN inboxes i ON i.id = c.inbox_id
+WHERE c.uuid = $1;
 
 -- name: update-conversation-assigned-user
 UPDATE conversations
@@ -1122,6 +1130,13 @@ SELECT conversation_id
 FROM conversation_messages
 WHERE source_id = ANY($1::text []);
 
+-- name: get-whatsapp-inbound-message
+SELECT m.conversation_id, u.enabled
+FROM conversation_messages m
+JOIN conversations c ON c.id = m.conversation_id
+JOIN users u ON u.id = c.contact_id
+WHERE m.source_id = $1 AND m.type = 'incoming';
+
 -- name: update-message-status
 UPDATE conversation_messages SET status = $1::message_status, updated_at = NOW()
 WHERE uuid = $2 AND NOT ($1 = 'sent' AND status = 'failed');
@@ -1176,9 +1191,12 @@ SET status = CASE WHEN m.status != 'failed' THEN $2::message_status ELSE m.statu
     END,
     updated_at = NOW()
 FROM conversations c
-WHERE m.source_id = $1
-  AND c.id = m.conversation_id
-RETURNING m.uuid, m.id, m.created_at, c.uuid AS conversation_uuid, m.status, m.meta;
+JOIN inboxes i ON i.id = c.inbox_id
+WHERE m.source_id = $1 AND m.type = 'outgoing'
+  AND c.id = m.conversation_id AND i.channel = 'whatsapp'
+  AND ($4 = '' OR i.config->>'waba_id' = $4)
+  AND ($5 = '' OR i.config->>'phone_number_id' = $5)
+RETURNING m.uuid, m.id, m.created_at, c.uuid AS conversation_uuid, m.status, m.meta, c.contact_id AS message_receiver_id;
 
 -- name: get-whatsapp-read-receipt-target
 SELECT cm.source_id, c.inbox_id
@@ -1227,10 +1245,47 @@ WHERE contact_id = $1
 ORDER BY last_resolved_at DESC
 LIMIT 1;
 
--- name: clear-message-handoff-form-pending
-UPDATE conversation_messages
-SET meta = meta || '{"handoff_form_pending": false}'::jsonb, updated_at = NOW()
-WHERE uuid = $1 AND COALESCE((meta->>'handoff_form_pending')::boolean, false);
+-- name: get-pending-handoff-prompt
+-- Older prompts have no field list and use the current form settings.
+SELECT id, CASE WHEN meta ? 'handoff_form_fields'
+    THEN ARRAY(SELECT jsonb_array_elements_text(meta->'handoff_form_fields')) END AS fields
+FROM conversation_messages
+WHERE conversation_id = $1 AND sender_id = $2 AND meta @> '{"handoff_form_pending": true}'
+ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- name: submit-handoff-form
+-- Reject a stale form if the visitor became a contact or the conversation changed hands.
+WITH pending AS (
+    UPDATE conversation_messages
+    SET meta = meta || '{"handoff_form_pending": false}'::jsonb, updated_at = NOW()
+    WHERE id = (
+        SELECT m.id
+        FROM conversation_messages m
+        JOIN conversations c ON c.id = m.conversation_id
+        JOIN users u ON u.id = c.contact_id
+        WHERE c.id = $1 AND c.contact_id = $2 AND c.assigned_user_id = $3 AND u.type = $4
+          AND m.type IN ('incoming', 'outgoing') AND NOT m.private
+          AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
+        ORDER BY m.created_at DESC, m.id DESC
+        LIMIT 1
+        FOR UPDATE OF c, u
+    )
+    AND id = $11 AND sender_id = $3 AND meta @> '{"handoff_form_pending": true}'
+    RETURNING conversation_id
+), saved_contact AS (
+    UPDATE users
+    SET first_name = COALESCE(NULLIF($5, ''), first_name),
+        email = CASE WHEN type = 'visitor' THEN COALESCE(NULLIF($6, ''), email) ELSE email END,
+        phone_number = COALESCE(NULLIF($7, ''), phone_number),
+        phone_number_country_code = COALESCE(NULLIF($8, ''), phone_number_country_code),
+        custom_attributes = custom_attributes || $9::jsonb,
+        updated_at = NOW()
+    WHERE id = $2 AND EXISTS (SELECT 1 FROM pending)
+)
+UPDATE conversations
+SET custom_attributes = custom_attributes || $10::jsonb, updated_at = NOW()
+WHERE id = (SELECT conversation_id FROM pending)
+RETURNING custom_attributes;
 
 -- name: get-offline-livechat-conversations
 SELECT
