@@ -540,7 +540,7 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 		// re-check who is assigned instead of trusting the pre-run snapshot.
 		fresh, err := m.convo.GetConversation(conv.ID, "", "")
 		if err == nil && (!fresh.AssignedUserID.Valid || int(fresh.AssignedUserID.Int) != assistant.UserID) {
-			m.recordEvent(assistant.ID, conv.ID, "handoff")
+			m.recordHandoff(conv, assistant, note)
 			return
 		}
 	}
@@ -550,7 +550,13 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 			return
 		}
 	}
+	m.recordHandoff(conv, assistant, note)
+}
+
+// recordHandoff runs once the assistant no longer holds the conversation.
+func (m *Manager) recordHandoff(conv cmodels.Conversation, assistant models.Assistant, reason string) {
 	m.recordEvent(assistant.ID, conv.ID, "handoff")
+	m.convo.SendAIHandedOffWebhook(conv.UUID, assistant.ID, assistant.Name, reason, assistant.UserID)
 }
 
 func (m *Manager) actorUser(a models.Assistant) umodels.User {

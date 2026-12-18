@@ -2,7 +2,8 @@
 UPDATE conversations
 SET snoozed_until = NULL, status_id = (SELECT id FROM conversation_statuses WHERE name = 'Open')
 WHERE snoozed_until <= NOW()
-  AND status_id = (SELECT id FROM conversation_statuses WHERE name = 'Snoozed');
+  AND status_id = (SELECT id FROM conversation_statuses WHERE name = 'Snoozed')
+RETURNING uuid;
 
 -- name: insert-conversation
 -- $11 = rate limit window start (timestamptz), $12 = max conversations (0 = unlimited)
@@ -812,20 +813,22 @@ WHERE uuid = $1 AND assigned_user_id = $2 AND status_id IN (SELECT id FROM conve
 UPDATE conversations
 SET custom_attributes = $2,
     updated_at = NOW()
-WHERE uuid = $1;
+WHERE uuid = $1 AND custom_attributes IS DISTINCT FROM $2;
 
 -- name: merge-conversation-custom-attributes
 -- Attributes sent as null are removed.
 UPDATE conversations
 SET custom_attributes = jsonb_strip_nulls(custom_attributes || $2::jsonb), updated_at = NOW()
 WHERE uuid = $1
-RETURNING custom_attributes;
+RETURNING custom_attributes,
+    (SELECT old.custom_attributes IS DISTINCT FROM conversations.custom_attributes FROM conversations old WHERE old.id = conversations.id) AS changed;
 
 -- name: remove-conversation-custom-attribute
 UPDATE conversations
 SET custom_attributes = custom_attributes - $2::text, updated_at = NOW()
 WHERE uuid = $1
-RETURNING custom_attributes;
+RETURNING custom_attributes,
+    (SELECT old.custom_attributes IS DISTINCT FROM conversations.custom_attributes FROM conversations old WHERE old.id = conversations.id) AS changed;
 
 -- name: update-conversation-subject
 UPDATE conversations
@@ -879,7 +882,8 @@ WHERE
   AND status_id IN (
     SELECT id FROM conversation_statuses WHERE name NOT IN ('Open')
   )
-RETURNING id;
+-- The subquery reads the row from before this statement.
+RETURNING id, (SELECT s.name FROM conversations old JOIN conversation_statuses s ON s.id = old.status_id WHERE old.id = conversations.id) AS previous_status;
 
 -- name: get-conversation-by-message-id
 SELECT
@@ -1175,7 +1179,7 @@ UPDATE conversation_messages m
 SET status = 'pending',
     source_id = CASE WHEN inb.channel = 'whatsapp' THEN NULL ELSE m.source_id END,
     meta = COALESCE(m.meta, '{}'::jsonb)
-             - 'provider_status' - 'provider_status_updated_at' - 'provider_sent_at'
+             - 'provider' - 'provider_status' - 'provider_status_updated_at' - 'provider_sent_at'
              - 'provider_delivered_at' - 'provider_read_at' - 'provider_failed_at'
              - 'provider_failure_reason',
     updated_at = NOW()
@@ -1224,7 +1228,8 @@ WHERE m.source_id = $1 AND m.type = 'outgoing'
   AND c.id = m.conversation_id AND i.channel = 'whatsapp'
   AND ($4 = '' OR i.config->>'waba_id' = $4)
   AND ($5 = '' OR i.config->>'phone_number_id' = $5)
-RETURNING m.uuid, m.id, m.created_at, c.uuid AS conversation_uuid, m.status, m.meta, c.contact_id AS message_receiver_id;
+RETURNING m.uuid, m.id, m.created_at, c.uuid AS conversation_uuid, m.status, m.meta, c.contact_id AS message_receiver_id,
+  (SELECT (old.status, old.meta) IS DISTINCT FROM (m.status, m.meta) FROM conversation_messages old WHERE old.id = m.id) AS changed;
 
 -- name: get-whatsapp-read-receipt-target
 SELECT cm.source_id, c.inbox_id
@@ -1309,11 +1314,17 @@ WITH pending AS (
         custom_attributes = custom_attributes || $9::jsonb,
         updated_at = NOW()
     WHERE id = $2 AND EXISTS (SELECT 1 FROM pending)
+    RETURNING
+        (SELECT to_jsonb(old) - '{updated_at,custom_attributes}'::text[] != to_jsonb(users) - '{updated_at,custom_attributes}'::text[] FROM users old WHERE old.id = users.id) AS changed,
+        (SELECT old.custom_attributes IS DISTINCT FROM users.custom_attributes FROM users old WHERE old.id = users.id) AS attributes_changed
 )
 UPDATE conversations
 SET custom_attributes = custom_attributes || $10::jsonb, updated_at = NOW()
 WHERE id = (SELECT conversation_id FROM pending)
-RETURNING custom_attributes;
+RETURNING custom_attributes,
+    (SELECT old.custom_attributes != conversations.custom_attributes FROM conversations old WHERE old.id = conversations.id) AS attributes_changed,
+    COALESCE((SELECT changed FROM saved_contact), false) AS contact_changed,
+    COALESCE((SELECT attributes_changed FROM saved_contact), false) AS contact_attributes_changed;
 
 -- name: get-offline-livechat-conversations
 SELECT

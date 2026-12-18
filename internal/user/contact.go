@@ -11,6 +11,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 )
@@ -69,12 +70,13 @@ func (u *Manager) CreateContact(user *models.User) error {
 		u.lo.Error("error creating contact", "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	u.SendContactWebhook(wmodels.EventContactCreated, user.ID)
 	return nil
 }
 
 // UpdateContactBasicInfo updates only the name, email and phone of a contact.
 func (u *Manager) UpdateContactBasicInfo(id int, firstName, lastName, email, phoneNumber, phoneNumberCountryCode string) error {
-	if _, err := u.q.UpdateContactBasicInfo.Exec(id, firstName, lastName, strings.ToLower(strings.TrimSpace(email)), phoneNumber, phoneNumberCountryCode); err != nil {
+	if _, err := u.updateContactRow(wmodels.EventContactUpdated, u.q.UpdateContactBasicInfo, id, firstName, lastName, strings.ToLower(strings.TrimSpace(email)), phoneNumber, phoneNumberCountryCode); err != nil {
 		u.lo.Error("error updating contact basic info", "error", err)
 		return fmt.Errorf("updating contact basic info: %w", err)
 	}
@@ -83,7 +85,7 @@ func (u *Manager) UpdateContactBasicInfo(id int, firstName, lastName, email, pho
 
 func (u *Manager) UpdateContact(id int, user models.User, removeAvatar bool) error {
 	user.Email = null.NewString(strings.ToLower(strings.TrimSpace(user.Email.String)), user.Email.Valid)
-	if _, err := u.q.UpdateContact.Exec(id, user.FirstName, user.LastName, user.Email, removeAvatar, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country); err != nil {
+	if _, err := u.updateContactRow(wmodels.EventContactUpdated, u.q.UpdateContact, id, user.FirstName, user.LastName, user.Email, removeAvatar, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return envelope.NewError(envelope.InputError, u.i18n.T("contact.alreadyExistsWithEmail"), nil)
 		}
@@ -95,6 +97,14 @@ func (u *Manager) UpdateContact(id int, user models.User, removeAvatar bool) err
 
 // DeleteContact permanently deletes a contact or visitor; conversations, messages, and notes are removed by DB cascades.
 func (u *Manager) DeleteContact(id int) error {
+	var (
+		contact    models.User
+		contactErr error
+		notify     = u.hasSubscribers(wmodels.EventContactDeleted)
+	)
+	if notify {
+		contact, contactErr = u.GetContactOrVisitor(id, "" /** email **/)
+	}
 	res, err := u.q.DeleteContact.Exec(id)
 	if err != nil {
 		u.lo.Error("error deleting contact", "contact_id", id, "error", err)
@@ -102,6 +112,9 @@ func (u *Manager) DeleteContact(id int) error {
 	}
 	if rows, _ := res.RowsAffected(); rows == 0 {
 		return envelope.NewError(envelope.NotFoundError, u.i18n.T("validation.notFoundUser"), nil)
+	}
+	if notify && contactErr == nil {
+		u.sendContactDeletedWebhook(contact, 0 /** mergedIntoID **/)
 	}
 	return nil
 }
@@ -165,6 +178,7 @@ func (u *Manager) reuseContact(user *models.User) error {
 
 	err = u.q.InsertContactIfAbsent.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL, user.ExternalUserID, user.CustomAttributes).Scan(&user.ID)
 	if err == nil {
+		u.SendContactWebhook(wmodels.EventContactCreated, user.ID)
 		return nil
 	}
 	if err != sql.ErrNoRows {
@@ -210,11 +224,13 @@ func (u *Manager) syncContact(user *models.User) error {
 			return err
 		}
 
+		var created, changed bool
 		// Upsert by ext_id - creates new or updates email/name on ext_id conflict.
-		if err := u.q.InsertContactWithExtID.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL, user.ExternalUserID, user.CustomAttributes, user.PhoneNumber, user.PhoneNumberCountryCode).Scan(&user.ID); err != nil {
+		if err := u.q.InsertContactWithExtID.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL, user.ExternalUserID, user.CustomAttributes, user.PhoneNumber, user.PhoneNumberCountryCode).Scan(&user.ID, &created, &changed); err != nil {
 			u.lo.Error("error inserting contact with external ID", "error", err)
 			return fmt.Errorf("inserting contact with external ID: %w", err)
 		}
+		u.sendContactSavedWebhook(user.ID, created, changed)
 		return nil
 	}
 
@@ -239,11 +255,13 @@ func (u *Manager) syncContact(user *models.User) error {
 		return err
 	}
 
+	var created, changed bool
 	// No ext_id contact for this email - insert new, or update the existing no-ext-id contact's name.
-	if err := u.q.InsertContactNoExtID.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL).Scan(&user.ID); err != nil {
+	if err := u.q.InsertContactNoExtID.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL).Scan(&user.ID, &created, &changed); err != nil {
 		u.lo.Error("error inserting contact", "error", err)
 		return fmt.Errorf("insert contact: %w", err)
 	}
+	u.sendContactSavedWebhook(user.ID, created, changed)
 	return nil
 }
 
@@ -312,7 +330,7 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 	}
 	owner := owners[0].ContactID
 
-	var rotated bool
+	var rotated, phoneSet bool
 	for i, newID := range current {
 		oldID := previous[i]
 		if newID == "" || newID == oldID {
@@ -327,8 +345,12 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 			return fmt.Errorf("linking channel identity: %w", err)
 		}
 		if linkedID == owner && phone {
-			if _, err := tx.Stmtx(u.q.SetContactPhoneIfMissing).Exec(owner, newID, "" /** countryCode **/); err != nil {
+			res, err := tx.Stmtx(u.q.SetContactPhoneIfMissing).Exec(owner, newID, "" /** countryCode **/)
+			if err != nil {
 				return fmt.Errorf("setting contact phone number: %w", err)
+			}
+			if rows, _ := res.RowsAffected(); rows > 0 {
+				phoneSet = true
 			}
 		} else if linkedID == owner {
 			if _, err := tx.Stmtx(u.q.RegisterChannelAccount).Exec(linkedID, channel, newID, change.AccountID, oldID); err != nil {
@@ -348,7 +370,13 @@ func (u *Manager) UpdateChannelIdentities(channel string, change ChannelIdentity
 			return fmt.Errorf("retiring channel phone: %w", err)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if phoneSet {
+		u.SendContactWebhook(wmodels.EventContactUpdated, owner)
+	}
+	return nil
 }
 
 // UpsertContactByChannelIdentity creates a contact only if the channel identifier is still unclaimed.
@@ -372,6 +400,8 @@ func (u *Manager) UpsertContactByChannelIdentity(channel, identifier, firstName,
 		if _, err := u.q.DeleteOrphanedContact.Exec(insertedID.Int64); err != nil {
 			u.lo.Error("error deleting orphaned contact after identity race", "user_id", insertedID.Int64, "error", err)
 		}
+	} else if insertedID.Valid {
+		u.SendContactWebhook(wmodels.EventContactCreated, id)
 	}
 	return id, nil
 }
@@ -387,9 +417,13 @@ func (u *Manager) SetContactPhoneIfMissing(id int, phone, countryCode string) er
 	if id == 0 || phone == "" {
 		return nil
 	}
-	if _, err := u.q.SetContactPhoneIfMissing.Exec(id, phone, countryCode); err != nil {
+	res, err := u.q.SetContactPhoneIfMissing.Exec(id, phone, countryCode)
+	if err != nil {
 		u.lo.Error("error setting contact phone number", "id", id, "error", err)
 		return fmt.Errorf("setting contact phone number: %w", err)
+	}
+	if rows, _ := res.RowsAffected(); rows > 0 {
+		u.SendContactWebhook(wmodels.EventContactUpdated, id)
 	}
 	return nil
 }
@@ -457,9 +491,22 @@ func (u *Manager) UpdateContactNameIfDefault(id int, firstName, lastName, defaul
 	if id == 0 || firstName == "" {
 		return nil
 	}
-	if _, err := u.q.UpdateContactNameIfDefault.Exec(id, firstName, lastName, defaultName); err != nil {
+	res, err := u.q.UpdateContactNameIfDefault.Exec(id, firstName, lastName, defaultName)
+	if err != nil {
 		u.lo.Error("error updating contact name", "id", id, "error", err)
 		return fmt.Errorf("updating contact name: %w", err)
 	}
+	if rows, _ := res.RowsAffected(); rows > 0 {
+		u.SendContactWebhook(wmodels.EventContactUpdated, id)
+	}
 	return nil
+}
+
+// sendContactSavedWebhook sends created or updated for an upserted contact, and nothing when no value changed.
+func (u *Manager) sendContactSavedWebhook(id int, created, changed bool) {
+	if created {
+		u.SendContactWebhook(wmodels.EventContactCreated, id)
+	} else if changed {
+		u.SendContactWebhook(wmodels.EventContactUpdated, id)
+	}
 }
