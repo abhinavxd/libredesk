@@ -613,6 +613,17 @@ func (lc *LiveChat) RemoveClient(c *Client) bool {
 	return false
 }
 
+// ConnectedClients returns the total number of active live chat client connections.
+func (lc *LiveChat) ConnectedClients() int {
+	lc.clientsMutex.RLock()
+	defer lc.clientsMutex.RUnlock()
+	total := 0
+	for _, clients := range lc.clients {
+		total += len(clients)
+	}
+	return total
+}
+
 // BroadcastTypingToClients broadcasts typing status to specific widget clients for a conversation.
 func (lc *LiveChat) BroadcastTypingToClients(conversationUUID string, contactID int, isTyping bool) {
 	lc.clientsMutex.RLock()

@@ -345,6 +345,16 @@ func (m *Manager) SetWhatsAppTemplateStore(s WhatsAppTemplateStore) {
 	m.whatsappTemplate = s
 }
 
+// IncomingQueueStats returns the current depth and capacity of the incoming message queue.
+func (m *Manager) IncomingQueueStats() (depth, capacity int) {
+	return len(m.incomingMessageQueue), cap(m.incomingMessageQueue)
+}
+
+// OutgoingQueueStats returns the current depth and capacity of the outgoing message queue.
+func (m *Manager) OutgoingQueueStats() (depth, capacity int) {
+	return len(m.outgoingMessageQueue), cap(m.outgoingMessageQueue)
+}
+
 type queries struct {
 	LockCampaignDelivery     *sqlx.Stmt `query:"lock-campaign-delivery"`
 	CompleteCampaignDelivery *sqlx.Stmt `query:"complete-campaign-delivery"`

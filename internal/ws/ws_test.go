@@ -191,3 +191,25 @@ func offlineTestHub() (*Hub, *fakeUserStore) {
 	h.offlineGrace = 20 * time.Millisecond
 	return h, store
 }
+
+func TestHubConnectedClients(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	hub := NewHub(&lo, nil)
+
+	c1 := &Client{ID: 1, Hub: hub}
+	c2 := &Client{ID: 1, Hub: hub}
+	c3 := &Client{ID: 2, Hub: hub}
+
+	hub.AddClient(c1)
+	hub.AddClient(c2)
+	hub.AddClient(c3)
+
+	if got := hub.ConnectedClients(); got != 3 {
+		t.Fatalf("ConnectedClients() = %d, want 3", got)
+	}
+
+	hub.RemoveClient(c2)
+	if got := hub.ConnectedClients(); got != 2 {
+		t.Fatalf("ConnectedClients() after remove = %d, want 2", got)
+	}
+}

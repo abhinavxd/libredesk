@@ -116,6 +116,11 @@ func (s *Service) worker(ctx context.Context) {
 	}
 }
 
+// QueueStats returns the current depth and capacity of the notification message channel.
+func (s *Service) QueueStats() (depth, capacity int) {
+	return len(s.messageChannel), cap(s.messageChannel)
+}
+
 // Close signals service to stop, closes the message channel and
 // waits for all goroutine workers to finish.
 func (s *Service) Close() {

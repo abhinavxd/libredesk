@@ -82,6 +82,11 @@ type EmailInbox interface {
 	StartAliasVerification(string, string) error
 }
 
+// ClientCounter is an optional interface for inboxes that track active client connections.
+type ClientCounter interface {
+	ConnectedClients() int
+}
+
 // MessageStore defines methods for storing and processing messages.
 type MessageStore interface {
 	MessageExists(string) (bool, error)
@@ -864,6 +869,22 @@ func (m *Manager) CloseLiveChatClients() int {
 		n++
 	}
 	return n
+}
+
+// LiveChatConnections returns the total number of connected clients across all live chat inboxes.
+func (m *Manager) LiveChatConnections() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	total := 0
+	for _, inb := range m.inboxes {
+		if inb.Channel() != ChannelLiveChat {
+			continue
+		}
+		if cc, ok := inb.(ClientCounter); ok {
+			total += cc.ConnectedClients()
+		}
+	}
+	return total
 }
 
 // stopInbox cancels the receiver for a single inbox, waits for its goroutine

@@ -147,6 +147,16 @@ func New(opts Opts, aiManager *ai.Manager, convo *conversation.Manager, inboxMan
 	return m, nil
 }
 
+// QueueStats returns the current depth and capacity of the AI agent conversation queue.
+func (m *Manager) QueueStats() (depth, capacity int) {
+	return len(m.queue), cap(m.queue)
+}
+
+// MiningQueueStats returns the current depth and capacity of the AI agent mining queue.
+func (m *Manager) MiningQueueStats() (depth, capacity int) {
+	return len(m.miningQueue), cap(m.miningQueue)
+}
+
 // GetAssistants returns all assistants with their knowledge links.
 func (m *Manager) GetAssistants() ([]models.Assistant, error) {
 	assistants := []models.Assistant{}
