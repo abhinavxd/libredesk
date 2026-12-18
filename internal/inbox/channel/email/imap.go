@@ -713,7 +713,12 @@ func (e *Email) processFullMessage(client *imapclient.Client, item imapclient.Fe
 
 // applyOriginalSender selects the first usable configured header while preserving the actual From in message metadata.
 func (e *Email) applyOriginalSender(envelope *enmime.Envelope, message *models.IncomingMessage) error {
-	for _, header := range e.originalSenderHeaders {
+	headers := e.originalSenderHeaders
+	// Mail sent from the inbox's own address, such as a site contact form, names the customer only in Reply-To.
+	if e.ReceivesAddress(message.Contact.Email.String) && !slices.ContainsFunc(headers, func(h string) bool { return strings.EqualFold(h, "Reply-To") }) {
+		headers = append(slices.Clone(headers), "Reply-To")
+	}
+	for _, header := range headers {
 		addresses, err := enmime.ParseAddressList(envelope.GetHeader(header))
 		if err != nil {
 			continue

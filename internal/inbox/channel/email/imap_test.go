@@ -2242,6 +2242,10 @@ func TestOriginalSenderHeaders(t *testing.T) {
 		{name: "case insensitive from", headers: []string{"fRoM", "Reply-To"}, raw: "Reply-To: customer@example.com\r\n", want: "forms@example.com"},
 		{name: "repeated from", headers: []string{"From", "From", "Reply-To"}, raw: "Reply-To: customer@example.com\r\n", want: "forms@example.com"},
 		{name: "owned from skipped", headers: []string{"From", "Reply-To"}, raw: "Reply-To: customer@example.com\r\n", want: "customer@example.com", wantHeader: "Reply-To", fromOwned: true},
+		{name: "owned from uses reply address without config", raw: "Reply-To: customer@example.com\r\n", want: "customer@example.com", wantHeader: "Reply-To", fromOwned: true},
+		{name: "owned from without reply address", fromOwned: true, want: "forms@example.com"},
+		{name: "owned from with owned reply address", raw: "Reply-To: support@example.com\r\n", fromOwned: true, want: "forms@example.com"},
+		{name: "owned from keeps configured priority", headers: []string{"X-Original-Sender"}, raw: "X-Original-Sender: other@example.com\r\nReply-To: customer@example.com\r\n", want: "other@example.com", wantHeader: "X-Original-Sender", fromOwned: true},
 		{name: "custom header before from", headers: []string{"X-Original-Sender", "From", "Reply-To"}, raw: "X-Original-Sender: other@example.com\r\nReply-To: customer@example.com\r\n", want: "other@example.com", wantHeader: "X-Original-Sender"},
 		{name: "blocked contact", headers: []string{"Reply-To"}, raw: "Reply-To: customer@example.com\r\n", blocked: true},
 	} {
