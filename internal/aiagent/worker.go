@@ -327,6 +327,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		ContactID:         conv.Contact.ID,
 		ContactExternalID: conv.Contact.ExternalUserID.String,
 		ContactType:       conv.Contact.Type,
+		ContactPhone:      conv.Contact.PhoneNumber.String,
 		ConversationUUID:  conv.UUID,
 		InboxID:           conv.InboxID,
 		ContactEmail:      func() string { return conv.Contact.Email.String },

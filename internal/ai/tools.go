@@ -129,6 +129,7 @@ type ToolContext struct {
 	ContactID         int
 	ContactExternalID string
 	ContactType       string
+	ContactPhone      string
 	ConversationUUID  string
 	InboxID           int
 	// ContactEmail is evaluated live per tool call (never snapshotted) so a contact whose email is
@@ -265,6 +266,9 @@ func (t *httpTool) Execute(ctx context.Context, args string) (string, error) {
 	}
 	if email := t.tctx.contactEmail(); email != "" {
 		req.Header.Set("X-Libredesk-Contact-Email", email)
+	}
+	if t.tctx.ContactPhone != "" {
+		req.Header.Set("X-Libredesk-Contact-Phone", t.tctx.ContactPhone)
 	}
 	req.Header.Set("X-Libredesk-Contact-Verified", strconv.FormatBool(t.tctx.verified()))
 	if t.tctx.ConversationUUID != "" {
