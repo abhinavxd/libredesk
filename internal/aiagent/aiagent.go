@@ -14,6 +14,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/ai"
 	"github.com/abhinavxd/libredesk/internal/aiagent/models"
 	"github.com/abhinavxd/libredesk/internal/conversation"
+	customAttribute "github.com/abhinavxd/libredesk/internal/custom_attribute"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -73,6 +74,7 @@ type Manager struct {
 	media    *media.Manager
 	setting  *setting.Manager
 	user     *user.Manager
+	attrs    *customAttribute.Manager
 	notifier *notifier.Service
 	redis    *redis.Client
 
@@ -110,7 +112,7 @@ type Opts struct {
 }
 
 // New creates the AI agent manager.
-func New(opts Opts, aiManager *ai.Manager, convo *conversation.Manager, inboxManager *inbox.Manager, mediaManager *media.Manager, settingManager *setting.Manager, userManager *user.Manager, notifierService *notifier.Service, rdb *redis.Client) (*Manager, error) {
+func New(opts Opts, aiManager *ai.Manager, convo *conversation.Manager, inboxManager *inbox.Manager, mediaManager *media.Manager, settingManager *setting.Manager, userManager *user.Manager, attributes *customAttribute.Manager, notifierService *notifier.Service, rdb *redis.Client) (*Manager, error) {
 	var q queries
 	if err := dbutil.ScanSQLFile("queries.sql", &q, opts.DB, efs); err != nil {
 		return nil, err
@@ -128,6 +130,7 @@ func New(opts Opts, aiManager *ai.Manager, convo *conversation.Manager, inboxMan
 		media:              mediaManager,
 		setting:            settingManager,
 		user:               userManager,
+		attrs:              attributes,
 		notifier:           notifierService,
 		redis:              rdb,
 		queue:              make(chan int, opts.QueueSize),

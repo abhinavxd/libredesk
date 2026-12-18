@@ -61,6 +61,26 @@ func TestTruncateRunes(t *testing.T) {
 	}
 }
 
+func TestTruncateRunesInvalidUTF8(t *testing.T) {
+	tests := []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"\xff\xfeabc", 2, "��"},
+		{"a\xffb", 2, "a�"},
+		{"a\xff", 2, "a\xff"},
+		{"a\xff", 3, "a\xff"},
+		{"aé\xff", 2, "aé"},
+		{"�x", 1, "�"},
+	}
+	for _, tt := range tests {
+		if got := TruncateRunes(tt.in, tt.limit); got != tt.want {
+			t.Errorf("TruncateRunes(%q, %d) = %q, want %q", tt.in, tt.limit, got, tt.want)
+		}
+	}
+}
+
 func TestWhatsAppPhoneForDialCode(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -586,9 +606,34 @@ func TestHTML2TextMarkdownLinks(t *testing.T) {
 			want: "Mail [billing](mailto:billing@example.com).",
 		},
 		{
-			name: "linked image becomes bare url",
+			name: "linked image keeps its description and url",
 			html: `<a href="https://x.io"><img src="cid:1" alt="Banner"></a>`,
-			want: "https://x.io",
+			want: "[Banner](https://x.io)",
+		},
+		{
+			name: "image description",
+			html: `<p><img src="cid:1" alt="Screenshot of the error"></p>`,
+			want: "Screenshot of the error",
+		},
+		{
+			name: "image without description",
+			html: `<img src="cid:1">`,
+			want: "[Image]",
+		},
+		{
+			name: "blank image description",
+			html: `<img src="cid:1" alt="   ">`,
+			want: "[Image]",
+		},
+		{
+			name: "image description entities stay literal",
+			html: `<img src="cid:1" alt="Error &amp; &lt;details&gt;">`,
+			want: "Error & <details>",
+		},
+		{
+			name: "text and multiple images",
+			html: `<p>Screenshot:</p><p><img src="cid:1" alt="First error"></p><p><img src="cid:2"></p>`,
+			want: "Screenshot:\n\nFirst error\n\n[Image]",
 		},
 		{
 			name: "bold kept as markdown",

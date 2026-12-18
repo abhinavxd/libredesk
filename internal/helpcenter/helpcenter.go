@@ -29,18 +29,22 @@ import (
 )
 
 const (
-	maxCollectionDepth = 3
-	defaultLocale      = "en"
-	defaultAccentColor = "#1f93ff"
-	maxCardAuthors     = 3
-	maxSearchQueryLen  = 200
-	maxSlugLen         = 200
-	maxNameLen         = 200
-	maxPageTitleLen    = 200
-	maxMetaDescLen     = 500
+	maxCollectionDepth  = 3
+	defaultLocale       = "en"
+	defaultAccentColor  = "#1f93ff"
+	maxCardAuthors      = 3
+	maxSearchQueryLen   = 200
+	maxSearchExcerptLen = 240
+	maxSlugLen          = 200
+	maxNameLen          = 200
+	maxPageTitleLen     = 200
+	maxMetaDescLen      = 500
 
 	// minSearchQueryLen mirrors the typeahead's floor; shorter terms miss the trigram index and seq-scan.
 	minSearchQueryLen = 2
+
+	// searchSnippetLead is how many characters a search preview keeps before the first query match.
+	searchSnippetLead = 60
 
 	// searchLogRetentionDays bounds both what insights read and what the cleaner keeps.
 	searchLogRetentionDays = 90
@@ -213,7 +217,6 @@ type queries struct {
 	GetPublishedArticlesByCollection *sqlx.Stmt `query:"get-published-articles-by-collection"`
 	SearchPublishedArticles          *sqlx.Stmt `query:"search-published-articles"`
 	IncrementArticleViewCount        *sqlx.Stmt `query:"increment-article-view-count"`
-	IncrementPublishedArticleView    *sqlx.Stmt `query:"increment-published-article-view-count"`
 
 	InsertArticleFeedback    *sqlx.Stmt `query:"insert-article-feedback"`
 	InsertSearchQuery        *sqlx.Stmt `query:"insert-search-query"`
@@ -436,6 +439,22 @@ func (m *Manager) GetCollectionByID(id int) (models.Collection, error) {
 		return collection, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return collection, nil
+}
+
+// GetCollectionPath returns a collection preceded by its ancestors, root first.
+func (m *Manager) GetCollectionPath(collection models.Collection) []models.Collection {
+	if collection.ID == 0 {
+		return nil
+	}
+	path := []models.Collection{collection}
+	for path[0].ParentID != nil && len(path) < maxCollectionDepth {
+		parent, err := m.GetCollectionByID(*path[0].ParentID)
+		if err != nil {
+			break
+		}
+		path = append([]models.Collection{parent}, path...)
+	}
+	return path
 }
 
 // CreateCollection creates a new collection; the help center row lock keeps a concurrent re-parent from pushing the new node past maxCollectionDepth.
@@ -1070,7 +1089,7 @@ func (m *Manager) GetPublishedCollectionLocales(helpCenterSlug, collectionSlug s
 	return locales, nil
 }
 
-// SearchPublishedArticles searches published articles in a help center, content trimmed to an excerpt, filtered to locale.
+// SearchPublishedArticles searches published articles in one locale and sets Content to a short plain-text preview.
 func (m *Manager) SearchPublishedArticles(helpCenterSlug, query, locale string, limit int) ([]models.Article, error) {
 	var articles = make([]models.Article, 0)
 	query = strings.TrimSpace(query)
@@ -1083,6 +1102,14 @@ func (m *Manager) SearchPublishedArticles(helpCenterSlug, query, locale string, 
 		m.lo.Error("error searching published articles", "error", err, "help_center_slug", helpCenterSlug)
 		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	match := searchMatcher(query)
+	for i := range articles {
+		if articles[i].Excerpt != "" {
+			articles[i].Content = articles[i].Excerpt
+			continue
+		}
+		articles[i].Content = searchSnippet(stringutil.HTMLPreviewText(articles[i].Content), match)
+	}
 	return articles, nil
 }
 
@@ -1090,12 +1117,6 @@ func (m *Manager) SearchPublishedArticles(helpCenterSlug, query, locale string, 
 func (m *Manager) IncrementArticleViewCount(id int) {
 	if _, err := m.q.IncrementArticleViewCount.Exec(id); err != nil {
 		m.lo.Error("error incrementing article view count", "error", err, "id", id)
-	}
-}
-
-func (m *Manager) IncrementPublishedArticleView(helpCenterSlug, articleSlug, locale string) {
-	if _, err := m.q.IncrementPublishedArticleView.Exec(helpCenterSlug, articleSlug, locale); err != nil {
-		m.lo.Error("error incrementing article view count", "error", err, "slug", articleSlug)
 	}
 }
 
@@ -1796,6 +1817,53 @@ func buildArticleSanitizer() *bluemonday.Policy {
 	// unrestricted policy wins, since any matching policy passes.
 	p.AllowAttrs("alt").OnElements("img")
 	return p
+}
+
+// searchSnippet cuts text to preview length, starting just before the first query match when the match would fall outside it.
+func searchSnippet(text string, match *regexp.Regexp) string {
+	var (
+		runes = []rune(text)
+		// Leaves room for both ellipses within maxSearchExcerptLen.
+		size  = maxSearchExcerptLen - 2
+		start = 0
+	)
+	if len(runes) <= size {
+		return text
+	}
+	if match != nil {
+		if loc := match.FindStringIndex(text); loc != nil {
+			if at := utf8.RuneCountInString(text[:loc[0]]); at > size-searchSnippetLead {
+				start = at - searchSnippetLead
+				for start < at && runes[start-1] != ' ' {
+					start++
+				}
+			}
+		}
+	}
+	end := min(start+size, len(runes))
+	out := strings.TrimSpace(string(runes[start:end]))
+	if start > 0 {
+		out = "…" + out
+	}
+	if end < len(runes) {
+		out += "…"
+	}
+	return out
+}
+
+// searchMatcher matches any query word of two or more characters, the same words the search page highlights.
+func searchMatcher(query string) *regexp.Regexp {
+	var words []string
+	for _, word := range strings.Fields(query) {
+		if utf8.RuneCountInString(word) > 1 {
+			words = append(words, regexp.QuoteMeta(word))
+		}
+	}
+	if len(words) == 0 {
+		return nil
+	}
+	match, _ := regexp.Compile("(?i)" + strings.Join(words, "|"))
+	return match
 }
 
 // prefixTSQuery builds an AND-ed prefix tsquery from the reader's search terms.

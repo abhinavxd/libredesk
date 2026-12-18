@@ -283,7 +283,6 @@ import { countryCodeKey, defaultCountryCode } from '@shared-ui/utils/phone.js'
 import { useWidgetStore } from '@widget/store/widget.js'
 import { useChatStore } from '@widget/store/chat.js'
 import { useUserStore } from '@widget/store/user.js'
-import { resolvePreChatForm } from '@widget/utils/preChatForm.js'
 import { useI18n } from 'vue-i18n'
 import { createPreChatFormSchema } from './preChatFormSchema.js'
 import api from '@widget/api/index.js'
@@ -316,26 +315,16 @@ const messageText = computed({
 })
 const formRef = ref(null)
 
-const config = computed(() =>
-  resolvePreChatForm(widgetStore.config?.prechat_form, userStore.isVisitor)
-)
-const preChatFormEnabled = computed(() => config.value.enabled || false)
-const formTitle = computed(() => config.value.title || '')
-const formFields = computed(() => config.value.fields || [])
-
-// Sort and filter enabled fields, excluding default fields if user has session token
+const formTitle = computed(() => chat.preChatForm.title || '')
 const sortedFields = computed(() => {
-  let fields = formFields.value.filter((field) => field.enabled)
-
-  // If user has session token, exclude default name, email and phone fields
-  if (props.excludeDefaultFields) {
-    fields = fields.filter((field) => !['name', 'email', 'phone'].includes(field.key))
-  }
-
+  const fields = chat.preChatForm.fields.filter(
+    (field) => !props.excludeDefaultFields || !['name', 'email', 'phone'].includes(field.key)
+  )
   return fields.sort((a, b) => (a.order || 0) - (b.order || 0))
 })
-
-const showForm = computed(() => preChatFormEnabled.value && sortedFields.value.length > 0)
+const showForm = computed(() =>
+  props.handoffMode ? chat.showHandoffForm : chat.preChatForm.enabled && sortedFields.value.length > 0
+)
 
 // Create form with dynamic schema based on fields
 const formSchema = computed(() => toTypedSchema(createPreChatFormSchema(t, sortedFields.value)))
@@ -424,7 +413,11 @@ const focusFirstField = () => {
   })
 }
 
-onMounted(focusFirstField)
+onMounted(async () => {
+  // An email reply can change the visitor's form while this tab stays open.
+  if (props.handoffMode && userStore.isVisitor) await userStore.refreshUserMeta()
+  focusFirstField()
+})
 watch(
   () => widgetStore.isOpen,
   (open) => {

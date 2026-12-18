@@ -62,7 +62,6 @@ import (
 	"github.com/knadh/koanf/v2"
 	"github.com/knadh/stuffbin"
 	"github.com/valyala/fasthttp"
-	"github.com/zerodha/fastcache/v4"
 	"github.com/zerodha/fastglue"
 	"github.com/zerodha/logf"
 )
@@ -142,7 +141,6 @@ type App struct {
 	clientIPHeader     string
 	redis              *redis.Client
 	db                 *sqlx.DB
-	fc                 *fastcache.FastCache
 	importer           *importer.Importer
 	whatsappTemplate   *whatsappTemplate.Manager
 	whatsappClient     *whatsappapi.Client
@@ -271,10 +269,11 @@ func main() {
 		notificationEmailQueue      = initNotificationEmailQueue(db, notifier, replyDeliveryChecker)
 		notifDispatcher             = initNotifDispatcher(userNotification, notificationPreference, pushNotification, notificationEmailQueue, wsHub, ko.Bool("notification.email.enabled"))
 		automation                  = initAutomationEngine(db, i18n)
-		ai                          = initAI(ctx, db, i18n, ssrfControl)
+		ai                          = initAI(ctx, db, i18n, ssrfControl, settings)
 		sla                         = initSLA(db, team, settings, businessHours, template, user, i18n, notifDispatcher)
 		conversation                = initConversations(i18n, sla, status, priority, wsHub, db, inbox, user, team, media, settings, csat, automation, template, webhook, notifDispatcher)
-		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, notifier, rdb)
+		attributes                  = initCustomAttribute(db, i18n)
+		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, attributes, notifier, rdb)
 		helpCenter                  = initHelpCenter(db, i18n, ai)
 		autoassigner                = initAutoAssigner(team, user, conversation)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
@@ -282,12 +281,14 @@ func main() {
 
 	wsHub.SetConversationStore(conversation)
 	automation.SetConversationStore(conversation)
+	automation.SetBusinessHoursChecker(sla.IsWithinBusinessHours)
 	systemUser, err := user.GetSystemUser()
 	if err != nil {
 		log.Fatalf("error fetching system user: %v", err)
 	}
 	automation.SetSystemUserID(systemUser.ID)
 	conversation.SetAIAgent(aiAgent)
+	conversation.SetCustomAttributeStore(attributes)
 
 	waClient := initWhatsAppClient()
 	waTemplates := initWhatsAppTemplates(db, i18n, waClient, inbox)
@@ -338,7 +339,7 @@ func main() {
 		automation:       automation,
 		businessHours:    businessHours,
 		activityLog:      initActivityLog(db, i18n),
-		customAttribute:  initCustomAttribute(db, i18n),
+		customAttribute:  attributes,
 		authz:            initAuthz(i18n),
 		view:             initView(db, i18n),
 		report:           initReport(db, i18n),
@@ -356,7 +357,6 @@ func main() {
 		rateLimit:        rateLimiter,
 		redis:            rdb,
 		db:               db,
-		fc:               initFastCache(rdb),
 		userNotification: userNotification,
 		whatsappClient:   waClient,
 		whatsappTemplate: waTemplates,
@@ -365,7 +365,6 @@ func main() {
 		wsHub:            wsHub,
 	}
 	app.consts.Store(constants)
-	helpCenterCacheOpts.Logger = log.New(helpCenterCacheLogWriter{lo: app.lo}, "", 0)
 
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
 	if err := ensureWhatsAppIngester(app); err != nil {

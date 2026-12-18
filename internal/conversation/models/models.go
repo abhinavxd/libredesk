@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -201,6 +202,8 @@ type Conversation struct {
 	LastReplyAt               null.Time              `db:"last_reply_at" json:"last_reply_at"`
 	AssignedUserID            null.Int               `db:"assigned_user_id" json:"assigned_user_id"`
 	AssignedTeamID            null.Int               `db:"assigned_team_id" json:"assigned_team_id"`
+	AssignedTeamName          null.String            `db:"assigned_team_name" json:"-"`
+	AssigneeEmail             null.String            `db:"assignee_email" json:"-"`
 	Assignee                  json.RawMessage        `db:"assignee" json:"assignee"`
 	WaitingSince              null.Time              `db:"waiting_since" json:"waiting_since"`
 	SnoozedUntil              null.Time              `db:"snoozed_until" json:"snoozed_until"`
@@ -224,6 +227,7 @@ type Conversation struct {
 	SlaPolicyName             null.String            `db:"sla_policy_name" json:"sla_policy_name"`
 	AppliedSLAID              null.Int               `db:"applied_sla_id" json:"applied_sla_id"`
 	NextSLADeadlineAt         null.Time              `db:"next_sla_deadline_at" json:"next_sla_deadline_at"`
+	SLABreached               bool                   `db:"sla_breached" json:"-"`
 	FirstResponseDueAt        null.Time              `db:"first_response_deadline_at" json:"first_response_deadline_at"`
 	ResolutionDueAt           null.Time              `db:"resolution_deadline_at" json:"resolution_deadline_at"`
 	NextResponseDueAt         null.Time              `db:"next_response_deadline_at" json:"next_response_deadline_at"`
@@ -231,11 +235,27 @@ type Conversation struct {
 	LastContinuityEmailSentAt null.Time              `db:"last_continuity_email_sent_at" json:"-"`
 	LastInboundAt             null.Time              `db:"last_inbound_at" json:"last_inbound_at"`
 	ContactLastInboundAt      null.Time              `db:"contact_last_inbound_at" json:"contact_last_inbound_at"`
+	LastIncomingAt            null.Time              `db:"last_incoming_at" json:"-"`
 	CSATRating                null.Int               `db:"csat_rating" json:"csat_rating"`
 	CSATFeedback              null.String            `db:"csat_feedback" json:"csat_feedback"`
 	CSATRespondedAt           null.Time              `db:"csat_responded_at" json:"csat_responded_at"`
 	PreviousConversations     []PreviousConversation `db:"-" json:"previous_conversations"`
 	IncomingTo                []string               `db:"-" json:"-"`
+}
+
+type HandoffPrompt struct {
+	ID     int            `db:"id"`
+	Fields pq.StringArray `db:"fields"`
+}
+
+type ChatForm struct {
+	HandoffPromptID        int
+	Name                   string
+	Email                  string
+	Phone                  string
+	PhoneCountryCode       string
+	ContactAttributes      map[string]any
+	ConversationAttributes map[string]any
 }
 
 type ConversationContact struct {
@@ -251,6 +271,7 @@ type ConversationContact struct {
 	PhoneNumber            null.String     `db:"phone_number" json:"phone_number"`
 	PhoneNumberCountryCode null.String     `db:"phone_number_country_code" json:"phone_number_country_code"`
 	Country                null.String     `db:"country" json:"country"`
+	Meta                   json.RawMessage `db:"meta" json:"meta"`
 	CustomAttributes       json.RawMessage `db:"custom_attributes" json:"custom_attributes"`
 	Enabled                bool            `db:"enabled" json:"enabled"`
 	LastActiveAt           null.Time       `db:"last_active_at" json:"last_active_at"`
@@ -624,8 +645,19 @@ type MentionInput struct {
 	ID   int    `json:"id"`
 }
 
-// Transcript renders the last max messages as a plaintext "Customer:/Agent:" transcript for AI context.
-func Transcript(msgs []Message, max int) string {
+// Transcript renders recent messages with workspace timestamps for agent tools.
+func Transcript(msgs []Message, max int, loc *time.Location) string {
+	return transcript(msgs, max, loc)
+}
+
+// TranscriptWithoutTimestamps keeps message times out of the customer assistant's conversation history.
+func TranscriptWithoutTimestamps(msgs []Message, max int) string {
+	return transcript(msgs, max, nil /** loc **/)
+}
+
+// transcript labels the latest messages by sender and includes timestamps only when a location is provided.
+func transcript(msgs []Message, max int, loc *time.Location) string {
+	truncated := len(msgs) > max || (len(msgs) > 0 && msgs[0].Total > len(msgs))
 	if len(msgs) > max {
 		msgs = msgs[len(msgs)-max:]
 	}
@@ -641,13 +673,28 @@ func Transcript(msgs []Message, max int) string {
 				text = t
 			}
 		}
+		for _, att := range msg.Attachments {
+			if text != "" {
+				text += "\n"
+			}
+			text += fmt.Sprintf("[Attachment: %q (%s). Contents are unavailable in this transcript.]", att.Name, att.ContentType)
+		}
 		if text == "" {
-			continue
+			if msg.SenderType != SenderTypeContact {
+				continue
+			}
+			text = "[The customer sent a message with no readable text.]"
+		}
+		if loc != nil && !msg.CreatedAt.IsZero() {
+			fmt.Fprintf(&b, "[%s] ", msg.CreatedAt.In(loc).Format(time.RFC3339))
 		}
 		b.WriteString(role)
 		b.WriteString(": ")
 		b.WriteString(text)
 		b.WriteString("\n")
+	}
+	if truncated && b.Len() > 0 {
+		return "[Earlier messages are omitted. This transcript contains only the latest public messages.]\n" + b.String()
 	}
 	return b.String()
 }

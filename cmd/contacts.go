@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"mime/multipart"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
+	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
@@ -28,7 +30,7 @@ type blockContactReq struct {
 func handleCreateContact(r *fastglue.Request) error {
 	var app = r.Context.(*App)
 
-	contact, _, err := contactFromForm(r)
+	contact, _, err := contactFromForm(r, nil /** identities **/)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -102,21 +104,23 @@ func handleUpdateContact(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	contactToUpdate, form, err := contactFromForm(r)
+	identities, err := app.user.GetChannelIdentities(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	contactToUpdate, form, err := contactFromForm(r, identities)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	if err := app.user.UpdateContact(id, contactToUpdate); err != nil {
+	removeAvatar := slices.Contains(form.Value["remove_avatar"], "true")
+	if err := app.user.UpdateContact(id, contactToUpdate, removeAvatar); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// Delete avatar?
-	if !contactToUpdate.AvatarURL.Valid && contact.AvatarURL.Valid {
-		fileName := filepath.Base(contact.AvatarURL.String)
-		app.media.Delete(fileName)
-		contact.AvatarURL.Valid = false
-		contact.AvatarURL.String = ""
+	if removeAvatar && contact.AvatarURL.Valid {
+		app.media.Delete(filepath.Base(contact.AvatarURL.String))
+		contact.AvatarURL = null.String{}
 	}
 
 	// Upload avatar?
@@ -319,7 +323,7 @@ func handleBlockContact(r *fastglue.Request) error {
 }
 
 // contactFromForm parses and validates the contact fields from a multipart request, returning the raw form for avatar files.
-func contactFromForm(r *fastglue.Request) (models.User, *multipart.Form, error) {
+func contactFromForm(r *fastglue.Request, identities models.ChannelIdentities) (models.User, *multipart.Form, error) {
 	var app = r.Context.(*App)
 
 	form, err := r.RequestCtx.MultipartForm()
@@ -345,7 +349,10 @@ func contactFromForm(r *fastglue.Request) (models.User, *multipart.Form, error) 
 	}
 
 	email := value("email")
-	if email == "" && value("phone_number") == "" {
+	hasWhatsApp := slices.ContainsFunc(identities, func(identity models.ChannelIdentity) bool {
+		return identity.Channel == inbox.ChannelWhatsApp
+	})
+	if email == "" && value("phone_number") == "" && !hasWhatsApp {
 		return models.User{}, nil, envelope.NewError(envelope.InputError, app.i18n.T("contact.emailOrPhoneRequired"), nil)
 	}
 	if email != "" && !stringutil.ValidEmail(email) {
@@ -360,7 +367,6 @@ func contactFromForm(r *fastglue.Request) (models.User, *multipart.Form, error) 
 		FirstName:              firstName,
 		LastName:               value("last_name"),
 		Email:                  optional("email"),
-		AvatarURL:              optional("avatar_url"),
 		PhoneNumber:            optional("phone_number"),
 		PhoneNumberCountryCode: optional("phone_number_country_code"),
 		Country:                optional("country"),

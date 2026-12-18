@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"html/template"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,92 @@ import (
 	"github.com/zerodha/fastglue"
 	"golang.org/x/text/language"
 )
+
+func TestHelpCenterCustomCodeAllowedHosts(t *testing.T) {
+	app := newValidatorTestApp(t)
+	tests := []struct {
+		name           string
+		uri            string
+		customDomain   string
+		allowAppDomain bool
+		wantCode       bool
+	}{
+		{"app host without custom domain", "https://desk.example.com/hc/docs/en", "", false, false},
+		{"app host with custom domain", "https://desk.example.com/hc/docs/en", "https://help.example.com", false, false},
+		{"app host configured as custom domain", "https://desk.example.com/en", "https://desk.example.com", false, false},
+		{"app host with different scheme", "http://desk.example.com/en", "http://desk.example.com", false, false},
+		{"app host with different port", "https://desk.example.com:8443/en", "https://desk.example.com:8443", false, false},
+		{"app host case", "https://DESK.EXAMPLE.COM/en", "https://desk.example.com", false, false},
+		{"configured custom domain", "https://help.example.com/en", "https://help.example.com", false, true},
+		{"custom domain case", "https://HELP.EXAMPLE.COM/en", "https://help.example.com", false, true},
+		{"embedded article on custom domain", "https://help.example.com/en/articles/example?embed=1", "https://help.example.com", false, true},
+		{"embedded article on app host", "https://desk.example.com/hc/docs/en/articles/example?embed=1", "https://help.example.com", false, false},
+		{"other host", "https://other.example.com/en", "https://help.example.com", false, false},
+		{"unconfigured host", "https://help.example.com/en", "", false, false},
+		{"invalid custom domain", "https://help.example.com/en", "help.example.com", false, false},
+		{"app host allowed by config", "https://desk.example.com/hc/docs/en", "", true, true},
+		{"app host with custom domain allowed by config", "https://desk.example.com/hc/docs/en", "https://help.example.com", true, true},
+		{"custom domain allowed by config", "https://help.example.com/en", "https://help.example.com", true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ko.Delete(hcAppDomainCustomCodeKey)
+			if tt.allowAppDomain {
+				if err := ko.Set(hcAppDomainCustomCodeKey, true); err != nil {
+					t.Fatalf("set config: %v", err)
+				}
+			}
+			t.Cleanup(func() { ko.Delete(hcAppDomainCustomCodeKey) })
+
+			r := request(tt.uri)
+			hc := hcmodels.HelpCenter{
+				Slug:         "docs",
+				CustomDomain: tt.customDomain,
+				CustomCSS:    `</style><script>window.cssExecuted = true</script>`,
+				CustomJS:     `window.jsExecuted = true`,
+			}
+			data := helpCenterTemplateData(app, r, hc, "en")
+			wantCSS, wantJS := "", ""
+			if tt.wantCode {
+				wantCSS, wantJS = hc.CustomCSS, hc.CustomJS
+			}
+			if got := string(data["CustomCSS"].(template.CSS)); got != wantCSS {
+				t.Errorf("CustomCSS = %q, want %q", got, wantCSS)
+			}
+			if got := string(data["CustomJS"].(template.JS)); got != wantJS {
+				t.Errorf("CustomJS = %q, want %q", got, wantJS)
+			}
+		})
+	}
+}
+
+func TestHelpCenterPreviewShowsCSSWithoutJS(t *testing.T) {
+	app := newValidatorTestApp(t)
+	for _, allowAppDomain := range []bool{false, true} {
+		ko.Delete(hcAppDomainCustomCodeKey)
+		if allowAppDomain {
+			if err := ko.Set(hcAppDomainCustomCodeKey, true); err != nil {
+				t.Fatalf("set config: %v", err)
+			}
+		}
+		for _, uri := range []string{"https://desk.example.com/api/v1/help-centers/1/preview", "https://help.example.com/api/v1/help-centers/1/preview"} {
+			hc := hcmodels.HelpCenter{
+				Slug:         "docs",
+				CustomDomain: "https://help.example.com",
+				CustomCSS:    `body { color: red }`,
+				CustomJS:     `window.jsExecuted = true`,
+			}
+			data := helpCenterPreviewData(app, request(uri), hc, "en")
+			if got := string(data["CustomCSS"].(template.CSS)); got != hc.CustomCSS {
+				t.Errorf("%s (allowAppDomain=%v): CustomCSS = %q, want %q", uri, allowAppDomain, got, hc.CustomCSS)
+			}
+			if got := string(data["CustomJS"].(template.JS)); got != "" {
+				t.Errorf("%s (allowAppDomain=%v): CustomJS = %q, want empty", uri, allowAppDomain, got)
+			}
+		}
+	}
+	ko.Delete(hcAppDomainCustomCodeKey)
+}
 
 func TestResolveQueryLocale(t *testing.T) {
 	tests := []struct {
@@ -229,6 +316,73 @@ func TestBuildDarkThemeCSSVars(t *testing.T) {
 			got := string(buildDarkThemeCSSVars(hcmodels.Theme{Header: tt.header, Footer: tt.footer}))
 			if got != tt.want {
 				t.Errorf("buildDarkThemeCSSVars() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHelpCenterPageHeaders(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, frameOptions, robots string
+	}{
+		{"public page", "", "SAMEORIGIN", ""},
+		{"widget", "?embed=1&theme=dark", "", "noindex"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := request("/hc/support/en" + tc.query)
+			setHelpCenterPageHeaders(r)
+			header := &r.RequestCtx.Response.Header
+			for key, want := range map[string]string{
+				"X-Frame-Options":        tc.frameOptions,
+				"X-Robots-Tag":           tc.robots,
+				"X-Content-Type-Options": "nosniff",
+				"Referrer-Policy":        "strict-origin-when-cross-origin",
+				"Cache-Control":          "public, no-cache",
+			} {
+				if got := string(header.Peek(key)); got != want {
+					t.Errorf("%s = %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
+
+func request(uri string) *fastglue.Request {
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Request.Header.SetMethod("GET")
+	ctx.Request.SetRequestURI(uri)
+	return &fastglue.Request{RequestCtx: ctx}
+}
+
+func TestCollectionTrail(t *testing.T) {
+	tree := []hcmodels.TreeCollection{
+		{Collection: hcmodels.Collection{Slug: "other"}},
+		{
+			Collection: hcmodels.Collection{Slug: "root"},
+			Children: []hcmodels.TreeCollection{{
+				Collection: hcmodels.Collection{Slug: "child"},
+				Children:   []hcmodels.TreeCollection{{Collection: hcmodels.Collection{Slug: "leaf"}}},
+			}},
+		},
+	}
+	for _, tt := range []struct {
+		slug string
+		want []string
+	}{
+		{"root", []string{"root"}},
+		{"child", []string{"root", "child"}},
+		{"leaf", []string{"root", "child", "leaf"}},
+		{"other", []string{"other"}},
+		{"missing", nil},
+		{"", nil},
+	} {
+		t.Run(tt.slug, func(t *testing.T) {
+			var got []string
+			for _, c := range collectionTrail(tree, tt.slug) {
+				got = append(got, c.Slug)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("collectionTrail(%q) = %v, want %v", tt.slug, got, tt.want)
 			}
 		})
 	}

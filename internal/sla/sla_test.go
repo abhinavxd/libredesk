@@ -55,7 +55,9 @@ type appliedRow struct {
 
 func (stubTeamStore) Get(id int) (tmodels.Team, error) { return tmodels.Team{}, nil }
 
-func (stubUserStore) GetAgent(int, string) (umodels.User, error) { return umodels.User{}, nil }
+func (stubUserStore) GetAgent(int, string) (umodels.User, error) {
+	return umodels.User{Enabled: true}, nil
+}
 
 func (stubAppSettingsStore) GetByPrefix(prefix string) (types.JSONText, error) {
 	return types.JSONText(`{"app.business_hours_id":"1","app.timezone":"UTC"}`), nil
@@ -514,7 +516,7 @@ func TestSendNotificationKeepsPendingWhenDispatchFails(t *testing.T) {
 		t.Fatalf("pending notifications = %d, want 1", len(pending))
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n)
+	renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n, "Asia/Kolkata")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,8 +544,13 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 	if err := m.q.GetScheduledSLANotifications.Select(&pending); err != nil {
 		t.Fatal(err)
 	}
+	db.MustExec(`INSERT INTO teams (name, conversation_assignment_type) VALUES ('Billing', 'Manual')`)
+	db.MustExec(`UPDATE conversations SET custom_attributes = '{"order":1234567}', assigned_team_id = (SELECT id FROM teams WHERE name = 'Billing') WHERE id = $1`, conv)
+	db.MustExec(`UPDATE users SET custom_attributes = '{"language":"ja"}' WHERE id = (SELECT contact_id FROM conversations WHERE id = $1)`, conv)
+	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at) VALUES ($1, $2, 'next_response', '2026-12-07 05:00:00+00')`, appliedID, policy)
+	db.MustExec(`UPDATE templates SET body = '{{ .Conversation.CustomAttributes.order }}|{{ .Contact.CustomAttributes.language }}|{{ .Conversation.AssignedTeam.Name }}|{{ .Conversation.NextResponseDueAt }}|{{ .SLA.Metric }}' WHERE name = $1`, template.TmplSLABreachWarning)
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n)
+	renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n, "Asia/Kolkata")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,11 +561,41 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 	if err := m.SendNotification(pending[0]); !errors.Is(err, dispatchErr) {
 		t.Fatalf("error = %v, want %v", err, dispatchErr)
 	}
+	deliveries := m.dispatcher.(*stubNotificationDispatcher).notifications
+	if len(deliveries) != 1 || deliveries[0].Recipients[0].Email == nil || !strings.Contains(deliveries[0].Recipients[0].Email.Content, "1234567|ja|Billing|07 Dec 2026, 10:30 AM IST|First response") {
+		t.Fatalf("notification did not render the full conversation context: %+v", deliveries)
+	}
 	if got := queryStr(t, db, `SELECT array_to_string(recipients, ',') FROM scheduled_sla_notifications WHERE id = $1`, pending[0].ID); got != "2,3" {
 		t.Fatalf("recipients = %q, want \"2,3\"", got)
 	}
 	if queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE id = $1 AND processed_at IS NOT NULL`, pending[0].ID) != 0 {
 		t.Fatal("partially delivered notification was marked processed")
+	}
+}
+
+func TestBreachUsesScheduledPolicyAndEvent(t *testing.T) {
+	m, db := newTestManager(t)
+	original := insertPolicy(t, db, "Original", "1h", "2h", "30m")
+	successor := insertPolicy(t, db, "Successor", "3h", "4h", "1h")
+	conv := insertConversation(t, db, "old-breach")
+	applySLA(t, m, conv, original)
+	first := fetchApplied(t, db, conv)[0]
+	deadline := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	event := queryInt(t, db, `INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, deadline_at, breached_at, status)
+		VALUES ($1, $2, 'next_response', $3, $3, 'breached') RETURNING id`, first.ID, original, deadline)
+	applySLA(t, m, conv, successor)
+	agent := queryInt(t, db, `INSERT INTO users (type, email, first_name) VALUES ('agent', 'assigned@example.com', 'Agent') RETURNING id`)
+	db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE id = $2`, agent, conv)
+	var alert models.NotificationData
+	if err := m.q.GetNotificationData.Get(&alert, first.ID, event); err != nil {
+		t.Fatal(err)
+	}
+	if alert.SlaPolicyName.String != "Original" || !alert.NextResponseDueAt.Time.Equal(deadline) ||
+		!alert.FirstResponseDueAt.Time.Equal(first.FRDeadline.Time) || !alert.ResolutionDueAt.Time.Equal(first.ResDeadline.Time) || alert.NextSLADeadlineAt.Valid {
+		t.Fatalf("wrong policy or deadlines: %s, %v, %v, %v, %v", alert.SlaPolicyName.String, alert.NextResponseDueAt, alert.FirstResponseDueAt, alert.ResolutionDueAt, alert.NextSLADeadlineAt)
+	}
+	if alert.AssignedUserID.Int != agent || alert.AssigneeEmail.String != "assigned@example.com" {
+		t.Fatalf("wrong assignee: %d %s", alert.AssignedUserID.Int, alert.AssigneeEmail.String)
 	}
 }
 
@@ -587,7 +624,7 @@ func TestSendNotificationSurvivesBrokenEmailTemplate(t *testing.T) {
 				t.Fatalf("pending notifications = %d, want 1", len(pending))
 			}
 			layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-			renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{}, m.i18n)
+			renderer, err := template.New(m.lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{}, m.i18n, "UTC")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1264,38 +1301,39 @@ func TestEvaluateConversationNextResponseOnlyRecomputes(t *testing.T) {
 }
 
 func TestSLANotificationTemplateData(t *testing.T) {
+	m := &Manager{template: &template.Manager{}}
 	content := htmltemplate.Must(htmltemplate.New("content").Option("missingkey=error").Parse(
-		`{{ .Conversation.ReferenceNumber }}|{{ .Conversation.Subject }}|{{ .Conversation.UUID }}|{{ .Conversation.Priority }}|{{ .Inbox.Name }}|{{ .Inbox.Channel }}|{{ .Contact.FullName }}|{{ .Contact.Email }}|{{ .Recipient.FullName }}|{{ if .Recipient.Email.Valid }}{{ .Recipient.Email.String }}{{ end }}|{{ .Author.FirstName }}|{{ .Author.LastName }}|{{ .Author.FullName }}|{{ .Author.Email }}|{{ .IsAIComposed }}|{{ .SLA.Metric }}|{{ .SLA.DueIn }}|{{ .SLA.OverdueBy }}`))
+		`{{ .Conversation.ReferenceNumber }}|{{ .Conversation.Subject }}|{{ .Conversation.UUID }}|{{ .Conversation.Priority }}|{{ .Inbox.Name }}|{{ .Inbox.Channel }}|{{ .Contact.FullName }}|{{ .Contact.Email }}|{{ .Recipient.FullName }}|{{ .Recipient.Email }}|{{ if .Recipient.Email.Valid }}{{ .Recipient.Email.String }}{{ end }}|{{ .Author.FirstName }}|{{ .Author.LastName }}|{{ .Author.FullName }}|{{ .Author.Email }}|{{ .IsAIComposed }}|{{ .SLA.Metric }}|{{ .SLA.DueIn }}|{{ .SLA.OverdueBy }}`))
 	for _, tt := range []struct {
-		name      string
-		applied   models.AppliedSLA
-		recipient umodels.User
-		want      string
+		name         string
+		conversation cmodels.Conversation
+		recipient    umodels.User
+		want         string
 	}{
 		{
-			name: "conversation context and legacy email access",
-			applied: models.AppliedSLA{
-				ConversationReferenceNumber: "C-42",
-				ConversationSubject:         "Account <question>",
-				ConversationUUID:            "conversation-a",
-				ConversationPriority:        null.StringFrom("High"),
-				ConversationInboxName:       "Support",
-				ConversationInboxChannel:    "email",
-				ConversationContact: cmodels.ConversationContact{
+			name: "conversation context and recipient email access",
+			conversation: cmodels.Conversation{
+				ReferenceNumber: "C-42",
+				Subject:         null.StringFrom("Account <question>"),
+				UUID:            "conversation-a",
+				Priority:        null.StringFrom("High"),
+				InboxName:       "Support",
+				InboxChannel:    "email",
+				Contact: cmodels.ConversationContact{
 					FirstName: "Customer", LastName: "A", Email: null.StringFrom("customer@example.com"),
 				},
 			},
 			recipient: umodels.User{FirstName: "Agent", LastName: "B", Email: null.StringFrom("agent@example.com")},
-			want:      "C-42|Account &lt;question&gt;|conversation-a|High|Support|email|Customer A|customer@example.com|Agent B|agent@example.com|||||false|First response|5 minutes|2 minutes",
+			want:      "C-42|Account &lt;question&gt;|conversation-a|High|Support|email|Customer A|customer@example.com|Agent B|agent@example.com|agent@example.com|||||false|First response|5 minutes|2 minutes",
 		},
 		{
 			name:      "missing optional fields",
 			recipient: umodels.User{FirstName: "Agent", LastName: "B"},
-			want:      "||||||||Agent B||||||false|First response|5 minutes|2 minutes",
+			want:      "||||||||Agent B|||||||false|First response|5 minutes|2 minutes",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			data := slaNotificationTemplateData(tt.applied, tt.recipient, "First response", "5 minutes", "2 minutes")
+			data := m.slaNotificationTemplateData(tt.conversation, tt.recipient, "First response", "5 minutes", "2 minutes")
 			var rendered strings.Builder
 			if err := content.Execute(&rendered, data); err != nil {
 				t.Fatal(err)

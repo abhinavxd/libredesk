@@ -32,6 +32,7 @@ This happens server-side, so the model cannot see or change any of it:
 | `X-Libredesk-Contact-External-Id` | external user id (from the livechat JWT), if any    |
 | `X-Libredesk-Contact-Type`        | `contact` or `visitor`                             |
 | `X-Libredesk-Contact-Email`       | contact email, if known                            |
+| `X-Libredesk-Contact-Phone`       | contact phone number, if known                     |
 | `X-Libredesk-Contact-Verified`    | `true` only after OTP/JWT identity verification    |
 | `X-Libredesk-Conversation-UUID`   | conversation uuid                                  |
 | `X-Libredesk-Inbox-Id`            | inbox id                                           |

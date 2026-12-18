@@ -75,14 +75,13 @@ import (
 	"github.com/redis/go-redis/v9"
 	flag "github.com/spf13/pflag"
 	"github.com/volatiletech/null/v9"
-	goredis "github.com/zerodha/fastcache/stores/goredis/v9"
-	"github.com/zerodha/fastcache/v4"
 	"github.com/zerodha/logf"
 )
 
 // constants holds the app constants.
 type constants struct {
 	AppBaseURL                  string
+	Timezone                    string
 	FaviconURL                  string
 	LogoURL                     string
 	SiteName                    string
@@ -169,6 +168,7 @@ func initFlags() {
 func initConstants() *constants {
 	return &constants{
 		AppBaseURL:                  ko.String("app.root_url"),
+		Timezone:                    ko.String("app.timezone"),
 		FaviconURL:                  ko.String("app.favicon_url"),
 		LogoURL:                     ko.String("app.logo_url"),
 		SiteName:                    ko.String("app.site_name"),
@@ -453,7 +453,7 @@ func initTemplate(db *sqlx.DB, fs stuffbin.FileSystem, consts *constants, i18n *
 		log.Fatalf("error parsing web templates: %v", err)
 	}
 
-	m, err := tmpl.New(lo, db, webTpls, tpls, funcMap, i18n)
+	m, err := tmpl.New(lo, db, webTpls, tpls, funcMap, i18n, consts.Timezone)
 	if err != nil {
 		log.Fatalf("error initializing template manager: %v", err)
 	}
@@ -536,7 +536,8 @@ func reloadSettings(app *App) error {
 // reloadTemplates reloads the templates from the filesystem.
 func reloadTemplates(app *App) error {
 	app.lo.Info("reloading templates")
-	funcMap := getTmplFuncs(app.consts.Load().(*constants), app.i18n, app.fs)
+	consts := app.consts.Load().(*constants)
+	funcMap := getTmplFuncs(consts, app.i18n, app.fs)
 	tpls, err := stuffbin.ParseTemplatesGlob(funcMap, app.fs, "/static/email-templates/*.html")
 	if err != nil {
 		app.lo.Error("error parsing email templates", "error", err)
@@ -548,7 +549,7 @@ func reloadTemplates(app *App) error {
 		return err
 	}
 
-	return app.tmpl.Reload(webTpls, tpls, funcMap)
+	return app.tmpl.Reload(webTpls, tpls, funcMap, consts.Timezone)
 }
 
 // parseWebTemplates parses the top-level web templates and the per-template help center pages.
@@ -706,17 +707,20 @@ func initNotifier() *notifier.Service {
 	return notifier.NewService(notifierProviders, ko.MustInt("notification.concurrency"), ko.MustInt("notification.queue_size"), initLogger("notifier"))
 }
 
+// unmarshalInboxConfig uses a separate parser for each inbox to keep missing fields empty.
+func unmarshalInboxConfig(raw json.RawMessage, out any) error {
+	k := koanf.New(".")
+	if err := k.Load(rawbytes.Provider([]byte(raw)), kjson.Parser()); err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	return k.UnmarshalWithConf("", out, koanf.UnmarshalConf{Tag: "json"})
+}
+
 // initEmailInbox loads inbox config from DB and initializes the email inbox.
 func initEmailInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrStore inbox.UserStore, mgr *inbox.Manager, authStatusHook email.AuthStatusCallback) (inbox.Inbox, error) {
 	lo := initLogger("email_inbox")
 	var config imodels.Config
-
-	// Load JSON data into Koanf.
-	if err := ko.Load(rawbytes.Provider([]byte(inboxRecord.Config)), kjson.Parser()); err != nil {
-		return nil, fmt.Errorf("loading config: %w", err)
-	}
-
-	if err := ko.UnmarshalWithConf("", &config, koanf.UnmarshalConf{Tag: "json"}); err != nil {
+	if err := unmarshalInboxConfig(inboxRecord.Config, &config); err != nil {
 		return nil, fmt.Errorf("unmarshalling `%s` %s config: %w", inboxRecord.Channel, inboxRecord.Name, err)
 	}
 
@@ -735,33 +739,17 @@ func initEmailInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrS
 		log.Printf("WARNING: No `from` email address set for `%s` inbox: Name: `%s`", inboxRecord.Channel, inboxRecord.Name)
 	}
 
-	// Callback to persist refreshed tokens in DB.
-	tokenRefreshCallback := func(inboxID int, updatedConfig imodels.Config) error {
-		// Marshal updated config to JSON
-		updatedConfigJSON, err := json.Marshal(updatedConfig)
-		if err != nil {
-			lo.Error("error encoding refreshed inbox tokens", "inbox_id", inboxID, "error", err)
-			return err
-		}
-
-		// Persist updated config to DB
-		if err := mgr.UpdateConfig(inboxID, updatedConfigJSON); err != nil {
-			return err
-		}
-
-		lo.Info("inbox tokens refreshed", "inbox_id", inboxID)
-		return nil
-	}
-
 	inbox, err := email.New(msgStore, usrStore, email.Opts{
-		ID:                   inboxRecord.ID,
-		UUID:                 inboxRecord.UUID,
-		Name:                 inboxRecord.Name,
-		Aliases:              inboxRecord.Aliases,
-		Config:               config,
-		Lo:                   lo,
-		TokenRefreshCallback: tokenRefreshCallback,
-		AuthStatusCallback:   authStatusHook,
+		ID:                 inboxRecord.ID,
+		UUID:               inboxRecord.UUID,
+		Name:               inboxRecord.Name,
+		Aliases:            inboxRecord.Aliases,
+		Config:             config,
+		Lo:                 lo,
+		AuthStatusCallback: authStatusHook,
+		TokenRefreshCallback: func(inboxID int, saved, updated *imodels.OAuthConfig) error {
+			return mgr.UpdateOAuthConfig(inboxID, imodels.AuthTypeOAuth2, saved, updated, "" /** username **/)
+		},
 		AliasVerificationCallback: func(ctx context.Context, token, from string) error {
 			return mgr.CompleteAliasVerification(ctx, inboxRecord.ID, token, from)
 		},
@@ -783,13 +771,7 @@ func initEmailInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrS
 func initLiveChatInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrStore inbox.UserStore, signAvatarURL func(*null.String)) (inbox.Inbox, error) {
 	lo := initLogger("livechat_inbox")
 	var config livechat.Config
-
-	// Load JSON data into Koanf.
-	if err := ko.Load(rawbytes.Provider([]byte(inboxRecord.Config)), kjson.Parser()); err != nil {
-		return nil, fmt.Errorf("loading config: %w", err)
-	}
-
-	if err := ko.UnmarshalWithConf("", &config, koanf.UnmarshalConf{Tag: "json"}); err != nil {
+	if err := unmarshalInboxConfig(inboxRecord.Config, &config); err != nil {
 		return nil, fmt.Errorf("unmarshalling `%s` %s config: %w", inboxRecord.Channel, inboxRecord.Name, err)
 	}
 
@@ -811,14 +793,14 @@ func initLiveChatInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, u
 }
 
 // initWhatsAppInbox initializes a WhatsApp Cloud API inbox.
-func initWhatsAppInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, client *whatsappapi.Client, sourceUpdater whatsappChannel.SourceIDUpdater) (inbox.Inbox, error) {
+func initWhatsAppInbox(inboxRecord imodels.Inbox, msgStore inbox.MessageStore, usrStore inbox.UserStore, client *whatsappapi.Client, sourceUpdater whatsappChannel.SourceIDUpdater) (inbox.Inbox, error) {
 	lo := initLogger("whatsapp_inbox")
 	var config whatsappChannel.Config
 	if err := json.Unmarshal(inboxRecord.Config, &config); err != nil {
 		return nil, fmt.Errorf("unmarshalling whatsapp config for inbox %q: %w", inboxRecord.Name, err)
 	}
 
-	inb, err := whatsappChannel.New(msgStore, whatsappChannel.Opts{
+	inb, err := whatsappChannel.New(msgStore, usrStore, whatsappChannel.Opts{
 		ID:            inboxRecord.ID,
 		Name:          inboxRecord.Name,
 		Config:        config,
@@ -843,7 +825,7 @@ func makeInboxInitializer(mgr *inbox.Manager, signAvatarURL func(*null.String), 
 		case inbox.ChannelLiveChat:
 			return initLiveChatInbox(inboxR, msgStore, usrStore, signAvatarURL)
 		case inbox.ChannelWhatsApp:
-			return initWhatsAppInbox(inboxR, msgStore, waClient, sourceUpdater)
+			return initWhatsAppInbox(inboxR, msgStore, usrStore, waClient, sourceUpdater)
 		default:
 			return nil, fmt.Errorf("unknown inbox channel: %s", inboxR.Channel)
 		}
@@ -1044,10 +1026,6 @@ func initRedis() *redis.Client {
 	})
 }
 
-func initFastCache(rdb *redis.Client) *fastcache.FastCache {
-	return fastcache.New(goredis.New(goredis.Config{Prefix: fastCachePrefix}, rdb))
-}
-
 // initRedis inits postgres DB.
 func initDB() *sqlx.DB {
 	dsn := fmt.Sprintf(
@@ -1114,7 +1092,7 @@ func initPriority(db *sqlx.DB, i18n *i18n.I18n) *priority.Manager {
 }
 
 // initAI inits AI manager.
-func initAI(ctx context.Context, db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.Control) *ai.Manager {
+func initAI(ctx context.Context, db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.Control, settings *setting.Manager) *ai.Manager {
 	lo := initLogger("ai")
 	m, err := ai.New(ai.Opts{
 		Ctx:           ctx,
@@ -1123,6 +1101,7 @@ func initAI(ctx context.Context, db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.
 		I18n:          i18n,
 		EncryptionKey: ko.MustString("app.encryption_key"),
 		DialControl:   dialControl,
+		Settings:      settings,
 	})
 	if err != nil {
 		log.Fatalf("error initializing AI manager: %v", err)
@@ -1145,7 +1124,7 @@ func initHelpCenter(db *sqlx.DB, i18n *i18n.I18n, indexer helpcenter.ArticleInde
 }
 
 // initAIAgent inits the autonomous AI agent manager.
-func initAIAgent(db *sqlx.DB, i18n *i18n.I18n, aiManager *ai.Manager, convo *conversation.Manager, inboxManager *inbox.Manager, mediaManager *media.Manager, settingManager *setting.Manager, userManager *user.Manager, notifierService *notifier.Service, rdb *redis.Client) *aiagent.Manager {
+func initAIAgent(db *sqlx.DB, i18n *i18n.I18n, aiManager *ai.Manager, convo *conversation.Manager, inboxManager *inbox.Manager, mediaManager *media.Manager, settingManager *setting.Manager, userManager *user.Manager, attributes *customAttribute.Manager, notifierService *notifier.Service, rdb *redis.Client) *aiagent.Manager {
 	m, err := aiagent.New(aiagent.Opts{
 		DB:                 db,
 		Lo:                 initLogger("ai_agent"),
@@ -1153,7 +1132,7 @@ func initAIAgent(db *sqlx.DB, i18n *i18n.I18n, aiManager *ai.Manager, convo *con
 		QueueSize:          cmp.Or(ko.Int("ai_agent.queue_size"), 1000),
 		MaxSteps:           min(max(cmp.Or(ko.Int("ai_agent.max_steps"), 6), 1), 20),
 		MaxHistoryMessages: min(max(cmp.Or(ko.Int("ai_agent.max_history_messages"), 30), 5), 100),
-	}, aiManager, convo, inboxManager, mediaManager, settingManager, userManager, notifierService, rdb)
+	}, aiManager, convo, inboxManager, mediaManager, settingManager, userManager, attributes, notifierService, rdb)
 	if err != nil {
 		log.Fatalf("error initializing AI agent manager: %v", err)
 	}
@@ -1246,6 +1225,8 @@ func initWebhook(db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.Control) *webhoo
 		Timeout:       ko.MustDuration("webhook.timeout"),
 		EncryptionKey: ko.MustString("app.encryption_key"),
 		DialControl:   dialControl,
+		MaxRetries:    ko.Int("webhook.max_retries"),
+		RetryBackoff:  ko.Duration("webhook.retry_backoff"),
 	})
 	if err != nil {
 		log.Fatalf("error initializing webhook manager: %v", err)
