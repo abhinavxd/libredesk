@@ -74,6 +74,16 @@
       </div>
 
       <section class="space-y-4">
+        <FormField v-slot="{ componentField, handleChange, meta }" name="enabled">
+          <FormItem>
+            <SwitchField
+              :title="$t('globals.terms.enabled')"
+              :description="$t('admin.inbox.enabled.description')"
+              :checked="componentField.modelValue"
+              @update:checked="(v) => handleChange(v, meta.validated)"
+            />
+          </FormItem>
+        </FormField>
         <div class="grid gap-4 sm:grid-cols-2">
           <FormField v-slot="{ componentField, handleChange, meta }" name="name">
             <FormItem>
@@ -109,16 +119,6 @@
             </FormItem>
           </FormField>
         </div>
-        <FormField v-slot="{ componentField, handleChange, meta }" name="enabled">
-          <FormItem>
-            <SwitchField
-              :title="$t('globals.terms.enabled')"
-              :description="$t('admin.inbox.enabled.description')"
-              :checked="componentField.modelValue"
-              @update:checked="(v) => handleChange(v, meta.validated)"
-            />
-          </FormItem>
-        </FormField>
       </section>
 
       <section
@@ -919,7 +919,7 @@
         </AccordionItem>
       </Accordion>
 
-      <div class="border-t border-border pt-4">
+      <div class="pt-4">
         <Button type="submit" :is-loading="isLoading" :disabled="isLoading">
           {{ submitLabel }}
         </Button>
