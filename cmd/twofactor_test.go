@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -309,6 +311,83 @@ func TestRequiredTwoFactorSetupAtLogin(t *testing.T) {
 	handleBeginLoginTwoFactorSetup(replace)
 	if replace.RequestCtx.Response.StatusCode() == 200 {
 		t.Fatal("password-only login replaced an enabled authenticator")
+	}
+}
+
+func TestSystemUserRecoversFromLostAuthenticator(t *testing.T) {
+	app, db, _ := newTwoFactorTestApp(t, "twofactor_system_recovery")
+	requireTwoFactorForTest(t)
+	if err := user.CreateSystemUser(context.Background(), "Old-System-Pass-1!", db); err != nil {
+		t.Fatal(err)
+	}
+	var systemID int
+	if err := db.Get(&systemID, `SELECT id FROM users WHERE email = 'System'`); err != nil {
+		t.Fatal(err)
+	}
+	// System enrolls an authenticator and then loses the device and its recovery codes.
+	setup, err := app.twoFactor.BeginSetup(systemID, "System")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := totp.GenerateCode(setup.Secret, time.Now())
+	if _, err := app.twoFactor.ConfirmSetup(systemID, code); err != nil {
+		t.Fatal(err)
+	}
+
+	login := func(password string) (*fastglue.Request, map[string]bool) {
+		t.Helper()
+		r := twoFactorRequestForTest(app, map[string]string{"email": "System", "password": password})
+		if err := handleLogin(r); err != nil {
+			t.Fatal(err)
+		}
+		var resp struct{ Data map[string]bool }
+		json.Unmarshal(r.RequestCtx.Response.Body(), &resp)
+		return r, resp.Data
+	}
+	if _, data := login("Old-System-Pass-1!"); !data["two_factor_required"] {
+		t.Fatal("System was not asked for the lost authenticator")
+	}
+
+	// Run the --set-system-user-password prompt with the new password on stdin.
+	stdin, input, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.WriteString("New-System-Pass-2!\n")
+	input.Close()
+	realStdin := os.Stdin
+	os.Stdin = stdin
+	t.Cleanup(func() { os.Stdin = realStdin })
+	if id, err := user.ChangeSystemUserPassword(context.Background(), db); err != nil || id != systemID {
+		t.Fatalf("password reset id = %d, err = %v", id, err)
+	}
+
+	if old, _ := login("Old-System-Pass-1!"); old.RequestCtx.Response.StatusCode() == 200 {
+		t.Fatal("old System password still accepted")
+	}
+	r, data := login("New-System-Pass-2!")
+	if !data["two_factor_setup_required"] {
+		t.Fatalf("System was not sent to authenticator setup: %s", r.RequestCtx.Response.Body())
+	}
+	pending := responseCookie(r, "libredesk_two_factor")
+
+	begin := twoFactorRequestForTest(app, nil)
+	begin.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
+	if err := handleBeginLoginTwoFactorSetup(begin); err != nil {
+		t.Fatal(err)
+	}
+	var setupResp struct{ Data twofactor.Setup }
+	if err := json.Unmarshal(begin.RequestCtx.Response.Body(), &setupResp); err != nil || setupResp.Data.Secret == "" {
+		t.Fatalf("new authenticator setup did not start: %s %v", begin.RequestCtx.Response.Body(), err)
+	}
+	code, _ = totp.GenerateCode(setupResp.Data.Secret, time.Now())
+	confirm := twoFactorRequestForTest(app, map[string]string{"code": code})
+	confirm.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
+	if err := handleConfirmLoginTwoFactorSetup(confirm); err != nil {
+		t.Fatal(err)
+	}
+	if responseCookie(confirm, "libredesk_session") == "" {
+		t.Fatalf("System did not get a session after recovery: %s", confirm.RequestCtx.Response.Body())
 	}
 }
 
