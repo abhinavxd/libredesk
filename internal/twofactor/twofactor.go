@@ -197,23 +197,9 @@ func (m *Manager) verifyAndUpdate(userID int, code, action string, verify bool) 
 		return nil, m.inputError("twoFactor.notEnabled")
 	}
 	if verify {
-		// Decrypt accepts legacy plaintext, which is not valid for authenticator secrets.
-		if !crypto.IsEncrypted(state.Secret) {
-			return nil, m.dbError(errors.New("unencrypted two-factor secret"))
-		}
-		secret, err := crypto.Decrypt(state.Secret, m.key)
+		valid, err := m.verifyCode(&state, strings.TrimSpace(code), now)
 		if err != nil {
-			return nil, m.dbError(err)
-		}
-		code = strings.TrimSpace(code)
-		step, valid := matchStep(secret, code, now, state.LastStep)
-		if valid {
-			state.LastStep = step
-		} else if state.Enabled {
-			if index := slices.Index(state.RecoveryHashes, recoveryHash(code)); index >= 0 {
-				state.RecoveryHashes = slices.Delete(state.RecoveryHashes, index, index+1)
-				valid = true
-			}
+			return nil, err
 		}
 		if !valid {
 			state.FailedAttempts++
@@ -253,6 +239,35 @@ func (m *Manager) verifyAndUpdate(userID int, code, action string, verify bool) 
 		return nil, m.dbError(err)
 	}
 	return codes, nil
+}
+
+// verifyCode consumes recovery codes independently of the key that encrypts the authenticator secret.
+func (m *Manager) verifyCode(state *enrollment, code string, now time.Time) (bool, error) {
+	if len(code) != otp.DigitsSix.Length() {
+		if !state.Enabled {
+			return false, nil
+		}
+		index := slices.Index(state.RecoveryHashes, recoveryHash(code))
+		if index < 0 {
+			return false, nil
+		}
+		state.RecoveryHashes = slices.Delete(state.RecoveryHashes, index, index+1)
+		return true, nil
+	}
+
+	// Decrypt accepts legacy plaintext, which is not valid for authenticator secrets.
+	if !crypto.IsEncrypted(state.Secret) {
+		return false, m.dbError(errors.New("unencrypted two-factor secret"))
+	}
+	secret, err := crypto.Decrypt(state.Secret, m.key)
+	if err != nil {
+		return false, m.dbError(err)
+	}
+	step, valid := matchStep(secret, code, now, state.LastStep)
+	if valid {
+		state.LastStep = step
+	}
+	return valid, nil
 }
 
 func (m *Manager) inputError(key string) error {

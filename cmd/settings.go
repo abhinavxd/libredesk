@@ -125,6 +125,10 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 		if !status.Enabled {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("twoFactor.enableBeforeRequiring"), nil, envelope.InputError)
 		}
+		// Leave the requirement off if signout fails so the next save retries it.
+		if err := signOutAgentsWithoutTwoFactor(app, r); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
 	}
 
 	if err := app.setting.Update(req); err != nil {
@@ -136,9 +140,6 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 	}
 
 	if turningOn {
-		if err := signOutAgentsWithoutTwoFactor(app, r); err != nil {
-			return sendErrorEnvelope(r, err)
-		}
 		app.lo.Info("two-factor authentication required for agents", "admin_id", auser.ID)
 	}
 	return r.SendEnvelope(models.Security{RequireTwoFactor: twoFactorRequired()})

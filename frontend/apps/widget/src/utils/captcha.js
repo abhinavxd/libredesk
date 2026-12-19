@@ -81,26 +81,34 @@ export function cancelCaptcha() {
 }
 
 // getCaptchaToken runs one captcha check with the given provider and resolves with its single-use token.
-export async function getCaptchaToken(provider, siteKey) {
-  await loadScript(provider)
-  const box = document.createElement('div')
-  // A full-width row keeps the 300px Turnstile box whole. A left-1/2 box gets only half of a 400px widget.
-  box.className = 'fixed inset-x-0 top-1/2 z-50 flex -translate-y-1/2 justify-center'
-  document.body.appendChild(box)
+export function getCaptchaToken(provider, siteKey) {
+  cancelCaptcha()
   return new Promise((resolve, reject) => {
-    let cleanup = () => {}
+    const box = document.createElement('div')
+    let cleanup
     const finish = (settle, value) => {
+      if (cancelPending !== cancel) return
       cancelPending = null
-      cleanup()
+      cleanup?.()
       box.remove()
       settle(value)
     }
-    cancelPending = () => finish(reject, new Error('captcha check cancelled'))
-    cleanup = providers[provider].render(
-      box,
-      siteKey,
-      (token) => finish(resolve, token),
-      () => finish(reject, new Error('captcha check failed'))
-    )
+    const cancel = () => finish(reject, new DOMException('captcha check cancelled', 'AbortError'))
+    cancelPending = cancel
+
+    loadScript(provider)
+      .then(() => {
+        if (cancelPending !== cancel) return
+        // A full-width row keeps the 300px Turnstile box whole in a 400px widget.
+        box.className = 'fixed inset-x-0 top-1/2 z-50 flex -translate-y-1/2 justify-center'
+        document.body.appendChild(box)
+        cleanup = providers[provider].render(
+          box,
+          siteKey,
+          (token) => finish(resolve, token),
+          () => finish(reject, new Error('captcha check failed'))
+        )
+      })
+      .catch((error) => finish(reject, error))
   })
 }

@@ -472,7 +472,8 @@ func TestSignOutAgentsWithoutTwoFactor(t *testing.T) {
 }
 
 func TestUpdateSecuritySettings(t *testing.T) {
-	app, db, admin := newTwoFactorTestApp(t, "twofactor_security_settings")
+	server := miniredis.RunT(t)
+	app, db, admin := newTwoFactorTestAppWithRedis(t, "twofactor_security_settings", server)
 	prev := ko.Copy()
 	t.Cleanup(func() { ko = prev })
 	// Saving reloads every setting and rebuilds the constants, which needs the upload provider from config.toml.
@@ -514,13 +515,25 @@ func TestUpdateSecuritySettings(t *testing.T) {
 	if _, err := app.twoFactor.ConfirmSetup(admin, code); err != nil {
 		t.Fatal(err)
 	}
+	server.SetError("storage unavailable")
+	if r := turnOn(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", r.RequestCtx.Response.StatusCode())
+	}
+	var stored bool
+	if err := db.Get(&stored, `SELECT value::bool FROM settings WHERE key = 'security.require_two_factor'`); err != nil {
+		t.Fatal(err)
+	}
+	if stored || twoFactorRequired() {
+		t.Fatal("requirement enabled after signout failed")
+	}
+
+	server.SetError("" /** clear error **/)
 	if r := turnOn(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusOK {
 		t.Fatalf("status = %d, body = %s", r.RequestCtx.Response.StatusCode(), r.RequestCtx.Response.Body())
 	}
 	if !twoFactorRequired() {
 		t.Fatal("requirement not loaded after save")
 	}
-	var stored bool
 	if err := db.Get(&stored, `SELECT value::bool FROM settings WHERE key = 'security.require_two_factor'`); err != nil || !stored {
 		t.Fatalf("stored = %v, err = %v", stored, err)
 	}
@@ -567,6 +580,11 @@ func responseCookie(r *fastglue.Request, name string) string {
 
 func newTwoFactorTestApp(t *testing.T, name string) (*App, *sqlx.DB, int) {
 	t.Helper()
+	return newTwoFactorTestAppWithRedis(t, name, miniredis.RunT(t))
+}
+
+func newTwoFactorTestAppWithRedis(t *testing.T, name string, server *miniredis.Miniredis) (*App, *sqlx.DB, int) {
+	t.Helper()
 	db := testutil.NewDB(t, name)
 	translations := testutil.NewI18n(t)
 	lo := logf.New(logf.Opts{})
@@ -578,7 +596,6 @@ func newTwoFactorTestApp(t *testing.T, name string) (*App, *sqlx.DB, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { rd.Close() })
 	a, err := auth_.New(auth_.Config{}, translations, rd, &lo, nil)

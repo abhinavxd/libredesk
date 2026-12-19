@@ -3,6 +3,12 @@ package twofactor
 import (
 	"testing"
 	"time"
+
+	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/pquerna/otp/totp"
+	"github.com/stretchr/testify/require"
+	"github.com/zerodha/logf"
 )
 
 func TestMatchStep(t *testing.T) {
@@ -43,4 +49,36 @@ func TestRecoveryCodes(t *testing.T) {
 			t.Fatal("recovery hash mismatch")
 		}
 	}
+}
+
+func TestRecoveryAfterKeyRotation(t *testing.T) {
+	db := testutil.NewDB(t, "twofactor_key_rotation")
+	lo := logf.New(logf.Opts{})
+	m, err := New(db, "01234567890123456789012345678901", testutil.NewI18n(t), &lo)
+	require.NoError(t, err)
+	var id int
+	require.NoError(t, db.Get(&id, `INSERT INTO users (type, first_name, last_name, email)
+		VALUES ('agent', 'Test', 'Agent', 'agent@example.com') RETURNING id`))
+	setup, err := m.BeginSetup(id, "agent@example.com")
+	require.NoError(t, err)
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	require.NoError(t, err)
+	codes, err := m.ConfirmSetup(id, code)
+	require.NoError(t, err)
+
+	m.key = "12345678901234567890123456789012"
+	require.NoError(t, m.Verify(id, codes[0]))
+	status, err := m.Status(id)
+	require.NoError(t, err)
+	require.Equal(t, recoveryCodeCount-1, status.RecoveryCodesRemaining)
+
+	var rejected envelope.Error
+	for range maxAttempts - 1 {
+		require.ErrorAs(t, m.Verify(id, codes[0]), &rejected)
+		require.Equal(t, envelope.InputError, rejected.ErrorType)
+	}
+	require.ErrorAs(t, m.Verify(id, "invalid"), &rejected)
+	require.Equal(t, envelope.RateLimitError, rejected.ErrorType)
+	require.ErrorAs(t, m.Verify(id, codes[1]), &rejected)
+	require.Equal(t, envelope.RateLimitError, rejected.ErrorType)
 }
