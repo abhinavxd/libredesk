@@ -1465,7 +1465,10 @@
                     <FormItem>
                       <FormLabel>{{ $t('globals.terms.captcha') }}</FormLabel>
                       <FormControl>
-                        <Select v-bind="componentField">
+                        <Select
+                          :model-value="componentField.modelValue"
+                          @update:model-value="onCaptchaProviderChange"
+                        >
                           <SelectTrigger>
                             <SelectValue />
                           </SelectTrigger>
@@ -2015,6 +2018,13 @@ watch(
 onBeforeUnmount(() => {
   if (livechatPreview) livechatPreview.value = null
 })
+
+const onCaptchaProviderChange = (provider) => {
+  if (provider === form.values.config.captcha_provider) return
+  form.setFieldValue('config.captcha_provider', provider, false /** shouldValidate **/)
+  form.setFieldValue('config.captcha_site_key', '', false /** shouldValidate **/)
+  form.setFieldValue('config.captcha_secret_key', '', false /** shouldValidate **/)
+}
 
 // Switching to gradient with no colors set would render a blank picker (black),
 // so seed sensible defaults while retaining any colors already chosen.

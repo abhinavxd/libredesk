@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/crypto"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
@@ -222,7 +223,7 @@ func TestCaptchaSecretOnUpdate(t *testing.T) {
 	mgr, err := New(&lo, db, testutil.NewI18n(t), "01234567890123456789012345678901")
 	require.NoError(t, err)
 
-	created, err := mgr.Create(imodels.Inbox{Name: "Chat", Channel: ChannelLiveChat, Enabled: true, Config: json.RawMessage(`{"captcha_site_key":"site","captcha_secret_key":"cf-secret"}`)})
+	created, err := mgr.Create(imodels.Inbox{Name: "Chat", Channel: ChannelLiveChat, Enabled: true, Config: json.RawMessage(`{"captcha_provider":"turnstile","captcha_site_key":"site","captcha_secret_key":"cf-secret"}`)})
 	require.NoError(t, err)
 
 	storedSecret := func() string {
@@ -239,13 +240,31 @@ func TestCaptchaSecretOnUpdate(t *testing.T) {
 	require.NoError(t, err)
 	record, err := mgr.GetDBRecord(created.ID)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"captcha_site_key":"site","captcha_secret_key":"cf-secret"}`, string(record.Config))
+	require.JSONEq(t, `{"captcha_provider":"turnstile","captcha_site_key":"site","captcha_secret_key":"cf-secret"}`, string(record.Config))
 
-	// Empty keys clear the secret.
-	created.Config = json.RawMessage(`{"captcha_site_key":"","captcha_secret_key":""}`)
-	_, err = mgr.Update(created.ID, created)
+	for _, config := range []string{
+		`{"captcha_provider":"hcaptcha","captcha_site_key":"new-site","captcha_secret_key":"` + strings.Repeat(stringutil.PasswordDummy, 10) + `"}`,
+		`{"captcha_provider":"hcaptcha","captcha_site_key":"site","captcha_secret_key":"new-secret"}`,
+		`{"captcha_provider":"hcaptcha","captcha_site_key":"new-site","captcha_secret_key":"cf-secret"}`,
+	} {
+		created.Config = json.RawMessage(config)
+		_, err = mgr.Update(created.ID, created)
+		var inputErr envelope.Error
+		require.ErrorAs(t, err, &inputErr)
+		require.Equal(t, envelope.InputError, inputErr.ErrorType)
+	}
+	created.Config = json.RawMessage(`{"captcha_provider":"hcaptcha","captcha_site_key":"new-site","captcha_secret_key":"new-secret"}`)
+	result, err := mgr.Update(created.ID, created)
 	require.NoError(t, err)
-	require.Empty(t, storedSecret())
+	require.JSONEq(t, string(created.Config), string(result.After.Config))
+	require.True(t, crypto.IsEncrypted(storedSecret()))
+
+	record = result.After
+	require.NoError(t, record.ClearPasswords())
+	record.Config = json.RawMessage(strings.Replace(string(record.Config), "hcaptcha", "none", 1))
+	result, err = mgr.Update(created.ID, record)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"captcha_provider":"none"}`, string(result.After.Config))
 }
 
 func TestEmailSendingConfigChanged(t *testing.T) {
