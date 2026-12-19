@@ -341,6 +341,32 @@ describe('Shared view form', () => {
     })
   })
 
+  it('saves a rolling wait time and clears it when switching back to a date', () => {
+    cy.intercept('PUT', `**/api/v1/shared-views/${viewId}`).as('updateView')
+    cy.visit(`${listPath}/${viewId}/edit`)
+    row(0, 0).find('[data-cy="filter-field"]').should('contain.text', 'Status')
+    condition(0, 0, /^Waiting since$/, /^older than$/)
+    row(0, 0).find('[data-cy="filter-value"] input').type('48h')
+    cy.get('button[type="submit"]').click()
+
+    cy.wait('@updateView').then(({ request, response }) => {
+      expect(response.statusCode).to.eq(200)
+      expect(request.body.filters.rules[0].rules[0]).to.deep.eq({
+        model: 'conversations',
+        field: 'waiting_since',
+        operator: 'older than',
+        value: '48h'
+      })
+    })
+
+    cy.visit(`${listPath}/${viewId}/edit`)
+    row(0, 0).find('[data-cy="filter-value"] input').should('have.value', '48h')
+    pick(0, 0, 'operator', /^less than$/)
+    row(0, 0).find('[data-cy="filter-value"] button').should('contain.text', 'Pick a date')
+    pick(0, 0, 'operator', /^older than$/)
+    row(0, 0).find('[data-cy="filter-value"] input').should('have.value', '')
+  })
+
   it('deletes the view', () => {
     cy.intercept('DELETE', `**/api/v1/shared-views/${viewId}`).as('deleteView')
 

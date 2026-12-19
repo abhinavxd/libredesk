@@ -19,6 +19,42 @@ vi.mock('@/stores/customAttributes', () => ({
 
 import { useConversationFilters } from './useConversationFilters'
 
+describe('shared and personal view filters', () => {
+  const timestampFields = [
+    'created_at',
+    'waiting_since',
+    'snoozed_until',
+    'last_message_at',
+    'last_interaction_at',
+    'next_sla_deadline_at',
+    'first_reply_at',
+    'last_resolved_at',
+    'last_incoming_at',
+    'csat_responded_at',
+    'last_ai_handoff_at',
+    'first_response_breached_at',
+    'next_response_breached_at',
+    'resolution_breached_at'
+  ]
+  const durations = ['older than', 'within the last', 'within the next']
+
+  it.each(timestampFields)('offers date and duration operators on %s', (field) => {
+    const filter = useConversationFilters().conversationsListFilters.value[field]
+    expect(filter.type).toBe('date')
+    expect(filter.operators).toEqual(expect.arrayContaining([
+      'equals', 'not equals', 'set', 'not set', 'greater than', 'less than', 'between', ...durations
+    ]))
+  })
+
+  it('keeps duration operators off other view fields', () => {
+    const { conversationsListFilters } = useConversationFilters()
+    for (const [field, filter] of Object.entries(conversationsListFilters.value)) {
+      if (timestampFields.includes(field)) continue
+      for (const operator of durations) expect(filter.operators, field).not.toContain(operator)
+    }
+  })
+})
+
 describe('automation filter configuration', () => {
   it('keeps contact and conversation attributes with identical keys separate', () => {
     const { contactCustomAttributes, conversationCustomAttributes } = useConversationFilters()

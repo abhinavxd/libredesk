@@ -309,14 +309,18 @@ func TestRollingDateFilters(t *testing.T) {
 }
 
 func TestInvalidRollingDateFilters(t *testing.T) {
-	for _, value := range []string{"", "0", "0h", "-1h", "48", "2026-12-17", "999999999h"} {
-		filter := fmt.Sprintf(`[{"model":"conversations","field":"created_at","operator":"older than","value":%q}]`, value)
-		if err := ValidateFilters(filter, testAllowed, testRenderers); !errors.Is(err, ErrInvalidDuration) {
-			t.Errorf("expected invalid duration for %q, got %v", value, err)
-		}
-	}
-	filter := `[{"model":"conversations","field":"status_id","operator":"within the next","value":"1h"}]`
-	if err := ValidateFilters(filter, testAllowed, testRenderers); err == nil {
-		t.Fatal("expected a timestamp field to be required")
+	for _, operator := range []string{"older than", "within the last", "within the next"} {
+		t.Run(operator, func(t *testing.T) {
+			for _, value := range []string{"", "0", "0h", "-1h", "48", "2026-12-17", "999999999h"} {
+				filter := fmt.Sprintf(`[{"model":"conversations","field":"created_at","operator":%q,"value":%q}]`, operator, value)
+				if err := ValidateFilters(filter, testAllowed, testRenderers); !errors.Is(err, ErrInvalidDuration) {
+					t.Errorf("expected invalid duration for %q, got %v", value, err)
+				}
+			}
+			filter := fmt.Sprintf(`[{"model":"conversations","field":"status_id","operator":%q,"value":"1h"}]`, operator)
+			if err := ValidateFilters(filter, testAllowed, testRenderers); err == nil {
+				t.Fatal("expected a timestamp field to be required")
+			}
+		})
 	}
 }
