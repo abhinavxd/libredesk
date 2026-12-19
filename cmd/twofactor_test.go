@@ -17,6 +17,8 @@ import (
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/oidc"
+	omodels "github.com/abhinavxd/libredesk/internal/oidc/models"
 	"github.com/abhinavxd/libredesk/internal/setting"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/twofactor"
@@ -159,7 +161,7 @@ func TestPendingLoginRejectsChangedPasswordAndDisabledAgent(t *testing.T) {
 }
 
 func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
-	app, _, id := newTwoFactorTestApp(t, "twofactor_oidc")
+	app, db, id := newTwoFactorTestApp(t, "twofactor_oidc")
 	setup, err := app.twoFactor.BeginSetup(id, "agent@example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +196,25 @@ func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
 	}))
 	defer provider.Close()
 	issuer = provider.URL
-	if err := app.auth.Reload(auth_.Config{Providers: []auth_.Provider{{ID: 1, ProviderURL: issuer, ClientID: "libredesk", RedirectURL: func() (string, error) { return "http://localhost/callback", nil }}}}); err != nil {
+	settings, err := setting.New(setting.Opts{DB: db, Lo: app.lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.oidc, err = oidc.New(oidc.Opts{DB: db, Lo: app.lo, I18n: app.i18n, EncryptionKey: "01234567890123456789012345678901"}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := app.oidc.Create(omodels.OIDC{
+		Name: "Test SSO", Provider: "Custom", ProviderURL: issuer, ClientID: "libredesk", ClientSecret: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers, err := buildProviders(app.oidc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.auth.Reload(auth_.Config{Providers: providers}); err != nil {
 		t.Fatal(err)
 	}
 	start := twoFactorRequestForTest(app, nil)
@@ -206,8 +226,9 @@ func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
 	start.RequestCtx.Response.Header.Cookie(&session)
 	callback := twoFactorRequestForTest(app, nil)
 	callback.RequestCtx.Request.Header.SetMethod("GET")
-	callback.RequestCtx.Request.SetRequestURI("http://localhost/api/v1/oidc/1/finish?code=test&state=test-state")
-	callback.RequestCtx.SetUserValue("id", "1")
+	providerID := strconv.Itoa(config.ID)
+	callback.RequestCtx.Request.SetRequestURI("http://localhost/api/v1/oidc/" + providerID + "/finish?code=test&state=test-state")
+	callback.RequestCtx.SetUserValue("id", providerID)
 	callback.RequestCtx.Request.Header.SetCookie("libredesk_session", string(session.Value()))
 	if err := handleOIDCCallback(callback); err != nil {
 		t.Fatal(err)
