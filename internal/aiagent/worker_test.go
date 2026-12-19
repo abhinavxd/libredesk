@@ -18,6 +18,45 @@ import (
 	"github.com/zerodha/logf"
 )
 
+func TestSplitReply(t *testing.T) {
+	const question = "Did that help?\n[[suggestions]] [\"Yes\",\"No\"]"
+	const confirm = "\n[[confirm]]\n" + question
+	const partial = "You can attach files.[[cite:12]] I'm unsure about spreadsheets."
+	match := &searchKnowledgeTool{
+		searched: true, citationsEnabled: true,
+		hits: []aimodels.SearchResult{{SourceType: aimodels.SourceHelpArticle, SourceID: 12}},
+	}
+	miss := &searchKnowledgeTool{searched: true}
+	noSearch := &searchKnowledgeTool{}
+	tests := []struct {
+		name    string
+		answer  string
+		search  *searchKnowledgeTool
+		outcome runOutcome
+		body    string
+		confirm string
+		ids     []int
+	}{
+		{"complete", "Yes.[[cite:12]]" + confirm, match, runOutcome{}, "Yes.[[cite:12]]", question, []int{12}},
+		{"partial with citation", "[[partial]]\n" + partial + confirm, match, runOutcome{}, partial, "", []int{12}},
+		{"partial without question", "[[partial]]\nUnsure.", miss, runOutcome{}, "Unsure.", "", nil},
+		{"no matches", "Unsure." + confirm, miss, runOutcome{}, "Unsure.", "", nil},
+		{"no search needed", "Done." + confirm, noSearch, runOutcome{}, "Done.", question, nil},
+		{"handoff", "Transferring." + confirm, match, runOutcome{handedOff: true}, "Transferring.", "", nil},
+		{"resolved", "Thanks." + confirm, match, runOutcome{resolved: true}, "Thanks.", "", nil},
+		{"missing answer", confirm, match, runOutcome{}, "", "", nil},
+		{"clarification", "[[partial]]\nWhich?\n[[suggestions]] [\"A\",\"B\"]" + confirm, match, runOutcome{}, "Which?\n[[suggestions]] [\"A\",\"B\"]", "", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, followUp, ids := splitReply(tt.answer, tt.search, &tt.outcome)
+			if body != tt.body || followUp != tt.confirm || !reflect.DeepEqual(ids, tt.ids) {
+				t.Fatalf("got %q, %q, %v, want %q, %q, %v", body, followUp, ids, tt.body, tt.confirm, tt.ids)
+			}
+		})
+	}
+}
+
 func TestSplitSuggestions(t *testing.T) {
 	body, suggestions := splitSuggestions("Which plan?\n[[suggestions]] [\"Basic\",\"Pro\",\"Enterprise\",\"Extra\"]")
 	if body != "Which plan?" {

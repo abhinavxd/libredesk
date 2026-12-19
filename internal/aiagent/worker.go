@@ -35,6 +35,7 @@ const (
 	// confirmMarker is the line the model emits before its trailing confirmation question so it
 	// can be split off and sent as a separate message.
 	confirmMarker     = "[[confirm]]"
+	partialMarker     = "[[partial]]"
 	suggestionsMarker = "[[suggestions]]"
 	sourcesMarker     = "[[sources]]"
 
@@ -292,9 +293,9 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 	m.lo.Debug("ai agent verification state", "conversation_uuid", conv.UUID, "channel", conv.InboxChannel, "contact_type", conv.Contact.Type, "has_email", conv.Contact.Email.String != "", "verified", runVerified)
 
 	outcome := &runOutcome{}
-	var hits []aimodels.SearchResult
+	search := &searchKnowledgeTool{m: m, citationsEnabled: assistant.CitationsEnabled}
 	tools := []ai.Tool{
-		&searchKnowledgeTool{m: m, citationsEnabled: assistant.CitationsEnabled, collect: func(rs []aimodels.SearchResult) { hits = append(hits, rs...) }},
+		search,
 		&resolveTool{m: m, conv: conv, outcome: outcome},
 	}
 	if assistant.HandoffEnabled {
@@ -365,8 +366,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		return
 	}
 	// The model's text answer is the reply to the customer. Handoff and resolve are separate tool actions.
-	answer, articleIDs := splitArticleSources(answer, hits, assistant.CitationsEnabled)
-	answer, confirm := splitConfirmation(strings.TrimSpace(answer))
+	answer, confirm, articleIDs := splitReply(answer, search, outcome)
 	answer, answerSuggestions := splitSuggestions(answer)
 	confirm, confirmSuggestions := splitSuggestions(confirm)
 	// Email gets one message; separate chat-style bubbles only suit the widget.
@@ -574,8 +574,8 @@ func (m *Manager) PreviewReply(ctx context.Context, assistantID int, message str
 		return "", nil, nil
 	}
 	history := []aimodels.ChatMessage{{Role: aimodels.RoleUser, Content: message}}
-	var hits []aimodels.SearchResult
-	tools := []ai.Tool{&searchKnowledgeTool{m: m, citationsEnabled: a.CitationsEnabled, collect: func(rs []aimodels.SearchResult) { hits = append(hits, rs...) }}}
+	search := &searchKnowledgeTool{m: m, citationsEnabled: a.CitationsEnabled}
+	tools := []ai.Tool{search}
 	runCtx, cancel := context.WithTimeout(ctx, livechatRunTimeout)
 	defer cancel()
 	// Preview is search-only: no custom tools (empty allowed set), no built-in, no side effects.
@@ -583,12 +583,11 @@ func (m *Manager) PreviewReply(ctx context.Context, assistantID int, message str
 	if err != nil {
 		return "", nil, err
 	}
-	answer, articleIDs := splitArticleSources(answer, hits, a.CitationsEnabled)
-	main, confirm := splitConfirmation(strings.TrimSpace(answer))
+	main, confirm, articleIDs := splitReply(answer, search, &runOutcome{})
 	if confirm != "" {
 		main += "\n\n" + confirm
 	}
-	sources := m.previewSources(hits)
+	sources := m.previewSources(search.hits)
 	references, err := m.convo.GetArticleReferences(articleIDs)
 	if err != nil {
 		m.lo.Error("error loading preview article references", "error", err)
@@ -843,17 +842,21 @@ func (m *Manager) messageText(msg cmodels.Message) string {
 	return trimmed
 }
 
-func splitConfirmation(answer string) (string, string) {
-	idx := strings.LastIndex(answer, confirmMarker)
-	if idx == -1 {
-		return answer, ""
+// splitReply drops confirmation questions on incomplete answers and after a handoff or resolution.
+func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome) (string, string, []int) {
+	partial := strings.Contains(answer, partialMarker)
+	answer = strings.ReplaceAll(answer, partialMarker, "")
+	answer, articleIDs := splitArticleSources(answer, search.hits, search.citationsEnabled)
+	main, confirm, _ := strings.Cut(answer, confirmMarker)
+	main = strings.TrimSpace(main)
+	if partial || main == "" || outcome.handedOff || outcome.resolved {
+		return main, "", articleIDs
 	}
-	main := strings.TrimSpace(strings.ReplaceAll(answer[:idx], confirmMarker, ""))
-	confirm := strings.TrimSpace(answer[idx+len(confirmMarker):])
-	if main == "" {
-		return confirm, ""
+	if search.searched && len(search.hits) == 0 {
+		return main, "", articleIDs
 	}
-	return main, confirm
+	confirm = strings.TrimSpace(strings.ReplaceAll(confirm, confirmMarker, ""))
+	return main, confirm, articleIDs
 }
 
 func splitSuggestions(answer string) (string, []string) {
