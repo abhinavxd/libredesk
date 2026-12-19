@@ -293,6 +293,8 @@
   "admin.inbox.authProtocol.login": "Login",
   "admin.inbox.authProtocol.plain": "Plain",
   "admin.inbox.authenticationFailed": "Authentication failed. This inbox can't send or receive messages until you update its credentials.",
+  "admin.inbox.ccOnAutomatedReplies": "Carry CC on automated replies",
+  "admin.inbox.ccOnAutomatedReplies.description": "Copy the latest email’s To and CC recipients on automation replies and CSAT surveys.",
   "admin.inbox.chooseChannel": "Choose channel",
   "admin.inbox.createEmailInbox": "Create an email inbox for email-based customer support",
   "admin.inbox.createLiveChatInbox": "Create a live chat inbox for real-time customer support",

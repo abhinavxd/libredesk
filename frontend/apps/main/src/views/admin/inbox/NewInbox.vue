@@ -149,6 +149,7 @@ const submitForm = (values) => {
       reply_to: values.reply_to,
       enable_plus_addressing: values.enable_plus_addressing,
       allow_auto_generated: values.allow_auto_generated,
+      cc_on_automated_replies: values.cc_on_automated_replies,
       imap: values.imap_enabled === false ? [] : [values.imap],
       smtp: [values.smtp]
     }
