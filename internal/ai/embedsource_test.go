@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/ai/models"
@@ -11,6 +12,33 @@ import (
 type listedSnippets struct {
 	snippetSource
 	items []embedItem
+}
+
+type changingSnippet struct {
+	snippetSource
+	read func(int) (embedItem, error)
+}
+
+func TestClaimReconcileItem(t *testing.T) {
+	m := &Manager{gen: make(map[genKey]uint64)}
+	src := changingSnippet{snippetSource: snippetSource{m}}
+	const id = 42
+	pending := m.nextGen(src.sourceType(), id)
+	src.read = func(int) (embedItem, error) {
+		return embedItem{}, errors.New("read failed")
+	}
+	if _, _, ok := m.claimReconcileItem(src, id); ok || !m.isLatestGen(src.sourceType(), id, pending) {
+		t.Fatal("failed read superseded pending work")
+	}
+
+	var edit uint64
+	src.read = func(id int) (embedItem, error) {
+		edit = m.nextGen(src.sourceType(), id)
+		return embedItem{ID: id}, nil
+	}
+	if _, _, ok := m.claimReconcileItem(src, id); ok || !m.isLatestGen(src.sourceType(), id, edit) {
+		t.Fatal("reconciliation superseded an edit made during the read")
+	}
 }
 
 func TestItemFingerprint(t *testing.T) {
@@ -76,4 +104,8 @@ func TestReconcileUsesCurrentEligibility(t *testing.T) {
 
 func (s listedSnippets) list() ([]embedItem, error) {
 	return s.items, nil
+}
+
+func (s changingSnippet) get(id int) (embedItem, error) {
+	return s.read(id)
 }

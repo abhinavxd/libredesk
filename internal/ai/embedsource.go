@@ -83,7 +83,15 @@ func (m *Manager) reindexItemWith(ctx context.Context, src embedSource, item emb
 		return
 	}
 
-	indexed, err := m.embedSource(ctx, src.sourceType(), item.ID, item.Title, item.Content)
+	chunks, err := m.chunkSource(src.sourceType(), item.ID, item.Title, item.Content)
+	if err != nil {
+		return
+	}
+	// Skip the provider call if an edit superseded the source during chunking.
+	if !m.isLatestGen(src.sourceType(), item.ID, gen) {
+		return
+	}
+	indexed, err := m.embedChunks(ctx, src.sourceType(), item.ID, chunks)
 	if err != nil {
 		m.lo.Error("error indexing content", "error", err, "source_type", src.sourceType(), "id", item.ID)
 		return
@@ -122,10 +130,8 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL,
 			continue
 		}
 
-		// The list can predate an edit. Reserve the generation before reading so later edits still win.
-		gen := m.nextGen(src.sourceType(), item.ID)
-		current, err := src.get(item.ID)
-		if err != nil {
+		current, gen, ok := m.claimReconcileItem(src, item.ID)
+		if !ok {
 			continue
 		}
 		m.reindexItemWith(ctx, src, current, baseURL, model, dimensions, gen)
@@ -138,6 +144,27 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL,
 	}
 
 	m.sweepOrphans(src)
+}
+
+// claimReconcileItem supersedes pending work only after a successful read with no intervening edit.
+func (m *Manager) claimReconcileItem(src embedSource, id int) (embedItem, uint64, bool) {
+	key := genKey{src.sourceType(), id}
+	m.genMu.Lock()
+	before := m.gen[key]
+	m.genMu.Unlock()
+
+	item, err := src.get(id)
+	if err != nil {
+		return embedItem{}, 0, false
+	}
+
+	m.genMu.Lock()
+	defer m.genMu.Unlock()
+	if m.gen[key] != before {
+		return embedItem{}, 0, false
+	}
+	m.gen[key]++
+	return item, m.gen[key], true
 }
 
 // sweepOrphans drops in-memory vectors for rows deleted outside the source's own delete path,

@@ -159,7 +159,11 @@ func (m *Manager) searchSources(ctx context.Context, query string, k int, source
 
 // Reindex re-chunks and re-embeds a source's content, replacing its stored and in-memory vectors.
 func (m *Manager) Reindex(sourceType string, sourceID int, title, htmlContent string) error {
-	indexed, err := m.embedSource(m.ctx, sourceType, sourceID, title, htmlContent)
+	chunks, err := m.chunkSource(sourceType, sourceID, title, htmlContent)
+	if err != nil {
+		return err
+	}
+	indexed, err := m.embedChunks(m.ctx, sourceType, sourceID, chunks)
 	if err != nil {
 		return err
 	}
@@ -168,8 +172,8 @@ func (m *Manager) Reindex(sourceType string, sourceID int, title, htmlContent st
 	return m.commitEmbeddings(sourceType, []int{sourceID}, indexed)
 }
 
-// embedSource chunks and embeds content without touching stored state, so it can run before taking reindexMu.
-func (m *Manager) embedSource(ctx context.Context, sourceType string, sourceID int, title, htmlContent string) ([]indexedChunk, error) {
+// chunkSource prepares nonempty passages for the embedding provider.
+func (m *Manager) chunkSource(sourceType string, sourceID int, title, htmlContent string) ([]string, error) {
 	rawChunks, err := stringutil.ChunkHTMLContent(title, htmlContent, m.chunkCfg)
 	if err != nil {
 		m.lo.Error("error chunking content for embedding", "error", err, "source_type", sourceType, "source_id", sourceID)
@@ -182,7 +186,10 @@ func (m *Manager) embedSource(ctx context.Context, sourceType string, sourceID i
 			chunks = append(chunks, c)
 		}
 	}
+	return chunks, nil
+}
 
+func (m *Manager) embedChunks(ctx context.Context, sourceType string, sourceID int, chunks []string) ([]indexedChunk, error) {
 	vecs, err := m.GetEmbeddingsBatch(ctx, chunks)
 	if err != nil {
 		m.lo.Error("error generating embeddings", "error", err)
