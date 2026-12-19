@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import VuePictureCropper, { cropper } from 'vue-picture-cropper'
 import { ImageOff, Loader2, Upload } from 'lucide-vue-next'
@@ -16,6 +16,7 @@ import {
   DialogTrigger
 } from '@shared-ui/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
+import { LOADING_OVERLAY_INJECTION_KEY } from '@main/components/layout/loadingOverlay'
 import { useFileUpload } from '@main/composables/useFileUpload'
 import { isImageURL, imageAccept, isImageFile } from '@main/utils/image'
 import { handleHTTPError } from '@shared-ui/utils/http'
@@ -31,6 +32,8 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 const { t } = useI18n()
+const overlayLoading = inject(LOADING_OVERLAY_INJECTION_KEY, ref(false))
+const disabled = computed(() => props.disabled || overlayLoading.value)
 const id = useId()
 const open = ref(false)
 const tab = ref('upload')
@@ -85,7 +88,7 @@ function setOpen(value) {
 }
 
 function applyURL() {
-  const url = draftURL.value.trim()
+  const url = draftURL.value.trim().replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())
   // Help center themes also use the URL in an unquoted CSS background.
   const invalidThemeURL = props.linkedModel === 'help_centers' && /['();]/.test(url)
   if (!isImageURL(url) || invalidThemeURL) {
@@ -109,7 +112,7 @@ function dropFile(event) {
 }
 
 async function selectImage(file) {
-  if (busy.value || props.disabled) return
+  if (busy.value || disabled.value) return
   error.value = ''
   if (!isImageFile(file)) {
     error.value = t('globals.messages.unsupportedImage')
@@ -140,7 +143,7 @@ async function backToUpload() {
 }
 
 async function applyCrop() {
-  if (!cropReady.value || !cropper || busy.value || props.disabled) return
+  if (!cropReady.value || !cropper || busy.value || disabled.value) return
   cropping.value = true
   error.value = ''
   try {
@@ -161,7 +164,7 @@ async function applyCrop() {
 }
 
 async function uploadImage(file) {
-  if (uploading.value || props.disabled) return
+  if (uploading.value || disabled.value) return
   error.value = ''
   uploading.value = true
   try {

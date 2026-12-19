@@ -107,6 +107,7 @@ func TestUploadPath(t *testing.T) {
 		{root + path, path, root + path},
 		{path, path, root + path},
 		{proxy, proxy, proxy},
+		{proxy + "#50%", proxy + "#50%", proxy + "#50%"},
 		{"HTTPS://cdn.example.com/logo", "HTTPS://cdn.example.com/logo", "HTTPS://cdn.example.com/logo"},
 		{"", "", ""},
 	} {

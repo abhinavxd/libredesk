@@ -329,7 +329,7 @@ func TestValidateHelpCenterStripsBaseURLFromTheme(t *testing.T) {
 		Name:      " Docs ",
 		Slug:      " docs ",
 		PageTitle: " Help ",
-		Theme:     json.RawMessage(`{"logo_url":"` + testAppBaseURL + `/uploads/abc"}`),
+		Theme:     json.RawMessage(`{"logo_url":"` + testAppBaseURL + `/uploads/abc","favicon":"https://proxy.example.com/?url=` + testAppBaseURL + `/uploads/favicon"}`),
 	}
 
 	if err := validateHelpCenter(app, &req); err != nil {
@@ -338,7 +338,7 @@ func TestValidateHelpCenterStripsBaseURLFromTheme(t *testing.T) {
 	if req.Name != "Docs" || req.Slug != "docs" || req.PageTitle != "Help" {
 		t.Fatalf("fields not trimmed: %q %q %q", req.Name, req.Slug, req.PageTitle)
 	}
-	if got, want := string(req.Theme), `{"logo_url":"/uploads/abc"}`; got != want {
+	if got, want := string(req.Theme), `{"logo_url":"/uploads/abc","favicon":"https://proxy.example.com/?url=`+testAppBaseURL+`/uploads/favicon"}`; got != want {
 		t.Fatalf("got theme %s, want %s", got, want)
 	}
 }

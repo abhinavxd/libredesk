@@ -137,6 +137,7 @@ func TestUnlinkedPublicMedia(t *testing.T) {
 	db.MustExec(`INSERT INTO help_centers (name, slug, theme) VALUES ('Help', 'help', jsonb_build_object('logo_url_dark', $1::text))`, PublicURI+"/"+upload(models.ModelHelpCenters))
 	db.MustExec(`INSERT INTO article_collections (help_center_id, name, slug) SELECT id, 'Docs', 'docs' FROM help_centers`)
 	db.MustExec(`INSERT INTO help_articles (collection_id, title, slug, meta_image_url) SELECT id, 'Article', 'article', $1 FROM article_collections`, PublicURI+"/"+upload(models.ModelHelpArticles))
+	db.MustExec(`UPDATE media SET private = TRUE WHERE uuid = $1`, upload(models.ModelSettings))
 	fresh := upload(models.ModelOIDC)
 	db.MustExec(`UPDATE media SET updated_at = NOW() WHERE uuid = $1`, fresh)
 	check := func(want string) {

@@ -685,7 +685,7 @@ func handleShowHelpCenterHome(r *fastglue.Request) error {
 			"MetaDescription": metaDescription,
 			"CanonicalPath":   pathFor(locale),
 			"LandingHero":     true,
-			"OGImage":         absoluteURL(root, publicAssetPaths(app, theme.LogoURL)),
+			"OGImage":         absoluteURL(root, uploadPath(helpCenterRootURL(app), theme.LogoURL)),
 			"Alternates":      helpCenterAlternates(helpCenter, locales, pathFor),
 			"XDefaultPath":    defaultLocalePath(helpCenter, locales, pathFor),
 			"LocaleLinks":     helpCenterLocaleLinks(helpCenter, locales, pathFor),
@@ -739,7 +739,7 @@ func handleShowHelpCenterCollection(r *fastglue.Request) error {
 			"Title":            fmt.Sprintf("%s - %s", collection.Name, helpCenter.Name),
 			"MetaDescription":  collection.Description,
 			"CanonicalPath":    pathFor(locale),
-			"OGImage":          absoluteURL(root, publicAssetPaths(app, helpCenterTheme(helpCenter).LogoURL)),
+			"OGImage":          absoluteURL(root, uploadPath(helpCenterRootURL(app), helpCenterTheme(helpCenter).LogoURL)),
 			"Alternates":       helpCenterAlternates(helpCenter, translated, pathFor),
 			"XDefaultPath":     defaultLocalePath(helpCenter, translated, pathFor),
 			"LocaleLinks":      helpCenterLocaleLinks(helpCenter, translated, pathFor),
@@ -818,7 +818,7 @@ func handleShowHelpCenterArticle(r *fastglue.Request) error {
 		pathFor         = func(l string) string { return articlePath(helpCenter, l, slugByLocale[l]) }
 		metaDescription = firstNonEmpty(article.MetaDescription, article.Excerpt)
 		metaTitle       = firstNonEmpty(article.MetaTitle, fmt.Sprintf("%s - %s", article.Title, helpCenter.Name))
-		ogImage         = absoluteURL(root, uploadPath(root, firstNonEmpty(article.MetaImageURL, helpCenterTheme(helpCenter).LogoURL)))
+		ogImage         = absoluteURL(root, uploadPath(helpCenterRootURL(app), firstNonEmpty(article.MetaImageURL, helpCenterTheme(helpCenter).LogoURL)))
 	)
 	data := helpCenterTemplateData(app, r, helpCenter, locale)
 	return renderHelpCenterPage(r, hcPageName(helpCenter, "help-article"), map[string]interface{}{
@@ -1435,7 +1435,8 @@ func publicAssetPaths(app *App, s string) string {
 // absoluteURL resolves a root-relative URL against the app root URL, since social and
 // structured-data consumers reject relative image URLs.
 func absoluteURL(root, u string) string {
-	if u == "" || strings.HasPrefix(u, "//") || httputil.IsValidHTTPURL(u) {
+	scheme, _, hasScheme := strings.Cut(u, "://")
+	if u == "" || strings.HasPrefix(u, "//") || (hasScheme && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https"))) {
 		return u
 	}
 	return root + "/" + strings.TrimLeft(u, "/")
@@ -1796,8 +1797,9 @@ func helpCenterPreviewData(app *App, r *fastglue.Request, hc hcmodels.HelpCenter
 // helpCenterTemplateData shapes a help center row for the public templates.
 func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCenter, locale string) map[string]interface{} {
 	theme := helpCenterTheme(hc)
-	theme.Favicon = publicAssetPaths(app, theme.Favicon)
-	theme.Header.BackgroundImage = publicAssetPaths(app, theme.Header.BackgroundImage)
+	root := helpCenterRootURL(app)
+	theme.Favicon = uploadPath(root, theme.Favicon)
+	theme.Header.BackgroundImage = uploadPath(root, theme.Header.BackgroundImage)
 	pageTemplate := hc.Template
 	if pageTemplate == "" {
 		pageTemplate = hcmodels.TemplateClassic
@@ -1818,8 +1820,8 @@ func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCente
 		"BasePath":          helpCenterHomePath(hc, locale),
 		"PageTitle":         hc.PageTitle,
 		"HeaderText":        theme.Header.Heading,
-		"LogoURL":           publicAssetPaths(app, theme.LogoURL),
-		"LogoURLDark":       publicAssetPaths(app, cmp.Or(theme.LogoURLDark, theme.LogoURL)),
+		"LogoURL":           uploadPath(root, theme.LogoURL),
+		"LogoURLDark":       uploadPath(root, cmp.Or(theme.LogoURLDark, theme.LogoURL)),
 		"Color":             theme.Color,
 		"ColorDark":         cmp.Or(theme.ColorDark, theme.Color),
 		"ShowThemeToggle":   scheme.showToggle,
@@ -1840,7 +1842,7 @@ func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCente
 		"CustomCSS":         customCSS,
 		"CustomJS":          customJS,
 		"WidgetInboxUUID":   livechatWidgetInboxUUID(app, hc),
-		"WidgetRootURL":     helpCenterRootURL(app),
+		"WidgetRootURL":     root,
 		"Embed":             embed,
 		"Dark":              scheme.dark,
 	}
@@ -2007,7 +2009,10 @@ func validateHelpCenter(app *App, req *helpcenter.HelpCenterRequest) error {
 	if req.PageTitle == "" {
 		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "`page_title`"), nil)
 	}
-	req.Theme = json.RawMessage(publicAssetPaths(app, string(req.Theme)))
+	// Only strip the origin at the start of a JSON string, never inside a proxy URL.
+	if root := helpCenterRootURL(app); root != "" {
+		req.Theme = json.RawMessage(strings.ReplaceAll(string(req.Theme), `"`+root+media.PublicURI+"/", `"`+media.PublicURI+"/"))
+	}
 	if req.LivechatInboxID.Valid {
 		inb, err := app.inbox.GetDBRecord(req.LivechatInboxID.Int)
 		if err != nil {

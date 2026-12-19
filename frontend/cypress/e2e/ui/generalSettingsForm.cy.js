@@ -146,6 +146,7 @@ describe('General settings form', () => {
       cy.get('button[type="submit"]').click()
       cy.wait('@saveGeneral').its('response.statusCode').should('eq', 200)
       cy.reload()
+      cy.get('img[alt="Logo"]').should('have.attr', 'src', imagePath)
       cy.checkImageURL('Logo', imagePath)
       cy.setImageURL('Logo', 'https://example.com/replacement.png')
       cy.checkImageURL('Logo', 'https://example.com/replacement.png')
