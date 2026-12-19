@@ -580,6 +580,9 @@ func validateInbox(app *App, inbox imodels.Inbox, isUpdate bool) error {
 		if err := validateWidgetFeatures(app, config); err != nil {
 			return err
 		}
+		if err := validateCaptcha(app, config); err != nil {
+			return err
+		}
 		// ShowOfficeHoursAfterAssignment cannot be enabled if ShowOfficeHoursInChat is disabled
 		if config.ShowOfficeHoursAfterAssignment && !config.ShowOfficeHoursInChat {
 			return envelope.NewError(envelope.InputError, "`show_office_hours_after_assignment` cannot be enabled when `show_office_hours_in_chat` is disabled", nil)
