@@ -124,7 +124,7 @@
 
     <fieldset v-if="!isNewForm" class="min-w-0">
       <legend :class="SECTION_HEADING_CLASS">{{ $t('globals.terms.security') }}</legend>
-      <FormGrid class="gap-y-6">
+      <FormGrid>
         <FormField v-slot="{ field }" name="new_password">
           <FormItem>
             <FormLabel>{{ t('globals.terms.setPassword') }}</FormLabel>
