@@ -1934,7 +1934,7 @@
   "twoFactor.sessionRequired": "This action requires a signed-in session. Sign in with your agent account to continue.",
   "twoFactor.setUp": "Set up authenticator app",
   "twoFactor.setupRequiredHint": "Two-factor authentication is required for your account. Set up an authenticator app to finish signing in.",
-  "twoFactor.tooManyAttempts": "Too many incorrect codes. Verification is temporarily blocked. Wait five minutes, then try again.",
+  "twoFactor.tooManyAttempts": "Too many incorrect codes. Verification is temporarily blocked. Wait five minutes, then try again. If you are signing in, start again with your password.",
   "twoFactor.useAuthenticator": "Use authenticator app",
   "twoFactor.useRecoveryCode": "Use a recovery code",
   "update.newUpdateAvailable": "A new update is available",

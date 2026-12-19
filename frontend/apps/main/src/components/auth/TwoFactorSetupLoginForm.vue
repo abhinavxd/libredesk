@@ -55,13 +55,14 @@ const user = ref(null)
 onMounted(async () => {
   try {
     setup.value = (await api.beginLoginTwoFactorSetup()).data.data
-    await nextTick()
-    document.getElementById('two-factor-setup-code')?.focus()
   } catch (err) {
     error.value = handleHTTPError(err).message
   } finally {
     loading.value = false
   }
+  // The code field renders only after loading ends.
+  await nextTick()
+  document.getElementById('two-factor-setup-code')?.focus()
 })
 
 const confirm = async () => {
