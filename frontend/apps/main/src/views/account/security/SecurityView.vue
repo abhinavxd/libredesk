@@ -9,7 +9,7 @@
     <Transition
       v-else-if="loaded"
       mode="out-in"
-      enter-active-class="transition-[opacity,transform] ease-[cubic-bezier(0.23,1,0.32,1)] duration-200"
+      enter-active-class="transition-[opacity,transform] ease-out duration-200"
       enter-from-class="opacity-0 motion-safe:translate-y-1"
       leave-active-class="transition-opacity ease-out duration-100"
       leave-to-class="opacity-0"
