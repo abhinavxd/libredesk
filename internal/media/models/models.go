@@ -56,7 +56,11 @@ func (m Media) UploadedByUser(userID int) bool {
 }
 
 // PublicModelPermission returns the permission needed to upload media served without authentication.
-func PublicModelPermission(modelType string) (string, string, bool) {
+func PublicModelPermission(modelType string, publicImage bool) (string, string, bool) {
+	// Article attachments are public by default. Other uploads need an explicit publication request.
+	if !publicImage && modelType != ModelHelpArticles {
+		return "", "", false
+	}
 	switch modelType {
 	case ModelHelpArticles, ModelHelpCenters:
 		return "help_center", "manage", true

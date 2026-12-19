@@ -91,19 +91,19 @@ func New(opt Opts) (*Manager, error) {
 
 // queries holds the prepared SQL statements.
 type queries struct {
-	Insert                  *sqlx.Stmt `query:"insert-media"`
-	Get                     *sqlx.Stmt `query:"get-media"`
-	GetByUUID               *sqlx.Stmt `query:"get-media-by-uuid"`
-	Delete                  *sqlx.Stmt `query:"delete-media"`
-	LinkMessageMedia        *sqlx.Stmt `query:"link-message-media"`
-	GetByModel              *sqlx.Stmt `query:"get-model-media"`
-	GetUnlinkedMessageMedia *sqlx.Stmt `query:"get-unlinked-message-media"`
-	GetUnlinkedPublicMedia  *sqlx.Stmt `query:"get-unlinked-public-media"`
-	LinkHelpArticleMedia    *sqlx.Stmt `query:"link-help-article-media"`
-	UnlinkHelpArticleMedia  *sqlx.Stmt `query:"unlink-help-article-media"`
-	ContentIDExists         *sqlx.Stmt `query:"content-id-exists"`
-	GetByContentIDs         *sqlx.Stmt `query:"get-media-by-content-ids"`
-	GetDraftInlineMedia     *sqlx.Stmt `query:"get-draft-inline-media"`
+	Insert                     *sqlx.Stmt `query:"insert-media"`
+	Get                        *sqlx.Stmt `query:"get-media"`
+	GetByUUID                  *sqlx.Stmt `query:"get-media-by-uuid"`
+	Delete                     *sqlx.Stmt `query:"delete-media"`
+	LinkMessageMedia           *sqlx.Stmt `query:"link-message-media"`
+	GetByModel                 *sqlx.Stmt `query:"get-model-media"`
+	GetUnlinkedMessageMedia    *sqlx.Stmt `query:"get-unlinked-message-media"`
+	GetNextUnlinkedPublicMedia *sqlx.Stmt `query:"get-next-unlinked-public-media"`
+	LinkHelpArticleMedia       *sqlx.Stmt `query:"link-help-article-media"`
+	UnlinkHelpArticleMedia     *sqlx.Stmt `query:"unlink-help-article-media"`
+	ContentIDExists            *sqlx.Stmt `query:"content-id-exists"`
+	GetByContentIDs            *sqlx.Stmt `query:"get-media-by-content-ids"`
+	GetDraftInlineMedia        *sqlx.Stmt `query:"get-draft-inline-media"`
 }
 
 // UploadAndInsert uploads file on storage and inserts an entry in db.
@@ -347,7 +347,7 @@ func (m *Manager) Delete(name string) error {
 	return nil
 }
 
-// DeleteUnlinkedMedia is a blocking function that periodically deletes media files that are not linked to any conversation message or help article.
+// DeleteUnlinkedMedia periodically removes orphaned message and public uploads until cancellation.
 func (m *Manager) DeleteUnlinkedMedia(ctx context.Context) {
 	select {
 	case <-ctx.Done():
@@ -366,38 +366,48 @@ func (m *Manager) DeleteUnlinkedMedia(ctx context.Context) {
 	}
 }
 
-// deleteUnlinked runs all unlinked-media sweeps.
+// deleteUnlinked checks each public upload against current references after the previous deletion finishes.
 func (m *Manager) deleteUnlinked() {
-	for _, stmt := range []*sqlx.Stmt{m.queries.GetUnlinkedMessageMedia, m.queries.GetUnlinkedPublicMedia} {
-		if err := m.deleteUnlinkedRows(stmt); err != nil {
-			m.lo.Error("error deleting unlinked media", "error", err)
+	var messages []models.Media
+	if err := m.queries.GetUnlinkedMessageMedia.Select(&messages); err != nil {
+		m.lo.Error("error fetching unlinked message media", "error", err)
+	} else {
+		for _, mm := range messages {
+			m.deleteUnlinkedFile(mm)
 		}
+	}
+
+	var lastID int
+	for {
+		var mm models.Media
+		err := m.queries.GetNextUnlinkedPublicMedia.Get(&mm, lastID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return
+		}
+		if err != nil {
+			m.lo.Error("error fetching unlinked public media", "error", err)
+			return
+		}
+		lastID = mm.ID
+		m.deleteUnlinkedFile(mm)
 	}
 }
 
-// deleteUnlinkedRows deletes the media rows returned by the given query from the storage backend and the database.
-func (m *Manager) deleteUnlinkedRows(stmt *sqlx.Stmt) error {
-	var media []models.Media
-	if err := stmt.Select(&media); err != nil {
-		m.lo.Error("error fetching unlinked media", "error", err)
-		return err
+// deleteUnlinkedFile removes an unused upload and its thumbnail from storage.
+func (m *Manager) deleteUnlinkedFile(mm models.Media) {
+	m.lo.Info("deleting unlinked media", "media_id", mm.ID, "uuid", mm.UUID, "filename", mm.Filename, "model_type", mm.Model.String, "model_id", mm.ModelID.Int)
+	if err := m.Delete(mm.UUID); err != nil {
+		m.lo.Error("error deleting unlinked media", "media_id", mm.ID, "model_type", mm.Model.String, "model_id", mm.ModelID.Int, "error", err)
+		return
 	}
-	for _, mm := range media {
-		m.lo.Info("deleting unlinked media", "media_id", mm.ID, "uuid", mm.UUID, "filename", mm.Filename, "model_type", mm.Model.String, "model_id", mm.ModelID.Int)
-		if err := m.Delete(mm.UUID); err != nil {
-			m.lo.Error("error deleting unlinked media", "media_id", mm.ID, "model_type", mm.Model.String, "model_id", mm.ModelID.Int, "error", err)
-			continue
-		}
 
-		// If it's an image, also delete the `thumb_uuid` image from store.
-		if strings.HasPrefix(mm.ContentType, "image/") {
-			thumbUUID := image.ThumbPrefix + mm.UUID
-			if err := m.Delete(thumbUUID); err != nil {
-				m.lo.Error("error deleting thumbnail for unlinked media", "media_id", mm.ID, "thumb_uuid", thumbUUID, "error", err)
-			}
+	// If it's an image, also delete the `thumb_uuid` image from store.
+	if strings.HasPrefix(mm.ContentType, "image/") {
+		thumbUUID := image.ThumbPrefix + mm.UUID
+		if err := m.Delete(thumbUUID); err != nil {
+			m.lo.Error("error deleting thumbnail for unlinked media", "media_id", mm.ID, "thumb_uuid", thumbUUID, "error", err)
 		}
 	}
-	return nil
 }
 
 // detectContentType detects the content type of a file.

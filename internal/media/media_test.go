@@ -140,20 +140,25 @@ func TestUnlinkedPublicMedia(t *testing.T) {
 	db.MustExec(`UPDATE media SET private = TRUE WHERE uuid = $1`, upload(models.ModelSettings))
 	fresh := upload(models.ModelOIDC)
 	db.MustExec(`UPDATE media SET updated_at = NOW() WHERE uuid = $1`, fresh)
-	check := func(want string) {
+	check := func(after int, want string) int {
 		t.Helper()
 		var rows []models.Media
-		if err := q.GetUnlinkedPublicMedia.Select(&rows); err != nil {
+		if err := q.GetNextUnlinkedPublicMedia.Select(&rows, after); err != nil {
 			t.Fatal(err)
 		}
 		if want == "" && len(rows) == 0 {
-			return
+			return after
 		}
 		if len(rows) != 1 || rows[0].UUID != want {
 			t.Fatalf("cleanup selected %v, want %q", rows, want)
 		}
+		return rows[0].ID
 	}
-	check("")
+	check(0, "")
 	db.MustExec(`UPDATE oidc SET logo_url = ''`)
-	check(logo)
+	second := upload(models.ModelSettings)
+	lastID := check(0, logo)
+	check(lastID, second)
+	db.MustExec(`UPDATE oidc SET logo_url = $1`, PublicURI+"/"+second)
+	check(lastID, "")
 }

@@ -28,12 +28,12 @@ func TestIsValidHTTPURL(t *testing.T) {
 }
 
 func TestIsValidAssetURL(t *testing.T) {
-	for _, value := range []string{"/uploads/123", "https://cdn.example.com/image(1).png", "/uploads/cover(1).jpg", "/favicon.ico", "https://cdn.example.com/logo.png", "http://localhost:8000/uploads/123"} {
+	for _, value := range []string{"/uploads/123", "/logo.png#100%", "https://cdn.example.com/image(1).png#100%", "/uploads/cover(1).jpg", "/favicon.ico", "https://cdn.example.com/logo.png", "http://localhost:8000/uploads/123"} {
 		if !IsValidAssetURL(value) {
 			t.Errorf("valid image URL rejected: %q", value)
 		}
 	}
-	for _, value := range []string{"", "//example.com/logo.png", `/\example.com/logo.png`, "javascript:alert(1)", "data:image/png;base64,AAAA", "logo.png", "/bad image.png"} {
+	for _, value := range []string{"", "//example.com/logo.png", `/\example.com/logo.png`, "javascript:alert(1)", "data:image/png;base64,AAAA", "logo.png", "/bad image.png", "/bad%.png#100%"} {
 		if IsValidAssetURL(value) {
 			t.Errorf("invalid image URL accepted: %q", value)
 		}

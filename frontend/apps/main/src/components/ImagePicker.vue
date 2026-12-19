@@ -168,7 +168,7 @@ async function uploadImage(file) {
   error.value = ''
   uploading.value = true
   try {
-    const media = await upload(file)
+    const media = await upload(file, { publicImage: true })
     if (!mounted || !media) return
     if (!media.uuid || media.private !== false) {
       error.value = t('globals.messages.imageNotPublic')

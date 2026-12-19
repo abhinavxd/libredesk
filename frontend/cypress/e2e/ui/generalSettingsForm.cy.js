@@ -128,20 +128,13 @@ describe('General settings form', () => {
   })
 
   it('uploads, replaces and removes an image without submitting the form', () => {
-    cy.intercept('POST', '**/api/v1/media').as('uploadImage')
     cy.intercept('PUT', '**/api/v1/settings/general').as('saveGeneral')
     cy.visit(path)
     cy.openImagePicker('Logo')
-    cy.get('[role="dialog"] input[type="file"]').selectFile({
-      contents: Cypress.Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGOw6LhLEmIY1TCqYfhqAADrCZ0Q5A00UwAAAABJRU5ErkJggg==', 'base64'),
-      fileName: 'logo.png', mimeType: 'image/png'
-    }, { force: true })
-    cy.wait('@uploadImage').then(({ response }) => {
-      expect(response.statusCode).to.eq(200)
-      expect(response.body.data.private).to.eq(false)
-      const imagePath = `/uploads/${response.body.data.uuid}`
-      cy.get('[role="dialog"]').should('not.exist')
-      cy.get('img[alt="Logo"]').should('have.attr', 'src', imagePath)
+    cy.get('[role="dialog"] input[type="file"]').selectFile('public/images/logo.png', { force: true })
+    cy.get('[role="dialog"]').should('not.exist')
+    cy.get('img[alt="Logo"]').should('have.attr', 'src').and('match', /^\/uploads\/[a-f0-9-]+$/).then((imagePath) => {
+      cy.request(imagePath).its('headers.content-type').should('include', 'image/png')
       cy.get('@saveGeneral.all').should('have.length', 0)
       cy.get('button[type="submit"]').click()
       cy.wait('@saveGeneral').its('response.statusCode').should('eq', 200)

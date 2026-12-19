@@ -75,7 +75,9 @@ func handleMediaUpload(r *fastglue.Request) error {
 		linkedModel = model[0]
 	}
 
-	object, action, public := mmodels.PublicModelPermission(linkedModel)
+	visibility := form.Value["public_image"]
+	publicImage := len(visibility) == 1 && visibility[0] == "true"
+	object, action, public := mmodels.PublicModelPermission(linkedModel, publicImage)
 	if public {
 		agent, err := app.user.GetAgentCachedOrLoad(auser.ID)
 		if err != nil {
@@ -118,8 +120,11 @@ func handleMediaUpload(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("media.fileTypeNotAllowed"), nil, envelope.InputError)
 	}
 
-	if public && linkedModel != mmodels.ModelHelpArticles && !image.IsBrandingImage(file) {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.unsupportedImage"), nil, envelope.InputError)
+	if public && publicImage {
+		srcContentType = image.BrandingContentType(file)
+		if srcContentType == "" {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.unsupportedImage"), nil, envelope.InputError)
+		}
 	}
 
 	// Delete files on any error.

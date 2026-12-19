@@ -64,10 +64,11 @@ WHERE model_type = 'messages'
     OR (model_id > 0 AND created_at < NOW() - INTERVAL '24 hours' AND NOT EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.id = media.model_id))
   );
 
--- name: get-unlinked-public-media
+-- name: get-next-unlinked-public-media
 SELECT id, created_at, updated_at, "uuid", store, filename, content_type, content_id, model_id, model_type, disposition, "size", meta, private, uploaded_by
 FROM media
-WHERE private = FALSE
+WHERE id > $1
+  AND private = FALSE
   AND model_type IN ('help_articles', 'help_centers', 'inboxes', 'oidc', 'settings')
   AND (model_id IS NULL OR model_id = 0 OR (model_type = 'help_articles' AND NOT EXISTS (SELECT 1 FROM help_articles ha WHERE ha.id = media.model_id)))
   -- A pasted upload path can be reused outside the form that uploaded it.
@@ -76,7 +77,9 @@ WHERE private = FALSE
   AND NOT EXISTS (SELECT 1 FROM inboxes WHERE channel = 'livechat' AND POSITION(media.uuid::TEXT IN config::TEXT) > 0)
   AND NOT EXISTS (SELECT 1 FROM help_centers WHERE POSITION(media.uuid::TEXT IN theme::TEXT) > 0)
   AND NOT EXISTS (SELECT 1 FROM help_articles WHERE POSITION(media.uuid::TEXT IN content) > 0 OR POSITION(media.uuid::TEXT IN meta_image_url) > 0)
-  AND updated_at < NOW() - INTERVAL '7 days';
+  AND updated_at < NOW() - INTERVAL '7 days'
+ORDER BY id
+LIMIT 1;
 
 -- name: link-help-article-media
 UPDATE media

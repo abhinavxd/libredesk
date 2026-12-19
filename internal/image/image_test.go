@@ -11,22 +11,22 @@ import (
 	"testing"
 )
 
-func TestIsBrandingImage(t *testing.T) {
+func TestBrandingContentType(t *testing.T) {
 	tests := []struct {
 		name   string
 		reader *bytes.Reader
-		want   bool
+		want   string
 	}{
-		{"png", encodePNG(t, 16, 16), true},
-		{"ico", bytes.NewReader([]byte{0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0}), true},
-		{"svg", bytes.NewReader([]byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)), false},
-		{"html", bytes.NewReader([]byte("<!DOCTYPE html><html></html>")), false},
-		{"empty", bytes.NewReader(nil), false},
+		{"png", encodePNG(t, 16, 16), "image/png"},
+		{"ico", bytes.NewReader([]byte{0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0}), "image/x-icon"},
+		{"svg", bytes.NewReader([]byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)), ""},
+		{"html", bytes.NewReader([]byte("<!DOCTYPE html><html></html>")), ""},
+		{"empty", bytes.NewReader(nil), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.reader.Seek(1, 0)
-			if got := IsBrandingImage(tt.reader); got != tt.want {
+			if got := BrandingContentType(tt.reader); got != tt.want {
 				t.Fatalf("got %v, want %v", got, tt.want)
 			}
 			if offset, _ := tt.reader.Seek(0, 1); offset != 0 {

@@ -19,6 +19,7 @@ func IsValidAssetURL(raw string) bool {
 	if strings.ContainsAny(raw, "\\\"<>{} \t\r\n") {
 		return false
 	}
+	raw, _, _ = strings.Cut(raw, "#")
 	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
 		_, err := url.ParseRequestURI(raw)
 		return err == nil
