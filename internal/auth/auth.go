@@ -584,10 +584,18 @@ func DestroyUserSessions(ctx context.Context, rd *redis.Client, userID int) erro
 	if err != nil {
 		return fmt.Errorf("fetching user sessions: %w", err)
 	}
-	keys := make([]string, 0, len(ids)+1)
-	keys = append(keys, indexKey)
+	pendingKey := userPendingLoginPrefix + strconv.Itoa(userID)
+	tokens, err := rd.SMembers(ctx, pendingKey).Result()
+	if err != nil {
+		return fmt.Errorf("fetching pending logins: %w", err)
+	}
+	keys := make([]string, 0, len(ids)+len(tokens)+2)
+	keys = append(keys, indexKey, pendingKey)
 	for _, id := range ids {
 		keys = append(keys, sessionKeyPrefix+id)
+	}
+	for _, token := range tokens {
+		keys = append(keys, pendingLoginPrefix+token)
 	}
 	if err := rd.Del(ctx, keys...).Err(); err != nil {
 		return fmt.Errorf("destroying user sessions: %w", err)

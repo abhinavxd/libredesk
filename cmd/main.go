@@ -100,6 +100,7 @@ const (
 type App struct {
 	proactive          *proactive.Manager
 	twoFactor          *twofactor.Manager
+	requireTwoFactor   atomic.Bool
 	ctx                context.Context
 	fs                 stuffbin.FileSystem
 	consts             atomic.Value
@@ -370,6 +371,7 @@ func main() {
 		wsHub:            wsHub,
 	}
 	app.consts.Store(constants)
+	app.requireTwoFactor.Store(ko.Bool("security.require_two_factor"))
 
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
 	if err := ensureWhatsAppIngester(app); err != nil {

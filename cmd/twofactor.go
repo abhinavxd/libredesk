@@ -13,8 +13,6 @@ import (
 	"github.com/zerodha/fastglue"
 )
 
-const requireTwoFactorKey = "security.require_two_factor"
-
 type twoFactorRequest struct {
 	Password string `json:"password"`
 	Code     string `json:"code"`
@@ -43,7 +41,7 @@ func handleVerifyTwoFactorLogin(r *fastglue.Request) error {
 // handleBeginLoginTwoFactorSetup starts authenticator setup for an agent who passed the password step while two-factor is required.
 func handleBeginLoginTwoFactorSetup(r *fastglue.Request) error {
 	app := r.Context.(*App)
-	if !twoFactorRequired() {
+	if !app.requireTwoFactor.Load() {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("auth.oidcSessionExpired"), nil))
 	}
 	_, user, err := pendingLoginUser(r)
@@ -93,7 +91,7 @@ func handleGetTwoFactor(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
-	return r.SendEnvelope(map[string]any{"enabled": status.Enabled, "recovery_codes_remaining": status.RecoveryCodesRemaining, "verification_required": !app.auth.HasRecentTwoFactorVerification(r), "required": twoFactorRequired()})
+	return r.SendEnvelope(map[string]any{"enabled": status.Enabled, "recovery_codes_remaining": status.RecoveryCodesRemaining, "verification_required": !app.auth.HasRecentTwoFactorVerification(r), "required": app.requireTwoFactor.Load()})
 }
 
 func handleSetupTwoFactor(r *fastglue.Request) error {
@@ -127,7 +125,7 @@ func handleEnableTwoFactor(r *fastglue.Request) error {
 
 func handleDisableTwoFactor(r *fastglue.Request) error {
 	app := r.Context.(*App)
-	if twoFactorRequired() {
+	if app.requireTwoFactor.Load() {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("twoFactor.requiredByAdmin"), nil))
 	}
 	req, user, err := verifyTwoFactorPassword(r)
@@ -252,6 +250,9 @@ func pendingLoginUser(r *fastglue.Request) (auth_.PendingLogin, models.User, err
 	if err != nil {
 		return pending, models.User{}, err
 	}
+	if err := checkLocalLogin(app); err != nil {
+		return pending, models.User{}, err
+	}
 	user, err := app.user.GetAgent(pending.UserID, "")
 	if err != nil {
 		return pending, user, err
@@ -261,10 +262,6 @@ func pendingLoginUser(r *fastglue.Request) (auth_.PendingLogin, models.User, err
 		return pending, user, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("auth.oidcSessionExpired"), nil)
 	}
 	return pending, user, nil
-}
-
-func twoFactorRequired() bool {
-	return ko.Bool(requireTwoFactorKey)
 }
 
 func credentialHash(password string) string {

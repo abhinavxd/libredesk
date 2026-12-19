@@ -26,7 +26,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	// Authentication.
 	g.POST("/api/v1/auth/login", rateLimit(sessionLogin(handleLogin), "auth"))
 	g.POST("/api/v1/auth/2fa/verify", rateLimit(sessionLogin(handleVerifyTwoFactorLogin), "auth"))
-	g.POST("/api/v1/auth/2fa/setup", rateLimit(handleBeginLoginTwoFactorSetup, "auth"))
+	g.POST("/api/v1/auth/2fa/setup", rateLimit(sessionLogin(handleBeginLoginTwoFactorSetup), "auth"))
 	g.POST("/api/v1/auth/2fa/setup/confirm", rateLimit(sessionLogin(handleConfirmLoginTwoFactorSetup), "auth"))
 	g.GET("/api/v1/users/me/2fa", auth(handleGetTwoFactor))
 	g.POST("/api/v1/users/me/2fa/setup", rateLimit(auth(handleSetupTwoFactor), "auth"))

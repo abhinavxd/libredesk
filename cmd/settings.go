@@ -114,7 +114,8 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 
 // handleGetSecuritySettings returns the agent sign-in security settings.
 func handleGetSecuritySettings(r *fastglue.Request) error {
-	return r.SendEnvelope(models.Security{RequireTwoFactor: twoFactorRequired()})
+	app := r.Context.(*App)
+	return r.SendEnvelope(models.Security{RequireTwoFactor: app.requireTwoFactor.Load()})
 }
 
 // handleUpdateSecuritySettings saves the agent sign-in security settings.
@@ -129,7 +130,7 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 	}
 
 	// The admin turning on required two-factor must already use it, so the change cannot sign them out.
-	turningOn := req.RequireTwoFactor && !twoFactorRequired()
+	turningOn := req.RequireTwoFactor && !app.requireTwoFactor.Load()
 	if turningOn {
 		status, err := app.twoFactor.Status(auser.ID)
 		if err != nil {
@@ -147,15 +148,13 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 	if err := app.setting.Update(req); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := reloadSettings(app); err != nil {
-		app.lo.Error("error reloading settings", "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
+	// Only a security save can change the running policy. A general settings reload may hold an older value.
+	app.requireTwoFactor.Store(req.RequireTwoFactor)
 
 	if turningOn {
 		app.lo.Info("two-factor authentication required for agents", "admin_id", auser.ID)
 	}
-	return r.SendEnvelope(models.Security{RequireTwoFactor: twoFactorRequired()})
+	return r.SendEnvelope(req)
 }
 
 // handleGetEmailNotificationSettings fetches email notification settings.

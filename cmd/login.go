@@ -22,15 +22,8 @@ func handleLogin(r *fastglue.Request) error {
 		loginReq loginRequest
 	)
 
-	if localLoginDisabledInConfig() {
-		oidcProviders, err := app.oidc.GetAll()
-		if err != nil {
-			return sendErrorEnvelope(r, err)
-		}
-		if !isLocalLoginEnabled(oidcProviders) {
-			return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("auth.localLoginDisabled"), nil, envelope.PermissionError)
-		}
-		app.lo.Warn("local login is disabled in config but no OIDC provider is enabled, allowing password login")
+	if err := checkLocalLogin(app); err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 
 	// Decode JSON request.
@@ -66,7 +59,7 @@ func handleLogin(r *fastglue.Request) error {
 		return r.SendEnvelope(map[string]bool{"two_factor_required": true})
 	}
 	// Agents without an authenticator must set one up before they get a session.
-	if twoFactorRequired() {
+	if app.requireTwoFactor.Load() {
 		if err := app.auth.BeginPendingLogin(r, auth_.PendingLogin{UserID: user.ID, CredentialHash: credentialHash(user.Password.String)}); err != nil {
 			return sendErrorEnvelope(r, err)
 		}
@@ -125,4 +118,20 @@ func handleLogout(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 	return r.SendEnvelope(true)
+}
+
+// checkLocalLogin allows password login when no enabled SSO provider can handle sign-in.
+func checkLocalLogin(app *App) error {
+	if !localLoginDisabledInConfig() {
+		return nil
+	}
+	providers, err := app.oidc.GetAll()
+	if err != nil {
+		return err
+	}
+	if !isLocalLoginEnabled(providers) {
+		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.localLoginDisabled"), nil)
+	}
+	app.lo.Warn("local login is disabled in config but no OIDC provider is enabled, allowing password login")
+	return nil
 }

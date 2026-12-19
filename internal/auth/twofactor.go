@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -15,9 +16,10 @@ import (
 )
 
 const (
-	pendingLoginCookie   = "libredesk_two_factor"
-	pendingLoginPrefix   = "libredesk:pending_login:"
-	pendingLoginLifetime = 5 * time.Minute
+	pendingLoginCookie     = "libredesk_two_factor"
+	pendingLoginPrefix     = "libredesk:pending_login:"
+	userPendingLoginPrefix = "libredesk:user_pending_logins:"
+	pendingLoginLifetime   = 5 * time.Minute
 )
 
 type PendingLogin struct {
@@ -35,7 +37,16 @@ func (a *Auth) BeginPendingLogin(r *fastglue.Request, pending PendingLogin) erro
 	if err != nil {
 		return a.pendingLoginError(err)
 	}
-	if err := a.rd.Set(context.Background(), pendingLoginPrefix+token, data, pendingLoginLifetime).Err(); err != nil {
+	// Index pending logins by agent so a reset can revoke every unfinished sign-in.
+	a.sessionMu.RLock()
+	defer a.sessionMu.RUnlock()
+	ctx := context.Background()
+	indexKey := userPendingLoginPrefix + strconv.Itoa(pending.UserID)
+	p := a.rd.TxPipeline()
+	p.Set(ctx, pendingLoginPrefix+token, data, pendingLoginLifetime)
+	p.SAdd(ctx, indexKey, token)
+	p.Expire(ctx, indexKey, pendingLoginLifetime)
+	if _, err := p.Exec(ctx); err != nil {
 		return a.pendingLoginError(err)
 	}
 	if previous := string(r.RequestCtx.Request.Header.Cookie(pendingLoginCookie)); len(previous) == 64 {

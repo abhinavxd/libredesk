@@ -204,6 +204,19 @@ func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Local login is allowed only until the first SSO provider becomes available.
+	if err := ko.Set(localLoginEnabledKey, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ko.Delete(localLoginEnabledKey) })
+	login := twoFactorRequestForTest(app, map[string]string{"email": "agent@example.com", "password": "TestPassword123!"})
+	if err := handleLogin(login); err != nil {
+		t.Fatal(err)
+	}
+	pending := responseCookie(login, "libredesk_two_factor")
+	if pending == "" {
+		t.Fatal("expected a pending login before SSO was available")
+	}
 	config, err := app.oidc.Create(omodels.OIDC{
 		Name: "Test SSO", Provider: "Custom", ProviderURL: issuer, ClientID: "libredesk", ClientSecret: "test",
 	})
@@ -216,6 +229,14 @@ func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
 	}
 	if err := app.auth.Reload(auth_.Config{Providers: providers}); err != nil {
 		t.Fatal(err)
+	}
+	verify := twoFactorRequestForTest(app, map[string]string{"code": code})
+	verify.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
+	if err := handleVerifyTwoFactorLogin(verify); err != nil {
+		t.Fatal(err)
+	}
+	if verify.RequestCtx.Response.StatusCode() != fasthttp.StatusForbidden {
+		t.Fatalf("expected local login to be disabled, got %d", verify.RequestCtx.Response.StatusCode())
 	}
 	start := twoFactorRequestForTest(app, nil)
 	if err := app.auth.SetSessionValues(start, map[string]any{oidcStateSessKey: "test-state", oidcNextSessKey: "/account/security"}); err != nil {
@@ -252,7 +273,7 @@ func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
 
 func TestRequiredTwoFactorSetupAtLogin(t *testing.T) {
 	app, _, id := newTwoFactorTestApp(t, "twofactor_required_setup")
-	requireTwoFactorForTest(t)
+	app.requireTwoFactor.Store(true)
 
 	login := twoFactorRequestForTest(app, map[string]string{"email": "agent@example.com", "password": "TestPassword123!"})
 	if err := handleLogin(login); err != nil {
@@ -337,7 +358,7 @@ func TestRequiredTwoFactorSetupAtLogin(t *testing.T) {
 
 func TestSystemUserRecoversFromLostAuthenticator(t *testing.T) {
 	app, db, _ := newTwoFactorTestApp(t, "twofactor_system_recovery")
-	requireTwoFactorForTest(t)
+	app.requireTwoFactor.Store(true)
 	if err := user.CreateSystemUser(context.Background(), "Old-System-Pass-1!", db); err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +445,7 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireTwoFactorForTest(t)
+	app.requireTwoFactor.Store(true)
 	session := sessionCookieForTest(t, app, id)
 
 	disable := twoFactorRequestForTest(app, map[string]string{"password": "TestPassword123!", "code": codes[0]})
@@ -438,6 +459,14 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 		t.Fatalf("agent turned off required two-factor: %d %s", disable.RequestCtx.Response.StatusCode(), disable.RequestCtx.Response.Body())
 	}
 
+	login := twoFactorRequestForTest(app, map[string]string{"email": "agent@example.com", "password": "TestPassword123!"})
+	if err := handleLogin(login); err != nil {
+		t.Fatal(err)
+	}
+	pending := responseCookie(login, "libredesk_two_factor")
+	if pending == "" {
+		t.Fatal("missing pending login before reset")
+	}
 	reset := func() *fastglue.Request {
 		r := twoFactorRequestForTest(app, nil)
 		r.RequestCtx.SetUserValue("id", strconv.Itoa(id))
@@ -465,6 +494,14 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 	after.RequestCtx.Request.Header.SetCookie("libredesk_session", session)
 	if sessionUser, _ := app.auth.ValidateSession(after); sessionUser.ID != 0 {
 		t.Fatal("reset kept the agent signed in")
+	}
+	begin := twoFactorRequestForTest(app, nil)
+	begin.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
+	if err := handleBeginLoginTwoFactorSetup(begin); err != nil {
+		t.Fatal(err)
+	}
+	if begin.RequestCtx.Response.StatusCode() != fasthttp.StatusUnauthorized {
+		t.Fatal("reset kept the pending login active")
 	}
 }
 
@@ -507,12 +544,6 @@ func TestSignOutAgentsWithoutTwoFactor(t *testing.T) {
 func TestUpdateSecuritySettings(t *testing.T) {
 	server := miniredis.RunT(t)
 	app, db, admin := newTwoFactorTestAppWithRedis(t, "twofactor_security_settings", server)
-	prev := ko.Copy()
-	t.Cleanup(func() { ko = prev })
-	// Saving reloads every setting and rebuilds the constants, which needs the upload provider from config.toml.
-	if err := ko.Set("upload.provider", "fs"); err != nil {
-		t.Fatal(err)
-	}
 	settings, err := setting.New(setting.Opts{DB: db, Lo: app.lo, EncryptionKey: "01234567890123456789012345678901"})
 	if err != nil {
 		t.Fatal(err)
@@ -536,7 +567,7 @@ func TestUpdateSecuritySettings(t *testing.T) {
 	if r := turnOn(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", r.RequestCtx.Response.StatusCode())
 	}
-	if twoFactorRequired() {
+	if app.requireTwoFactor.Load() {
 		t.Fatal("requirement saved without admin two-factor")
 	}
 
@@ -556,7 +587,7 @@ func TestUpdateSecuritySettings(t *testing.T) {
 	if err := db.Get(&stored, `SELECT value::bool FROM settings WHERE key = 'security.require_two_factor'`); err != nil {
 		t.Fatal(err)
 	}
-	if stored || twoFactorRequired() {
+	if stored || app.requireTwoFactor.Load() {
 		t.Fatal("requirement enabled after signout failed")
 	}
 
@@ -564,7 +595,7 @@ func TestUpdateSecuritySettings(t *testing.T) {
 	if r := turnOn(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusOK {
 		t.Fatalf("status = %d, body = %s", r.RequestCtx.Response.StatusCode(), r.RequestCtx.Response.Body())
 	}
-	if !twoFactorRequired() {
+	if !app.requireTwoFactor.Load() {
 		t.Fatal("requirement not loaded after save")
 	}
 	if err := db.Get(&stored, `SELECT value::bool FROM settings WHERE key = 'security.require_two_factor'`); err != nil || !stored {
@@ -583,14 +614,6 @@ func TestUpdateSecuritySettings(t *testing.T) {
 	if body := string(get.RequestCtx.Response.Body()); !strings.Contains(body, `"security.require_two_factor":true`) {
 		t.Fatalf("get body = %s", body)
 	}
-}
-
-func requireTwoFactorForTest(t *testing.T) {
-	t.Helper()
-	if err := ko.Set(requireTwoFactorKey, true); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ko.Delete(requireTwoFactorKey) })
 }
 
 func sessionCookieForTest(t *testing.T, app *App, userID int) string {
