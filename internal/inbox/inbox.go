@@ -512,10 +512,9 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (UpdateResult, error) {
 			}
 			inbox.Secret = null.StringFrom(encryptedSecret)
 		}
-		inbox.Config, err = restoreMaskedCaptchaSecret(current.Config, inbox.Config)
+		inbox.Config, err = m.mergeCaptchaKeys(current.Config, inbox.Config)
 		if err != nil {
-			m.lo.Error("error restoring captcha secret", "id", id, "error", err)
-			return UpdateResult{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+			return UpdateResult{}, err
 		}
 	case ChannelWhatsApp:
 		merged, err := m.MergeWhatsAppSecrets(current.Config, inbox.Config)
@@ -592,6 +591,50 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (UpdateResult, error) {
 	m.decryptInboxSecret(&updatedInbox)
 
 	return UpdateResult{Before: current, After: updatedInbox}, nil
+}
+
+// mergeCaptchaKeys restores a masked secret only for the provider that issued it.
+func (m *Manager) mergeCaptchaKeys(current, update json.RawMessage) (json.RawMessage, error) {
+	var currentCfg, updateCfg map[string]any
+	if err := json.Unmarshal(current, &currentCfg); err != nil {
+		return nil, m.persistenceError("reading current captcha config", err)
+	}
+	if err := json.Unmarshal(update, &updateCfg); err != nil {
+		return nil, m.persistenceError("reading updated captcha config", err)
+	}
+
+	provider, _ := updateCfg["captcha_provider"].(string)
+	previous, _ := currentCfg["captcha_provider"].(string)
+	secret, _ := updateCfg["captcha_secret_key"].(string)
+	masked := strings.Contains(secret, stringutil.PasswordDummy)
+	switch {
+	case provider == previous:
+		if !masked {
+			return update, nil
+		}
+		stored, _ := currentCfg["captcha_secret_key"].(string)
+		if stored == "" {
+			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.inbox.livechat.captcha.keysRequired"), nil)
+		}
+		updateCfg["captcha_secret_key"] = stored
+	case provider == "" || provider == "none":
+		delete(updateCfg, "captcha_site_key")
+		delete(updateCfg, "captcha_secret_key")
+	default:
+		site, _ := updateCfg["captcha_site_key"].(string)
+		if site == "" || site == currentCfg["captcha_site_key"] {
+			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.inbox.livechat.captcha.keysRequired"), nil)
+		}
+		if masked || secret == "" || secret == currentCfg["captcha_secret_key"] {
+			return nil, envelope.NewError(envelope.InputError, m.i18n.T("admin.inbox.livechat.captcha.keysRequired"), nil)
+		}
+		return update, nil
+	}
+	merged, err := json.Marshal(updateCfg)
+	if err != nil {
+		return nil, m.persistenceError("encoding captcha config", err)
+	}
+	return merged, nil
 }
 
 // MergeWhatsAppSecrets restores masked or empty secret fields in an update config from the currently stored config.
@@ -1167,20 +1210,4 @@ func normalizedAuthType(authType string) string {
 		return imodels.AuthTypePassword
 	}
 	return authType
-}
-
-// restoreMaskedCaptchaSecret puts the stored captcha secret back when the update still carries the masked placeholder.
-func restoreMaskedCaptchaSecret(current, update json.RawMessage) (json.RawMessage, error) {
-	var currentCfg, updateCfg map[string]any
-	if err := json.Unmarshal(update, &updateCfg); err != nil {
-		return nil, err
-	}
-	if secret, _ := updateCfg["captcha_secret_key"].(string); !strings.Contains(secret, stringutil.PasswordDummy) {
-		return update, nil
-	}
-	if err := json.Unmarshal(current, &currentCfg); err != nil {
-		return nil, err
-	}
-	updateCfg["captcha_secret_key"] = currentCfg["captcha_secret_key"]
-	return json.Marshal(updateCfg)
 }

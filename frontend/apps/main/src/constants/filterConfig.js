@@ -32,16 +32,34 @@ export const OPERATOR = {
     GREATER_THAN: 'greater than',
     LESS_THAN: 'less than',
     BETWEEN: 'between',
+    OLDER_THAN: 'older than',
+    WITHIN_LAST: 'within the last',
+    WITHIN_NEXT: 'within the next',
     STARTS_WITH: 'starts with'
 }
 
-// operatorLabel returns a clearer display label for operators whose meaning is ambiguous with
-// multiple values (contains = matches ANY of the values). Other operators display as-is.
+export const DURATION_OPERATORS = [OPERATOR.OLDER_THAN, OPERATOR.WITHIN_LAST, OPERATOR.WITHIN_NEXT]
+
 const OPERATOR_LABEL_KEYS = {
-    [OPERATOR.CONTAINS]: 'filter.containsAnyOf',
-    [OPERATOR.NOT_CONTAINS]: 'filter.containsNoneOf'
+    [OPERATOR.EQUALS]: 'filter.equals',
+    [OPERATOR.NOT_EQUALS]: 'filter.notEquals',
+    [OPERATOR.SET]: 'filter.set',
+    [OPERATOR.NOT_SET]: 'filter.notSet',
+    [OPERATOR.CONTAINS]: 'filter.contains',
+    [OPERATOR.NOT_CONTAINS]: 'filter.notContains',
+    [OPERATOR.GREATER_THAN]: 'filter.greaterThan',
+    [OPERATOR.LESS_THAN]: 'filter.lessThan',
+    [OPERATOR.BETWEEN]: 'filter.between',
+    [OPERATOR.OLDER_THAN]: 'filter.olderThan',
+    [OPERATOR.WITHIN_LAST]: 'filter.withinTheLast',
+    [OPERATOR.WITHIN_NEXT]: 'filter.withinTheNext',
+    [OPERATOR.STARTS_WITH]: 'filter.startsWith'
 }
-export const operatorLabel = (op, t) => {
+
+// Multiple values match when any one is present, or none for a negative condition.
+export const operatorLabel = (op, t, { multiple = false } = {}) => {
+    if (multiple && op === OPERATOR.CONTAINS) return t('filter.containsAnyOf')
+    if (multiple && op === OPERATOR.NOT_CONTAINS) return t('filter.containsNoneOf')
     const key = OPERATOR_LABEL_KEYS[op]
     return key ? t(key) : op
 }
@@ -76,7 +94,8 @@ export const FIELD_OPERATORS = {
         OPERATOR.NOT_SET,
         OPERATOR.GREATER_THAN,
         OPERATOR.LESS_THAN,
-        OPERATOR.BETWEEN
+        OPERATOR.BETWEEN,
+        ...DURATION_OPERATORS
     ],
     // "between" is only implemented by the SQL filter builder, not the automation evaluator.
     DATE_AUTOMATION: [
