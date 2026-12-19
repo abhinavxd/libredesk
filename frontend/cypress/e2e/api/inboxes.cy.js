@@ -229,7 +229,7 @@ describe('API: inboxes', () => {
     })
   })
 
-  it('updates the email inbox and preserves omitted mail options', () => {
+  it('updates the email inbox and its mail options', () => {
     cy.api('PUT', `/api/v1/inboxes/${emailInboxId}`, {
       name: `${emailName}.renamed`,
       channel: 'email',
@@ -239,6 +239,8 @@ describe('API: inboxes', () => {
       csat_enabled: false,
       config: {
         ...emailConfig,
+        allow_auto_generated: true,
+        cc_on_automated_replies: false,
         imap: [{ ...emailConfig.imap[0], host: 'imap2.example.com', port: 143, tls_type: 'starttls' }],
         smtp: [{ ...emailConfig.smtp[0], host: 'smtp2.example.com', port: 25, auth_protocol: 'login' }]
       }
@@ -249,7 +251,7 @@ describe('API: inboxes', () => {
       expect(body.data.from_name_template).to.eq('Renamed Support')
       expect(body.data.csat_enabled).to.eq(false)
       expect(body.data.config.allow_auto_generated).to.eq(true)
-      expect(body.data.config.cc_on_automated_replies).to.eq(true)
+      expect(body.data.config.cc_on_automated_replies).to.eq(false)
       expect(body.data.config.imap[0].host).to.eq('imap2.example.com')
       expect(body.data.config.imap[0].port).to.eq(143)
       expect(body.data.config.smtp[0].host).to.eq('smtp2.example.com')

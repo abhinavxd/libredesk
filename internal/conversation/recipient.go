@@ -21,7 +21,7 @@ func (m *Manager) automatedEmailRecipients(conv models.Conversation, inb imodels
 	if err := json.Unmarshal(inb.Config, &cfg); err != nil {
 		return nil, nil, fmt.Errorf("decoding email inbox config: %w", err)
 	}
-	if cfg.CCOnAutomatedReplies == nil || !*cfg.CCOnAutomatedReplies {
+	if !cfg.CCOnAutomatedReplies {
 		return to, nil, nil
 	}
 

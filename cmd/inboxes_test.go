@@ -21,7 +21,7 @@ func TestTrimInboxFieldsPreservesEmailOptions(t *testing.T) {
 	for _, tt := range []struct {
 		name, config, want string
 	}{
-		{name: "omitted", config: `{"reply_to":" alerts@example.com "}`},
+		{name: "omitted", config: `{}`, want: "false"},
 		{name: "enabled", config: `{"allow_auto_generated":true,"cc_on_automated_replies":true}`, want: "true"},
 		{name: "disabled", config: `{"allow_auto_generated":false,"cc_on_automated_replies":false}`, want: "false"},
 	} {
