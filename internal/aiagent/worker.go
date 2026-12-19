@@ -846,7 +846,7 @@ func (m *Manager) messageText(msg cmodels.Message) string {
 func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome) (string, string, []int) {
 	partial := strings.Contains(answer, partialMarker)
 	answer = strings.ReplaceAll(answer, partialMarker, "")
-	main, confirm, _ := strings.Cut(answer, confirmMarker)
+	main, confirm := splitConfirmation(strings.TrimSpace(answer))
 	main, articleIDs := splitArticleSources(main, search.hits, search.citationsEnabled)
 	if partial || main == "" || outcome.handedOff || outcome.resolved {
 		return main, "", articleIDs
@@ -858,6 +858,23 @@ func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome)
 	// Citations belong to the answer, never to the confirmation question.
 	confirm, _ = splitArticleSources(strings.ReplaceAll(confirm, confirmMarker, ""), nil, false /** enabled **/)
 	return main, confirm, articleIDs
+}
+
+// splitConfirmation recovers a missing marker only for a known question on the last line before reply buttons.
+func splitConfirmation(answer string) (string, string) {
+	if main, confirm, found := strings.Cut(answer, confirmMarker); found {
+		return main, confirm
+	}
+	body, _, _ := strings.Cut(answer, suggestionsMarker)
+	body = strings.TrimRight(body, " \t\r\n")
+	start := strings.LastIndexByte(body, '\n') + 1
+	question := strings.TrimSpace(body[start:])
+	if strings.EqualFold(question, confirmationExample) ||
+		strings.EqualFold(question, "Did that resolve your question?") ||
+		strings.EqualFold(question, "Did that answer your questions?") {
+		return answer[:start], answer[start:]
+	}
+	return answer, ""
 }
 
 func splitSuggestions(answer string) (string, []string) {

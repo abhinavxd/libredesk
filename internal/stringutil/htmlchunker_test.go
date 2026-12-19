@@ -78,6 +78,22 @@ func TestChunkHTMLContent_Basic(t *testing.T) {
 			},
 		},
 		{
+			name:  "Inline formatting preserves punctuation and code",
+			title: "Widget",
+			html: `<p>Open <strong>Setup</strong>, then <b>Installation</b>.</p>
+<p>See <strong><a href="https://example.org/guide">the guide</a></strong> for steps.</p>
+<pre><code><span>&lt;<span>script</span>&gt;</span>
+window.<span>Widget</span>.<span>show</span>();
+<span>&lt;/<span>script</span>&gt;</span></code></pre>`,
+			config:         DefaultChunkConfig(),
+			expectedChunks: 1,
+			validate: func(t *testing.T, chunks []string) {
+				assert.Contains(t, chunks[0], "Open Setup, then Installation.")
+				assert.Contains(t, chunks[0], "See [the guide](https://example.org/guide) for steps.")
+				assert.Contains(t, chunks[0], "<script>\nwindow.Widget.show();\n</script>")
+			},
+		},
+		{
 			name:           "Multiple Chunks Scenario",
 			title:          "Multiple Chunks",
 			html:           generateHTML("h3", "This is a heading.", 10), // 10 headings * 4 words = 40 tokens
@@ -346,20 +362,6 @@ func TestChunkHTMLContent_InlineRunStaysOneSentence(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, chunks, 1)
 	assert.Contains(t, chunks[0], "The price is $10 per month, billed yearly.")
-}
-
-func TestChunkHTMLContentInlineFormatting(t *testing.T) {
-	body := `<p>Open <strong>Setup</strong>, then <b>Installation</b>.</p>
-<p>See <strong><a href="https://example.org/guide">the guide</a></strong> for steps.</p>
-<pre><code><span>&lt;<span>script</span>&gt;</span>
-window.<span>Widget</span>.<span>show</span>();
-<span>&lt;/<span>script</span>&gt;</span></code></pre>`
-	chunks, err := ChunkHTMLContent("Widget", body)
-	require.NoError(t, err)
-	text := strings.Join(chunks, "\n")
-	assert.Contains(t, text, "Open Setup, then Installation.")
-	assert.Contains(t, text, "See [the guide](https://example.org/guide) for steps.")
-	assert.Contains(t, text, "<script>\nwindow.Widget.show();\n</script>")
 }
 
 // TestChunkHTMLContent_TextlessMarkup pins the title-only fallback: zero chunks would let the caller

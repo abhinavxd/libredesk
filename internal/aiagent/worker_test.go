@@ -63,6 +63,28 @@ func TestSplitReply(t *testing.T) {
 	}
 }
 
+func TestUnmarkedConfirmation(t *testing.T) {
+	const withButtons = "Did that answer your question?\n[[suggestions]] [\"Yes\",\"No\"]"
+	for _, tt := range []struct {
+		answer, body, confirm string
+	}{
+		{"Done.\n\n" + withButtons, "Done.", withButtons},
+		{"Done.\r\n Did that resolve your question? ", "Done.", "Did that resolve your question?"},
+		{"Done.\nDID THAT ANSWER YOUR QUESTIONS?", "Done.", "DID THAT ANSWER YOUR QUESTIONS?"},
+		{"[[partial]] Unsure.\n" + withButtons, "Unsure.", ""},
+		{"Did that answer your question?", "", ""},
+		{"One.\nDid that answer your question?\nTwo.", "One.\nDid that answer your question?\nTwo.", ""},
+		{"One. Did that answer your question?", "One. Did that answer your question?", ""},
+		{"Which account?\n[[suggestions]] [\"A\",\"B\"]", "Which account?\n[[suggestions]] [\"A\",\"B\"]", ""},
+		{"Fertig.\n[[confirm]]\nHat das geholfen?", "Fertig.", "Hat das geholfen?"},
+	} {
+		body, confirm, _ := splitReply(tt.answer, &searchKnowledgeTool{}, &runOutcome{})
+		if body != tt.body || confirm != tt.confirm {
+			t.Errorf("splitReply(%q) = %q, %q, want %q, %q", tt.answer, body, confirm, tt.body, tt.confirm)
+		}
+	}
+}
+
 func TestSplitSuggestions(t *testing.T) {
 	body, suggestions := splitSuggestions("Which plan?\n[[suggestions]] [\"Basic\",\"Pro\",\"Enterprise\",\"Extra\"]")
 	if body != "Which plan?" {
