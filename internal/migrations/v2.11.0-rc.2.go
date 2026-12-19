@@ -38,18 +38,12 @@ func V2_11_0_RC2(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 	}
 
 	// The activity log lists newest first with NULLS LAST, which a plain created_at index can't serve without a full sort.
-	for name, ddl := range map[string]string{
-		"index_activity_logs_on_actor_id_created_at":      `CREATE INDEX CONCURRENTLY IF NOT EXISTS index_activity_logs_on_actor_id_created_at ON activity_logs (actor_id, created_at DESC NULLS LAST)`,
-		"index_activity_logs_on_activity_type_created_at": `CREATE INDEX CONCURRENTLY IF NOT EXISTS index_activity_logs_on_activity_type_created_at ON activity_logs (activity_type, created_at DESC NULLS LAST)`,
-		"index_activity_logs_on_created_at_desc":          `CREATE INDEX CONCURRENTLY IF NOT EXISTS index_activity_logs_on_created_at_desc ON activity_logs (created_at DESC NULLS LAST)`,
-	} {
-		if err := createIndexConcurrently(db, name, ddl); err != nil {
-			return err
-		}
-	}
-
-	// The composite indexes cover lookups by actor and activity type.
 	if _, err := db.Exec(`
+		CREATE INDEX IF NOT EXISTS index_activity_logs_on_actor_id_created_at ON activity_logs (actor_id, created_at DESC NULLS LAST);
+		CREATE INDEX IF NOT EXISTS index_activity_logs_on_activity_type_created_at ON activity_logs (activity_type, created_at DESC NULLS LAST);
+		CREATE INDEX IF NOT EXISTS index_activity_logs_on_created_at_desc ON activity_logs (created_at DESC NULLS LAST);
+
+		-- The composite indexes cover lookups by actor and activity type.
 		DROP INDEX IF EXISTS index_activity_logs_on_actor_id;
 		DROP INDEX IF EXISTS index_activity_logs_on_activity_type;
 	`); err != nil {
