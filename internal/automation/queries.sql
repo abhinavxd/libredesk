@@ -33,7 +33,7 @@ values ($1, $2, $3, $4, $5)
 RETURNING *;
 
 -- name: delete-rule
-delete from automation_rules where id = $1;
+DELETE FROM automation_rules WHERE id = $1 RETURNING name;
 
 -- name: toggle-rule
 UPDATE automation_rules 
@@ -49,4 +49,4 @@ WHERE id = $1;
 -- name: update-rule-execution-mode
 UPDATE automation_rules
 SET execution_mode = $2, updated_at = NOW()
-WHERE type = $1;
+WHERE type = $1 AND execution_mode <> $2;

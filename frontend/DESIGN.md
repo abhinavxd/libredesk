@@ -49,7 +49,7 @@ Use `sidebar-*` tokens for navigation surfaces and states.
 Charts inherit `primary`, `success`, and `muted-foreground` through the shared Unovis variables.
 
 Keep customer branding within customer surfaces and their previews.
-Preserve authored colors in rendered email content. Use `.email-light-canvas` for a light email surface.
+Preserve authored colors in rendered email content. In dark mode, `fixUnreadableText` recolors only the email text that is unreadable on its background.
 
 ## Typography
 

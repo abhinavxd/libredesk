@@ -1,9 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	smodels "github.com/abhinavxd/libredesk/internal/sla/models"
 	"github.com/valyala/fasthttp"
@@ -82,10 +85,17 @@ func handleUpdateSLA(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	before, err := app.sla.Get(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	updatedSLA, err := app.sla.Update(id, sla.Name, sla.Description, sla.FirstResponseTime, sla.ResolutionTime, sla.NextResponseTime, sla.Notifications)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	logSLAChanges(r, before, updatedSLA)
 
 	return r.SendEnvelope(updatedSLA)
 }
@@ -100,9 +110,14 @@ func handleDeleteSLA(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
 
-	if err = app.sla.Delete(id); err != nil {
+	name, err := app.sla.Delete(id)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	app.activityLog.Record(almodels.SLADeleted, activityActor(r), almodels.TargetSLA, id, "activityLog.slaDeleted",
+		"name", name,
+		"id", fmt.Sprintf("#%d", id))
 
 	return r.SendEnvelope(true)
 }
@@ -186,4 +201,35 @@ func validateSLA(app *App, sla *smodels.SLAPolicy) error {
 	}
 
 	return nil
+}
+
+// logSLAChanges records the targets and breach alerts that differ between two versions of an SLA policy.
+func logSLAChanges(r *fastglue.Request, before, after smodels.SLAPolicy) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Secret(app.i18n.T("globals.terms.description"), before.Description, after.Description)
+	changes.Value(app.i18n.T("admin.sla.firstResponseTime"), before.FirstResponseTime.String, after.FirstResponseTime.String)
+	changes.Value(app.i18n.T("admin.sla.nextResponseTime"), before.NextResponseTime.String, after.NextResponseTime.String)
+	changes.Value(app.i18n.T("admin.sla.resolutionTime"), before.ResolutionTime.String, after.ResolutionTime.String)
+	changes.List(app.i18n.Tc("globals.terms.notification", 2), describeSLANotifications(before.Notifications), describeSLANotifications(after.Notifications))
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.SLAUpdated, activityActor(r), almodels.TargetSLA, after.ID, "activityLog.slaUpdated",
+		"name", after.Name,
+		"id", fmt.Sprintf("#%d", after.ID),
+		"changes", changes.String())
+}
+
+// describeSLANotifications renders each alert as "type metric delay_type delay recipients".
+func describeSLANotifications(notifications smodels.SlaNotifications) []string {
+	out := make([]string, 0, len(notifications))
+	for _, n := range notifications {
+		parts := []string{n.Type, n.Metric, n.TimeDelayType, n.TimeDelay, strings.Join(n.Recipients, ", ")}
+		out = append(out, strings.Join(strings.Fields(strings.Join(parts, " ")), " "))
+	}
+	return out
 }

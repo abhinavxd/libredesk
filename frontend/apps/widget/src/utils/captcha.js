@@ -1,4 +1,5 @@
 const SCRIPT_TIMEOUT_MS = 10000
+const RECAPTCHA_CHALLENGE_TIMEOUT_MS = 120000
 const ONLOAD_CALLBACK = 'libredeskCaptchaLoaded'
 
 // Each provider's render draws one check into the box, reports a token or an error, and returns a cleanup function.
@@ -41,10 +42,16 @@ const providers = {
         // The default corner badge would sit inside the centered box, so it shows inline there.
         badge: 'inline',
         callback: onToken,
+        'expired-callback': onError,
         'error-callback': onError
       })
       window.grecaptcha.execute(id)
-      return () => window.grecaptcha.reset(id)
+      // Closing an invisible reCAPTCHA challenge can leave both success and error callbacks silent.
+      const timer = setTimeout(onError, RECAPTCHA_CHALLENGE_TIMEOUT_MS)
+      return () => {
+        clearTimeout(timer)
+        window.grecaptcha.reset(id)
+      }
     }
   }
 }
@@ -89,7 +96,10 @@ export async function getCaptchaToken(provider, siteKey) {
   document.body.appendChild(box)
   return new Promise((resolve, reject) => {
     let cleanup = () => {}
+    let finished = false
     const finish = (settle, value) => {
+      if (finished) return
+      finished = true
       cancelPending = null
       cleanup()
       box.remove()

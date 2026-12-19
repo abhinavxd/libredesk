@@ -95,6 +95,12 @@ type UserStore interface {
 	IsEmailBlocked(email string) (bool, error)
 }
 
+// UpdateResult holds the inbox read under the row lock and the version saved by the same transaction.
+type UpdateResult struct {
+	Before imodels.Inbox
+	After  imodels.Inbox
+}
+
 type aliasVerificationState struct {
 	Email      string     `db:"email"`
 	Status     string     `db:"verification_status"`
@@ -227,9 +233,13 @@ func (m *Manager) GetDBRecord(identifier any) (imodels.Inbox, error) {
 		}
 	}
 
+	return m.decryptRecord(inbox)
+}
+
+func (m *Manager) decryptRecord(inbox imodels.Inbox) (imodels.Inbox, error) {
 	decryptedConfig, err := m.decryptInboxConfig(inbox.Config)
 	if err != nil {
-		m.lo.Error("error decrypting inbox config", "identifier", identifier, "error", err)
+		m.lo.Error("error decrypting inbox config", "id", inbox.ID, "error", err)
 		return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	inbox.Config = decryptedConfig
@@ -388,27 +398,27 @@ func (m *Manager) ReloadInbox(ctx context.Context, id int, initFn initFn) error 
 	return nil
 }
 
-// Update updates an inbox in the DB.
-func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
+// Update returns the decrypted inbox versions before and after a successful save.
+func (m *Manager) Update(id int, inbox imodels.Inbox) (UpdateResult, error) {
 	tx, err := m.db.Beginx()
 	if err != nil {
-		return imodels.Inbox{}, m.persistenceError("starting inbox update", err)
+		return UpdateResult{}, m.persistenceError("starting inbox update", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var lockedID int
 	if err := tx.Stmtx(m.queries.LockInbox).Get(&lockedID, id); err != nil {
-		return imodels.Inbox{}, m.persistenceError("locking inbox", err)
+		return UpdateResult{}, m.persistenceError("locking inbox", err)
 	}
 	var current imodels.Inbox
 	if err := tx.Stmtx(m.queries.GetInbox).Get(&current, id); err != nil {
-		return imodels.Inbox{}, m.persistenceError("fetching inbox", err)
+		return UpdateResult{}, m.persistenceError("fetching inbox", err)
 	}
 	current.Config, err = m.decryptInboxConfig(current.Config)
 	if err != nil {
-		return imodels.Inbox{}, m.persistenceError("decrypting inbox config", err)
+		return UpdateResult{}, m.persistenceError("decrypting inbox config", err)
 	}
 	if inbox.Channel != current.Channel {
-		return imodels.Inbox{}, envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.badRequest"), nil)
+		return UpdateResult{}, envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.badRequest"), nil)
 	}
 	var primary string
 	if current.Channel == ChannelEmail {
@@ -416,7 +426,7 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			inbox.Aliases = current.Aliases
 		}
 		if primary, inbox.Aliases, err = m.normalizeEmailAddresses(inbox.From, inbox.Aliases); err != nil {
-			return imodels.Inbox{}, err
+			return UpdateResult{}, err
 		}
 	}
 
@@ -437,18 +447,18 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 
 		if err := json.Unmarshal(current.Config, &currentCfg); err != nil {
 			m.lo.Error("error unmarshalling current config", "id", id, "error", err)
-			return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+			return UpdateResult{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 		if len(inbox.Config) == 0 {
-			return imodels.Inbox{}, envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "{globals.terms.config}"), nil)
+			return UpdateResult{}, envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "{globals.terms.config}"), nil)
 		}
 		if err := json.Unmarshal(inbox.Config, &updateCfg); err != nil {
 			m.lo.Error("error unmarshalling update config", "id", id, "error", err)
-			return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+			return UpdateResult{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 
 		if len(updateCfg.SMTP) == 0 {
-			return imodels.Inbox{}, envelope.NewError(envelope.InputError, m.i18n.T("inbox.emptySMTP"), nil)
+			return UpdateResult{}, envelope.NewError(envelope.InputError, m.i18n.T("inbox.emptySMTP"), nil)
 		}
 
 		// Preserve existing IMAP passwords if update has empty password
@@ -487,7 +497,7 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 		updatedConfig, err := json.Marshal(updateCfg)
 		if err != nil {
 			m.lo.Error("error marshalling updated config", "id", id, "error", err)
-			return imodels.Inbox{}, err
+			return UpdateResult{}, err
 		}
 		inbox.Config = updatedConfig
 	case "livechat":
@@ -498,19 +508,19 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			// Encrypt new secret
 			encryptedSecret, err := crypto.Encrypt(inbox.Secret.String, m.encryptionKey)
 			if err != nil {
-				return imodels.Inbox{}, fmt.Errorf("encrypting inbox secret: %w", err)
+				return UpdateResult{}, fmt.Errorf("encrypting inbox secret: %w", err)
 			}
 			inbox.Secret = null.StringFrom(encryptedSecret)
 		}
 		inbox.Config, err = restoreMaskedCaptchaSecret(current.Config, inbox.Config)
 		if err != nil {
 			m.lo.Error("error restoring captcha secret", "id", id, "error", err)
-			return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+			return UpdateResult{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 	case ChannelWhatsApp:
 		merged, err := m.MergeWhatsAppSecrets(current.Config, inbox.Config)
 		if err != nil {
-			return imodels.Inbox{}, err
+			return UpdateResult{}, err
 		}
 		inbox.Config = merged
 	}
@@ -519,13 +529,13 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 	encryptedConfig, err := m.encryptInboxConfig(inbox.Config)
 	if err != nil {
 		m.lo.Error("error encrypting inbox config", "error", err)
-		return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return UpdateResult{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
 	var updatedInbox imodels.Inbox
 	if err := tx.Stmtx(m.queries.Update).Get(&updatedInbox, id, inbox.Channel, encryptedConfig, inbox.Name, inbox.From, inbox.CSATEnabled, inbox.PromptTagsOnReply, inbox.ReopenWindowHours, inbox.Enabled, inbox.Secret, inbox.LinkedEmailInboxID, inbox.FromNameTemplate); err != nil {
 		m.lo.Error("error updating inbox", "error", err)
-		return imodels.Inbox{}, m.persistenceError("updating inbox", err)
+		return UpdateResult{}, m.persistenceError("updating inbox", err)
 	}
 	if current.Channel == ChannelEmail {
 		addresses := []string{primary}
@@ -533,26 +543,26 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			addresses = append(addresses, alias.Email)
 		}
 		if _, err := tx.Stmtx(m.queries.DeleteAddresses).Exec(id, pq.Array(addresses), primary); err != nil {
-			return imodels.Inbox{}, m.persistenceError("removing inbox addresses", err)
+			return UpdateResult{}, m.persistenceError("removing inbox addresses", err)
 		}
 		if err := m.insertEmailAddresses(tx, id, primary, inbox.Aliases); err != nil {
-			return imodels.Inbox{}, err
+			return UpdateResult{}, err
 		}
 		var currentConfig, updatedConfig imodels.Config
 		if err := json.Unmarshal(current.Config, &currentConfig); err != nil {
-			return imodels.Inbox{}, m.persistenceError("reading current email config", err)
+			return UpdateResult{}, m.persistenceError("reading current email config", err)
 		}
 		if err := json.Unmarshal(inbox.Config, &updatedConfig); err != nil {
-			return imodels.Inbox{}, m.persistenceError("reading updated email config", err)
+			return UpdateResult{}, m.persistenceError("reading updated email config", err)
 		}
 		if emailSendingConfigChanged(currentConfig, updatedConfig) {
 			if _, err := tx.Stmtx(m.queries.ResetAliasVerification).Exec(id); err != nil {
-				return imodels.Inbox{}, m.persistenceError("resetting alias verification", err)
+				return UpdateResult{}, m.persistenceError("resetting alias verification", err)
 			}
 		}
 		var states []aliasVerificationState
 		if err := tx.Stmtx(m.queries.GetAliasVerificationStates).Select(&states, id); err != nil {
-			return imodels.Inbox{}, m.persistenceError("fetching alias verification state", err)
+			return UpdateResult{}, m.persistenceError("fetching alias verification state", err)
 		}
 		for i := range inbox.Aliases {
 			for _, state := range states {
@@ -566,7 +576,7 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 		updatedInbox.Aliases = inbox.Aliases
 	}
 	if err := tx.Commit(); err != nil {
-		return imodels.Inbox{}, m.persistenceError("committing inbox update", err)
+		return UpdateResult{}, m.persistenceError("committing inbox update", err)
 	}
 
 	// Decrypt before returning
@@ -578,9 +588,10 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 	}
 
 	// Decrypt secret field
+	m.decryptInboxSecret(&current)
 	m.decryptInboxSecret(&updatedInbox)
 
-	return updatedInbox, nil
+	return UpdateResult{Before: current, After: updatedInbox}, nil
 }
 
 // MergeWhatsAppSecrets restores masked or empty secret fields in an update config from the currently stored config.
@@ -615,20 +626,26 @@ func (m *Manager) MergeWhatsAppSecrets(current, update json.RawMessage) (json.Ra
 
 // Toggle toggles the status of an inbox in the DB.
 func (m *Manager) Toggle(ctx context.Context, id int) (imodels.Inbox, error) {
-	if _, err := m.queries.Toggle.ExecContext(ctx, id); err != nil {
+	var inbox imodels.Inbox
+	if err := m.queries.Toggle.GetContext(ctx, &inbox, id); err != nil {
+		if err == sql.ErrNoRows {
+			return imodels.Inbox{}, envelope.NewError(envelope.InputError, m.i18n.T("validation.notFoundInbox"), nil)
+		}
 		m.lo.Error("error toggling inbox", "error", err)
 		return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return m.GetDBRecord(id)
+	return m.decryptRecord(inbox)
 }
 
-// SoftDelete soft deletes an inbox in the DB.
-func (m *Manager) SoftDelete(id int) error {
-	if _, err := m.queries.SoftDelete.Exec(id); err != nil {
+// SoftDelete reports whether this request deleted the inbox.
+func (m *Manager) SoftDelete(id int) (bool, error) {
+	res, err := m.queries.SoftDelete.Exec(id)
+	if err != nil {
 		m.lo.Error("error deleting inbox", "error", err)
-		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return false, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return nil
+	rows, _ := res.RowsAffected()
+	return rows > 0, nil
 }
 
 func (m *Manager) normalizeEmailAddresses(from string, aliases imodels.EmailAliases) (string, imodels.EmailAliases, error) {

@@ -50,6 +50,7 @@ func handleLogin(r *fastglue.Request) error {
 
 	// Check if user is enabled.
 	if !user.Enabled {
+		app.lo.Warn("password login rejected: account disabled", "user_id", user.ID)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("user.accountDisabled"), nil))
 	}
 
