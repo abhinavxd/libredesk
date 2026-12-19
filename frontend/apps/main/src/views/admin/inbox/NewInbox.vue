@@ -147,6 +147,7 @@ const submitForm = (values) => {
     prompt_tags_on_reply: values.prompt_tags_on_reply ?? false,
     config: {
       reply_to: values.reply_to,
+      original_sender_headers: values.original_sender_headers || [],
       enable_plus_addressing: values.enable_plus_addressing,
       allow_auto_generated: values.allow_auto_generated,
       cc_on_automated_replies: values.cc_on_automated_replies,

@@ -141,6 +141,76 @@ describe('computeRecipientsFromMessage', () => {
         })
     })
 
+    describe('replies without a sender header', () => {
+        test('replies to From and copies the other recipients', () => {
+            const message = {
+                type: 'incoming',
+                meta: {
+                    from: ['customer@example.com'],
+                    to: ['support@domain.com', 'teammate@example.com'],
+                    cc: ['manager@example.com']
+                }
+            }
+            expect(computeRecipientsFromMessage(message, contactEmail, inboxEmail))
+                .toEqual({ to: ['customer@example.com'], cc: ['manager@example.com', 'teammate@example.com'], bcc: [] })
+        })
+
+        test('adds the contact to CC when someone else wrote in', () => {
+            const message = {
+                type: 'incoming',
+                meta: { from: ['colleague@example.com'], to: ['support@domain.com'] }
+            }
+            expect(computeRecipientsFromMessage(message, contactEmail, inboxEmail))
+                .toEqual({ to: ['colleague@example.com'], cc: ['customer@example.com'], bcc: [] })
+        })
+
+        test('does not add the contact to CC twice', () => {
+            const message = {
+                type: 'incoming',
+                meta: { from: ['colleague@example.com'], to: ['support@domain.com'], cc: ['customer@example.com'] }
+            }
+            expect(computeRecipientsFromMessage(message, contactEmail, inboxEmail).cc)
+                .toEqual(['customer@example.com'])
+        })
+
+        test('lists an address once when it is in both To and CC', () => {
+            const message = {
+                type: 'incoming',
+                meta: {
+                    from: ['customer@example.com'],
+                    to: ['support@domain.com', 'teammate@example.com'],
+                    cc: ['teammate@example.com']
+                }
+            }
+            expect(computeRecipientsFromMessage(message, contactEmail, inboxEmail).cc)
+                .toEqual(['teammate@example.com'])
+        })
+
+        test('keeps To and CC of an outgoing message as they were', () => {
+            const message = {
+                type: 'outgoing',
+                meta: { to: ['customer@example.com'], cc: ['manager@example.com'] }
+            }
+            expect(computeRecipientsFromMessage(message, 'someone@example.com', inboxEmail))
+                .toEqual({ to: ['customer@example.com'], cc: ['manager@example.com'], bcc: [] })
+        })
+
+        test('falls back to the contact for an outgoing message without To', () => {
+            const message = { type: 'outgoing', meta: {} }
+            expect(computeRecipientsFromMessage(message, contactEmail, inboxEmail))
+                .toEqual({ to: [contactEmail], cc: [], bcc: [] })
+        })
+
+        test('does not copy the contact into CC when From differs only in case', () => {
+            const message = {
+                type: 'incoming',
+                meta: { from: ['Customer@Example.com'], to: ['support@domain.com'] }
+            }
+            expect(computeRecipientsFromMessage(message, contactEmail, inboxEmail))
+                .toEqual({ to: ['Customer@Example.com'], cc: [], bcc: [] })
+        })
+    })
+
     describe('incoming message handling', () => {
         test('sets from as to field for incoming', () => {
             const message = {
@@ -169,6 +239,70 @@ describe('computeRecipientsFromMessage', () => {
             }
             const result = computeRecipientsFromMessage(message, contactEmail, inboxEmail)
             expect(result.to).toEqual(['recipient@example.com'])
+        })
+    })
+
+    describe('original sender header', () => {
+        const formMessage = (meta = {}) => ({
+            type: 'incoming',
+            meta: {
+                from: ['forms@example.com'],
+                contact_address: 'customer@example.com',
+                contact_header: 'Reply-To',
+                to: ['support@example.com'],
+                ...meta
+            }
+        })
+
+        test('replies to the selected original sender while preserving the actual From', () => {
+            const message = formMessage({ cc: ['colleague@example.com'] })
+            expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']))
+                .toEqual({ to: ['customer@example.com'], cc: ['colleague@example.com'], bcc: [] })
+            expect(message.meta.from).toEqual(['forms@example.com'])
+        })
+
+        test('does not copy the selected original sender into CC', () => {
+            const message = formMessage({
+                to: ['support@example.com', 'customer@example.com'],
+                cc: ['customer@example.com', 'colleague@example.com']
+            })
+            expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']))
+                .toEqual({ to: ['customer@example.com'], cc: ['colleague@example.com'], bcc: [] })
+        })
+
+        test('uses the selected original sender when From is empty', () => {
+            const message = formMessage({ from: [] })
+            expect(computeRecipientsFromMessage(message, 'other@example.com', ['support@example.com']).to)
+                .toEqual(['customer@example.com'])
+        })
+
+        test('never puts the actual From in TO or CC', () => {
+            const result = computeRecipientsFromMessage(formMessage(), 'customer@example.com', ['support@example.com'])
+            expect(result.to).not.toContain('forms@example.com')
+            expect(result.cc).not.toContain('forms@example.com')
+        })
+
+        test('keeps the conversation contact in CC when the header names someone else', () => {
+            const result = computeRecipientsFromMessage(formMessage(), 'earlier@example.com', ['support@example.com'])
+            expect(result).toEqual({ to: ['customer@example.com'], cc: ['earlier@example.com'], bcc: [] })
+        })
+
+        test('treats addresses that differ only in case as one recipient', () => {
+            const message = formMessage({
+                contact_address: 'Customer@Example.com',
+                cc: ['customer@example.com', 'Colleague@example.com', 'colleague@EXAMPLE.com']
+            })
+            expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']))
+                .toEqual({ to: ['Customer@Example.com'], cc: ['Colleague@example.com'], bcc: [] })
+        })
+
+        test('ignores the selected original sender on outgoing messages', () => {
+            const message = {
+                type: 'outgoing',
+                meta: { to: ['recipient@example.com'], contact_address: 'customer@example.com' }
+            }
+            expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']).to)
+                .toEqual(['recipient@example.com'])
         })
     })
 })

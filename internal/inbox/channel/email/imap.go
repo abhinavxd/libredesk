@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime"
 	"net"
+	"net/mail"
 	"slices"
 	"strconv"
 	"strings"
@@ -632,6 +633,20 @@ func (e *Email) processFullMessage(client *imapclient.Client, item imapclient.Fe
 		e.lo.Warn("error parsing email envelope", "error", err.Error(), "message_id", incomingMsg.SourceID.String)
 	}
 
+	if err := e.applyOriginalSender(envelope, &incomingMsg); err != nil {
+		return err
+	}
+	// The From check ran earlier, so a contact taken from a header gets its own blocklist check.
+	if incomingMsg.ContactFromHeader {
+		blocked, err := e.userStore.IsEmailBlocked(incomingMsg.Contact.Email.String)
+		if err != nil {
+			return fmt.Errorf("checking original sender block status: %w", err)
+		}
+		if blocked {
+			return nil
+		}
+	}
+
 	// Extract all HTML content by traversing the tree
 	var allHTML strings.Builder
 	if envelope.Root != nil {
@@ -695,6 +710,62 @@ func (e *Email) processFullMessage(client *imapclient.Client, item imapclient.Fe
 		"other_parts", len(envelope.OtherParts))
 
 	return e.messageStore.EnqueueIncoming(incomingMsg)
+}
+
+// applyOriginalSender selects the first usable configured header while preserving the actual From in message metadata.
+func (e *Email) applyOriginalSender(envelope *enmime.Envelope, message *models.IncomingMessage) error {
+	// Headers are tried in the configured order. A missing or unparsable header moves on to the next one.
+	for _, header := range e.originalSenderHeaders {
+		addresses, err := rawHeaderAddresses(envelope, header)
+		if err != nil {
+			continue
+		}
+		// A header can list several addresses. The first one outside the inbox becomes the contact.
+		for _, candidate := range addresses {
+			address, err := inbox.NormalizeEmailAddress(candidate.Address)
+			if err != nil || e.ownsAddress(address) {
+				continue
+			}
+			// The header names the From sender, so the contact stays as it is.
+			if strings.EqualFold(address, message.Contact.Email.String) {
+				return nil
+			}
+			first, last := stringutil.SplitName(candidate.Name)
+			// Without a display name, "jane.doe@x.com" gives the first name "Jane.doe".
+			if first == "" {
+				mailbox, _, _ := strings.Cut(address, "@")
+				first = stringutil.CapitalizeFirst(mailbox)
+			}
+			message.Contact = models.IncomingContact{
+				FirstName: first,
+				LastName:  last,
+				Email:     null.StringFrom(address),
+			}
+			message.ContactFromHeader = true
+			// meta.from keeps the actual sender. These two keys record which address and header replaced it.
+			var meta map[string]any
+			if err := json.Unmarshal(message.Meta, &meta); err != nil {
+				return fmt.Errorf("reading original sender metadata: %w", err)
+			}
+			meta["contact_address"] = address
+			meta["contact_header"] = header
+			message.Meta, err = json.Marshal(meta)
+			return err
+		}
+	}
+	return nil
+}
+
+// ownsAddress reports whether an address is one of the inbox's own, including its reply address and +conv-<uuid> reply addresses.
+func (e *Email) ownsAddress(address string) bool {
+	// support+conv-<uuid>@x.com is compared as support@x.com.
+	address = stringutil.RemoveConvPlusAddress(address)
+	// Covers the inbox address and its aliases.
+	if e.ReceivesAddress(address) {
+		return true
+	}
+	replyTo, err := inbox.NormalizeEmailAddress(e.replyTo)
+	return err == nil && strings.EqualFold(replyTo, address)
 }
 
 // collectAttachments builds the attachment list from an envelope's attachment, inline, and unclassified parts.
@@ -987,4 +1058,16 @@ func identifyToIMAPServer(client *imapclient.Client, host string) error {
 		return fmt.Errorf("error sending IMAP ID: %w", err)
 	}
 	return nil
+}
+
+// rawHeaderAddresses parses a header's raw value so an encoded display name such as "Müller, Hans" cannot split the address list.
+func rawHeaderAddresses(envelope *enmime.Envelope, header string) ([]*mail.Address, error) {
+	// enmime already parses standard address headers such as Reply-To and Sender from their raw value.
+	if enmime.AddressHeaders[strings.ToLower(header)] {
+		return envelope.AddressList(header)
+	}
+	if envelope.Root == nil {
+		return nil, mail.ErrHeaderNotPresent
+	}
+	return enmime.ParseAddressList(envelope.Root.Header.Get(header))
 }
