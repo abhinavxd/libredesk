@@ -20,7 +20,7 @@ DROP TYPE IF EXISTS "applied_sla_status" CASCADE; CREATE TYPE "applied_sla_statu
 DROP TYPE IF EXISTS "sla_event_status" CASCADE; CREATE TYPE "sla_event_status" AS ENUM ('pending', 'breached', 'met');
 DROP TYPE IF EXISTS "sla_metric" CASCADE; CREATE TYPE "sla_metric" AS ENUM ('first_response', 'resolution', 'next_response');
 DROP TYPE IF EXISTS "sla_notification_type" CASCADE; CREATE TYPE "sla_notification_type" AS ENUM ('warning', 'breach');
-DROP TYPE IF EXISTS "activity_log_type" CASCADE; CREATE TYPE "activity_log_type" AS ENUM ('agent_login', 'agent_logout', 'agent_away', 'agent_away_reassigned', 'agent_online', 'agent_password_set', 'agent_role_permissions_changed', 'contact_deleted', 'contact_data_exported');
+DROP TYPE IF EXISTS "activity_log_type" CASCADE; CREATE TYPE "activity_log_type" AS ENUM ('agent_login', 'agent_logout', 'agent_away', 'agent_away_reassigned', 'agent_online', 'agent_password_set', 'agent_role_permissions_changed', 'contact_deleted', 'contact_data_exported', 'agent_created', 'agents_imported', 'agent_updated', 'agent_deleted', 'agent_api_key_generated', 'agent_api_key_revoked', 'role_deleted', 'oidc_updated', 'inbox_updated', 'inbox_deleted', 'automation_rule_updated', 'automation_rule_deleted', 'sla_updated', 'sla_deleted', 'business_hours_updated', 'settings_updated', 'webhook_created', 'webhook_updated', 'ai_settings_updated', 'ai_tool_created', 'ai_tool_updated', 'private_note_deleted', 'contact_blocked');
 DROP TYPE IF EXISTS "macro_visible_when" CASCADE; CREATE TYPE "macro_visible_when" AS ENUM ('replying', 'starting_conversation', 'adding_private_note');
 DROP TYPE IF EXISTS "user_notification_type" CASCADE; CREATE TYPE "user_notification_type" AS ENUM ('mention', 'assignment', 'sla_warning', 'sla_breach', 'new_reply', 'new_reply_participating', 'sla_first_response_warning', 'sla_first_response_breach', 'sla_next_response_warning', 'sla_next_response_breach', 'sla_resolution_warning', 'sla_resolution_breach', 'conversation_reopened', 'automation');
 DROP TYPE IF EXISTS "notification_channel" CASCADE; CREATE TYPE "notification_channel" AS ENUM ('in_app', 'email', 'push');
@@ -997,8 +997,10 @@ CREATE TABLE activity_logs (
 	target_model_id BIGINT NOT NULL,
 	ip INET
 );
-CREATE INDEX IF NOT EXISTS index_activity_logs_on_actor_id ON activity_logs (actor_id);
-CREATE INDEX IF NOT EXISTS index_activity_logs_on_activity_type ON activity_logs (activity_type);
+-- The list sorts by created_at DESC NULLS LAST, so these indexes match that order and a page reads only its own rows.
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_actor_id_created_at ON activity_logs (actor_id, created_at DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_activity_type_created_at ON activity_logs (activity_type, created_at DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_created_at_desc ON activity_logs (created_at DESC NULLS LAST);
 CREATE INDEX IF NOT EXISTS index_activity_logs_on_created_at ON activity_logs (created_at);
 
 DROP TABLE IF EXISTS webhooks CASCADE;

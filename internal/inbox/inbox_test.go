@@ -58,7 +58,8 @@ func TestInboxEmailAddresses(t *testing.T) {
 
 	updated, err := mgr.Update(first.ID, makeInbox("Support", "support@example.com", "accounts@example.com"))
 	require.NoError(t, err)
-	require.Equal(t, "accounts@example.com", updated.Aliases[0].Email)
+	require.Equal(t, "billing@example.com", updated.Before.Aliases[0].Email)
+	require.Equal(t, "accounts@example.com", updated.After.Aliases[0].Email)
 	var status string
 	_, err = db.ExecContext(ctx, `UPDATE inbox_email_addresses SET verification_status = 'verified' WHERE inbox_id = $1 AND email = 'accounts@example.com'`, first.ID)
 	require.NoError(t, err)
@@ -120,8 +121,8 @@ func TestInboxEmailAddresses(t *testing.T) {
 	omitted.Aliases = nil
 	updated, err = mgr.Update(first.ID, omitted)
 	require.NoError(t, err)
-	require.Len(t, updated.Aliases, 1)
-	require.Equal(t, imodels.AliasVerificationVerified, updated.Aliases[0].VerificationStatus)
+	require.Len(t, updated.After.Aliases, 1)
+	require.Equal(t, imodels.AliasVerificationVerified, updated.After.Aliases[0].VerificationStatus)
 
 	mgr.inboxes[first.ID] = &aliasVerificationTestInbox{send: func(alias, token string) error {
 		return errors.New("SMTP rejected sender")
@@ -173,8 +174,8 @@ func TestInboxEmailAddresses(t *testing.T) {
 	require.NoError(t, err)
 	updated, err = mgr.Update(first.ID, record)
 	require.NoError(t, err)
-	require.Equal(t, imodels.AliasVerificationNotVerified, updated.Aliases[0].VerificationStatus)
-	require.Nil(t, updated.Aliases[0].VerifiedAt)
+	require.Equal(t, imodels.AliasVerificationNotVerified, updated.After.Aliases[0].VerificationStatus)
+	require.Nil(t, updated.After.Aliases[0].VerifiedAt)
 
 	record, err = mgr.GetDBRecord(first.ID)
 	require.NoError(t, err)
@@ -186,10 +187,10 @@ func TestInboxEmailAddresses(t *testing.T) {
 	require.NoError(t, err)
 	require.Error(t, mgr.StartAliasVerification(ctx, first.ID, "accounts@example.com"))
 
-	updated.Aliases = imodels.EmailAliases{}
-	updated, err = mgr.Update(first.ID, updated)
+	updated.After.Aliases = imodels.EmailAliases{}
+	updated, err = mgr.Update(first.ID, updated.After)
 	require.NoError(t, err)
-	require.Empty(t, updated.Aliases)
+	require.Empty(t, updated.After.Aliases)
 
 }
 
@@ -202,8 +203,10 @@ func TestLivechatSecretStaysEncryptedOnUpdate(t *testing.T) {
 	created, err := mgr.Create(imodels.Inbox{Name: "Chat", Channel: ChannelLiveChat, Enabled: true, Config: json.RawMessage(`{}`), Secret: null.StringFrom("widget-secret")})
 	require.NoError(t, err)
 	created.Secret = null.StringFrom(strings.Repeat(stringutil.PasswordDummy, 10))
-	_, err = mgr.Update(created.ID, created)
+	result, err := mgr.Update(created.ID, created)
 	require.NoError(t, err)
+	require.Equal(t, "widget-secret", result.Before.Secret.String)
+	require.Equal(t, result.Before.Secret, result.After.Secret)
 
 	var stored string
 	require.NoError(t, db.Get(&stored, `SELECT secret FROM inboxes WHERE id = $1`, created.ID))

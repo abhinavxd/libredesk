@@ -82,22 +82,26 @@ func (u *Manager) Get(id int) (models.Role, error) {
 }
 
 // Delete deletes a role by ID.
-func (u *Manager) Delete(id int) error {
+func (u *Manager) Delete(id int) (string, error) {
 	// Disallow deletion of default roles.
 	role, err := u.Get(id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, r := range models.DefaultRoles {
 		if role.Name == r {
-			return envelope.NewError(envelope.InputError, u.i18n.T("admin.role.cannotModifyAdminRole"), nil)
+			return "", envelope.NewError(envelope.InputError, u.i18n.T("admin.role.cannotModifyAdminRole"), nil)
 		}
 	}
-	if _, err := u.q.Delete.Exec(id); err != nil {
+	var name string
+	if err := u.q.Delete.Get(&name, id); err != nil {
+		if err == sql.ErrNoRows {
+			return "", envelope.NewError(envelope.NotFoundError, u.i18n.T("validation.notFoundRole"), nil)
+		}
 		u.lo.Error("error deleting role", "error", err)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return "", envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return nil
+	return name, nil
 }
 
 // Create creates a new role.

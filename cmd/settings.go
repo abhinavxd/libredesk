@@ -5,6 +5,7 @@ import (
 	"net/mail"
 	"strings"
 
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/setting/models"
@@ -67,9 +68,21 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	oldRootURL := ko.String("app.root_url")
 	app.Unlock()
 
+	var before models.General
+	out, err := app.setting.GetByPrefix("app")
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := json.Unmarshal(out, &before); err != nil {
+		app.lo.Error("error decoding general settings", "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+
 	if err := app.setting.Update(req); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	logGeneralSettingsChanges(r, before, req)
 	// Reload the settings and templates.
 	if err := reloadSettings(app); err != nil {
 		app.lo.Error("error reloading settings", "error", err)
@@ -165,10 +178,60 @@ func handleUpdateEmailNotificationSettings(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	logEmailNotificationSettingsChanges(r, cur, req)
+
 	// Email notification settings require app restart to take effect.
 	app.Lock()
 	app.restartRequired = true
 	app.Unlock()
 
 	return r.SendEnvelope(true)
+}
+
+// logGeneralSettingsChanges records the general settings that change how the app behaves. Site name, logo and favicon are left out.
+func logGeneralSettingsChanges(r *fastglue.Request, before, after models.General) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.URL(app.i18n.T("globals.terms.rootURL"), before.RootURL, after.RootURL)
+	changes.Value(app.i18n.T("globals.terms.language"), before.Lang, after.Lang)
+	changes.Value(app.i18n.T("globals.terms.timezone"), before.Timezone, after.Timezone)
+	changes.Value(app.i18n.T("globals.terms.businessHour"), before.BusinessHoursID, after.BusinessHoursID)
+	changes.Int(app.i18n.T("admin.general.maxAllowedFileUploadSize"), before.MaxFileUploadSize, after.MaxFileUploadSize)
+	changes.List(app.i18n.T("admin.general.allowedFileUploadExtensions"), before.AllowedFileUploadExtensions, after.AllowedFileUploadExtensions)
+	changes.Bool(app.i18n.T("admin.general.blockAssignAwayReassigning"), before.BlockAssignAwayReassigning, after.BlockAssignAwayReassigning)
+	changes.Bool(app.i18n.T("admin.general.showConversationSubject"), before.ShowConversationSubject, after.ShowConversationSubject)
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.SettingsUpdated, activityActor(r), almodels.TargetSetting, 0 /** target_model_id **/, "activityLog.generalSettingsUpdated",
+		"changes", changes.String())
+}
+
+// logEmailNotificationSettingsChanges records the SMTP server and sender settings that differ, without writing the password.
+func logEmailNotificationSettingsChanges(r *fastglue.Request, before, after models.EmailNotification) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	changes.Value(app.i18n.T("globals.terms.host"), before.Host, after.Host)
+	changes.Int(app.i18n.T("globals.terms.port"), before.Port, after.Port)
+	changes.Value(app.i18n.T("globals.terms.username"), before.Username, after.Username)
+	changes.Secret(app.i18n.T("globals.terms.password"), before.Password, after.Password)
+	changes.Value(app.i18n.T("globals.terms.fromEmailAddress"), before.EmailAddress, after.EmailAddress)
+	changes.Value(app.i18n.T("globals.terms.tls"), before.TLSType, after.TLSType)
+	changes.Bool(app.i18n.T("admin.inbox.skipTLSVerification"), before.TLSSkipVerify, after.TLSSkipVerify)
+	changes.Value(app.i18n.T("admin.inbox.authProtocol"), before.AuthProtocol, after.AuthProtocol)
+	changes.Value(app.i18n.T("admin.inbox.heloHostname"), before.HelloHostname, after.HelloHostname)
+	changes.Int(app.i18n.T("admin.inbox.maxConnections"), before.MaxConns, after.MaxConns)
+	changes.Int(app.i18n.T("admin.inbox.maxRetries"), before.MaxMsgRetries, after.MaxMsgRetries)
+	changes.Value(app.i18n.T("admin.inbox.idleTimeout"), before.IdleTimeout, after.IdleTimeout)
+	changes.Value(app.i18n.T("admin.inbox.waitTimeout"), before.WaitTimeout, after.WaitTimeout)
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.SettingsUpdated, activityActor(r), almodels.TargetSetting, 0 /** target_model_id **/, "activityLog.emailNotificationSettingsUpdated",
+		"changes", changes.String())
 }
