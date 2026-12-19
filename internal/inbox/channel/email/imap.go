@@ -636,6 +636,7 @@ func (e *Email) processFullMessage(client *imapclient.Client, item imapclient.Fe
 	if err := e.applyOriginalSender(envelope, &incomingMsg); err != nil {
 		return err
 	}
+	// The From check ran earlier, so a contact taken from a header gets its own blocklist check.
 	if incomingMsg.ContactFromHeader {
 		blocked, err := e.userStore.IsEmailBlocked(incomingMsg.Contact.Email.String)
 		if err != nil {
@@ -713,20 +714,24 @@ func (e *Email) processFullMessage(client *imapclient.Client, item imapclient.Fe
 
 // applyOriginalSender selects the first usable configured header while preserving the actual From in message metadata.
 func (e *Email) applyOriginalSender(envelope *enmime.Envelope, message *models.IncomingMessage) error {
+	// Headers are tried in the configured order. A missing or unparsable header moves on to the next one.
 	for _, header := range e.originalSenderHeaders {
 		addresses, err := rawHeaderAddresses(envelope, header)
 		if err != nil {
 			continue
 		}
+		// A header can list several addresses. The first one outside the inbox becomes the contact.
 		for _, candidate := range addresses {
 			address, err := inbox.NormalizeEmailAddress(candidate.Address)
 			if err != nil || e.ownsAddress(address) {
 				continue
 			}
+			// The header names the From sender, so the contact stays as it is.
 			if strings.EqualFold(address, message.Contact.Email.String) {
 				return nil
 			}
 			first, last := stringutil.SplitName(candidate.Name)
+			// Without a display name, "jane.doe@x.com" gives the first name "Jane.doe".
 			if first == "" {
 				mailbox, _, _ := strings.Cut(address, "@")
 				first = stringutil.CapitalizeFirst(mailbox)
@@ -737,6 +742,7 @@ func (e *Email) applyOriginalSender(envelope *enmime.Envelope, message *models.I
 				Email:     null.StringFrom(address),
 			}
 			message.ContactFromHeader = true
+			// meta.from keeps the actual sender. These two keys record which address and header replaced it.
 			var meta map[string]any
 			if err := json.Unmarshal(message.Meta, &meta); err != nil {
 				return fmt.Errorf("reading original sender metadata: %w", err)
@@ -752,7 +758,9 @@ func (e *Email) applyOriginalSender(envelope *enmime.Envelope, message *models.I
 
 // ownsAddress reports whether an address is one of the inbox's own, including its reply address and +conv-<uuid> reply addresses.
 func (e *Email) ownsAddress(address string) bool {
+	// support+conv-<uuid>@x.com is compared as support@x.com.
 	address = stringutil.RemoveConvPlusAddress(address)
+	// Covers the inbox address and its aliases.
 	if e.ReceivesAddress(address) {
 		return true
 	}
@@ -1054,6 +1062,7 @@ func identifyToIMAPServer(client *imapclient.Client, host string) error {
 
 // rawHeaderAddresses parses a header's raw value so an encoded display name such as "Müller, Hans" cannot split the address list.
 func rawHeaderAddresses(envelope *enmime.Envelope, header string) ([]*mail.Address, error) {
+	// enmime already parses standard address headers such as Reply-To and Sender from their raw value.
 	if enmime.AddressHeaders[strings.ToLower(header)] {
 		return envelope.AddressList(header)
 	}
