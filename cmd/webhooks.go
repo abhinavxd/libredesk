@@ -120,17 +120,17 @@ func handleUpdateWebhook(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	before, err := app.webhook.Get(id)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
+	// A stored secret that no longer decrypts must not block the update, so a failed read only skips the log entry.
+	before, beforeErr := app.webhook.Get(id)
 
 	updatedWebhook, err := app.webhook.Update(id, webhook)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	logWebhookChanges(r, before, updatedWebhook)
+	if beforeErr == nil {
+		logWebhookChanges(r, before, updatedWebhook)
+	}
 
 	// Clear secret before returning
 	updatedWebhook.Secret = strings.Repeat(stringutil.PasswordDummy, 10)
