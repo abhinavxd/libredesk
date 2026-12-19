@@ -8,7 +8,6 @@ import (
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
-	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 )
 
 func (m *Manager) CreateProactiveConversation(delivery proactive.Delivery, contactID int, reply string, attrs, meta map[string]any, maxConversations int, window time.Duration) (models.Message, error) {
@@ -78,17 +77,6 @@ func (m *Manager) CreateProactiveConversation(delivery proactive.Delivery, conta
 	}
 	for i := range messages {
 		m.AfterMessageInsert(&messages[i], inlineUUIDs[i])
-	}
-	if snapshot.TeamID > 0 {
-		actor, err := m.userStore.GetSystemUser()
-		if err != nil {
-			m.lo.Error("error fetching system user for campaign team assignment", "uuid", uuid, "error", err)
-		} else {
-			m.sendConversationWebhook(wmodels.EventConversationTeamAssigned, id, "" /** uuid **/, map[string]any{
-				"assigned_team_id": snapshot.TeamID,
-				"actor_id":         actor.ID,
-			})
-		}
 	}
 	return messages[1], nil
 }

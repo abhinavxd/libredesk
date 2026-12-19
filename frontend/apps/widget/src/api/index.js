@@ -140,10 +140,7 @@ const initChatConversation = async (data) => {
   if (isCaptchaProvider(config?.captcha_provider) && _stores.userStore.isVisitor) {
     // A failed check sends an empty token, and the server replies with the translated error.
     const token = await getCaptchaToken(config.captcha_provider, config.captcha_site_key).catch(
-      (error) => {
-        if (error.name === 'AbortError') throw error
-        return ''
-      }
+      () => ''
     )
     data = { ...data, captcha_token: token }
   }

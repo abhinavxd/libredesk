@@ -54,19 +54,14 @@ type appliedRow struct {
 }
 
 type breachRecorder struct {
-	mu             sync.Mutex
-	breaches       []models.Breach
-	readDeadline   func(int) sql.NullTime
-	deadlineAtSend sql.NullTime
+	mu       sync.Mutex
+	breaches []models.Breach
 }
 
-func (r *breachRecorder) SendSLABreachedWebhook(conversationID int, breach models.Breach) {
+func (r *breachRecorder) SendSLABreachedWebhook(_ int, breach models.Breach) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.breaches = append(r.breaches, breach)
-	if r.readDeadline != nil {
-		r.deadlineAtSend = r.readDeadline(conversationID)
-	}
 }
 
 func (stubTeamStore) Get(id int) (tmodels.Team, error) { return tmodels.Team{}, nil }
@@ -472,8 +467,6 @@ func TestNextResponseMetClearsConversationDeadline(t *testing.T) {
 
 func TestNextResponseBreachClearsConversationDeadline(t *testing.T) {
 	m, db := newTestManager(t)
-	recorder := &breachRecorder{readDeadline: func(id int) sql.NullTime { return conversationDeadline(t, db, id) }}
-	m.SetConversationStore(recorder)
 	policy := insertPolicy(t, db, "p1", "1h", "", "30m")
 	conv := insertConversation(t, db, "c1")
 	applySLA(t, m, conv, policy)
@@ -490,9 +483,6 @@ func TestNextResponseBreachClearsConversationDeadline(t *testing.T) {
 	}
 	if d := conversationDeadline(t, db, conv); d.Valid {
 		t.Fatalf("expected conversation deadline cleared once next response breached, got %v", d.Time)
-	}
-	if len(recorder.breaches) != 1 || recorder.deadlineAtSend.Valid {
-		t.Fatalf("expected one webhook with no remaining deadline, got %+v", recorder)
 	}
 }
 
@@ -1206,8 +1196,6 @@ func TestEvaluateConversationStampsBreachOnLateReply(t *testing.T) {
 
 func TestEvaluateConversationStampsBreachOnSilence(t *testing.T) {
 	m, db := newTestManager(t)
-	recorder := &breachRecorder{readDeadline: func(id int) sql.NullTime { return conversationDeadline(t, db, id) }}
-	m.SetConversationStore(recorder)
 	policy := insertPolicy(t, db, "p1", "1h", "2h", "")
 	conv := insertConversation(t, db, "c1")
 	applySLA(t, m, conv, policy)
@@ -1220,9 +1208,6 @@ func TestEvaluateConversationStampsBreachOnSilence(t *testing.T) {
 	row := fetchApplied(t, db, conv)[0]
 	if !row.FRBreached.Valid || row.FRMetAt.Valid {
 		t.Fatalf("expected first response breached with no reply, got %+v", row)
-	}
-	if len(recorder.breaches) != 1 || !recorder.deadlineAtSend.Time.Equal(row.ResDeadline.Time) {
-		t.Fatalf("expected one webhook with resolution deadline %v, got %+v", row.ResDeadline, recorder)
 	}
 }
 

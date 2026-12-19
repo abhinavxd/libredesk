@@ -21,7 +21,6 @@ import (
 	custommodels "github.com/abhinavxd/libredesk/internal/custom_attribute/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
-	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
 	slaModels "github.com/abhinavxd/libredesk/internal/sla/models"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/template"
@@ -1338,31 +1337,6 @@ func TestConversationWebhooks(t *testing.T) {
 		expect(t, wmodels.EventConversationStatusChanged, expired.UUID, map[string]any{"previous_status": "Snoozed", "new_status": "Open", "actor_id": system})
 		m.unsnoozeAll(t.Context())
 		expectNone(t, wmodels.EventConversationStatusChanged)
-	})
-
-	t.Run("campaign replies announce the selected team once", func(t *testing.T) {
-		for _, teamID := range []int{team, 0} {
-			snapshot, err := json.Marshal(proactive.Snapshot{SenderID: agent, TeamID: teamID, Message: "Hello"})
-			require.NoError(t, err)
-			delivery := proactive.Delivery{InboxID: inboxID, Snapshot: snapshot}
-			require.NoError(t, db.Get(&delivery, `INSERT INTO widget_campaign_deliveries
-				(campaign_id, inbox_id, browser_key, session_key, snapshot)
-				VALUES (gen_random_uuid(), $1, gen_random_uuid(), gen_random_uuid(), $2)
-				RETURNING id, campaign_id`, inboxID, string(snapshot)))
-			reply := func() models.Message {
-				msg, err := m.CreateProactiveConversation(delivery, contact, "Hi", nil /** attrs **/, map[string]any{"campaign_id": delivery.CampaignID}, 0 /** maxConversations **/, time.Hour)
-				require.NoError(t, err)
-				return msg
-			}
-			first := reply()
-			if teamID > 0 {
-				expect(t, wmodels.EventConversationTeamAssigned, first.ConversationUUID, map[string]any{"assigned_team_id": teamID, "actor_id": system})
-			} else {
-				expectNone(t, wmodels.EventConversationTeamAssigned)
-			}
-			require.Equal(t, first.ConversationUUID, reply().ConversationUUID)
-			expectNone(t, wmodels.EventConversationTeamAssigned)
-		}
 	})
 
 	t.Run("team assignment has its own event", func(t *testing.T) {
