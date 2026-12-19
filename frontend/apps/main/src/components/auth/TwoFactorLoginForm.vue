@@ -72,11 +72,10 @@ const verify = async () => {
   busy.value = true
   try {
     const response = await api.verifyTwoFactorLogin({ code: code.value.trim() })
-    code.value = ''
+    // The spinner stays on while the app navigates away after a successful sign-in.
     emit('success', response.data.data)
   } catch (err) {
     error.value = handleHTTPError(err).message
-  } finally {
     busy.value = false
   }
 }

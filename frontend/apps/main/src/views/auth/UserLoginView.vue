@@ -263,15 +263,15 @@ const loginAction = () => {
         errorMessage.value = ''
         twoFactorRequired.value = !!data.two_factor_required
         twoFactorSetupRequired.value = !!data.two_factor_setup_required
+        isLoading.value = false
         return
       }
+      // The spinner stays on while the app navigates to the inbox.
       finishLogin(data)
     })
     .catch((error) => {
       errorMessage.value = handleHTTPError(error).message
       applyTemporaryClass('login-container', 'animate-shake')
-    })
-    .finally(() => {
       isLoading.value = false
     })
 }

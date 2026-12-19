@@ -13,15 +13,19 @@
       <Button type="button" variant="outline" @click="downloadCodes">{{
         t('globals.terms.download')
       }}</Button>
-      <Button type="button" class="h-auto min-h-9 whitespace-normal" @click="emit('done')">{{
-        t('twoFactor.codesSaved')
-      }}</Button>
+      <Button
+        type="button"
+        class="h-auto min-h-9 whitespace-normal"
+        :isLoading="leaving"
+        @click="finish"
+        >{{ t('twoFactor.codesSaved') }}</Button
+      >
     </div>
   </div>
 </template>
 
 <script setup>
-import { nextTick, onMounted } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { downloadBlobResponse } from '@shared-ui/utils/file'
 import { Button } from '@shared-ui/components/ui/button'
@@ -31,11 +35,18 @@ const props = defineProps({
 })
 const emit = defineEmits(['done'])
 const { t } = useI18n()
+const leaving = ref(false)
 
 onMounted(async () => {
   await nextTick()
   document.getElementById('recovery-heading')?.focus()
 })
+
+// Keeps the button busy while the parent moves on, which can be a route change after sign-in.
+const finish = () => {
+  leaving.value = true
+  emit('done')
+}
 
 const downloadCodes = () => {
   const blob = new Blob([props.codes.join('\n') + '\n'], { type: 'text/plain' })
