@@ -124,21 +124,19 @@
 
     <fieldset v-if="!isNewForm" class="min-w-0">
       <legend :class="SECTION_HEADING_CLASS">{{ $t('globals.terms.security') }}</legend>
-      <div class="space-y-6">
-        <FormGrid>
-          <FormField v-slot="{ field }" name="new_password">
-            <FormItem>
-              <FormLabel>{{ t('globals.terms.setPassword') }}</FormLabel>
-              <FormControl>
-                <Input type="password" placeholder="" v-bind="field" />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-          <AgentTwoFactor v-if="props.initialValues.id" :agentId="props.initialValues.id" />
-        </FormGrid>
+      <FormGrid class="gap-y-6">
+        <FormField v-slot="{ field }" name="new_password">
+          <FormItem>
+            <FormLabel>{{ t('globals.terms.setPassword') }}</FormLabel>
+            <FormControl>
+              <Input type="password" placeholder="" v-bind="field" />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <AgentTwoFactor v-if="props.initialValues.id" :agentId="props.initialValues.id" />
 
-        <div class="max-w-xl space-y-2">
+        <div class="col-start-1 space-y-2">
           <Label class="text-muted-foreground">{{ $t('globals.terms.apiKey') }}</Label>
           <div
             class="flex h-9 items-center justify-between gap-3 rounded-md border border-input px-3"
@@ -191,7 +189,7 @@
             {{ $t('admin.agent.apiKey.description') }}
           </p>
         </div>
-      </div>
+      </FormGrid>
     </fieldset>
 
     <!-- API Key Display Dialog -->
