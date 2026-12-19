@@ -37,6 +37,8 @@ const providers = {
       const id = window.grecaptcha.render(box, {
         sitekey: siteKey,
         size: 'invisible',
+        // The default corner badge would sit inside the centered box, so it shows inline there.
+        badge: 'inline',
         callback: onToken,
         'error-callback': onError
       })
@@ -82,7 +84,8 @@ export function cancelCaptcha() {
 export async function getCaptchaToken(provider, siteKey) {
   await loadScript(provider)
   const box = document.createElement('div')
-  box.className = 'fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2'
+  // A full-width row keeps the 300px Turnstile box whole. A left-1/2 box gets only half of a 400px widget.
+  box.className = 'fixed inset-x-0 top-1/2 z-50 flex -translate-y-1/2 justify-center'
   document.body.appendChild(box)
   return new Promise((resolve, reject) => {
     let cleanup = () => {}
