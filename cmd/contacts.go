@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
@@ -311,8 +312,16 @@ func handleBlockContact(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	if err := app.user.ToggleEnabled(contactID, contact.Type, req.Enabled); err != nil {
+	changed, err := app.user.ToggleEnabled(contactID, contact.Type, req.Enabled)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+
+	// Only blocking is recorded. Unblocking is rare and easy to undo.
+	if changed && !req.Enabled {
+		app.activityLog.Record(almodels.ContactBlocked, activityActor(r), models.UserModel, contactID, "activityLog.contactBlocked",
+			"contactEmail", contact.Email.String,
+			"contactId", fmt.Sprintf("#%d", contactID))
 	}
 
 	contact, err = app.user.GetContactOrVisitor(contactID, "")

@@ -35,7 +35,7 @@ ORDER BY users.first_name, users.last_name, users.id;
 WITH soft_delete AS (
     UPDATE users
     SET deleted_at = now(), updated_at = now()
-    WHERE id = $1 AND type = 'agent'
+    WHERE id = $1 AND type = 'agent' AND deleted_at IS NULL
     RETURNING id
 ),
 -- Delete from user_roles and teams
@@ -49,7 +49,8 @@ delete_user_roles AS (
     WHERE user_id IN (SELECT id FROM soft_delete)
     RETURNING 1
 )
-SELECT count(*) FROM soft_delete;
+SELECT email, EXISTS (SELECT 1 FROM soft_delete) AS deleted
+FROM users WHERE id = $1 AND type = 'agent';
 
 -- name: get-user
 SELECT
@@ -103,7 +104,7 @@ WHERE id = $2;
 
 -- name: update-agent
 WITH not_removed_roles AS (
- SELECT r.id FROM unnest($5::text[]) role_name
+ SELECT r.id, r.name FROM unnest($5::text[]) role_name
  JOIN roles r ON r.name = role_name
 ),
 old_roles AS (
@@ -125,7 +126,9 @@ SET first_name = COALESCE($2, first_name),
  enabled = COALESCE($8, enabled),
  availability_status = COALESCE($9, availability_status),
  updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+RETURNING id, email, first_name, last_name, enabled, availability_status,
+    ARRAY(SELECT name FROM not_removed_roles) AS roles;
 
 -- name: update-custom-attributes
 UPDATE users
@@ -220,7 +223,7 @@ WHERE id = $1 AND type = 'agent';
 UPDATE users
 SET password = $1, reset_password_token = NULL, reset_password_token_expiry = NULL
 WHERE reset_password_token = $2 AND reset_password_token_expiry > now()
-RETURNING id;
+RETURNING id, email;
 
 -- name: insert-agent
 WITH inserted_user AS (
@@ -611,7 +614,7 @@ WHERE id = $1;
 -- name: revoke-api-key
 UPDATE users 
 SET api_key = NULL, api_secret = NULL, api_key_last_used_at = NULL, updated_at = now()
-WHERE id = $1;
+WHERE id = $1 AND api_key IS NOT NULL;
 
 -- name: update-api-secret-hash
 UPDATE users

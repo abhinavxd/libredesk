@@ -10,7 +10,10 @@
       <div class="flex gap-2 w-full">
         <!-- Field -->
         <div class="flex-1">
-          <Select v-model="modelFilter.field">
+          <Select
+            :model-value="modelFilter.field"
+            @update:model-value="(field) => changeField(modelFilter, field)"
+          >
             <SelectTrigger>
               <SelectValue
                 :placeholder="
@@ -148,6 +151,7 @@ import SelectAgentCombobox from '@/components/combobox/SelectAgentCombobox.vue'
 import SelectTeamCombobox from '@/components/combobox/SelectTeamCombobox.vue'
 import SelectTagCombobox from '@/components/combobox/SelectTagCombobox.vue'
 import SelectTag from '@shared-ui/components/ui/select/SelectTag.vue'
+import { isPartialLeaf } from './filterTree'
 import DateFilterValue from '@/components/filter/DateFilterValue.vue'
 
 const props = defineProps({
@@ -204,23 +208,13 @@ watch(
   { deep: true }
 )
 
-// Reset operator and value when field changes for a filter at a given index
-watch(
-  modelValue,
-  (newFilters, oldFilters) => {
-    // Skip first run
-    if (!oldFilters) return
-
-    newFilters.forEach((filter, index) => {
-      const oldFilter = oldFilters[index]
-      if (oldFilter && filter.field !== oldFilter.field) {
-        filter.operator = ''
-        filter.value = ''
-      }
-    })
-  },
-  { deep: true }
-)
+const changeField = (filter, field) => {
+  if (filter.field === field) return
+  filter.field = field
+  filter.model = getModel(field)
+  filter.operator = ''
+  filter.value = getFieldType(filter) === FIELD_TYPE.MULTI_SELECT ? [] : ''
+}
 
 const changeOperator = (filter, newOperator) => {
   if (filter.operator === newOperator) return
@@ -255,7 +249,7 @@ const validFilters = computed(() => {
       return filter.field && filter.operator && filter.value !== undefined && filter.value !== null
     }
 
-    return filter.field && filter.operator && filter.value
+    return !isPartialLeaf(filter)
   })
 })
 

@@ -650,6 +650,15 @@ func TestContactWebhooks(t *testing.T) {
 	resolve(t, u, reused, models.ContactReuse)
 	webhooks.events = nil
 
+	setEnabled := func(enabled, wantChanged bool) error {
+		t.Helper()
+		changed, err := u.ToggleEnabled(email.ID, models.UserTypeContact, enabled)
+		if err == nil && changed != wantChanged {
+			t.Errorf("enabled=%v: changed=%v, want %v", enabled, changed, wantChanged)
+		}
+		return err
+	}
+
 	at := time.Now().Truncate(time.Second)
 	var whatsApp, visitor, merging int
 	for _, tt := range []struct {
@@ -712,9 +721,9 @@ func TestContactWebhooks(t *testing.T) {
 		}, nil},
 		{"agent avatar", func() error { return u.UpdateAvatar(agent, "/uploads/a") }, nil},
 		{"contact avatar", func() error { return u.UpdateAvatar(email.ID, "/uploads/a") }, []string{"contact.updated"}},
-		{"blocked", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, false) }, []string{"contact.blocked blocked=true"}},
-		{"blocked again", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, false) }, nil},
-		{"unblocked", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, true) }, []string{"contact.blocked blocked=false"}},
+		{"blocked", func() error { return setEnabled(false /** enabled **/, true /** wantChanged **/) }, []string{"contact.blocked blocked=true"}},
+		{"blocked again", func() error { return setEnabled(false /** enabled **/, false /** wantChanged **/) }, nil},
+		{"unblocked", func() error { return setEnabled(true /** enabled **/, true /** wantChanged **/) }, []string{"contact.blocked blocked=false"}},
 		{"new WhatsApp sender", func() error {
 			var err error
 			whatsApp, err = u.UpsertContactByChannelIdentity("whatsapp", "15550001", "Wes", "" /** lastName **/, time.Now())
