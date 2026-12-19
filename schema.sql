@@ -1471,6 +1471,5 @@ CREATE TABLE user_two_factor (
     last_step BIGINT NOT NULL DEFAULT -1,
     recovery_hashes TEXT[] NOT NULL DEFAULT '{}',
     failed_attempts INTEGER NOT NULL DEFAULT 0,
-    locked_until TIMESTAMPTZ,
-    setup_expires_at TIMESTAMPTZ NOT NULL
+    locked_until TIMESTAMPTZ
 );

@@ -129,8 +129,9 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
 	}
 
+	wasRequired := app.requireTwoFactor.Load()
 	// The admin turning on required two-factor must already use it, so the change cannot sign them out.
-	turningOn := req.RequireTwoFactor && !app.requireTwoFactor.Load()
+	turningOn := req.RequireTwoFactor && !wasRequired
 	if turningOn {
 		status, err := app.twoFactor.Status(auser.ID)
 		if err != nil {
@@ -153,6 +154,9 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 
 	if turningOn {
 		app.lo.Info("two-factor authentication required for agents", "admin_id", auser.ID)
+	}
+	if wasRequired && !req.RequireTwoFactor {
+		app.lo.Info("two-factor authentication no longer required for agents", "admin_id", auser.ID)
 	}
 	return r.SendEnvelope(req)
 }

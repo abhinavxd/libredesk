@@ -1933,7 +1933,6 @@
   "twoFactor.scanHint": "Scan this QR code with your authenticator app, then enter the six-digit code shown in the app.",
   "twoFactor.sessionRequired": "This action requires a signed-in session. Sign in with your agent account to continue.",
   "twoFactor.setUp": "Set up authenticator app",
-  "twoFactor.setupExpired": "Authenticator setup has expired. Cancel and start setup again.",
   "twoFactor.setupRequiredHint": "Two-factor authentication is required for your account. Set up an authenticator app to finish signing in.",
   "twoFactor.tooManyAttempts": "Too many incorrect codes. Verification is temporarily blocked. Wait five minutes, then try again.",
   "twoFactor.useAuthenticator": "Use authenticator app",

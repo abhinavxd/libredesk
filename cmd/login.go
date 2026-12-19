@@ -51,20 +51,13 @@ func handleLogin(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if status.Enabled {
+	// The session starts only after the code check, or after authenticator setup when two-factor is required and the agent has none.
+	if status.Enabled || app.requireTwoFactor.Load() {
 		if err := app.auth.BeginPendingLogin(r, auth_.PendingLogin{UserID: user.ID, CredentialHash: credentialHash(user.Password.String)}); err != nil {
 			return sendErrorEnvelope(r, err)
 		}
 		r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
-		return r.SendEnvelope(map[string]bool{"two_factor_required": true})
-	}
-	// Agents without an authenticator must set one up before they get a session.
-	if app.requireTwoFactor.Load() {
-		if err := app.auth.BeginPendingLogin(r, auth_.PendingLogin{UserID: user.ID, CredentialHash: credentialHash(user.Password.String)}); err != nil {
-			return sendErrorEnvelope(r, err)
-		}
-		r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
-		return r.SendEnvelope(map[string]bool{"two_factor_setup_required": true})
+		return r.SendEnvelope(map[string]bool{"two_factor_required": status.Enabled, "two_factor_setup_required": !status.Enabled})
 	}
 	return completeLogin(r, user)
 }
@@ -80,11 +73,7 @@ func completeLogin(r *fastglue.Request, user models.User) error {
 // startLoginSession creates the session and CSRF cookie and records the login.
 func startLoginSession(r *fastglue.Request, user models.User) error {
 	app := r.Context.(*App)
-	saveSession := app.auth.SaveSession
-	if r.RequestCtx.UserValue("two_factor_verified") == true {
-		saveSession = app.auth.SaveTwoFactorSession
-	}
-	if err := saveSession(amodels.User{ID: user.ID, Email: user.Email.String, FirstName: user.FirstName, LastName: user.LastName}, r); err != nil {
+	if err := app.auth.SaveSession(amodels.User{ID: user.ID, Email: user.Email.String, FirstName: user.FirstName, LastName: user.LastName}, r); err != nil {
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	if err := app.auth.SetCSRFCookie(r); err != nil {

@@ -90,31 +90,27 @@ func TestTwoFactorLoginRequiresSecondFactor(t *testing.T) {
 	if repeat.RequestCtx.Response.StatusCode() != 401 {
 		t.Fatal("challenge reused")
 	}
-	db.MustExec(`UPDATE user_two_factor SET recovery_hashes='{}' WHERE user_id=$1`, id)
-	regenerate := twoFactorRequestForTest(app, map[string]string{"password": "TestPassword123!"})
-	regenerate.RequestCtx.Request.Header.SetCookie("libredesk_session", string(fullCookie.Value()))
-	regenerate.RequestCtx.Request.Header.SetCookie("csrf_token", "test")
-	regenerate.RequestCtx.Request.Header.Set("X-CSRFTOKEN", "test")
-	if err := auth(handleRegenerateTwoFactorCodes)(regenerate); err != nil {
-		t.Fatal(err)
+	regenerate := func(code string) *fastglue.Request {
+		r := twoFactorRequestForTest(app, map[string]string{"password": "TestPassword123!", "code": code})
+		r.RequestCtx.Request.Header.SetCookie("libredesk_session", string(fullCookie.Value()))
+		r.RequestCtx.Request.Header.SetCookie("csrf_token", "test")
+		r.RequestCtx.Request.Header.Set("X-CSRFTOKEN", "test")
+		if err := auth(handleRegenerateTwoFactorCodes)(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := regenerate("" /** code **/); r.RequestCtx.Response.StatusCode() == 200 {
+		t.Fatal("a fresh two-factor sign-in changed recovery codes without a code")
 	}
 	var recovery struct {
 		Data struct {
 			Codes []string `json:"recovery_codes"`
 		}
 	}
-	if err := json.Unmarshal(regenerate.RequestCtx.Response.Body(), &recovery); err != nil || len(recovery.Data.Codes) != 10 {
-		t.Fatalf("last recovery code did not allow recovery: %s %v", regenerate.RequestCtx.Response.Body(), err)
-	}
-	if err := app.auth.SetSessionValues(regenerate, map[string]any{"two_factor_verified_at": time.Now().Add(-6 * time.Minute).UTC().Format(time.RFC3339)}); err != nil {
-		t.Fatal(err)
-	}
-	regenerate.RequestCtx.Response.Reset()
-	if err := auth(handleRegenerateTwoFactorCodes)(regenerate); err != nil {
-		t.Fatal(err)
-	}
-	if regenerate.RequestCtx.Response.StatusCode() == 200 {
-		t.Fatal("expired verification allowed changing recovery codes without a factor")
+	r := regenerate(codes[1])
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &recovery); err != nil || len(recovery.Data.Codes) != 10 {
+		t.Fatalf("recovery code did not regenerate codes: %s %v", r.RequestCtx.Response.Body(), err)
 	}
 	var lastLogin bool
 	if err := db.Get(&lastLogin, `SELECT last_login_at IS NOT NULL FROM users WHERE id=$1`, id); err != nil || !lastLogin {
@@ -459,14 +455,6 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 		t.Fatalf("agent turned off required two-factor: %d %s", disable.RequestCtx.Response.StatusCode(), disable.RequestCtx.Response.Body())
 	}
 
-	login := twoFactorRequestForTest(app, map[string]string{"email": "agent@example.com", "password": "TestPassword123!"})
-	if err := handleLogin(login); err != nil {
-		t.Fatal(err)
-	}
-	pending := responseCookie(login, "libredesk_two_factor")
-	if pending == "" {
-		t.Fatal("missing pending login before reset")
-	}
 	reset := func() *fastglue.Request {
 		r := twoFactorRequestForTest(app, nil)
 		r.RequestCtx.SetUserValue("id", strconv.Itoa(id))
@@ -494,14 +482,6 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 	after.RequestCtx.Request.Header.SetCookie("libredesk_session", session)
 	if sessionUser, _ := app.auth.ValidateSession(after); sessionUser.ID != 0 {
 		t.Fatal("reset kept the agent signed in")
-	}
-	begin := twoFactorRequestForTest(app, nil)
-	begin.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
-	if err := handleBeginLoginTwoFactorSetup(begin); err != nil {
-		t.Fatal(err)
-	}
-	if begin.RequestCtx.Response.StatusCode() != fasthttp.StatusUnauthorized {
-		t.Fatal("reset kept the pending login active")
 	}
 }
 

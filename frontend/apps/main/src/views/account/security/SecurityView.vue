@@ -235,7 +235,6 @@ const error = ref('')
 const status = ref({
   enabled: false,
   recovery_codes_remaining: 0,
-  verification_required: true,
   required: false
 })
 const stage = ref('overview')
@@ -246,9 +245,7 @@ const setup = ref({})
 const recoveryCodes = ref([])
 const triggerId = ref('')
 
-const needsCode = computed(
-  () => stage.value === 'scan' || (action.value !== 'setup' && status.value.verification_required)
-)
+const needsCode = computed(() => stage.value === 'scan' || action.value !== 'setup')
 const stageTitle = computed(() => {
   if (stage.value === 'scan') return t('twoFactor.setUp')
   if (action.value === 'disable') return t('twoFactor.disableTitle')
@@ -321,9 +318,6 @@ const submit = async () => {
   }
   busy.value = true
   try {
-    if (action.value !== 'setup') {
-      status.value = (await api.getTwoFactor()).data.data
-    }
     if (needsCode.value && !code.value.trim()) {
       error.value = t(stage.value === 'scan' ? 'twoFactor.enterSetupCode' : 'twoFactor.enterCode')
       await nextTick()
@@ -358,14 +352,6 @@ const submit = async () => {
     stage.value = 'recovery'
   } catch (err) {
     error.value = handleHTTPError(err).message
-    // Recent verification can expire while this form is open.
-    if (action.value !== 'setup') {
-      try {
-        status.value = (await api.getTwoFactor()).data.data
-      } catch {
-        status.value.verification_required = true
-      }
-    }
   } finally {
     busy.value = false
   }

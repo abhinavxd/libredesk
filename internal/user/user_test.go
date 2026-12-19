@@ -211,7 +211,7 @@ func TestSystemPasswordResetRemovesTwoFactor(t *testing.T) {
 	}
 	// Both accounts have an authenticator the operator no longer has.
 	for _, id := range []int{systemID, agentID} {
-		db.MustExec(`INSERT INTO user_two_factor (user_id, secret, enabled, setup_expires_at) VALUES ($1, 'lost', true, NOW())`, id)
+		db.MustExec(`INSERT INTO user_two_factor (user_id, secret, enabled) VALUES ($1, 'lost', true)`, id)
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte("New-System-Pass-2!"), bcrypt.MinCost)

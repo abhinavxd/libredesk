@@ -377,11 +377,36 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code strin
 
 // SaveSession creates and sets a session (post successful login/auth).
 func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
-	return a.saveSession(user, r, false)
-}
+	a.sessionMu.RLock()
+	defer a.sessionMu.RUnlock()
 
-func (a *Auth) SaveTwoFactorSession(user amodels.User, r *fastglue.Request) error {
-	return a.saveSession(user, r, true)
+	sess, err := a.sess.NewSession(r, r)
+	if err != nil {
+		a.logger.Error("error creating login session", "user_id", user.ID, "error", err)
+		return err
+	}
+
+	indexKey := userSessionKeyPrefix + strconv.Itoa(user.ID)
+	p := a.rd.TxPipeline()
+	p.SAdd(r.RequestCtx, indexKey, sess.ID())
+	p.ExpireNX(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
+	p.ExpireGT(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
+	if _, err := p.Exec(r.RequestCtx); err != nil {
+		a.logger.Error("error indexing login session", "user_id", user.ID, "error", err)
+		return err
+	}
+
+	if err := sess.SetMulti(map[string]any{
+		"id":         user.ID,
+		"indexed":    true,
+		"email":      user.Email,
+		"first_name": user.FirstName,
+		"last_name":  user.LastName,
+	}); err != nil {
+		a.logger.Error("error setting login session", "user_id", user.ID, "error", err)
+		return err
+	}
+	return nil
 }
 
 // SetSessionValues preserves an existing session and creates one only when the browser has no valid session.
@@ -532,43 +557,6 @@ func (a *Auth) DestroyUserSessions(ctx context.Context, userID int) error {
 	return nil
 }
 
-func (a *Auth) saveSession(user amodels.User, r *fastglue.Request, twoFactorVerified bool) error {
-	a.sessionMu.RLock()
-	defer a.sessionMu.RUnlock()
-
-	sess, err := a.sess.NewSession(r, r)
-	if err != nil {
-		a.logger.Error("error creating login session", "user_id", user.ID, "error", err)
-		return err
-	}
-
-	indexKey := userSessionKeyPrefix + strconv.Itoa(user.ID)
-	p := a.rd.TxPipeline()
-	p.SAdd(r.RequestCtx, indexKey, sess.ID())
-	p.ExpireNX(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
-	p.ExpireGT(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
-	if _, err := p.Exec(r.RequestCtx); err != nil {
-		a.logger.Error("error indexing login session", "user_id", user.ID, "error", err)
-		return err
-	}
-
-	values := map[string]any{
-		"id":         user.ID,
-		"indexed":    true,
-		"email":      user.Email,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
-	}
-	if twoFactorVerified {
-		values["two_factor_verified_at"] = time.Now().UTC().Format(time.RFC3339)
-	}
-	if err := sess.SetMulti(values); err != nil {
-		a.logger.Error("error setting login session", "user_id", user.ID, "error", err)
-		return err
-	}
-	return nil
-}
-
 // resolveRedirectURL reads the provider's redirect URL from the current root URL setting.
 func (a *Auth) resolveRedirectURL(providerID int) (string, error) {
 	fn, ok := a.redirectURLs[providerID]
@@ -584,18 +572,10 @@ func DestroyUserSessions(ctx context.Context, rd *redis.Client, userID int) erro
 	if err != nil {
 		return fmt.Errorf("fetching user sessions: %w", err)
 	}
-	pendingKey := userPendingLoginPrefix + strconv.Itoa(userID)
-	tokens, err := rd.SMembers(ctx, pendingKey).Result()
-	if err != nil {
-		return fmt.Errorf("fetching pending logins: %w", err)
-	}
-	keys := make([]string, 0, len(ids)+len(tokens)+2)
-	keys = append(keys, indexKey, pendingKey)
+	keys := make([]string, 0, len(ids)+1)
+	keys = append(keys, indexKey)
 	for _, id := range ids {
 		keys = append(keys, sessionKeyPrefix+id)
-	}
-	for _, token := range tokens {
-		keys = append(keys, pendingLoginPrefix+token)
 	}
 	if err := rd.Del(ctx, keys...).Err(); err != nil {
 		return fmt.Errorf("destroying user sessions: %w", err)

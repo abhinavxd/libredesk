@@ -33,8 +33,18 @@ const (
 	recoveryCodeCount = 10
 )
 
+// Changes to an enrollment that need a valid code first.
+const (
+	opConfirmSetup operation = iota
+	opLogin
+	opDisable
+	opRegenerate
+)
+
 //go:embed queries.sql
 var efs embed.FS
+
+type operation int
 
 type Manager struct {
 	db   *sqlx.DB
@@ -70,7 +80,6 @@ type enrollment struct {
 	RecoveryHashes pq.StringArray `db:"recovery_hashes"`
 	FailedAttempts int            `db:"failed_attempts"`
 	LockedUntil    sql.NullTime   `db:"locked_until"`
-	SetupExpiresAt time.Time      `db:"setup_expires_at"`
 }
 
 func New(db *sqlx.DB, key string, translations *i18n.I18n, lo *logf.Logger) (*Manager, error) {
@@ -89,8 +98,9 @@ func (m *Manager) Status(userID int) (Status, error) {
 	return status, nil
 }
 
+// BeginSetup stores a new authenticator secret that stays inactive until ConfirmSetup accepts its first code.
 func (m *Manager) BeginSetup(userID int, account string) (Setup, error) {
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Libredesk", AccountName: account, SecretSize: 20, Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "libredesk", AccountName: account})
 	if err != nil {
 		return Setup{}, m.dbError(err)
 	}
@@ -98,7 +108,7 @@ func (m *Manager) BeginSetup(userID int, account string) (Setup, error) {
 	if err != nil {
 		return Setup{}, m.dbError(err)
 	}
-	img, err := key.Image(256, 256)
+	img, err := key.Image(256 /** width **/, 256 /** height **/)
 	if err != nil {
 		return Setup{}, m.dbError(err)
 	}
@@ -110,42 +120,30 @@ func (m *Manager) BeginSetup(userID int, account string) (Setup, error) {
 	if err != nil {
 		return Setup{}, m.dbError(err)
 	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return Setup{}, m.dbError(err)
-	}
-	if count == 0 {
+	// The query skips an enabled enrollment, so a password alone cannot replace an active authenticator.
+	if count, _ := result.RowsAffected(); count == 0 {
 		return Setup{}, m.inputError("twoFactor.alreadyEnabled")
 	}
 	return Setup{Secret: key.Secret(), QRCode: "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())}, nil
 }
 
+// ConfirmSetup enables a started setup and returns the recovery codes.
 func (m *Manager) ConfirmSetup(userID int, code string) ([]string, error) {
-	return m.verifyAndUpdate(userID, code, "confirm", true /** verify **/, nil /** consumePendingLogin **/)
+	return m.verifyAndUpdate(userID, code, opConfirmSetup)
 }
 
-// VerifyLogin commits a valid code only after the pending login has been consumed.
-func (m *Manager) VerifyLogin(userID int, code string, consumePendingLogin func() error) error {
-	_, err := m.verifyAndUpdate(userID, code, "verify", true /** verify **/, consumePendingLogin)
+func (m *Manager) VerifyLogin(userID int, code string) error {
+	_, err := m.verifyAndUpdate(userID, code, opLogin)
 	return err
 }
 
 func (m *Manager) Disable(userID int, code string) error {
-	_, err := m.verifyAndUpdate(userID, code, "disable", true /** verify **/, nil /** consumePendingLogin **/)
+	_, err := m.verifyAndUpdate(userID, code, opDisable)
 	return err
 }
 
 func (m *Manager) RegenerateRecoveryCodes(userID int, code string) ([]string, error) {
-	return m.verifyAndUpdate(userID, code, "regenerate", true /** verify **/, nil /** consumePendingLogin **/)
-}
-
-func (m *Manager) DisableAfterVerification(userID int) error {
-	_, err := m.verifyAndUpdate(userID, "" /** code **/, "disable", false /** verify **/, nil /** consumePendingLogin **/)
-	return err
-}
-
-func (m *Manager) RegenerateRecoveryCodesAfterVerification(userID int) ([]string, error) {
-	return m.verifyAndUpdate(userID, "" /** code **/, "regenerate", false /** verify **/, nil /** consumePendingLogin **/)
+	return m.verifyAndUpdate(userID, code, opRegenerate)
 }
 
 // Reset removes the user's authenticator and recovery codes without a code, for admins handling a lost device.
@@ -165,94 +163,95 @@ func (m *Manager) AgentIDsWithoutTwoFactor() ([]int, error) {
 	return ids, nil
 }
 
-// verifyAndUpdate locks the enrollment until the change or failed attempt has been recorded.
-func (m *Manager) verifyAndUpdate(userID int, code, action string, verify bool, consumePendingLogin func() error) ([]string, error) {
+// verifyAndUpdate checks the code and applies op while holding the enrollment row lock, so parallel requests cannot reuse a code or skip the attempt count.
+func (m *Manager) verifyAndUpdate(userID int, code string, op operation) ([]string, error) {
 	tx, err := m.db.Beginx()
 	if err != nil {
 		return nil, m.dbError(err)
 	}
 	defer tx.Rollback()
+
 	var state enrollment
 	if err := tx.Stmtx(m.q.LockEnrollment).Get(&state, userID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, m.inputError("twoFactor.setupExpired")
+			return nil, m.inputError("twoFactor.notEnabled")
 		}
 		return nil, m.dbError(err)
 	}
+
 	now := time.Now()
 	if state.LockedUntil.Valid && now.Before(state.LockedUntil.Time) {
-		return nil, envelope.NewError(envelope.RateLimitError, m.i18n.T("twoFactor.tooManyAttempts"), nil)
+		return nil, m.tooManyAttempts()
 	}
+	// An expired lock starts a fresh attempt count.
 	if state.LockedUntil.Valid {
 		state.FailedAttempts = 0
 		state.LockedUntil = sql.NullTime{}
 	}
-	if action == "confirm" {
-		if state.Enabled {
-			return nil, m.inputError("twoFactor.alreadyEnabled")
-		}
-		if !now.Before(state.SetupExpiresAt) {
-			return nil, m.inputError("twoFactor.setupExpired")
-		}
-	} else if !state.Enabled {
+
+	if op == opConfirmSetup && state.Enabled {
+		return nil, m.inputError("twoFactor.alreadyEnabled")
+	}
+	if op != opConfirmSetup && !state.Enabled {
 		return nil, m.inputError("twoFactor.notEnabled")
 	}
-	if verify {
-		valid, err := m.verifyCode(&state, strings.TrimSpace(code), now)
-		if err != nil {
+
+	valid, err := m.verifyCode(&state, strings.TrimSpace(code), now)
+	if err != nil {
+		return nil, err
+	}
+	if !valid {
+		state.FailedAttempts++
+		locked := state.FailedAttempts >= maxAttempts
+		if locked {
+			state.LockedUntil = sql.NullTime{Time: now.Add(lockDuration), Valid: true}
+		}
+		// A rejected code commits too, otherwise the attempt count would roll back.
+		if err := m.saveAndCommit(tx, userID, state); err != nil {
 			return nil, err
 		}
-		if !valid {
-			state.FailedAttempts++
-			if state.FailedAttempts >= maxAttempts {
-				state.LockedUntil = sql.NullTime{Time: now.Add(lockDuration), Valid: true}
-			}
-			if _, err := tx.Stmtx(m.q.SaveEnrollment).Exec(userID, state.Enabled, state.LastStep, state.RecoveryHashes, state.FailedAttempts, state.LockedUntil); err != nil {
-				return nil, m.dbError(err)
-			}
-			// Rejected codes must still persist the attempt count.
-			if err := tx.Commit(); err != nil {
-				return nil, m.dbError(err)
-			}
-			if state.FailedAttempts >= maxAttempts {
-				return nil, envelope.NewError(envelope.RateLimitError, m.i18n.T("twoFactor.tooManyAttempts"), nil)
-			}
-			return nil, m.inputError("twoFactor.invalidCode")
+		if locked {
+			return nil, m.tooManyAttempts()
 		}
+		return nil, m.inputError("twoFactor.invalidCode")
 	}
-	var codes []string
-	if action == "confirm" || action == "regenerate" {
-		codes, state.RecoveryHashes, err = newRecoveryCodes()
-		if err != nil {
+	state.FailedAttempts = 0
+
+	if op == opDisable {
+		if _, err := tx.Stmtx(m.q.DeleteEnrollment).Exec(userID); err != nil {
 			return nil, m.dbError(err)
 		}
+		if err := tx.Commit(); err != nil {
+			return nil, m.dbError(err)
+		}
+		return nil, nil
+	}
+
+	var codes []string
+	if op == opConfirmSetup || op == opRegenerate {
+		codes, state.RecoveryHashes = newRecoveryCodes()
 		state.Enabled = true
 	}
-	if action == "disable" {
-		_, err = tx.Stmtx(m.q.DeleteEnrollment).Exec(userID)
-	} else {
-		_, err = tx.Stmtx(m.q.SaveEnrollment).Exec(userID, state.Enabled, state.LastStep, state.RecoveryHashes, 0, sql.NullTime{})
-	}
-	if err != nil {
-		return nil, m.dbError(err)
-	}
-	if action == "verify" {
-		if err := consumePendingLogin(); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, m.dbError(err)
+	if err := m.saveAndCommit(tx, userID, state); err != nil {
+		return nil, err
 	}
 	return codes, nil
 }
 
-// verifyCode consumes recovery codes independently of the key that encrypts the authenticator secret.
+// saveAndCommit writes the enrollment and commits the transaction that holds its row lock.
+func (m *Manager) saveAndCommit(tx *sqlx.Tx, userID int, state enrollment) error {
+	if _, err := tx.Stmtx(m.q.SaveEnrollment).Exec(userID, state.Enabled, state.LastStep, state.RecoveryHashes, state.FailedAttempts, state.LockedUntil); err != nil {
+		return m.dbError(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return m.dbError(err)
+	}
+	return nil
+}
+
+// verifyCode treats a six-character code as an authenticator code and anything else as a recovery code, which works without the secret's encryption key.
 func (m *Manager) verifyCode(state *enrollment, code string, now time.Time) (bool, error) {
 	if len(code) != otp.DigitsSix.Length() {
-		if !state.Enabled {
-			return false, nil
-		}
 		index := slices.Index(state.RecoveryHashes, recoveryHash(code))
 		if index < 0 {
 			return false, nil
@@ -261,10 +260,6 @@ func (m *Manager) verifyCode(state *enrollment, code string, now time.Time) (boo
 		return true, nil
 	}
 
-	// Decrypt accepts legacy plaintext, which is not valid for authenticator secrets.
-	if !crypto.IsEncrypted(state.Secret) {
-		return false, m.dbError(errors.New("unencrypted two-factor secret"))
-	}
 	secret, err := crypto.Decrypt(state.Secret, m.key)
 	if err != nil {
 		return false, m.dbError(err)
@@ -280,19 +275,20 @@ func (m *Manager) inputError(key string) error {
 	return envelope.NewError(envelope.InputError, m.i18n.T(key), nil)
 }
 
+func (m *Manager) tooManyAttempts() error {
+	return envelope.NewError(envelope.RateLimitError, m.i18n.T("twoFactor.tooManyAttempts"), nil)
+}
+
 func (m *Manager) dbError(err error) error {
 	m.lo.Error("two-factor operation failed", "error", err)
 	return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 }
 
+// matchStep returns the 30-second step the code belongs to, trying the current step and one on each side, and rejects steps at or before lastStep so a code works once.
 func matchStep(secret, code string, now time.Time, lastStep int64) (int64, bool) {
-	if len(code) != 6 {
-		return 0, false
-	}
 	step := now.Unix() / 30
 	for _, candidate := range []int64{step, step - 1, step + 1} {
-		// Accepting a future step also invalidates all earlier steps.
-		if candidate <= lastStep || candidate < 0 {
+		if candidate <= lastStep {
 			continue
 		}
 		valid, err := hotp.ValidateCustom(code, uint64(candidate), secret, hotp.ValidateOpts{Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
@@ -303,21 +299,21 @@ func matchStep(secret, code string, now time.Time, lastStep int64) (int64, bool)
 	return 0, false
 }
 
-func newRecoveryCodes() ([]string, pq.StringArray, error) {
+// newRecoveryCodes returns ten random codes for the user and the hashes that get stored.
+func newRecoveryCodes() ([]string, pq.StringArray) {
 	codes := make([]string, recoveryCodeCount)
 	hashes := make(pq.StringArray, recoveryCodeCount)
 	for i := range recoveryCodeCount {
 		raw := make([]byte, 16)
-		if _, err := rand.Read(raw); err != nil {
-			return nil, nil, err
-		}
+		rand.Read(raw)
 		text := hex.EncodeToString(raw)
 		codes[i] = fmt.Sprintf("%s-%s-%s-%s", text[:8], text[8:16], text[16:24], text[24:])
 		hashes[i] = recoveryHash(codes[i])
 	}
-	return codes, hashes, nil
+	return codes, hashes
 }
 
+// recoveryHash ignores case, dashes and surrounding spaces so a retyped code still matches.
 func recoveryHash(code string) string {
 	code = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
 	sum := sha256.Sum256([]byte(code))

@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"strconv"
 
-	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/user/models"
@@ -24,17 +23,16 @@ func handleVerifyTwoFactorLogin(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
-	_, user, err := pendingLoginUser(r)
+	user, err := pendingLoginUser(r)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	err = app.twoFactor.VerifyLogin(user.ID, req.Code, func() error {
-		return app.auth.ConsumePendingLogin(r)
-	})
-	if err != nil {
+	if err := app.twoFactor.VerifyLogin(user.ID, req.Code); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	r.RequestCtx.SetUserValue("two_factor_verified", true)
+	if err := app.auth.ConsumePendingLogin(r); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	return completeLogin(r, user)
 }
 
@@ -44,7 +42,7 @@ func handleBeginLoginTwoFactorSetup(r *fastglue.Request) error {
 	if !app.requireTwoFactor.Load() {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("auth.oidcSessionExpired"), nil))
 	}
-	_, user, err := pendingLoginUser(r)
+	user, err := pendingLoginUser(r)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -63,7 +61,7 @@ func handleConfirmLoginTwoFactorSetup(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
-	_, user, err := pendingLoginUser(r)
+	user, err := pendingLoginUser(r)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -75,7 +73,6 @@ func handleConfirmLoginTwoFactorSetup(r *fastglue.Request) error {
 	if err := app.auth.ConsumePendingLogin(r); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	r.RequestCtx.SetUserValue("two_factor_verified", true)
 	if err := startLoginSession(r, user); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -91,7 +88,7 @@ func handleGetTwoFactor(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
-	return r.SendEnvelope(map[string]any{"enabled": status.Enabled, "recovery_codes_remaining": status.RecoveryCodesRemaining, "verification_required": !app.auth.HasRecentTwoFactorVerification(r), "required": app.requireTwoFactor.Load()})
+	return r.SendEnvelope(map[string]any{"enabled": status.Enabled, "recovery_codes_remaining": status.RecoveryCodesRemaining, "required": app.requireTwoFactor.Load()})
 }
 
 func handleSetupTwoFactor(r *fastglue.Request) error {
@@ -132,12 +129,7 @@ func handleDisableTwoFactor(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if app.auth.HasRecentTwoFactorVerification(r) {
-		err = app.twoFactor.DisableAfterVerification(user.ID)
-	} else {
-		err = app.twoFactor.Disable(user.ID, req.Code)
-	}
-	if err != nil {
+	if err := app.twoFactor.Disable(user.ID, req.Code); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	app.lo.Info("two-factor authentication disabled", "user_id", user.ID)
@@ -150,13 +142,7 @@ func handleRegenerateTwoFactorCodes(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	var codes []string
-	// This sign-in may have consumed the last recovery code.
-	if app.auth.HasRecentTwoFactorVerification(r) {
-		codes, err = app.twoFactor.RegenerateRecoveryCodesAfterVerification(user.ID)
-	} else {
-		codes, err = app.twoFactor.RegenerateRecoveryCodes(user.ID, req.Code)
-	}
+	codes, err := app.twoFactor.RegenerateRecoveryCodes(user.ID, req.Code)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -244,24 +230,24 @@ func verifyTwoFactorPassword(r *fastglue.Request) (twoFactorRequest, models.User
 }
 
 // pendingLoginUser loads the agent behind the sign-in waiting for a two-factor step, rejecting it if the account changed since the password check.
-func pendingLoginUser(r *fastglue.Request) (auth_.PendingLogin, models.User, error) {
+func pendingLoginUser(r *fastglue.Request) (models.User, error) {
 	app := r.Context.(*App)
 	pending, err := app.auth.PendingLogin(r)
 	if err != nil {
-		return pending, models.User{}, err
+		return models.User{}, err
 	}
 	if err := checkLocalLogin(app); err != nil {
-		return pending, models.User{}, err
+		return models.User{}, err
 	}
-	user, err := app.user.GetAgent(pending.UserID, "")
+	user, err := app.user.GetAgent(pending.UserID, "" /** email **/)
 	if err != nil {
-		return pending, user, err
+		return user, err
 	}
-	// A password reset invalidates any unfinished sign-in.
+	// A password changed after the password step ends the unfinished sign-in.
 	if !user.Enabled || user.Type != models.UserTypeAgent || credentialHash(user.Password.String) != pending.CredentialHash {
-		return pending, user, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("auth.oidcSessionExpired"), nil)
+		return user, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("auth.oidcSessionExpired"), nil)
 	}
-	return pending, user, nil
+	return user, nil
 }
 
 func credentialHash(password string) string {

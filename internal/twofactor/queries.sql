@@ -3,13 +3,13 @@ SELECT COALESCE((SELECT enabled FROM user_two_factor WHERE user_id = $1), FALSE)
     COALESCE((SELECT cardinality(recovery_hashes) FROM user_two_factor WHERE user_id = $1 AND enabled), 0) AS recovery_codes_remaining;
 
 -- name: begin-setup
-INSERT INTO user_two_factor (user_id, secret, setup_expires_at)
-VALUES ($1, $2, NOW() + INTERVAL '10 minutes')
-ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, setup_expires_at = EXCLUDED.setup_expires_at
+INSERT INTO user_two_factor (user_id, secret)
+VALUES ($1, $2)
+ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret
 WHERE NOT user_two_factor.enabled;
 
 -- name: lock-enrollment
-SELECT secret, enabled, last_step, recovery_hashes, failed_attempts, locked_until, setup_expires_at
+SELECT secret, enabled, last_step, recovery_hashes, failed_attempts, locked_until
 FROM user_two_factor WHERE user_id = $1 FOR UPDATE;
 
 -- name: save-enrollment
