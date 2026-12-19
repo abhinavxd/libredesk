@@ -17,7 +17,10 @@ const descriptionId = useId()
 
 <template>
   <div class="space-y-2">
-    <p :id="titleId" class="text-sm font-medium text-foreground">{{ title }}</p>
+    <div class="flex items-center gap-1">
+      <p :id="titleId" class="text-sm font-medium text-foreground">{{ title }}</p>
+      <slot name="title-action" />
+    </div>
     <div class="flex items-center gap-3">
       <Switch
         :checked="checked"

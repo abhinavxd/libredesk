@@ -41,17 +41,11 @@
 
     <FormField v-slot="{ componentField, handleChange }" name="csat_enabled">
       <FormItem>
-        <SwitchField
-          :title="$t('admin.inbox.csatSurveys')"
-          :description="$t('admin.inbox.csatSurveys.description_1')"
+        <InboxCSATSwitch
           :checked="componentField.modelValue"
           @update:checked="handleChange"
         />
       </FormItem>
-      <p class="!mt-2 text-muted-foreground text-sm flex items-start gap-1.5">
-        <Lightbulb class="size-4 mt-0.5 shrink-0" />
-        <span>{{ $t('admin.inbox.csatSurveys.description_3') }}</span>
-      </p>
     </FormField>
 
     <div class="max-w-xl">
@@ -248,6 +242,7 @@ import ComboBox from '@shared-ui/components/ui/combobox/ComboBox.vue'
 import { WHATSAPP_TEMPLATE_LANGUAGES } from '@main/features/admin/whatsapp/whatsappLanguages.js'
 import { Textarea } from '@shared-ui/components/ui/textarea/index.js'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
+import InboxCSATSwitch from './InboxCSATSwitch.vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import CopyButton from '@/components/button/CopyButton.vue'
 import { Lightbulb, TriangleAlert } from 'lucide-vue-next'

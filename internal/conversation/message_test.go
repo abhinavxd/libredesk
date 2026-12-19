@@ -7,6 +7,7 @@ import (
 	htmltemplate "html/template"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/ws"
 	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/lib/pq"
+	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -36,6 +38,22 @@ type fromTestInbox struct {
 	inbox.EmailInbox
 	from    string
 	primary string
+}
+
+type blockingContactStore struct {
+	userStore
+	started atomic.Bool
+	entered chan struct{}
+	resume  chan struct{}
+	err     error
+}
+
+func (s *blockingContactStore) ResolveContact(*umodels.User, umodels.ContactPolicy) error {
+	if s.started.CompareAndSwap(false, true) {
+		close(s.entered)
+		<-s.resume
+	}
+	return s.err
 }
 
 func (f fromTestInbox) FromAddress() string      { return f.from }
@@ -76,6 +94,41 @@ func (s citationSettingsStore) GetAppRootURL() (string, error) {
 		(*s.lookups)++
 	}
 	return s.rootURL, nil
+}
+
+func TestProcessIncomingMessageSkipsConcurrentDuplicates(t *testing.T) {
+	db := testutil.NewDB(t, "incoming_duplicates")
+	contacts := &blockingContactStore{
+		entered: make(chan struct{}),
+		resume:  make(chan struct{}),
+		err:     errors.New("contact lookup failed"),
+	}
+	lo := logf.New(logf.Opts{})
+	m := &Manager{userStore: contacts, lo: &lo}
+	require.NoError(t, dbutil.ScanSQLFile("queries.sql", &m.q, db, efs))
+
+	// Hold the first delivery between the duplicate check and the insert.
+	in := models.IncomingMessage{SourceID: null.StringFrom("report@example.com")}
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.ProcessIncomingMessage(in)
+		done <- err
+	}()
+	select {
+	case <-contacts.entered:
+	case err := <-done:
+		t.Fatalf("first delivery stopped before contact lookup: %v", err)
+	}
+	_, duplicateErr := m.ProcessIncomingMessage(in)
+	_, otherErr := m.ProcessIncomingMessage(models.IncomingMessage{SourceID: null.StringFrom("other@example.com")})
+	close(contacts.resume)
+	require.ErrorIs(t, <-done, contacts.err)
+	require.NoError(t, duplicateErr)
+	require.ErrorIs(t, otherErr, contacts.err)
+
+	// A failed delivery must not prevent the next mailbox scan from retrying.
+	_, err := m.ProcessIncomingMessage(in)
+	require.ErrorIs(t, err, contacts.err)
 }
 
 func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {

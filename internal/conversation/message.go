@@ -1058,6 +1058,14 @@ func (m *Manager) getMessageActivityContent(activityType, newValue, actorName st
 // conversations, and creates a new conversation if necessary. It also
 // inserts the message, uploads any attachments, and queues the conversation evaluation of automation rules.
 func (m *Manager) ProcessIncomingMessage(in models.IncomingMessage) (models.Message, error) {
+	// Two workers can receive the same email before either saves it in the database.
+	if id := in.SourceID.String; id != "" {
+		if _, loaded := m.incomingProcessingMessages.LoadOrStore(id, struct{}{}); loaded {
+			return models.Message{}, nil
+		}
+		defer m.incomingProcessingMessages.Delete(id)
+	}
+
 	// Return early if this message already exists (same source ID).
 	dupConvID, err := m.messageExistsBySourceID([]string{in.SourceID.String})
 	if err != nil && err != errConversationNotFound {

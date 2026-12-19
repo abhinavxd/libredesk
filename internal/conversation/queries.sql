@@ -987,6 +987,15 @@ WHERE c.uuid = $1 AND m.private = false AND m.type IN ('incoming', 'outgoing')
 ORDER BY (m.type = 'outgoing') DESC, m.id DESC
 LIMIT 1;
 
+-- name: get-automated-reply-message
+SELECT m.type, COALESCE(m.meta, '{}'::jsonb) AS meta
+FROM conversation_messages m
+WHERE m.conversation_id = $1
+AND m.private = false
+AND ((m.type = 'incoming' AND m.status = 'received') OR (m.type = 'outgoing' AND m.status = 'sent'))
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT 1;
+
 -- name: get-outgoing-pending-messages
 WITH pending AS MATERIALIZED (
     SELECT DISTINCT ON (conversation_id) id

@@ -208,6 +208,8 @@ describe('Email inbox form', () => {
       expect(request.body.prompt_tags_on_reply).to.eq(true)
       expect(request.body.config).to.deep.eq({
         ...inboxFixture().config,
+        allow_auto_generated: false,
+        cc_on_automated_replies: false,
         imap: [{ ...inboxFixture().config.imap[0], password: '' }],
         smtp: [{ ...inboxFixture().config.smtp[0], password: '' }]
       })
@@ -231,10 +233,7 @@ describe('Email inbox form', () => {
     field('smtp.max_conns').clear().type('5')
     cy.toggleEmailInboxAdvanced('smtp')
     cy.setEmailInboxSection('options', true)
-    cy.contains('[data-section="options"] p', /^CSAT surveys$/i)
-      .parent()
-      .find('[role="switch"]')
-      .click()
+    cy.switchFieldIn('Options', 'CSAT Surveys').click()
     cy.setEmailInboxSection('imap', false)
     cy.setEmailInboxSection('smtp', false)
     cy.setEmailInboxSection('options', false)
@@ -247,6 +246,23 @@ describe('Email inbox form', () => {
       expect(request.body.config.smtp[0].max_conns).to.eq(5)
       expect(request.body.csat_enabled).to.eq(false)
     })
+  })
+
+  it('shows survey guidance on focus without changing the switch or submitting', () => {
+    cy.visit(editPath)
+    cy.setEmailInboxSection('options', true)
+    cy.get('[role="tooltip"]').should('not.exist')
+    const help = () => cy.get('button[aria-label="CSAT survey help"]')
+    help().should('have.attr', 'type', 'button')
+    help().scrollIntoView()
+    help().focus()
+    cy.get('[role="tooltip"]')
+      .should('contain.text', 'create an automation rule')
+      .and('contain.text', 'only sent once per conversation')
+    cy.focused().type('{esc}')
+    cy.get('[role="tooltip"]').should('not.exist')
+    cy.switchFieldIn('Options', 'CSAT Surveys').should('have.attr', 'aria-checked', 'true')
+    cy.get('@updateInbox.all').should('have.length', 0)
   })
 
   it('reveals every invalid section and focuses the first invalid field', () => {
@@ -504,10 +520,7 @@ describe('Email inbox form', () => {
     submit()
     field('smtp.idle_timeout').should('be.visible').and('have.focus')
     cy.setEmailInboxSection('options', true)
-    cy.contains('[data-section="options"] p', 'Enable plus addressing')
-      .parent()
-      .find('[role="switch"]')
-      .should('be.disabled')
+    cy.switchFieldIn('Options', 'Enable plus addressing').should('be.disabled')
     cy.get('@updateInbox.all').should('have.length', 0)
   })
 
@@ -556,5 +569,47 @@ describe('Email inbox form', () => {
     cy.get('[data-section="options"]').scrollIntoView()
     cy.screenshot('email-inbox-options', { capture: 'viewport' })
     cy.get('@updateInbox.all').should('have.length', 0)
+  })
+})
+
+describe('Email inbox options', () => {
+  it('saves generated mail and automated reply CC independently', () => {
+    const stamp = Date.now()
+    const generated = () => cy.switchFieldIn('Options', 'Accept automatically generated emails')
+    const carryCC = () => cy.switchFieldIn('Options', 'Carry CC on automated replies')
+    cy.login()
+    cy.intercept('POST', '**/api/v1/inboxes').as('create')
+    openManualForm()
+    fillRequiredFields()
+    // Keep the inbox disabled so no worker connects to the dummy mail servers.
+    field('name').closest('section').find('[role="switch"]').click()
+    field('name').clear().type(`Mail options ${stamp}`)
+    field('from').clear().type(`support.${stamp}@example.com`)
+    cy.setEmailInboxSection('options', true)
+    generated().should('have.attr', 'aria-checked', 'false')
+    carryCC().should('have.attr', 'aria-checked', 'false')
+    generated().click()
+    submit()
+    cy.wait('@create').then(({ response }) => {
+      expect(response.statusCode).to.eq(200)
+      expect(response.body.data.enabled).to.eq(false)
+      const id = response.body.data.id
+      const edit = () => {
+        cy.visit(`/admin/inboxes/${id}/edit`)
+        cy.setEmailInboxSection('options', true)
+      }
+      edit()
+      generated().should('have.attr', 'aria-checked', 'true')
+      carryCC().should('have.attr', 'aria-checked', 'false')
+      generated().click()
+      carryCC().click()
+      cy.intercept('PUT', `**/api/v1/inboxes/${id}`).as('update')
+      submit()
+      cy.wait('@update').its('response.statusCode').should('eq', 200)
+      edit()
+      generated().should('have.attr', 'aria-checked', 'false')
+      carryCC().should('have.attr', 'aria-checked', 'true')
+      cy.api('DELETE', `/api/v1/inboxes/${id}`).its('status').should('eq', 200)
+    })
   })
 })

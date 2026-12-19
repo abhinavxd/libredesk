@@ -17,6 +17,26 @@ import (
 
 type appOnlyTokenCall struct{ clientID, clientSecret, tenantID string }
 
+func TestTrimInboxFieldsPreservesEmailOptions(t *testing.T) {
+	for _, tt := range []struct {
+		name, config, want string
+	}{
+		{name: "omitted", config: `{}`, want: "false"},
+		{name: "enabled", config: `{"allow_auto_generated":true,"cc_on_automated_replies":true}`, want: "true"},
+		{name: "disabled", config: `{"allow_auto_generated":false,"cc_on_automated_replies":false}`, want: "false"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inb := imodels.Inbox{Channel: "email", Config: json.RawMessage(tt.config)}
+			require.NoError(t, trimInboxFields(&inb))
+
+			var trimmed map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(inb.Config, &trimmed))
+			require.Equal(t, tt.want, string(trimmed["allow_auto_generated"]))
+			require.Equal(t, tt.want, string(trimmed["cc_on_automated_replies"]))
+		})
+	}
+}
+
 func TestValidateQuickReplies(t *testing.T) {
 	app := newValidatorTestApp(t)
 	tests := []struct {
