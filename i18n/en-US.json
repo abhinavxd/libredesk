@@ -301,6 +301,7 @@
   "admin.inbox.csatSurveys.description_1": "Send customer satisfaction surveys when a conversation is marked as resolved.",
   "admin.inbox.csatSurveys.description_2": "For better control on when to send surveys, disable this option and create an automation rule to send surveys.",
   "admin.inbox.csatSurveys.description_3": "CSAT surveys are only sent once per conversation.",
+  "admin.inbox.csatSurveys.help": "CSAT survey help",
   "admin.inbox.enablePlusAddressing": "Enable plus addressing",
   "admin.inbox.enablePlusAddressing.description": "Improves conversation threading but requires provider support (e.g., Gmail, Microsoft 365).",
   "admin.inbox.enablePlusAddressing.requiredForMicrosoft": "Required for Microsoft inboxes to thread replies correctly.",

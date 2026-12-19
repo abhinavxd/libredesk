@@ -842,19 +842,10 @@
               </FormField>
               <FormField v-slot="{ componentField, handleChange, meta }" name="csat_enabled">
                 <FormItem>
-                  <SwitchField
-                    :title="$t('admin.inbox.csatSurveys')"
-                    :description="$t('admin.inbox.csatSurveys.description_1')"
+                  <InboxCSATSwitch
                     :checked="componentField.modelValue"
                     @update:checked="(v) => handleChange(v, meta.validated)"
                   />
-                  <p :class="AUTH_HINT_CLASS">
-                    <Lightbulb class="size-4 shrink-0" aria-hidden="true" />
-                    <span
-                      >{{ $t('admin.inbox.csatSurveys.description_2') }}
-                      {{ $t('admin.inbox.csatSurveys.description_3') }}</span
-                    >
-                  </p>
                 </FormItem>
               </FormField>
               <FormField v-slot="{ componentField, handleChange, meta }" name="prompt_tags_on_reply">
@@ -1030,6 +1021,7 @@ import {
 } from '@shared-ui/components/ui/form/index.js'
 import { Input } from '@shared-ui/components/ui/input/index.js'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
+import InboxCSATSwitch from './InboxCSATSwitch.vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import HelpPopover from '@main/components/HelpPopover.vue'
 import { formatTemplateVariables } from '@shared-ui/utils/string'
