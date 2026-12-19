@@ -9,9 +9,7 @@
         :title="label"
         :aria-label="label || $t('globals.terms.help')"
       >
-        <slot name="icon">
-          <CircleHelp aria-hidden="true" />
-        </slot>
+        <CircleHelp aria-hidden="true" />
       </Button>
     </PopoverTrigger>
     <PopoverContent align="start" class="w-[28rem] max-w-[calc(100vw-2rem)]">
