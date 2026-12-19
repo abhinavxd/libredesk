@@ -130,7 +130,7 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL,
 			continue
 		}
 
-		current, gen, ok := m.claimReconcileItem(src, item.ID)
+		current, gen, ok := m.readReconcileItem(src, item.ID)
 		if !ok {
 			continue
 		}
@@ -146,25 +146,14 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL,
 	m.sweepOrphans(src)
 }
 
-// claimReconcileItem supersedes pending work only after a successful read with no intervening edit.
-func (m *Manager) claimReconcileItem(src embedSource, id int) (embedItem, uint64, bool) {
-	key := genKey{src.sourceType(), id}
-	m.genMu.Lock()
-	before := m.gen[key]
-	m.genMu.Unlock()
-
+// readReconcileItem keeps pending edits active and skips rows changed during the read.
+func (m *Manager) readReconcileItem(src embedSource, id int) (embedItem, uint64, bool) {
+	gen := m.currentGen(src.sourceType(), id)
 	item, err := src.get(id)
-	if err != nil {
+	if err != nil || !m.isLatestGen(src.sourceType(), id, gen) {
 		return embedItem{}, 0, false
 	}
-
-	m.genMu.Lock()
-	defer m.genMu.Unlock()
-	if m.gen[key] != before {
-		return embedItem{}, 0, false
-	}
-	m.gen[key]++
-	return item, m.gen[key], true
+	return item, gen, true
 }
 
 // sweepOrphans drops in-memory vectors for rows deleted outside the source's own delete path,
@@ -224,10 +213,14 @@ func (m *Manager) nextGen(sourceType string, id int) uint64 {
 	return m.gen[k]
 }
 
-func (m *Manager) isLatestGen(sourceType string, id int, gen uint64) bool {
+func (m *Manager) currentGen(sourceType string, id int) uint64 {
 	m.genMu.Lock()
 	defer m.genMu.Unlock()
-	return m.gen[genKey{sourceType, id}] == gen
+	return m.gen[genKey{sourceType, id}]
+}
+
+func (m *Manager) isLatestGen(sourceType string, id int, gen uint64) bool {
+	return m.currentGen(sourceType, id) == gen
 }
 
 func (m *Manager) dropGen(sourceType string, id int) {

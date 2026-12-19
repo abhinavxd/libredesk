@@ -19,15 +19,22 @@ type changingSnippet struct {
 	read func(int) (embedItem, error)
 }
 
-func TestClaimReconcileItem(t *testing.T) {
+func TestReadReconcileItem(t *testing.T) {
 	m := &Manager{gen: make(map[genKey]uint64)}
 	src := changingSnippet{snippetSource: snippetSource{m}}
 	const id = 42
 	pending := m.nextGen(src.sourceType(), id)
+	src.read = func(id int) (embedItem, error) {
+		return embedItem{ID: id}, nil
+	}
+	if _, gen, ok := m.readReconcileItem(src, id); !ok || gen != pending || !m.isLatestGen(src.sourceType(), id, pending) {
+		t.Fatal("successful read superseded pending work")
+	}
+
 	src.read = func(int) (embedItem, error) {
 		return embedItem{}, errors.New("read failed")
 	}
-	if _, _, ok := m.claimReconcileItem(src, id); ok || !m.isLatestGen(src.sourceType(), id, pending) {
+	if _, _, ok := m.readReconcileItem(src, id); ok || !m.isLatestGen(src.sourceType(), id, pending) {
 		t.Fatal("failed read superseded pending work")
 	}
 
@@ -36,7 +43,7 @@ func TestClaimReconcileItem(t *testing.T) {
 		edit = m.nextGen(src.sourceType(), id)
 		return embedItem{ID: id}, nil
 	}
-	if _, _, ok := m.claimReconcileItem(src, id); ok || !m.isLatestGen(src.sourceType(), id, edit) {
+	if _, _, ok := m.readReconcileItem(src, id); ok || !m.isLatestGen(src.sourceType(), id, edit) {
 		t.Fatal("reconciliation superseded an edit made during the read")
 	}
 }
