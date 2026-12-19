@@ -28,7 +28,7 @@ func TestIsValidHTTPURL(t *testing.T) {
 }
 
 func TestIsValidAssetURL(t *testing.T) {
-	for _, value := range []string{"/uploads/123", "/favicon.ico", "https://cdn.example.com/logo.png", "http://localhost:8000/uploads/123"} {
+	for _, value := range []string{"/uploads/123", "https://cdn.example.com/image(1).png", "/uploads/cover(1).jpg", "/favicon.ico", "https://cdn.example.com/logo.png", "http://localhost:8000/uploads/123"} {
 		if !IsValidAssetURL(value) {
 			t.Errorf("valid image URL rejected: %q", value)
 		}

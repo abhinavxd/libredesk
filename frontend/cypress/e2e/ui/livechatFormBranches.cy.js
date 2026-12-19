@@ -158,7 +158,7 @@ describe('Live chat inbox form: branches the other specs skip', () => {
 
   it('rejects an image background with no url, then saves one', () => {
     cy.intercept('PUT', `**/api/v1/inboxes/${inboxId}`).as('updateInbox')
-    const imageUrl = `https://cypress.test/${stamp}/background.jpg`
+    const imageUrl = `https://cypress.test/${stamp}/background(1).jpg`
 
     editInbox(inboxId)
     cy.openInboxSection('Branding')

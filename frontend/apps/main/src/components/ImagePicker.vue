@@ -86,7 +86,9 @@ function setOpen(value) {
 
 function applyURL() {
   const url = draftURL.value.trim()
-  if (!url || !isImageURL(url)) {
+  // Help center themes also use the URL in an unquoted CSS background.
+  const invalidThemeURL = props.linkedModel === 'help_centers' && /['();]/.test(url)
+  if (!isImageURL(url) || invalidThemeURL) {
     error.value = t('globals.messages.invalidImageURL')
     return
   }
@@ -164,10 +166,13 @@ async function uploadImage(file) {
   uploading.value = true
   try {
     const media = await upload(file)
-    if (mounted && media?.uuid) {
-      emit('update:modelValue', `/uploads/${media.uuid}`)
-      open.value = false
+    if (!mounted || !media) return
+    if (!media.uuid || media.private !== false) {
+      error.value = t('globals.messages.imageNotPublic')
+      return
     }
+    emit('update:modelValue', `/uploads/${media.uuid}`)
+    open.value = false
   } finally {
     uploading.value = false
   }

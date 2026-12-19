@@ -1115,6 +1115,7 @@
   "globals.messages.helpLoadError": "Help could not be loaded. Try again or send us a message.",
   "globals.messages.imageCropFailed": "The image could not be cropped. Try again or use the original image.",
   "globals.messages.imageFormats": "PNG, JPG, GIF, WebP or ICO.",
+  "globals.messages.imageNotPublic": "Visitors cannot view this upload. Choose another image or paste a public URL.",
   "globals.messages.imagePreviewUnavailable": "Image preview unavailable",
   "globals.messages.imageUploadFailed": "The image could not be uploaded: {error}. Check the file and try again.",
   "globals.messages.import": "Import",

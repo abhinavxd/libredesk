@@ -31,7 +31,7 @@ export function useHeaderTheme () {
     }
     if (background.type === 'image' && background.image_url) {
       return {
-        backgroundImage: `url(${background.image_url})`,
+        backgroundImage: `url(${JSON.stringify(background.image_url)})`,
         backgroundSize: 'cover',
         backgroundPosition: 'center'
       }

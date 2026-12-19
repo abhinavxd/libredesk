@@ -116,6 +116,17 @@ describe('General settings form', () => {
     cy.contains('Site name should be at least 1 character').should('exist')
     cy.get('@saveGeneral.all').should('have.length', 0)
   })
+
+  it('keeps a private upload out of the logo field', () => {
+    cy.intercept('POST', '**/api/v1/media', { data: { uuid: 'private-logo', private: true } })
+    cy.visit(path)
+    cy.openImagePicker('Logo')
+    cy.get('[role="dialog"] input[type="file"]').selectFile('public/images/logo.png', { force: true })
+    cy.get('[role="alert"]').should('contain.text', 'Visitors cannot view this upload')
+    cy.contains('[role="dialog"] button', 'Cancel').click()
+    cy.checkImageURL('Logo', original['app.logo_url'])
+  })
+
   it('uploads, replaces and removes an image without submitting the form', () => {
     cy.intercept('POST', '**/api/v1/media').as('uploadImage')
     cy.intercept('PUT', '**/api/v1/settings/general').as('saveGeneral')

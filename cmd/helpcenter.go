@@ -818,7 +818,7 @@ func handleShowHelpCenterArticle(r *fastglue.Request) error {
 		pathFor         = func(l string) string { return articlePath(helpCenter, l, slugByLocale[l]) }
 		metaDescription = firstNonEmpty(article.MetaDescription, article.Excerpt)
 		metaTitle       = firstNonEmpty(article.MetaTitle, fmt.Sprintf("%s - %s", article.Title, helpCenter.Name))
-		ogImage         = absoluteURL(root, publicAssetPaths(app, firstNonEmpty(article.MetaImageURL, helpCenterTheme(helpCenter).LogoURL)))
+		ogImage         = absoluteURL(root, uploadPath(root, firstNonEmpty(article.MetaImageURL, helpCenterTheme(helpCenter).LogoURL)))
 	)
 	data := helpCenterTemplateData(app, r, helpCenter, locale)
 	return renderHelpCenterPage(r, hcPageName(helpCenter, "help-article"), map[string]interface{}{
@@ -1414,6 +1414,14 @@ func urlOrigin(raw string) string {
 	return u.Scheme + "://" + u.Host
 }
 
+// uploadPath removes the app origin only from a direct upload URL, preserving nested URLs in query strings.
+func uploadPath(root, u string) string {
+	if strings.HasPrefix(u, root+media.PublicURI+"/") {
+		return strings.TrimPrefix(u, root)
+	}
+	return u
+}
+
 // publicAssetPaths rewrites stored absolute media URLs to root-relative ones so uploads resolve
 // on whichever host serves the page.
 func publicAssetPaths(app *App, s string) string {
@@ -1427,7 +1435,7 @@ func publicAssetPaths(app *App, s string) string {
 // absoluteURL resolves a root-relative URL against the app root URL, since social and
 // structured-data consumers reject relative image URLs.
 func absoluteURL(root, u string) string {
-	if u == "" || strings.Contains(u, "://") || strings.HasPrefix(u, "//") {
+	if u == "" || strings.HasPrefix(u, "//") || httputil.IsValidHTTPURL(u) {
 		return u
 	}
 	return root + "/" + strings.TrimLeft(u, "/")
@@ -2029,7 +2037,7 @@ func validateArticle(app *App, req *helpcenter.ArticleRequest) error {
 		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "`content`"), nil)
 	}
 	req.Content = publicAssetPaths(app, req.Content)
-	req.MetaImageURL = publicAssetPaths(app, req.MetaImageURL)
+	req.MetaImageURL = uploadPath(helpCenterRootURL(app), req.MetaImageURL)
 	return nil
 }
 

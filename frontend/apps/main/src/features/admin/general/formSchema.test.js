@@ -122,9 +122,9 @@ describe('General Form Schema', () => {
     })
 })
 
-test.each(['', '/uploads/123', 'https://cdn.example.com/logo.png'])('accepts uploaded or removed branding: %s', (url) => {
+test.each(['', '/uploads/123', 'https://cdn.example.com/logo.png', 'https://cdn.example.com/image(1).png'])('accepts uploaded or removed branding: %s', (url) => {
     expect(() => schema.parse({ ...validForm, favicon_url: url, logo_url: url })).not.toThrow()
 })
-test.each(['//other.example/logo', 'javascript:alert(1)', '/\\other.example/logo', 'data:image/png;base64,AAAA'])('rejects unsafe branding URLs: %s', (url) => {
+test.each(['https:///', 'http://?q=x', 'https://invalid:port/logo', '//other.example/logo', 'javascript:alert(1)', '/\\other.example/logo', 'data:image/png;base64,AAAA'])('rejects unsafe branding URLs: %s', (url) => {
     expect(() => schema.parse({ ...validForm, favicon_url: url, logo_url: url })).toThrow()
 })

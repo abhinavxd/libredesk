@@ -16,7 +16,7 @@ func IsValidHTTPURL(raw string) bool {
 
 // IsValidAssetURL accepts HTTP URLs and local absolute paths for images in widget styles.
 func IsValidAssetURL(raw string) bool {
-	if strings.ContainsAny(raw, "\\\"'()<>;{} \t\r\n") {
+	if strings.ContainsAny(raw, "\\\"<>{} \t\r\n") {
 		return false
 	}
 	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {

@@ -892,12 +892,7 @@ func trimInboxFields(inb *imodels.Inbox, root string) error {
 		if err := json.Unmarshal(inb.Config, &cfg); err != nil {
 			return err
 		}
-		rewriteWidgetImages(&cfg, func(u string) string {
-			if strings.HasPrefix(u, root+media.PublicURI+"/") {
-				return strings.TrimPrefix(u, root)
-			}
-			return u
-		})
+		rewriteWidgetImages(&cfg, func(u string) string { return uploadPath(root, u) })
 		raw, err := json.Marshal(cfg)
 		if err != nil {
 			return err
