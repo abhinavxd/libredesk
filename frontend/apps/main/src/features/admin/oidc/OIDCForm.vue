@@ -94,17 +94,18 @@
           <FormMessage />
         </FormItem>
       </FormField>
+
+      <FormField v-slot="{ componentField }" name="redirect_uri" v-if="!isNewForm">
+        <FormItem class="col-start-1">
+          <FormLabel>{{ $t('globals.terms.callbackURL') }}</FormLabel>
+          <FormControl>
+            <CopyInput v-bind="componentField" class="font-mono text-xs" />
+          </FormControl>
+          <FormDescription>{{ $t('admin.sso.setThisUrlForCallback') }}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      </FormField>
     </FormGrid>
-    <FormField v-slot="{ componentField }" name="redirect_uri" v-if="!isNewForm">
-      <FormItem>
-        <FormLabel>{{ $t('globals.terms.callbackURL') }}</FormLabel>
-        <FormControl>
-          <CopyInput v-bind="componentField" class="font-mono text-xs" />
-        </FormControl>
-        <FormDescription>{{ $t('admin.sso.setThisUrlForCallback') }}</FormDescription>
-        <FormMessage />
-      </FormItem>
-    </FormField>
 
     <FormField name="verify_email" v-slot="{ value, handleChange, meta }">
       <FormItem>
