@@ -148,6 +148,7 @@ import SelectAgentCombobox from '@/components/combobox/SelectAgentCombobox.vue'
 import SelectTeamCombobox from '@/components/combobox/SelectTeamCombobox.vue'
 import SelectTagCombobox from '@/components/combobox/SelectTagCombobox.vue'
 import SelectTag from '@shared-ui/components/ui/select/SelectTag.vue'
+import { isPartialLeaf } from './filterTree'
 import DateFilterValue from '@/components/filter/DateFilterValue.vue'
 
 const props = defineProps({
@@ -255,7 +256,7 @@ const validFilters = computed(() => {
       return filter.field && filter.operator && filter.value !== undefined && filter.value !== null
     }
 
-    return filter.field && filter.operator && filter.value
+    return !isPartialLeaf(filter)
   })
 })
 

@@ -158,3 +158,12 @@ func TestGetAllCountsEveryMatchingActivity(t *testing.T) {
 	assert.Len(t, logs, 2)
 	assert.Equal(t, 3, total)
 }
+
+func TestActivityPreservesLiteralPlaceholders(t *testing.T) {
+	c := newTestChanges(t)
+	c.Value("Template", "{{name}}", "{actorEmail} {field} {old}")
+	description := formatActivity(c.i18n, "activityLog.inboxUpdated", "actorEmail", "admin@example.com", "name", "Help", "id", "#1", "actorId", "#2", "changes", c.String())
+	assert.Contains(t, description, "{{name}}")
+	assert.Contains(t, description, "{actorEmail} {field} {old}")
+	assert.Contains(t, description, "admin@example.com")
+}

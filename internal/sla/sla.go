@@ -235,12 +235,16 @@ func (m *Manager) Update(id int, name, description string, firstResponseTime, re
 }
 
 // Delete deletes an SLA policy.
-func (m *Manager) Delete(id int) error {
-	if _, err := m.q.DeleteSLAPolicy.Exec(id); err != nil {
+func (m *Manager) Delete(id int) (string, error) {
+	var name string
+	if err := m.q.DeleteSLAPolicy.Get(&name, id); err != nil {
+		if err == sql.ErrNoRows {
+			return "", envelope.NewError(envelope.NotFoundError, m.i18n.T("validation.notFoundSla"), nil)
+		}
 		m.lo.Error("error deleting SLA", "error", err)
-		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return "", envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return nil
+	return name, nil
 }
 
 // GetDeadlines returns the deadline for a given start time, sla policy and assigned team.

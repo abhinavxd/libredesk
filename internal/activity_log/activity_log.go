@@ -95,9 +95,10 @@ func (m *Manager) GetAll(order, orderBy, filtersJSON string, page, pageSize int,
 		return nil, 0, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
-	// Start a read-only txn.
+	// Keep the page and its count on the same snapshot while new activities arrive.
 	tx, err := m.db.BeginTxx(context.Background(), &sql.TxOptions{
-		ReadOnly: true,
+		Isolation: sql.LevelRepeatableRead,
+		ReadOnly:  true,
 	})
 	if err != nil {
 		m.lo.Error("error starting read-only transaction", "error", err)
@@ -333,7 +334,7 @@ func (al *Manager) ContactDataExported(actorID int, actorEmail, ip string, conta
 // Record writes an entry rendered from the i18n key with the actor's email and ID plus params, and logs a failed write without returning it.
 func (m *Manager) Record(activityType string, actor Actor, targetModelType string, targetModelID int, key string, params ...string) {
 	params = append([]string{"actorEmail", actor.Email, "actorId", fmt.Sprintf("#%d", actor.ID)}, params...)
-	_ = m.create(activityType, m.i18n.Ts(key, params...), actor.ID, targetModelType, targetModelID, actor.IP)
+	_ = m.create(activityType, formatActivity(m.i18n, key, params...), actor.ID, targetModelType, targetModelID, actor.IP)
 }
 
 // NewChanges returns an empty change list for an update entry.
@@ -370,7 +371,7 @@ func (c *Changes) Value(field, oldVal, newVal string) {
 	if oldVal == newVal {
 		return
 	}
-	c.parts = append(c.parts, c.i18n.Ts("activityLog.change.value",
+	c.parts = append(c.parts, formatActivity(c.i18n, "activityLog.change.value",
 		"field", field,
 		"old", c.display(oldVal),
 		"new", c.display(newVal)))
@@ -403,7 +404,7 @@ func (c *Changes) Bool(field string, oldVal, newVal bool) {
 	if newVal {
 		key = "activityLog.change.turnedOn"
 	}
-	c.parts = append(c.parts, c.i18n.Ts(key, "field", field))
+	c.parts = append(c.parts, formatActivity(c.i18n, key, "field", field))
 }
 
 // Secret adds "field changed" when the values differ, without writing either value.
@@ -416,7 +417,7 @@ func (c *Changes) SecretChanged(field string, changed bool) {
 	if !changed {
 		return
 	}
-	c.parts = append(c.parts, c.i18n.Ts("activityLog.change.secret", "field", field))
+	c.parts = append(c.parts, formatActivity(c.i18n, "activityLog.change.secret", "field", field))
 }
 
 // List adds the items added to and removed from a list, ignoring order and duplicates.
@@ -425,14 +426,14 @@ func (c *Changes) List(field string, oldVals, newVals []string) {
 	removed := missingFrom(oldVals, newVals)
 	switch {
 	case len(added) > 0 && len(removed) > 0:
-		c.parts = append(c.parts, c.i18n.Ts("activityLog.change.addedRemoved",
+		c.parts = append(c.parts, formatActivity(c.i18n, "activityLog.change.addedRemoved",
 			"field", field,
 			"added", c.joinValues(added),
 			"removed", c.joinValues(removed)))
 	case len(added) > 0:
-		c.parts = append(c.parts, c.i18n.Ts("activityLog.change.added", "field", field, "values", c.joinValues(added)))
+		c.parts = append(c.parts, formatActivity(c.i18n, "activityLog.change.added", "field", field, "values", c.joinValues(added)))
 	case len(removed) > 0:
-		c.parts = append(c.parts, c.i18n.Ts("activityLog.change.removed", "field", field, "values", c.joinValues(removed)))
+		c.parts = append(c.parts, formatActivity(c.i18n, "activityLog.change.removed", "field", field, "values", c.joinValues(removed)))
 	}
 }
 
@@ -496,4 +497,13 @@ func truncate(v string) string {
 		return v
 	}
 	return string(r[:maxChangeValueLen]) + "..."
+}
+
+// formatActivity fills the template once so braces in user values stay literal.
+func formatActivity(i *i18n.I18n, key string, params ...string) string {
+	pairs := make([]string, 0, len(params))
+	for j := 0; j+1 < len(params); j += 2 {
+		pairs = append(pairs, "{"+params[j]+"}", params[j+1])
+	}
+	return strings.NewReplacer(pairs...).Replace(i.T(key))
 }

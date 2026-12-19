@@ -431,7 +431,7 @@ func TestDeletePolicyClearsConversationDeadline(t *testing.T) {
 		t.Fatal("expected conversation deadline set after applying the policy")
 	}
 
-	if err := m.Delete(policy); err != nil {
+	if _, err := m.Delete(policy); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if n := queryInt(t, db, `SELECT COUNT(*) FROM applied_slas WHERE conversation_id = $1`, conv); n != 0 {
@@ -927,7 +927,7 @@ func TestPolicyCRUD(t *testing.T) {
 	if err != nil || len(all) != 2 {
 		t.Fatalf("expected created policy plus the seeded default from GetAll, got %v %v", all, err)
 	}
-	if err := m.Delete(created.ID); err != nil {
+	if _, err := m.Delete(created.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := m.Get(created.ID); err == nil {

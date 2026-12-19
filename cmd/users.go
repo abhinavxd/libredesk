@@ -227,10 +227,17 @@ func handleCreateAgent(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// Upsert user teams.
 	if len(req.Teams) > 0 {
-		app.team.UpsertUserTeams(agent.ID, req.Teams)
+		if teams, err := app.team.UpsertUserTeams(agent.ID, req.Teams); err == nil {
+			agent.Teams = teams
+		}
 	}
+
+	app.activityLog.Record(almodels.AgentCreated, activityActor(r), models.UserModel, agent.ID, "activityLog.agentCreated",
+		"targetEmail", agent.Email.String,
+		"targetId", fmt.Sprintf("#%d", agent.ID),
+		"roles", joinOrNone(app, agent.Roles),
+		"teams", joinOrNone(app, teamNames(agent.Teams)))
 
 	if req.SendWelcomeEmail {
 		// Generate reset token.
@@ -257,18 +264,6 @@ func handleCreateAgent(r *fastglue.Request) error {
 			app.lo.Error("error sending notification message", "error", err)
 		}
 	}
-
-	// Refetch agent as other details might've changed.
-	agent, err = app.user.GetAgent(agent.ID, "")
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-
-	app.activityLog.Record(almodels.AgentCreated, activityActor(r), models.UserModel, agent.ID, "activityLog.agentCreated",
-		"targetEmail", agent.Email.String,
-		"targetId", fmt.Sprintf("#%d", agent.ID),
-		"roles", joinOrNone(app, agent.Roles),
-		"teams", joinOrNone(app, teamNames(agent.Teams)))
 
 	return r.SendEnvelope(agent)
 }
@@ -302,15 +297,32 @@ func handleUpdateAgent(r *fastglue.Request) error {
 	if agent.Type != models.UserTypeAgent {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.agent")), nil, envelope.NotFoundError)
 	}
-	oldAgent := agent
-
-	// Update agent with individual fields
-	if err = app.user.UpdateAgent(id, req.FirstName, req.LastName, req.Email, req.Roles, req.Enabled, req.AvailabilityStatus, req.NewPassword); err != nil {
+	updated, err := app.user.UpdateAgent(id, req.FirstName, req.LastName, req.Email, req.Roles, req.Enabled, req.AvailabilityStatus, req.NewPassword)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
 	app.user.InvalidateAgentCache(id)
 	app.wsHub.KickUser(id)
+
+	// The account is already saved. Include team changes only if their separate write succeeds.
+	updated.Teams = agent.Teams
+	defer func() { logAgentChanges(r, agent, updated) }()
+
+	// Create activity log if user availability status changed.
+	if agent.AvailabilityStatus != updated.AvailabilityStatus {
+		if err := app.activityLog.UserAvailability(auser.ID, auser.Email, updated.AvailabilityStatus, ip, updated.Email.String, id); err != nil {
+			app.lo.Error("error creating activity log", "error", err)
+		}
+	}
+
+	// Log activity if password was changed.
+	if req.NewPassword != "" {
+		if err := app.activityLog.PasswordSet(auser.ID, auser.Email, ip, id, updated.Email.String); err != nil {
+			app.lo.Error("error creating activity log", "error", err)
+		}
+	}
+
 	if req.NewPassword != "" || !req.Enabled {
 		if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
 			return sendErrorEnvelope(r, err)
@@ -324,34 +336,19 @@ func handleUpdateAgent(r *fastglue.Request) error {
 		}
 	}
 
-	// Create activity log if user availability status changed.
-	if oldAgent.AvailabilityStatus != req.AvailabilityStatus {
-		if err := app.activityLog.UserAvailability(auser.ID, auser.Email, req.AvailabilityStatus, ip, req.Email, id); err != nil {
-			app.lo.Error("error creating activity log", "error", err)
-		}
-	}
-
-	// Log activity if password was changed.
-	if req.NewPassword != "" {
-		if err := app.activityLog.PasswordSet(auser.ID, auser.Email, ip, id, req.Email); err != nil {
-			app.lo.Error("error creating activity log", "error", err)
-		}
-	}
-
-	// Upsert agent teams.
-	if err := app.team.UpsertUserTeams(id, req.Teams); err != nil {
+	teams, err := app.team.UpsertUserTeams(id, req.Teams)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	updated.Teams = teams
 
 	// Refetch agent and return.
-	agent, err = app.user.GetAgent(id, "")
+	result, err := app.user.GetAgent(id, "" /** email **/)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	logAgentChanges(r, oldAgent, agent)
-
-	return r.SendEnvelope(agent)
+	return r.SendEnvelope(result)
 }
 
 // handleDeleteAgent soft deletes an agent.
@@ -370,19 +367,16 @@ func handleDeleteAgent(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("user.userCannotDeleteSelf"), nil, envelope.InputError)
 	}
 
-	agent, err := app.user.GetAgent(id, "")
+	email, deleted, err := app.user.SoftDeleteAgent(id)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// Soft delete user.
-	if err = app.user.SoftDeleteAgent(id); err != nil {
-		return sendErrorEnvelope(r, err)
+	if deleted {
+		app.activityLog.Record(almodels.AgentDeleted, activityActor(r), models.UserModel, id, "activityLog.agentDeleted",
+			"targetEmail", email,
+			"targetId", fmt.Sprintf("#%d", id))
 	}
-
-	app.activityLog.Record(almodels.AgentDeleted, activityActor(r), models.UserModel, id, "activityLog.agentDeleted",
-		"targetEmail", agent.Email.String,
-		"targetId", fmt.Sprintf("#%d", id))
 
 	defer app.wsHub.KickUser(id)
 	defer app.user.InvalidateAgentCache(id)
@@ -499,12 +493,12 @@ func handleResetPassword(r *fastglue.Request) error {
 // handleSetPassword resets the password with the provided token.
 func handleSetPassword(r *fastglue.Request) error {
 	var (
-		app       = r.Context.(*App)
-		agent, ok = r.RequestCtx.UserValue("user").(amodels.User)
-		req       setPasswordRequest
+		app         = r.Context.(*App)
+		current, ok = r.RequestCtx.UserValue("user").(amodels.User)
+		req         setPasswordRequest
 	)
 
-	if ok && agent.ID > 0 {
+	if ok && current.ID > 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("user.userAlreadyLoggedIn"), nil, envelope.InputError)
 	}
 
@@ -516,25 +510,23 @@ func handleSetPassword(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.Ts("globals.messages.empty", "name", "{globals.terms.password}"), nil, envelope.InputError)
 	}
 
-	id, err := app.user.ResetPassword(req.Token, req.Password)
+	agent, err := app.user.ResetPassword(req.Token, req.Password)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	app.user.InvalidateAgentCache(id)
-	app.wsHub.KickUser(id)
-	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
-		return sendErrorEnvelope(r, err)
-	}
+	app.user.InvalidateAgentCache(agent.ID)
+	app.wsHub.KickUser(agent.ID)
 
 	// The request has no session, so the agent who used the reset link is the actor.
-	if agent, err := app.user.GetAgent(id, ""); err == nil {
-		app.activityLog.Record(almodels.AgentPasswordSet, activitylog.Actor{
-			ID:    id,
-			Email: agent.Email.String,
-			IP:    httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
-		}, models.UserModel, id, "activityLog.agentPasswordReset")
-	}
+	app.activityLog.Record(almodels.AgentPasswordSet, activitylog.Actor{
+		ID:    agent.ID,
+		Email: agent.Email.String,
+		IP:    httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
+	}, models.UserModel, agent.ID, "activityLog.agentPasswordReset")
 
+	if err := app.auth.DestroyUserSessions(r.RequestCtx, agent.ID); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	return r.SendEnvelope(true)
 }
 
@@ -676,8 +668,12 @@ func handleRevokeAPIKey(r *fastglue.Request) error {
 	}
 
 	// Revoke API key
-	if err := app.user.RevokeAPIKey(id); err != nil {
+	revoked, err := app.user.RevokeAPIKey(id)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+	if !revoked {
+		return r.SendEnvelope(true)
 	}
 	app.user.InvalidateAgentCache(id)
 

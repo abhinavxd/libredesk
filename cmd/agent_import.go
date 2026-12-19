@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/csv"
 	"fmt"
+	"strconv"
 	"strings"
 
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
@@ -107,7 +108,7 @@ func processAgentImport(app *App, records [][]string, actor activitylog.Actor) e
 		"count", fmt.Sprintf("%d", total),
 		"type", "agents"))
 
-	// Process each row
+	var created int
 	for i, record := range records[1:] {
 		rowNum := i + 1
 		rowStr := fmt.Sprintf("%d", rowNum)
@@ -204,9 +205,11 @@ func processAgentImport(app *App, records [][]string, actor activitylog.Actor) e
 			continue
 		}
 
+		created++
+
 		// Assign teams (if provided)
 		if len(teams) > 0 {
-			if err := app.team.UpsertUserTeams(agent.ID, teams); err != nil {
+			if _, err := app.team.UpsertUserTeams(agent.ID, teams); err != nil {
 				app.importer.UpdateCounts("agents", 0, 0, 1)
 				app.importer.AddLog("agents", app.i18n.Ts("importer.errorAssigningTeams",
 					"row", rowStr,
@@ -230,9 +233,9 @@ func processAgentImport(app *App, records [][]string, actor activitylog.Actor) e
 		"total", fmt.Sprintf("%d", status.Total),
 		"errors", fmt.Sprintf("%d", status.Errors)))
 
-	if status.Success > 0 {
+	if created > 0 {
 		app.activityLog.Record(almodels.AgentsImported, actor, umodels.UserModel, 0 /** target_model_id **/, "activityLog.agentsImported",
-			"count", fmt.Sprintf("%d", status.Success))
+			"count", strconv.Itoa(created))
 	}
 
 	return nil

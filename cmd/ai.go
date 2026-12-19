@@ -269,23 +269,13 @@ func handleUpdateAITool(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
-	existing, err := app.ai.GetTool(id)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	toolInput := req.Tool
-	toolInput.RequiresAgentApproval = existing.RequiresAgentApproval
-	if req.RequiresAgentApproval != nil {
-		toolInput.RequiresAgentApproval = *req.RequiresAgentApproval
-	}
-	tool, authChanged, err := app.ai.UpdateTool(id, toolInput)
+	saved, err := app.ai.UpdateTool(id, req.Tool, req.RequiresAgentApproval)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	logAIToolChanges(r, existing, tool, authChanged)
-
-	return r.SendEnvelope(tool)
+	logAIToolChanges(r, saved.Before, saved.After, saved.AuthChanged)
+	return r.SendEnvelope(saved.After)
 }
 
 func handleDeleteAITool(r *fastglue.Request) error {
@@ -727,7 +717,13 @@ func logAIProviderChanges(r *fastglue.Request, providerType string, before, afte
 	changes.URL(app.i18n.T("admin.ai.baseUrl"), before.BaseURL, after.BaseURL)
 	changes.Value(app.i18n.T("globals.terms.model"), before.Model, after.Model)
 	changes.SecretChanged(app.i18n.T("globals.terms.apiKey"), aiAPIKeyChanged(reqAPIKey, before.HasAPIKey))
-	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), changes.Empty() && !reflect.DeepEqual(before.ProviderConfig, after.ProviderConfig))
+	changes.Int(app.i18n.T("admin.ai.dimensions"), before.Dimensions, after.Dimensions)
+	changes.Int(app.i18n.T("admin.ai.maxTokens"), before.MaxTokens, after.MaxTokens)
+	changes.Secret(app.i18n.T("admin.ai.instructions"), before.Instructions, after.Instructions)
+	changes.Value(app.i18n.T("admin.ai.reasoningEffort"), before.ReasoningEffort, after.ReasoningEffort)
+	changes.Bool(app.i18n.T("admin.ai.vision"), before.Vision, after.Vision)
+	changes.SecretChanged(app.i18n.T("admin.ai.temperature"), !reflect.DeepEqual(before.Temperature, after.Temperature))
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), before.EmbeddingMaxTokens != after.EmbeddingMaxTokens)
 	if changes.Empty() {
 		return
 	}
@@ -754,7 +750,7 @@ func logAIToolChanges(r *fastglue.Request, before, after aimodels.Tool, authChan
 	otherChanged := before.Name != after.Name ||
 		before.Description != after.Description ||
 		!jsonEqual(before.Parameters, after.Parameters)
-	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), changes.Empty() && otherChanged)
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), otherChanged)
 	if changes.Empty() {
 		return
 	}

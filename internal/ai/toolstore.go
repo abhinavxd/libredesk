@@ -19,6 +19,13 @@ import (
 
 var emptyToolAuth = types.JSONText(`{"headers":[]}`)
 
+// ToolUpdate holds the masked versions of one save and whether the stored credentials changed.
+type ToolUpdate struct {
+	Before      models.Tool
+	After       models.Tool
+	AuthChanged bool
+}
+
 // GetTools returns all custom tools (auth values masked - never returned to the client).
 func (m *Manager) GetTools() ([]models.Tool, error) {
 	tools := make([]models.Tool, 0)
@@ -92,35 +99,47 @@ func (m *Manager) CreateTool(t models.Tool) (models.Tool, error) {
 	return created, nil
 }
 
-// UpdateTool returns the masked tool and whether its stored authentication headers changed.
-func (m *Manager) UpdateTool(id int, t models.Tool) (models.Tool, bool, error) {
+// UpdateTool locks the tool before resolving masked headers so concurrent edits keep the latest credentials.
+func (m *Manager) UpdateTool(id int, t models.Tool, requiresApproval *bool) (ToolUpdate, error) {
 	if err := m.validateToolInput(&t); err != nil {
-		return t, false, err
+		return ToolUpdate{}, err
 	}
-	var existing types.JSONText
-	if err := m.q.GetToolAuth.Get(&existing, id); err != nil {
-		if err == sql.ErrNoRows {
-			return t, false, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
-		}
-		m.lo.Error("error fetching existing tool auth", "error", err)
-		return t, false, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
-	}
-	auth, err := m.prepareToolAuth(t.Auth, existing)
+	tx, err := m.db.Beginx()
 	if err != nil {
-		return t, false, err
+		m.lo.Error("error starting tool update", "error", err)
+		return ToolUpdate{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+
+	var saved ToolUpdate
+	if err := tx.Stmtx(m.q.GetToolForUpdate).Get(&saved.Before, id); err != nil {
+		if err == sql.ErrNoRows {
+			return ToolUpdate{}, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+		}
+		m.lo.Error("error fetching existing tool", "error", err)
+		return ToolUpdate{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	t.RequiresAgentApproval = saved.Before.RequiresAgentApproval
+	if requiresApproval != nil {
+		t.RequiresAgentApproval = *requiresApproval
+	}
+	auth, err := m.prepareToolAuth(t.Auth, saved.Before.Auth)
+	if err != nil {
+		return ToolUpdate{}, err
 	}
 	params := toolParametersOrEmpty(t)
-	var updated models.Tool
-	if err := m.q.UpdateTool.Get(&updated, id, t.Name, t.DisplayName, t.Description, t.URL, t.Method, auth, params, t.Enabled, t.RequiresVerification, t.CopilotEnabled, t.GenerateReplyEnabled, t.RequiresAgentApproval); err != nil {
-		if err == sql.ErrNoRows {
-			return updated, false, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
-		}
+	if err := tx.Stmtx(m.q.UpdateTool).Get(&saved.After, id, t.Name, t.DisplayName, t.Description, t.URL, t.Method, auth, params, t.Enabled, t.RequiresVerification, t.CopilotEnabled, t.GenerateReplyEnabled, t.RequiresAgentApproval); err != nil {
 		m.lo.Error("error updating tool", "error", err)
-		return updated, false, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return ToolUpdate{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	authChanged := !slices.Equal(toolAuthHeaders(existing), toolAuthHeaders(updated.Auth))
-	updated.Auth = maskToolAuth(updated.Auth)
-	return updated, authChanged, nil
+	if err := tx.Commit(); err != nil {
+		m.lo.Error("error committing tool update", "error", err)
+		return ToolUpdate{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	saved.AuthChanged = !slices.Equal(toolAuthHeaders(saved.Before.Auth), toolAuthHeaders(saved.After.Auth))
+	saved.Before.Auth = maskToolAuth(saved.Before.Auth)
+	saved.After.Auth = maskToolAuth(saved.After.Auth)
+	return saved, nil
 }
 
 func (m *Manager) DeleteTool(id int) error {

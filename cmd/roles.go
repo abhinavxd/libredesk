@@ -45,17 +45,14 @@ func handleDeleteRole(r *fastglue.Request) error {
 		app   = r.Context.(*App)
 		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
 	)
-	role, err := app.role.Get(id)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
 	userIDs, _ := app.user.GetUserIDsByRole(id)
-	if err := app.role.Delete(id); err != nil {
+	name, err := app.role.Delete(id)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
 	app.activityLog.Record(almodels.RoleDeleted, activityActor(r), almodels.TargetRole, id, "activityLog.roleDeleted",
-		"roleName", role.Name,
+		"roleName", name,
 		"roleId", fmt.Sprintf("#%d", id))
 
 	app.user.InvalidateAllAgentCache()

@@ -9,6 +9,7 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
+	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/zerodha/fastglue"
 )
 
@@ -20,8 +21,13 @@ func handleGetActivityLogs(r *fastglue.Request) error {
 		orderBy = string(r.RequestCtx.QueryArgs().Peek("order_by"))
 		filters = string(r.RequestCtx.QueryArgs().Peek("filters"))
 	)
+	// The table displays timestamps in the browser timezone. API clients can omit it to use the workspace timezone.
+	location := string(r.RequestCtx.QueryArgs().Peek("timezone"))
+	if !stringutil.IsValidTimezone(location) {
+		location = app.setting.GetAppTimezone()
+	}
 	page, pageSize := getPagination(r)
-	logs, total, err := app.activityLog.GetAll(order, orderBy, filters, page, pageSize, app.setting.GetAppTimezone())
+	logs, total, err := app.activityLog.GetAll(order, orderBy, filters, page, pageSize, location)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}

@@ -161,6 +161,7 @@ async function fetchActivityLogs() {
       page: page.value,
       page_size: perPage.value,
       filters: JSON.stringify(filters.value),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       order: orderByDirection.value,
       order_by: orderByField.value
     })

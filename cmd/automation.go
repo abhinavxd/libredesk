@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -120,16 +122,13 @@ func handleDeleteAutomationRule(r *fastglue.Request) error {
 	if err != nil || id == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
-	rule, err := app.automation.GetRule(id)
+	name, err := app.automation.DeleteRule(id)
 	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	if err = app.automation.DeleteRule(id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
 	app.activityLog.Record(almodels.AutomationRuleDeleted, activityActor(r), almodels.TargetAutomationRule, id, "activityLog.automationRuleDeleted",
-		"name", rule.Name,
+		"name", name,
 		"id", fmt.Sprintf("#%d", id))
 
 	return r.SendEnvelope(true)
@@ -166,15 +165,17 @@ func handleUpdateAutomationRuleExecutionMode(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("automation.invalidRuleExecutionMode"), nil, envelope.InputError)
 	}
 
-	oldMode := currentExecutionMode(app)
-
-	// Only new conversation rules can be updated as they are the only ones that have execution mode.
-	if err := app.automation.UpdateRuleExecutionMode(amodels.RuleTypeNewConversation, req.Mode); err != nil {
+	changed, err := app.automation.UpdateRuleExecutionMode(amodels.RuleTypeNewConversation, req.Mode)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// With no new conversation rules there's no stored mode, and the update changes nothing.
-	if oldMode != "" && oldMode != req.Mode {
+	if changed {
+		// Only rules using the opposite mode are updated.
+		oldMode := amodels.ExecutionModeAll
+		if req.Mode == amodels.ExecutionModeAll {
+			oldMode = amodels.ExecutionModeFirstMatch
+		}
 		app.activityLog.Record(almodels.AutomationRuleUpdated, activityActor(r), almodels.TargetAutomationRule, 0 /** target_model_id **/, "activityLog.automationExecutionModeChanged",
 			"old", executionModeLabel(app, oldMode),
 			"new", executionModeLabel(app, req.Mode))
@@ -189,16 +190,27 @@ func logAutomationRuleChanges(r *fastglue.Request, before, after amodels.RuleRec
 		app     = r.Context.(*App)
 		changes = app.activityLog.NewChanges()
 	)
-	beforeConditions, beforeActions := describeRules(before.Rules)
-	afterConditions, afterActions := describeRules(after.Rules)
+	beforeConditions, beforeActions, beforeMatch := describeRules(before.Rules)
+	afterConditions, afterActions, afterMatch := describeRules(after.Rules)
 
 	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Value(app.i18n.T("globals.terms.type"), before.Type, after.Type)
+	changes.Secret(app.i18n.T("globals.terms.description"), before.Description, after.Description)
 	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
 	changes.List(app.i18n.Tc("globals.terms.event", 2), before.Events, after.Events)
-	changes.List(app.i18n.Tc("globals.terms.condition", 2), beforeConditions, afterConditions)
-	changes.List(app.i18n.Tc("globals.terms.action", 2), beforeActions, afterActions)
-	// Reordered actions and changed match operators keep the same condition and action lists.
-	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), changes.Empty() && !jsonEqual(before.Rules, after.Rules))
+	conditions := app.i18n.Tc("globals.terms.condition", 2)
+	actions := app.i18n.Tc("globals.terms.action", 2)
+	// List compares membership, so grouping, case sensitivity and action order need separate checks.
+	n := changes.Len()
+	changes.List(conditions, beforeConditions, afterConditions)
+	if changes.Len() == n {
+		changes.SecretChanged(conditions, !reflect.DeepEqual(beforeMatch, afterMatch))
+	}
+	n = changes.Len()
+	changes.List(actions, beforeActions, afterActions)
+	if changes.Len() == n {
+		changes.SecretChanged(actions, !slices.Equal(beforeActions, afterActions))
+	}
 	if changes.Empty() {
 		return
 	}
@@ -206,15 +218,6 @@ func logAutomationRuleChanges(r *fastglue.Request, before, after amodels.RuleRec
 		"name", after.Name,
 		"id", fmt.Sprintf("#%d", after.ID),
 		"changes", changes.String())
-}
-
-// currentExecutionMode returns the execution mode stored on new conversation rules, or "" when there are none.
-func currentExecutionMode(app *App) string {
-	rules, err := app.automation.GetAllRules([]byte(amodels.RuleTypeNewConversation))
-	if err != nil || len(rules) == 0 {
-		return ""
-	}
-	return rules[0].ExecutionMode
 }
 
 // executionModeLabel returns the label the automation settings page shows for an execution mode.
@@ -228,13 +231,13 @@ func executionModeLabel(app *App, mode string) string {
 	return mode
 }
 
-// describeRules renders each condition as "field operator value" and each action as its type followed by its values, from a stored rules JSON.
-func describeRules(raw json.RawMessage) (conditions, actions []string) {
-	var rules []amodels.Rule
-	if err := json.Unmarshal(raw, &rules); err != nil {
-		return nil, nil
+// describeRules separates the displayed values from grouping and case sensitivity that the lists omit.
+func describeRules(raw json.RawMessage) (conditions, actions []string, matching []amodels.Rule) {
+	if err := json.Unmarshal(raw, &matching); err != nil {
+		return nil, nil, nil
 	}
-	for _, rule := range rules {
+	for i, rule := range matching {
+		matching[i].Actions = nil
 		for _, group := range rule.Groups {
 			for _, c := range group.Rules {
 				conditions = append(conditions, strings.TrimSpace(c.Field+" "+c.Operator+" "+c.Value))
@@ -252,5 +255,5 @@ func describeRules(raw json.RawMessage) (conditions, actions []string) {
 			actions = append(actions, strings.Join(parts, " "))
 		}
 	}
-	return conditions, actions
+	return conditions, actions, matching
 }

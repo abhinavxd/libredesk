@@ -110,17 +110,13 @@ func handleDeleteSLA(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
 
-	sla, err := app.sla.Get(id)
+	name, err := app.sla.Delete(id)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	if err = app.sla.Delete(id); err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-
 	app.activityLog.Record(almodels.SLADeleted, activityActor(r), almodels.TargetSLA, id, "activityLog.slaDeleted",
-		"name", sla.Name,
+		"name", name,
 		"id", fmt.Sprintf("#%d", id))
 
 	return r.SendEnvelope(true)
@@ -214,6 +210,7 @@ func logSLAChanges(r *fastglue.Request, before, after smodels.SLAPolicy) {
 		changes = app.activityLog.NewChanges()
 	)
 	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Secret(app.i18n.T("globals.terms.description"), before.Description, after.Description)
 	changes.Value(app.i18n.T("admin.sla.firstResponseTime"), before.FirstResponseTime.String, after.FirstResponseTime.String)
 	changes.Value(app.i18n.T("admin.sla.nextResponseTime"), before.NextResponseTime.String, after.NextResponseTime.String)
 	changes.Value(app.i18n.T("admin.sla.resolutionTime"), before.ResolutionTime.String, after.ResolutionTime.String)

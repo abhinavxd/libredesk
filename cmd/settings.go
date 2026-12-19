@@ -194,7 +194,7 @@ func logGeneralSettingsChanges(r *fastglue.Request, before, after models.General
 		app     = r.Context.(*App)
 		changes = app.activityLog.NewChanges()
 	)
-	changes.Value(app.i18n.T("globals.terms.rootURL"), before.RootURL, after.RootURL)
+	changes.URL(app.i18n.T("globals.terms.rootURL"), before.RootURL, after.RootURL)
 	changes.Value(app.i18n.T("globals.terms.language"), before.Lang, after.Lang)
 	changes.Value(app.i18n.T("globals.terms.timezone"), before.Timezone, after.Timezone)
 	changes.Value(app.i18n.T("globals.terms.businessHour"), before.BusinessHoursID, after.BusinessHoursID)
@@ -224,6 +224,11 @@ func logEmailNotificationSettingsChanges(r *fastglue.Request, before, after mode
 	changes.Value(app.i18n.T("globals.terms.tls"), before.TLSType, after.TLSType)
 	changes.Bool(app.i18n.T("admin.inbox.skipTLSVerification"), before.TLSSkipVerify, after.TLSSkipVerify)
 	changes.Value(app.i18n.T("admin.inbox.authProtocol"), before.AuthProtocol, after.AuthProtocol)
+	changes.Value(app.i18n.T("admin.inbox.heloHostname"), before.HelloHostname, after.HelloHostname)
+	changes.Int(app.i18n.T("admin.inbox.maxConnections"), before.MaxConns, after.MaxConns)
+	changes.Int(app.i18n.T("admin.inbox.maxRetries"), before.MaxMsgRetries, after.MaxMsgRetries)
+	changes.Value(app.i18n.T("admin.inbox.idleTimeout"), before.IdleTimeout, after.IdleTimeout)
+	changes.Value(app.i18n.T("admin.inbox.waitTimeout"), before.WaitTimeout, after.WaitTimeout)
 	if changes.Empty() {
 		return
 	}

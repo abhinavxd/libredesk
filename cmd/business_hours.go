@@ -117,6 +117,7 @@ func logBusinessHoursChanges(r *fastglue.Request, before, after models.BusinessH
 		changes = app.activityLog.NewChanges()
 	)
 	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Secret(app.i18n.T("globals.terms.description"), before.Description.String, after.Description.String)
 	changes.Bool(app.i18n.T("admin.businessHours.alwaysOpen24x7"), before.IsAlwaysOpen, after.IsAlwaysOpen)
 	changes.List(app.i18n.Tc("globals.terms.hour", 2), describeWorkingHours(before.Hours), describeWorkingHours(after.Hours))
 	changes.List(app.i18n.Tc("globals.terms.holiday", 2), describeHolidays(before.Holidays), describeHolidays(after.Holidays))

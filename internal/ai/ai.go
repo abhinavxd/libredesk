@@ -133,7 +133,7 @@ type queries struct {
 	GetEnabledToolsByIDs         *sqlx.Stmt `query:"get-enabled-tools-by-ids"`
 	GetEnabledCopilotToolIDs     *sqlx.Stmt `query:"get-enabled-copilot-tool-ids"`
 	GetEnabledGenerateToolIDs    *sqlx.Stmt `query:"get-enabled-generate-reply-tool-ids"`
-	GetToolAuth                  *sqlx.Stmt `query:"get-tool-auth"`
+	GetToolForUpdate             *sqlx.Stmt `query:"get-tool-for-update"`
 	InsertTool                   *sqlx.Stmt `query:"insert-tool"`
 	UpdateTool                   *sqlx.Stmt `query:"update-tool"`
 	DeleteTool                   *sqlx.Stmt `query:"delete-tool"`

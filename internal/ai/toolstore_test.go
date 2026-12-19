@@ -128,12 +128,15 @@ func TestUpdateToolReportsCredentialChangesBeforeMasking(t *testing.T) {
 		{"masked after replacement", masked, false},
 	} {
 		tool.Auth = tc.auth
-		updated, changed, err := m.UpdateTool(tool.ID, tool)
+		saved, err := m.UpdateTool(tool.ID, tool, nil /** requiresApproval **/)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if changed != tc.changed || string(updated.Auth) != string(masked) {
-			t.Errorf("%s: changed = %v, masked = %v", tc.name, changed, string(updated.Auth) == string(masked))
+		if saved.AuthChanged != tc.changed {
+			t.Errorf("%s: changed = %v, want %v", tc.name, saved.AuthChanged, tc.changed)
+		}
+		if string(saved.Before.Auth) != string(masked) || string(saved.After.Auth) != string(masked) {
+			t.Errorf("%s: tool credentials were not masked", tc.name)
 		}
 	}
 }
