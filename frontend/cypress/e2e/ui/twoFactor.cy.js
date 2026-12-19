@@ -65,9 +65,8 @@ const readRecoveryCodes = () =>
   cy
     .contains('h3', 'Save your recovery codes')
     .parent()
-    .find('pre')
-    .invoke('text')
-    .then((text) => text.trim().split('\n'))
+    .find('li')
+    .then(($items) => [...$items].map((item) => item.textContent.trim()))
 
 const setRequired = (value) =>
   cy.api('PUT', '/api/v1/settings/security', { 'security.require_two_factor': value })
@@ -138,7 +137,7 @@ describe('Two-factor authentication', () => {
     cy.contains('button', 'I have saved my recovery codes').click()
 
     cy.get('[role="status"]').should('contain.text', 'Enabled')
-    cy.contains('Recovery codes remaining: 10').should('be.visible')
+    cy.contains('10 remaining').should('be.visible')
     cy.contains('button', 'Disable').should('be.visible')
   })
 
