@@ -7,12 +7,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 )
 
 // ErrTooManyGroups is returned when a filter exceeds MaxFilterGroups. Callers map it to a user-facing error.
 var ErrTooManyGroups = errors.New("too many filter groups")
+
+var ErrInvalidDuration = errors.New("filter requires a positive duration")
 
 var dateOnlyRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
@@ -346,6 +349,31 @@ func buildLeaf(f FilterNode, args *[]any, next *int, allowedFields AllowedFields
 	field := fmt.Sprintf("%s.%s", f.Model, f.Field)
 
 	switch f.Operator {
+	case "older than", "within the last", "within the next":
+		switch field {
+		case "conversations.created_at", "conversations.waiting_since", "conversations.last_message_at",
+			"conversations.last_interaction_at", "conversations.next_sla_deadline_at", "conversations.snoozed_until":
+		default:
+			return "", fmt.Errorf("operator %q requires a timestamp field", f.Operator)
+		}
+
+		duration, err := time.ParseDuration(f.Value)
+		if err != nil || duration <= 0 {
+			return "", ErrInvalidDuration
+		}
+
+		// Bind elapsed seconds so a 24h window stays 24 hours across daylight saving changes.
+		interval := fmt.Sprintf("make_interval(secs => $%d)", *next)
+		*args = append(*args, duration.Seconds())
+		*next++
+		switch f.Operator {
+		case "within the last":
+			return fmt.Sprintf("(%s >= NOW() - %s AND %s <= NOW())", field, interval, field), nil
+		case "within the next":
+			return fmt.Sprintf("(%s > NOW() AND %s <= NOW() + %s)", field, field, interval), nil
+		default:
+			return fmt.Sprintf("%s < NOW() - %s", field, interval), nil
+		}
 	case "equals":
 		if dateOnlyRe.MatchString(f.Value) {
 			cond := fmt.Sprintf("(%s >= ($%d::date)::timestamp AT TIME ZONE $%d AND %s < ($%d::date + 1)::timestamp AT TIME ZONE $%d)", field, *next, *next+1, field, *next, *next+1)

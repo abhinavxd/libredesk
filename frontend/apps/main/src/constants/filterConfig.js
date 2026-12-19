@@ -32,8 +32,13 @@ export const OPERATOR = {
     GREATER_THAN: 'greater than',
     LESS_THAN: 'less than',
     BETWEEN: 'between',
+    OLDER_THAN: 'older than',
+    WITHIN_LAST: 'within the last',
+    WITHIN_NEXT: 'within the next',
     STARTS_WITH: 'starts with'
 }
+
+export const DURATION_OPERATORS = [OPERATOR.OLDER_THAN, OPERATOR.WITHIN_LAST, OPERATOR.WITHIN_NEXT]
 
 // operatorLabel returns a clearer display label for operators whose meaning is ambiguous with
 // multiple values (contains = matches ANY of the values). Other operators display as-is.
@@ -76,7 +81,8 @@ export const FIELD_OPERATORS = {
         OPERATOR.NOT_SET,
         OPERATOR.GREATER_THAN,
         OPERATOR.LESS_THAN,
-        OPERATOR.BETWEEN
+        OPERATOR.BETWEEN,
+        ...DURATION_OPERATORS
     ],
     // "between" is only implemented by the SQL filter builder, not the automation evaluator.
     DATE_AUTOMATION: [

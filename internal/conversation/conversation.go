@@ -2332,6 +2332,9 @@ func (c *Manager) ValidateListFilters(filtersJSON string) error {
 		return nil
 	}
 	c.lo.Debug("error validating view filters", "error", err)
+	if errors.Is(err, dbutil.ErrInvalidDuration) {
+		return envelope.NewError(envelope.InputError, c.i18n.T("validation.invalidDuration"), nil)
+	}
 	if errors.Is(err, dbutil.ErrTooManyGroups) {
 		return envelope.NewError(envelope.InputError, c.i18n.Ts("conversation.filters.tooManyGroups", "max", fmt.Sprintf("%d", dbutil.MaxFilterGroups)), nil)
 	}
