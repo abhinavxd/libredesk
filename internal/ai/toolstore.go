@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	neturl "net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -91,33 +92,35 @@ func (m *Manager) CreateTool(t models.Tool) (models.Tool, error) {
 	return created, nil
 }
 
-func (m *Manager) UpdateTool(id int, t models.Tool) (models.Tool, error) {
+// UpdateTool returns the masked tool and whether its stored authentication headers changed.
+func (m *Manager) UpdateTool(id int, t models.Tool) (models.Tool, bool, error) {
 	if err := m.validateToolInput(&t); err != nil {
-		return t, err
+		return t, false, err
 	}
 	var existing types.JSONText
 	if err := m.q.GetToolAuth.Get(&existing, id); err != nil {
 		if err == sql.ErrNoRows {
-			return t, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+			return t, false, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
 		}
 		m.lo.Error("error fetching existing tool auth", "error", err)
-		return t, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return t, false, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	auth, err := m.prepareToolAuth(t.Auth, existing)
 	if err != nil {
-		return t, err
+		return t, false, err
 	}
 	params := toolParametersOrEmpty(t)
 	var updated models.Tool
 	if err := m.q.UpdateTool.Get(&updated, id, t.Name, t.DisplayName, t.Description, t.URL, t.Method, auth, params, t.Enabled, t.RequiresVerification, t.CopilotEnabled, t.GenerateReplyEnabled, t.RequiresAgentApproval); err != nil {
 		if err == sql.ErrNoRows {
-			return updated, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+			return updated, false, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
 		}
 		m.lo.Error("error updating tool", "error", err)
-		return updated, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return updated, false, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	authChanged := !slices.Equal(toolAuthHeaders(existing), toolAuthHeaders(updated.Auth))
 	updated.Auth = maskToolAuth(updated.Auth)
-	return updated, nil
+	return updated, authChanged, nil
 }
 
 func (m *Manager) DeleteTool(id int) error {

@@ -171,6 +171,10 @@ func handleToggleWebhook(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	before := toggledWebhook
+	before.IsActive = !toggledWebhook.IsActive
+	logWebhookChanges(r, before, toggledWebhook)
+
 	// Clear secret before returning
 	toggledWebhook.Secret = strings.Repeat(stringutil.PasswordDummy, 10)
 
@@ -209,7 +213,7 @@ func validateWebhook(app *App, webhook models.Webhook) error {
 	return nil
 }
 
-// logWebhookChanges records the destination, events and secret changes between two decrypted versions of a webhook.
+// logWebhookChanges records webhook edits and toggles without writing secret values.
 func logWebhookChanges(r *fastglue.Request, before, after models.Webhook) {
 	var (
 		app     = r.Context.(*App)

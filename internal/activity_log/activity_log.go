@@ -20,13 +20,8 @@ import (
 	"github.com/zerodha/logf"
 )
 
-const (
-	// maxChangeValueLen caps each value written into a change list, so long reply or note bodies stay readable.
-	maxChangeValueLen = 100
-
-	// maxCountedActivities caps the list total, so a page load never counts every row of a large table.
-	maxCountedActivities = 10000
-)
+// maxChangeValueLen caps each value written into a change list, so long reply or note bodies stay readable.
+const maxChangeValueLen = 100
 
 var (
 	//go:embed queries.sql
@@ -86,7 +81,7 @@ func New(opts Opts) (*Manager, error) {
 	}, nil
 }
 
-// GetAll returns one page of activity logs and the number of matching logs, counted up to maxCountedActivities.
+// GetAll returns one page of activity logs and the total number matching the filters.
 func (m *Manager) GetAll(order, orderBy, filtersJSON string, page, pageSize int, location string) ([]models.ActivityLog, int, error) {
 	query, qArgs, err := m.makeQuery(page, pageSize, order, orderBy, filtersJSON, location)
 	if err != nil {
@@ -99,7 +94,6 @@ func (m *Manager) GetAll(order, orderBy, filtersJSON string, page, pageSize int,
 		m.lo.Error("error creating activity log count query", "error", err)
 		return nil, 0, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	countQuery = fmt.Sprintf("SELECT COUNT(*) FROM (%s LIMIT %d) capped", countQuery, maxCountedActivities)
 
 	// Start a read-only txn.
 	tx, err := m.db.BeginTxx(context.Background(), &sql.TxOptions{

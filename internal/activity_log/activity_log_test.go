@@ -128,7 +128,7 @@ func TestRecordStoresEveryNewActivityType(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("admin@example.com (#%d) changed inbox Support (#3): Name Old -> Support", actorID), description)
 }
 
-func TestGetAllCapsTotal(t *testing.T) {
+func TestGetAllCountsEveryMatchingActivity(t *testing.T) {
 	db := testutil.NewDB(t, "activity_log_count")
 	lo := logf.New(logf.Opts{})
 	m, err := New(Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
@@ -137,16 +137,22 @@ func TestGetAllCapsTotal(t *testing.T) {
 	var actorID int
 	require.NoError(t, db.Get(&actorID, `INSERT INTO users (type, first_name, email) VALUES ('agent', 'Admin', 'admin@example.com') RETURNING id`))
 	db.MustExec(`INSERT INTO activity_logs (activity_type, activity_description, actor_id, target_model_type, target_model_id, ip)
-		SELECT 'agent_login', 'login', $1::int, 'user', $1::bigint, '127.0.0.1' FROM generate_series(1, $2)`, actorID, maxCountedActivities+5)
+		SELECT 'agent_login', 'login', $1::int, 'user', $1::bigint, '127.0.0.1' FROM generate_series(1, 25000)`, actorID)
 	db.MustExec(`INSERT INTO activity_logs (activity_type, activity_description, actor_id, target_model_type, target_model_id, ip)
 		SELECT 'inbox_updated', 'inbox', $1::int, 'inbox', 3, '127.0.0.1' FROM generate_series(1, 3)`, actorID)
 
-	logs, total, err := m.GetAll("desc", "activity_logs.created_at", "", 1, 15, "UTC")
+	logs, total, err := m.GetAll("desc", "activity_logs.created_at", "" /** filters **/, 501, 50, "UTC")
 	require.NoError(t, err)
-	assert.Len(t, logs, 15)
-	assert.Equal(t, maxCountedActivities, total)
+	assert.Len(t, logs, 3)
+	assert.Equal(t, 25003, total)
 
-	filter := `[{"model":"activity_logs","field":"activity_type","operator":"equals","value":"inbox_updated"}]`
+	filter := `[{"model":"activity_logs","field":"activity_type","operator":"equals","value":"agent_login"}]`
+	logs, total, err = m.GetAll("asc", "activity_logs.created_at", filter, 251, 50, "UTC")
+	require.NoError(t, err)
+	assert.Len(t, logs, 50)
+	assert.Equal(t, 25000, total)
+
+	filter = `[{"model":"activity_logs","field":"activity_type","operator":"equals","value":"inbox_updated"}]`
 	logs, total, err = m.GetAll("desc", "activity_logs.created_at", filter, 1, 2, "UTC")
 	require.NoError(t, err)
 	assert.Len(t, logs, 2)

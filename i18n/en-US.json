@@ -1268,6 +1268,7 @@
   "globals.terms.countryCode": "Country code",
   "globals.terms.createdAt": "Created at",
   "globals.terms.createdOn": "Created on",
+  "globals.terms.credentials": "Credentials",
   "globals.terms.csatFeedback": "CSAT feedback",
   "globals.terms.csatRating": "CSAT rating",
   "globals.terms.csatSurveyTemplate": "CSAT survey template",

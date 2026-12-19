@@ -950,6 +950,10 @@ func logInboxChanges(r *fastglue.Request, before, after imodels.Inbox) {
 	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
 	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
 	changes.Value(app.i18n.T("globals.terms.fromEmailAddress"), before.From, after.From)
+	changes.List(app.i18n.Tc("globals.terms.emailAlias", 2), aliasEmails(before.Aliases), aliasEmails(after.Aliases))
+	changes.Value(app.i18n.T("admin.inbox.fromNameTemplate"), before.FromNameTemplate, after.FromNameTemplate)
+	changes.Bool(app.i18n.T("admin.inbox.promptTagsOnReply"), before.PromptTagsOnReply, after.PromptTagsOnReply)
+	changes.Value(app.i18n.T("admin.inbox.livechat.conversationContinuity"), linkedEmailInboxID(before), linkedEmailInboxID(after))
 	changes.Bool(app.i18n.T("admin.inbox.csatSurveys"), before.CSATEnabled, after.CSATEnabled)
 	changes.Int(app.i18n.T("admin.inbox.whatsapp.reopenWindow"), before.ReopenWindowHours, after.ReopenWindowHours)
 	changes.Secret(app.i18n.T("globals.terms.secret"), before.Secret.String, after.Secret.String)
@@ -972,6 +976,21 @@ func logInboxChanges(r *fastglue.Request, before, after imodels.Inbox) {
 		"name", after.Name,
 		"id", fmt.Sprintf("#%d", after.ID),
 		"changes", changes.String())
+}
+
+func aliasEmails(aliases imodels.EmailAliases) []string {
+	emails := make([]string, len(aliases))
+	for i, alias := range aliases {
+		emails[i] = alias.Email
+	}
+	return emails
+}
+
+func linkedEmailInboxID(inbox imodels.Inbox) string {
+	if !inbox.LinkedEmailInboxID.Valid {
+		return ""
+	}
+	return fmt.Sprintf("#%d", inbox.LinkedEmailInboxID.Int)
 }
 
 // addEmailConfigChanges adds IMAP, SMTP and OAuth app changes of an email inbox, comparing servers by position.

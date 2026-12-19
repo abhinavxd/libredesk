@@ -278,12 +278,12 @@ func handleUpdateAITool(r *fastglue.Request) error {
 	if req.RequiresAgentApproval != nil {
 		toolInput.RequiresAgentApproval = *req.RequiresAgentApproval
 	}
-	tool, err := app.ai.UpdateTool(id, toolInput)
+	tool, authChanged, err := app.ai.UpdateTool(id, toolInput)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
-	logAIToolChanges(r, existing, tool)
+	logAIToolChanges(r, existing, tool, authChanged)
 
 	return r.SendEnvelope(tool)
 }
@@ -736,8 +736,8 @@ func logAIProviderChanges(r *fastglue.Request, providerType string, before, afte
 		"changes", changes.String())
 }
 
-// logAIToolChanges records the endpoint, switches and approval rules that differ between two versions of an AI tool.
-func logAIToolChanges(r *fastglue.Request, before, after aimodels.Tool) {
+// logAIToolChanges records tool edits without exposing authentication headers.
+func logAIToolChanges(r *fastglue.Request, before, after aimodels.Tool, authChanged bool) {
 	var (
 		app     = r.Context.(*App)
 		changes = app.activityLog.NewChanges()
@@ -750,9 +750,9 @@ func logAIToolChanges(r *fastglue.Request, before, after aimodels.Tool) {
 	changes.Bool(app.i18n.T("admin.ai.tool.availableInGenerateReply"), before.GenerateReplyEnabled, after.GenerateReplyEnabled)
 	changes.Bool(app.i18n.T("admin.ai.tool.requireAgentApproval"), before.RequiresAgentApproval, after.RequiresAgentApproval)
 	changes.Bool(app.i18n.T("admin.ai.tool.requireVerification"), before.RequiresVerification, after.RequiresVerification)
+	changes.SecretChanged(app.i18n.T("globals.terms.credentials"), authChanged)
 	otherChanged := before.Name != after.Name ||
 		before.Description != after.Description ||
-		!jsonEqual(before.Auth, after.Auth) ||
 		!jsonEqual(before.Parameters, after.Parameters)
 	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), changes.Empty() && otherChanged)
 	if changes.Empty() {
