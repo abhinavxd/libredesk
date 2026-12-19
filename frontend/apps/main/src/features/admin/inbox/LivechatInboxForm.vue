@@ -1469,7 +1469,7 @@
                 <FormGrid>
                   <FormField v-slot="{ componentField }" name="config.captcha_provider">
                     <FormItem>
-                      <FormLabel>{{ $t('admin.inbox.livechat.captcha.provider') }}</FormLabel>
+                      <FormLabel>{{ $t('globals.terms.captcha') }}</FormLabel>
                       <FormControl>
                         <Select v-bind="componentField">
                           <SelectTrigger>

@@ -1,7 +1,7 @@
 const SCRIPT_TIMEOUT_MS = 10000
 const ONLOAD_CALLBACK = 'libredeskCaptchaLoaded'
 
-// Each provider has a script URL and a render function that draws one check into the box, reports a token or an error, and returns a cleanup function.
+// Each provider's render draws one check into the box, reports a token or an error, and returns a cleanup function.
 const providers = {
   // The box appears only when Cloudflare asks the visitor to click.
   turnstile: {
@@ -76,7 +76,6 @@ function loadScript(provider) {
 
 export const isCaptchaProvider = (provider) => Object.hasOwn(providers, provider ?? '')
 
-// cancelCaptcha removes a check that is still waiting for the visitor.
 export function cancelCaptcha() {
   cancelPending?.()
 }
