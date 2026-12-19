@@ -241,7 +241,7 @@ export const adminNavItems = [
         icon: 'KeyRound'
       },
       {
-        titleKey: 'globals.terms.twoFactorAuthentication',
+        titleKey: 'globals.terms.twoFactorShort',
         href: '/admin/two-factor',
         permission: 'general_settings:manage',
         icon: 'ShieldCheck'

@@ -207,7 +207,7 @@ describe('Two-factor authentication', () => {
     cy.intercept('PUT', '**/api/v1/settings/security').as('saveSecurity')
 
     cy.visit('/admin/two-factor')
-    cy.contains('a[href="/admin/two-factor"]', 'Two-factor authentication').should('be.visible')
+    cy.contains('a[href="/admin/two-factor"]', '2FA').should('be.visible')
     requireSwitch().should('have.attr', 'aria-checked', 'false')
     requireSwitch().click()
     cy.contains('button', 'Save').click()
