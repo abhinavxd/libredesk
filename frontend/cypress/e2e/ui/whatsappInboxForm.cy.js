@@ -34,7 +34,7 @@ describe('WhatsApp inbox form', () => {
     openNewForm()
 
     cy.get('textarea[name="config.csat_template_body"]').should('not.be.visible')
-    cy.contains('CSAT Surveys').parent().find('button[role="switch"]').click()
+    cy.switchField('CSAT Surveys').click()
     cy.get('textarea[name="config.csat_template_body"]')
       .should('be.visible')
       .and('not.have.value', '')

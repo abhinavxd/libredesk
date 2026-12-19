@@ -2,12 +2,17 @@ package conversation
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 
+	amodels "github.com/abhinavxd/libredesk/internal/automation/models"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/csat"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
+	"github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
 )
@@ -71,5 +76,48 @@ func TestAutomatedEmailRecipients(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"customer@example.com"}, to)
 		require.Empty(t, cc)
+	}
+}
+
+func TestAutomatedEmailDeliveryRecipients(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run("cc="+strconv.FormatBool(enabled), func(t *testing.T) {
+			m, conv, actor := automationActionFixture(t, "automated_email_delivery")
+			m.settingsStore = stubSettingsStore{}
+			var err error
+			m.csatStore, err = csat.New(csat.Opts{DB: m.db, Lo: m.lo, I18n: m.i18n})
+			require.NoError(t, err)
+			m.template, err = template.New(m.lo, m.db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, m.i18n, "UTC")
+			require.NoError(t, err)
+			m.db.MustExec(`UPDATE inboxes SET channel = 'email', enabled = true, "from" = 'support@example.com',
+				config = jsonb_build_object('cc_on_automated_replies', $1::boolean) WHERE id = $2`, enabled, conv.InboxID)
+			m.db.MustExec(`UPDATE users SET email = 'customer@example.com' WHERE id = $1`, conv.ContactID)
+			conv, err = m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+			require.NoError(t, err)
+			m.db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, meta)
+				VALUES ($1, $2, 'contact', 'incoming', 'received', '{
+					"from":["customer@example.com"], "to":["support@example.com","lead@example.com"],
+					"cc":["team@example.com"], "bcc":["hidden@example.com"]
+				}')`, conv.ID, conv.ContactID)
+
+			for _, action := range []amodels.RuleAction{
+				{Type: amodels.ActionReply, Value: []string{"Thanks for your message"}},
+				{Type: amodels.ActionSendCSAT},
+			} {
+				require.NoError(t, m.ApplyAction(action, conv, actor))
+				var msg models.Message
+				require.NoError(t, m.q.GetOutgoingPendingMessages.Get(&msg, pq.Array([]int{}) /** processingConversationIDs **/))
+				require.True(t, msg.IsAutomated())
+				require.Equal(t, action.Type == amodels.ActionSendCSAT, msg.HasCSAT())
+				require.Equal(t, pq.StringArray{"customer@example.com"}, msg.To)
+				require.Empty(t, msg.BCC)
+				if enabled {
+					require.ElementsMatch(t, []string{"lead@example.com", "team@example.com"}, msg.CC)
+				} else {
+					require.Empty(t, msg.CC)
+				}
+				m.db.MustExec(`UPDATE conversation_messages SET status = 'sent' WHERE id = $1`, msg.ID)
+			}
+		})
 	}
 }

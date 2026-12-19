@@ -176,7 +176,7 @@ describe('API: inboxes', () => {
       from_name_template: 'Acme Support',
       enabled: true,
       csat_enabled: true,
-      config: emailConfig
+      config: { ...emailConfig, allow_auto_generated: true, cc_on_automated_replies: true }
     }).then(({ status, body }) => {
       expect(status).to.eq(200)
       expect(body.status).to.eq('success')
@@ -191,6 +191,8 @@ describe('API: inboxes', () => {
       expect(body.data.config.auth_type).to.eq('password')
       expect(body.data.config.reply_to).to.eq(emailConfig.reply_to)
       expect(body.data.config.enable_plus_addressing).to.eq(true)
+      expect(body.data.config.allow_auto_generated).to.eq(true)
+      expect(body.data.config.cc_on_automated_replies).to.eq(true)
       expect(body.data.config.imap).to.have.length(1)
       expect(body.data.config.imap[0].host).to.eq('imap.example.com')
       expect(body.data.config.imap[0].port).to.eq(993)
@@ -227,7 +229,7 @@ describe('API: inboxes', () => {
     })
   })
 
-  it('updates the email inbox', () => {
+  it('updates the email inbox and preserves omitted mail options', () => {
     cy.api('PUT', `/api/v1/inboxes/${emailInboxId}`, {
       name: `${emailName}.renamed`,
       channel: 'email',
@@ -246,6 +248,8 @@ describe('API: inboxes', () => {
       expect(body.data.name).to.eq(`${emailName}.renamed`)
       expect(body.data.from_name_template).to.eq('Renamed Support')
       expect(body.data.csat_enabled).to.eq(false)
+      expect(body.data.config.allow_auto_generated).to.eq(true)
+      expect(body.data.config.cc_on_automated_replies).to.eq(true)
       expect(body.data.config.imap[0].host).to.eq('imap2.example.com')
       expect(body.data.config.imap[0].port).to.eq(143)
       expect(body.data.config.smtp[0].host).to.eq('smtp2.example.com')
