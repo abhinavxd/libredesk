@@ -2,7 +2,16 @@ package ai
 
 import (
 	"testing"
+
+	"github.com/abhinavxd/libredesk/internal/ai/models"
+	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/zerodha/logf"
 )
+
+type listedSnippets struct {
+	snippetSource
+	items []embedItem
+}
 
 func TestItemFingerprint(t *testing.T) {
 	item := embedItem{Title: "Refunds", Content: "We refund within 30 days."}
@@ -31,4 +40,40 @@ func TestItemFingerprint(t *testing.T) {
 	if itemFingerprint(varied, "https://api.openai.com/v1", "text-embedding-3-small", 1536) != base {
 		t.Error("fingerprint must depend only on title, content and provider identity")
 	}
+}
+
+func TestReconcileUsesCurrentEligibility(t *testing.T) {
+	db := testutil.NewDB(t, "ai_reconcile_eligibility")
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{Ctx: t.Context(), DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	<-m.indexReady
+
+	src := listedSnippets{snippetSource: snippetSource{m}}
+	for _, enabled := range []bool{false, true} {
+		var row models.KnowledgeBaseItem
+		if err := m.q.InsertKnowledgeBaseItem.Get(&row, models.KnowledgeTypeSnippet, "Title", "Answer", enabled, models.KnowledgeSourceManual, "" /** sourceURL **/); err != nil {
+			t.Fatal(err)
+		}
+		src.setFingerprint(row.ID, itemFingerprint(snippetItem(row), "base", "model", 3))
+		m.index.replaceSourceIDs(src.sourceType(), []int{row.ID}, []indexedChunk{{sourceType: src.sourceType(), sourceID: row.ID}})
+		// Both rows changed eligibility after the list was read.
+		src.items = append(src.items, embedItem{ID: row.ID, Eligible: !enabled, Fingerprint: "old"})
+	}
+
+	m.reconcileSource(t.Context(), src, "base", "model", 3)
+	chunks := m.index.chunksBySourceID(src.sourceType())
+	if _, ok := chunks[src.items[0].ID]; ok {
+		t.Fatal("disabled snippet is still searchable")
+	}
+	if _, ok := chunks[src.items[1].ID]; !ok {
+		t.Fatal("reconciliation removed the enabled snippet")
+	}
+}
+
+func (s listedSnippets) list() ([]embedItem, error) {
+	return s.items, nil
 }

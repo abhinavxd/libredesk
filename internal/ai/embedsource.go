@@ -114,18 +114,24 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL,
 		if ctx.Err() != nil {
 			return
 		}
-		if !item.Eligible {
-			// An ineligible item should carry no embeddings; clean up any left behind.
-			if item.Fingerprint != "" {
-				m.reindexItemWith(ctx, src, item, baseURL, model, dimensions, m.nextGen(src.sourceType(), item.ID))
-			}
+		var expected string
+		if item.Eligible {
+			expected = itemFingerprint(item, baseURL, model, dimensions)
+		}
+		if item.Fingerprint == expected {
 			continue
 		}
-		if item.Fingerprint == itemFingerprint(item, baseURL, model, dimensions) {
+
+		// The list can predate an edit. Reserve the generation before reading so later edits still win.
+		gen := m.nextGen(src.sourceType(), item.ID)
+		current, err := src.get(item.ID)
+		if err != nil {
 			continue
 		}
-		m.reindexItemWith(ctx, src, item, baseURL, model, dimensions, m.nextGen(src.sourceType(), item.ID))
-		reindexed++
+		m.reindexItemWith(ctx, src, current, baseURL, model, dimensions, gen)
+		if current.Eligible {
+			reindexed++
+		}
 	}
 	if reindexed > 0 {
 		m.lo.Info("embedding reconciliation attempts completed", "source_type", src.sourceType(), "attempted", reindexed)
