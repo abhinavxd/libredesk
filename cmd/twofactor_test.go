@@ -253,12 +253,15 @@ func newTwoFactorTestApp(t *testing.T, name string) (*App, *sqlx.DB, int) {
 	if err := db.Get(&id, `INSERT INTO users(type,email,first_name,last_name,password,enabled) VALUES('agent','agent@example.com','Test','Agent',$1,true) RETURNING id`, string(hash)); err != nil {
 		t.Fatal(err)
 	}
-	return &App{user: users, twoFactor: mfa, auth: a, lo: &lo, i18n: translations, activityLog: logs}, db, id
+	app := &App{user: users, twoFactor: mfa, auth: a, lo: &lo, i18n: translations, activityLog: logs}
+	app.consts.Store(&constants{AppBaseURL: "http://localhost:9000"})
+	return app, db, id
 }
 
 func twoFactorRequestForTest(app *App, data any) *fastglue.Request {
 	ctx := &fasthttp.RequestCtx{}
 	ctx.Init(&fasthttp.Request{}, nil, nil)
+	ctx.Request.Header.SetHost("localhost")
 	ctx.Request.Header.SetMethod("POST")
 	ctx.Request.Header.SetContentType("application/json")
 	raw, _ := json.Marshal(data)
