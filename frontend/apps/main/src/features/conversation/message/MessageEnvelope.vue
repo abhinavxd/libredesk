@@ -4,7 +4,26 @@
       {{ message.meta.subject }}
     </p>
     <div class="space-y-0.5">
-      <p v-if="message.meta?.from?.length">
+      <p v-if="senderHeader && senderAddress" class="flex flex-wrap items-center gap-x-1">
+        <span class="text-muted-foreground">From:</span>
+        <span>{{ senderAddress }}</span>
+        <span class="text-muted-foreground" aria-hidden="true">·</span>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded text-left text-warning-600 underline decoration-warning/40 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <TriangleAlert class="size-3.5 shrink-0" aria-hidden="true" />
+              {{ $t('conversation.sentBy', { address: message.meta?.from?.join(', ') }) }}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" align="start" class="max-w-72 text-xs leading-relaxed">
+            {{ $t('conversation.originalSenderWarning', { header: senderHeader }) }}
+          </TooltipContent>
+        </Tooltip>
+      </p>
+      <p v-else-if="message.meta?.from?.length">
         <span class="text-muted-foreground">From:</span> {{ message.meta.from.join(', ') }}
       </p>
       <p v-if="message.meta?.to?.length">
@@ -17,44 +36,13 @@
         <span class="text-muted-foreground">Bcc:</span> {{ message.meta.bcc.join(', ') }}
       </p>
     </div>
-    <Popover v-if="senderHeader && senderAddress">
-      <PopoverTrigger as-child>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          class="h-auto min-h-8 max-w-full justify-start gap-2 whitespace-normal bg-warning/10 px-2 py-1.5 text-left font-normal text-warning-600 can-hover:hover:bg-warning/15 can-hover:hover:text-warning-600 [&_svg]:size-3.5"
-        >
-          <TriangleAlert aria-hidden="true" />
-          <span>{{ $t('conversation.originalSenderWarning.title') }}</span>
-          <ChevronRight aria-hidden="true" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        class="w-80 space-y-3 text-xs leading-relaxed"
-        :aria-label="$t('conversation.originalSenderWarning.title')"
-      >
-        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2">
-          <template v-for="entry in senderDetails" :key="entry.header">
-            <dt class="text-muted-foreground">{{ entry.header }}</dt>
-            <dd class="min-w-0 select-text [overflow-wrap:anywhere]">{{ entry.address }}</dd>
-          </template>
-        </dl>
-        <p class="border-t pt-3 text-muted-foreground">
-          {{ $t('conversation.originalSenderWarning', { header: senderHeader }) }}
-        </p>
-      </PopoverContent>
-    </Popover>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
-import { ChevronRight, TriangleAlert } from 'lucide-vue-next'
-import { Button } from '@shared-ui/components/ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@shared-ui/components/ui/popover'
+import { TriangleAlert } from 'lucide-vue-next'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 
 const props = defineProps({
   message: {
@@ -62,11 +50,6 @@ const props = defineProps({
     required: true
   }
 })
-const { t } = useI18n()
 const senderAddress = computed(() => props.message.meta?.contact_address)
 const senderHeader = computed(() => props.message.meta?.contact_header)
-const senderDetails = computed(() => [
-  { header: t('globals.terms.from'), address: props.message.meta?.from?.join(', ') },
-  { header: senderHeader.value, address: senderAddress.value }
-])
 </script>
