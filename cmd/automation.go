@@ -173,7 +173,8 @@ func handleUpdateAutomationRuleExecutionMode(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	if oldMode != req.Mode {
+	// With no new conversation rules there's no stored mode, and the update changes nothing.
+	if oldMode != "" && oldMode != req.Mode {
 		app.activityLog.Record(almodels.AutomationRuleUpdated, activityActor(r), almodels.TargetAutomationRule, 0 /** target_model_id **/, "activityLog.automationExecutionModeChanged",
 			"old", executionModeLabel(app, oldMode),
 			"new", executionModeLabel(app, req.Mode))
@@ -196,6 +197,8 @@ func logAutomationRuleChanges(r *fastglue.Request, before, after amodels.RuleRec
 	changes.List(app.i18n.Tc("globals.terms.event", 2), before.Events, after.Events)
 	changes.List(app.i18n.Tc("globals.terms.condition", 2), beforeConditions, afterConditions)
 	changes.List(app.i18n.Tc("globals.terms.action", 2), beforeActions, afterActions)
+	// Reordered actions and changed match operators keep the same condition and action lists.
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), changes.Empty() && !jsonEqual(before.Rules, after.Rules))
 	if changes.Empty() {
 		return
 	}

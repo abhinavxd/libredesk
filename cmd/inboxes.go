@@ -954,12 +954,16 @@ func logInboxChanges(r *fastglue.Request, before, after imodels.Inbox) {
 	changes.Int(app.i18n.T("admin.inbox.whatsapp.reopenWindow"), before.ReopenWindowHours, after.ReopenWindowHours)
 	changes.Secret(app.i18n.T("globals.terms.secret"), before.Secret.String, after.Secret.String)
 
+	beforeConfigChanges := changes.Len()
 	switch after.Channel {
 	case "email":
 		addEmailConfigChanges(app, changes, before.Config, after.Config)
 	case whatsappChannel.ChannelWhatsApp:
 		addWhatsAppConfigChanges(app, changes, before.Config, after.Config)
 	}
+	// Channel settings without their own comparison still leave an entry.
+	configChanged := !jsonEqual(before.Config, after.Config)
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), changes.Len() == beforeConfigChanges && configChanged)
 
 	if changes.Empty() {
 		return

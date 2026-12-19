@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
@@ -90,7 +91,7 @@ func handleCreateWebhook(r *fastglue.Request) error {
 		"name", webhook.Name,
 		"id", fmt.Sprintf("#%d", webhook.ID),
 		"events", strings.Join(webhook.Events, ", "),
-		"url", webhook.URL)
+		"url", activitylog.RedactURL(webhook.URL))
 
 	// Clear secret before returning
 	webhook.Secret = strings.Repeat(stringutil.PasswordDummy, 10)
@@ -215,7 +216,7 @@ func logWebhookChanges(r *fastglue.Request, before, after models.Webhook) {
 		changes = app.activityLog.NewChanges()
 	)
 	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
-	changes.Value(app.i18n.T("globals.terms.url"), before.URL, after.URL)
+	changes.URL(app.i18n.T("globals.terms.url"), before.URL, after.URL)
 	changes.List(app.i18n.Tc("globals.terms.event", 2), before.Events, after.Events)
 	changes.Secret(app.i18n.T("globals.terms.secret"), before.Secret, after.Secret)
 	changes.Bool(app.i18n.T("globals.terms.enabled"), before.IsActive, after.IsActive)

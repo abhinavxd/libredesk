@@ -201,6 +201,7 @@ func logGeneralSettingsChanges(r *fastglue.Request, before, after models.General
 	changes.Int(app.i18n.T("admin.general.maxAllowedFileUploadSize"), before.MaxFileUploadSize, after.MaxFileUploadSize)
 	changes.List(app.i18n.T("admin.general.allowedFileUploadExtensions"), before.AllowedFileUploadExtensions, after.AllowedFileUploadExtensions)
 	changes.Bool(app.i18n.T("admin.general.blockAssignAwayReassigning"), before.BlockAssignAwayReassigning, after.BlockAssignAwayReassigning)
+	changes.Bool(app.i18n.T("admin.general.showConversationSubject"), before.ShowConversationSubject, after.ShowConversationSubject)
 	if changes.Empty() {
 		return
 	}
@@ -221,6 +222,8 @@ func logEmailNotificationSettingsChanges(r *fastglue.Request, before, after mode
 	changes.Secret(app.i18n.T("globals.terms.password"), before.Password, after.Password)
 	changes.Value(app.i18n.T("globals.terms.fromEmailAddress"), before.EmailAddress, after.EmailAddress)
 	changes.Value(app.i18n.T("globals.terms.tls"), before.TLSType, after.TLSType)
+	changes.Bool(app.i18n.T("admin.inbox.skipTLSVerification"), before.TLSSkipVerify, after.TLSSkipVerify)
+	changes.Value(app.i18n.T("admin.inbox.authProtocol"), before.AuthProtocol, after.AuthProtocol)
 	if changes.Empty() {
 		return
 	}

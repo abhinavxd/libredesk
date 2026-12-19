@@ -64,6 +64,4 @@ type ActivityLog struct {
 	TargetModelType     string    `db:"target_model_type" json:"target_model_type"`
 	TargetModelID       int       `db:"target_model_id" json:"target_model_id"`
 	IP                  string    `db:"ip" json:"ip"`
-
-	Total int `db:"total" json:"-"`
 }

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"reflect"
+
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -15,15 +19,11 @@ func handleGetActivityLogs(r *fastglue.Request) error {
 		order   = string(r.RequestCtx.QueryArgs().Peek("order"))
 		orderBy = string(r.RequestCtx.QueryArgs().Peek("order_by"))
 		filters = string(r.RequestCtx.QueryArgs().Peek("filters"))
-		total   = 0
 	)
 	page, pageSize := getPagination(r)
-	logs, err := app.activityLog.GetAll(order, orderBy, filters, page, pageSize, app.setting.GetAppTimezone())
+	logs, total, err := app.activityLog.GetAll(order, orderBy, filters, page, pageSize, app.setting.GetAppTimezone())
 	if err != nil {
 		return sendErrorEnvelope(r, err)
-	}
-	if len(logs) > 0 {
-		total = logs[0].Total
 	}
 	return r.SendEnvelope(envelope.PageResults{
 		Results:    logs,
@@ -46,4 +46,19 @@ func activityActor(r *fastglue.Request) activitylog.Actor {
 		Email: auser.Email,
 		IP:    httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
 	}
+}
+
+// jsonEqual reports whether two JSON documents hold the same data, ignoring key order and whitespace.
+func jsonEqual(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	var av, bv any
+	if err := json.Unmarshal(a, &av); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(b, &bv); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(av, bv)
 }

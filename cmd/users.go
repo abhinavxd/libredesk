@@ -735,6 +735,9 @@ func logAgentChanges(r *fastglue.Request, before, after models.User) {
 	}
 
 	changes := app.activityLog.NewChanges()
+	changes.Value(app.i18n.T("globals.terms.email"), before.Email.String, after.Email.String)
+	changes.Value(app.i18n.T("globals.terms.firstName"), before.FirstName, after.FirstName)
+	changes.Value(app.i18n.T("globals.terms.lastName"), before.LastName, after.LastName)
 	changes.List(app.i18n.Tc("globals.terms.role", 2), before.Roles, after.Roles)
 	changes.List(app.i18n.Tc("globals.terms.team", 2), teamNames(before.Teams), teamNames(after.Teams))
 	if changes.Empty() {

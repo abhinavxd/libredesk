@@ -72,6 +72,20 @@ func TestChangesList(t *testing.T) {
 	}
 }
 
+func TestRedactURL(t *testing.T) {
+	assert.Equal(t, "https://hooks.slack.com", RedactURL("https://user:pass@hooks.slack.com/services/T0/B0/secret?token=abc"))
+	assert.Equal(t, "", RedactURL("not a url"))
+}
+
+func TestChangesURL(t *testing.T) {
+	c := newTestChanges(t)
+	c.URL("URL", "https://a.example.com/x?token=1", "https://b.example.com/y?token=2")
+	c.URL("Base URL", "https://a.example.com/x?token=1", "https://a.example.com/x?token=2")
+	c.URL("Provider URL", "https://same.example.com", "https://same.example.com")
+	assert.Equal(t, "URL https://a.example.com -> https://b.example.com; Base URL changed", c.String())
+	assert.NotContains(t, c.String(), "token")
+}
+
 func TestChangesTruncatesLongValues(t *testing.T) {
 	c := newTestChanges(t)
 	long := strings.Repeat("é", maxChangeValueLen+20)
@@ -112,4 +126,29 @@ func TestRecordStoresEveryNewActivityType(t *testing.T) {
 	var description string
 	require.NoError(t, db.Get(&description, `SELECT activity_description FROM activity_logs LIMIT 1`))
 	assert.Equal(t, fmt.Sprintf("admin@example.com (#%d) changed inbox Support (#3): Name Old -> Support", actorID), description)
+}
+
+func TestGetAllCapsTotal(t *testing.T) {
+	db := testutil.NewDB(t, "activity_log_count")
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	require.NoError(t, err)
+
+	var actorID int
+	require.NoError(t, db.Get(&actorID, `INSERT INTO users (type, first_name, email) VALUES ('agent', 'Admin', 'admin@example.com') RETURNING id`))
+	db.MustExec(`INSERT INTO activity_logs (activity_type, activity_description, actor_id, target_model_type, target_model_id, ip)
+		SELECT 'agent_login', 'login', $1::int, 'user', $1::bigint, '127.0.0.1' FROM generate_series(1, $2)`, actorID, maxCountedActivities+5)
+	db.MustExec(`INSERT INTO activity_logs (activity_type, activity_description, actor_id, target_model_type, target_model_id, ip)
+		SELECT 'inbox_updated', 'inbox', $1::int, 'inbox', 3, '127.0.0.1' FROM generate_series(1, 3)`, actorID)
+
+	logs, total, err := m.GetAll("desc", "activity_logs.created_at", "", 1, 15, "UTC")
+	require.NoError(t, err)
+	assert.Len(t, logs, 15)
+	assert.Equal(t, maxCountedActivities, total)
+
+	filter := `[{"model":"activity_logs","field":"activity_type","operator":"equals","value":"inbox_updated"}]`
+	logs, total, err = m.GetAll("desc", "activity_logs.created_at", filter, 1, 2, "UTC")
+	require.NoError(t, err)
+	assert.Len(t, logs, 2)
+	assert.Equal(t, 3, total)
 }

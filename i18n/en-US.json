@@ -112,6 +112,7 @@
   "activityLog.field.imapPassword": "IMAP password",
   "activityLog.field.imapPort": "IMAP port",
   "activityLog.field.imapUsername": "IMAP username",
+  "activityLog.field.otherSettings": "Other settings",
   "activityLog.field.smtpHost": "SMTP host",
   "activityLog.field.smtpPassword": "SMTP password",
   "activityLog.field.smtpPort": "SMTP port",

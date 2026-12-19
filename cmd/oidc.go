@@ -143,10 +143,11 @@ func logOIDCChanges(r *fastglue.Request, before, after models.OIDC) {
 		changes = app.activityLog.NewChanges()
 	)
 	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
-	changes.Value(app.i18n.T("globals.terms.providerURL"), before.ProviderURL, after.ProviderURL)
+	changes.URL(app.i18n.T("globals.terms.providerURL"), before.ProviderURL, after.ProviderURL)
 	changes.Secret(app.i18n.T("globals.terms.clientID"), before.ClientID, after.ClientID)
 	changes.Secret(app.i18n.T("globals.terms.clientSecret"), before.ClientSecret, after.ClientSecret)
 	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	changes.Bool(app.i18n.T("globals.messages.requireVerifiedEmail"), before.VerifyEmail, after.VerifyEmail)
 	if changes.Empty() {
 		return
 	}

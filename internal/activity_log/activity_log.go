@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,11 +23,19 @@ import (
 const (
 	// maxChangeValueLen caps each value written into a change list, so long reply or note bodies stay readable.
 	maxChangeValueLen = 100
+
+	// maxCountedActivities caps the list total, so a page load never counts every row of a large table.
+	maxCountedActivities = 10000
 )
 
 var (
 	//go:embed queries.sql
 	efs embed.FS
+
+	// activityLogFields are the columns the list can filter and sort on.
+	activityLogFields = dbutil.AllowedFields{
+		"activity_logs": {"activity_type", "actor_id", "ip", "created_at"},
+	}
 )
 
 type Manager struct {
@@ -46,6 +55,7 @@ type Opts struct {
 // queries contains prepared SQL queries.
 type queries struct {
 	GetAllActivities string     `query:"get-all-activities"`
+	CountActivities  string     `query:"count-activities"`
 	InsertActivity   *sqlx.Stmt `query:"insert-activity"`
 }
 
@@ -76,13 +86,20 @@ func New(opts Opts) (*Manager, error) {
 	}, nil
 }
 
-// GetAll retrieves all activity logs.
-func (m *Manager) GetAll(order, orderBy, filtersJSON string, page, pageSize int, location string) ([]models.ActivityLog, error) {
+// GetAll returns one page of activity logs and the number of matching logs, counted up to maxCountedActivities.
+func (m *Manager) GetAll(order, orderBy, filtersJSON string, page, pageSize int, location string) ([]models.ActivityLog, int, error) {
 	query, qArgs, err := m.makeQuery(page, pageSize, order, orderBy, filtersJSON, location)
 	if err != nil {
 		m.lo.Error("error creating activity log list query", "error", err)
-		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, 0, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+
+	countQuery, countArgs, err := dbutil.BuildFilterQuery(m.q.CountActivities, nil, filtersJSON, activityLogFields, nil, location)
+	if err != nil {
+		m.lo.Error("error creating activity log count query", "error", err)
+		return nil, 0, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	countQuery = fmt.Sprintf("SELECT COUNT(*) FROM (%s LIMIT %d) capped", countQuery, maxCountedActivities)
 
 	// Start a read-only txn.
 	tx, err := m.db.BeginTxx(context.Background(), &sql.TxOptions{
@@ -90,7 +107,7 @@ func (m *Manager) GetAll(order, orderBy, filtersJSON string, page, pageSize int,
 	})
 	if err != nil {
 		m.lo.Error("error starting read-only transaction", "error", err)
-		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, 0, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	defer tx.Rollback()
 
@@ -98,9 +115,15 @@ func (m *Manager) GetAll(order, orderBy, filtersJSON string, page, pageSize int,
 	var activityLogs = make([]models.ActivityLog, 0)
 	if err := tx.Select(&activityLogs, query, qArgs...); err != nil {
 		m.lo.Error("error fetching activity logs", "error", err)
-		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, 0, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return activityLogs, nil
+
+	var total int
+	if err := tx.Get(&total, countQuery, countArgs...); err != nil {
+		m.lo.Error("error counting activity logs", "error", err)
+		return nil, 0, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return activityLogs, total, nil
 }
 
 // Login records a login event for the given user.
@@ -345,9 +368,7 @@ func (m *Manager) makeQuery(page, pageSize int, order, orderBy, filtersJSON, loc
 		Page:     page,
 		PageSize: pageSize,
 		Location: location,
-	}, filtersJSON, dbutil.AllowedFields{
-		"activity_logs": {"activity_type", "actor_id", "ip", "created_at"},
-	}, nil)
+	}, filtersJSON, activityLogFields, nil)
 }
 
 // Value adds "field old -> new" when the values differ, writing None for an empty value.
@@ -364,6 +385,19 @@ func (c *Changes) Value(field, oldVal, newVal string) {
 // Int adds "field old -> new" when the numbers differ.
 func (c *Changes) Int(field string, oldVal, newVal int) {
 	c.Value(field, strconv.Itoa(oldVal), strconv.Itoa(newVal))
+}
+
+// URL adds the scheme and host of a changed URL. A change that keeps the same host is written as "field changed", since paths and queries can carry tokens.
+func (c *Changes) URL(field, oldVal, newVal string) {
+	if oldVal == newVal {
+		return
+	}
+	oldHost, newHost := RedactURL(oldVal), RedactURL(newVal)
+	if oldHost == newHost {
+		c.SecretChanged(field, true)
+		return
+	}
+	c.Value(field, oldHost, newHost)
 }
 
 // Bool adds "field turned on" or "field turned off" when the values differ.
@@ -408,6 +442,11 @@ func (c *Changes) List(field string, oldVals, newVals []string) {
 	}
 }
 
+// Len returns the number of changed fields recorded so far.
+func (c *Changes) Len() int {
+	return len(c.parts)
+}
+
 // Empty reports whether no field changed.
 func (c *Changes) Empty() bool {
 	return len(c.parts) == 0
@@ -433,6 +472,15 @@ func (c *Changes) joinValues(vals []string) string {
 		out = append(out, truncate(v))
 	}
 	return strings.Join(out, ", ")
+}
+
+// RedactURL returns only the scheme and host of a URL, dropping credentials, path and query, or "" when it can't be parsed.
+func RedactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // missingFrom returns the unique items of vals that are not in other, in their original order.

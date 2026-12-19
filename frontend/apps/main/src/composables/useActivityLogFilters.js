@@ -1,5 +1,5 @@
 import { computed } from 'vue'
-import { FIELD_TYPE, FIELD_OPERATORS } from '../constants/filterConfig'
+import { FIELD_TYPE, FIELD_OPERATORS } from '@main/constants/filterConfig'
 import { useI18n } from 'vue-i18n'
 
 export function useActivityLogFilters () {
@@ -15,7 +15,7 @@ export function useActivityLogFilters () {
             label: t('activityLog.entryType'),
             type: FIELD_TYPE.SELECT,
             operators: FIELD_OPERATORS.SELECT,
-            options: [{
+            options: sortByLabel([{
                 label: t('activityLog.entryType.agentLogin'),
                 value: 'agent_login'
             }, {
@@ -111,10 +111,20 @@ export function useActivityLogFilters () {
             }, {
                 label: t('activityLog.entryType.contactBlocked'),
                 value: 'contact_blocked'
-            }]
+            }])
+        },
+        created_at: {
+            label: t('globals.terms.timestamp'),
+            type: FIELD_TYPE.DATE,
+            operators: FIELD_OPERATORS.DATE
         },
     }))
     return {
         activityLogListFilters
     }
+}
+
+// sortByLabel orders dropdown options alphabetically by their translated label.
+function sortByLabel (options) {
+    return [...options].sort((a, b) => a.label.localeCompare(b.label))
 }

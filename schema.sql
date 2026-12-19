@@ -997,8 +997,10 @@ CREATE TABLE activity_logs (
 	target_model_id BIGINT NOT NULL,
 	ip INET
 );
-CREATE INDEX IF NOT EXISTS index_activity_logs_on_actor_id ON activity_logs (actor_id);
-CREATE INDEX IF NOT EXISTS index_activity_logs_on_activity_type ON activity_logs (activity_type);
+-- The list sorts by created_at DESC NULLS LAST, so these indexes match that order and a page reads only its own rows.
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_actor_id_created_at ON activity_logs (actor_id, created_at DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_activity_type_created_at ON activity_logs (activity_type, created_at DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_created_at_desc ON activity_logs (created_at DESC NULLS LAST);
 CREATE INDEX IF NOT EXISTS index_activity_logs_on_created_at ON activity_logs (created_at);
 
 DROP TABLE IF EXISTS webhooks CASCADE;

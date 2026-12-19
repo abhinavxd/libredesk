@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/ai"
 	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
@@ -175,15 +177,15 @@ func handleUpdateAIConfig(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
-	before, err := app.ai.GetProviderConfig(providerType)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
+	// A stored key that no longer decrypts must not block replacing it, so a failed read only skips the log entry.
+	before, beforeErr := app.ai.GetProviderConfig(providerType)
 	if err := app.ai.UpdateProviderConfig(providerType, req); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if after, err := app.ai.GetProviderConfig(providerType); err == nil {
-		logAIProviderChanges(r, providerType, before, after, req.APIKey)
+	if beforeErr == nil {
+		if after, err := app.ai.GetProviderConfig(providerType); err == nil {
+			logAIProviderChanges(r, providerType, before, after, req.APIKey)
+		}
 	}
 	return r.SendEnvelope(true)
 }
@@ -250,7 +252,7 @@ func handleCreateAITool(r *fastglue.Request) error {
 		"name", tool.DisplayName,
 		"id", fmt.Sprintf("#%d", tool.ID),
 		"method", tool.Method,
-		"url", tool.URL)
+		"url", activitylog.RedactURL(tool.URL))
 
 	return r.SendEnvelope(tool)
 }
@@ -722,9 +724,10 @@ func logAIProviderChanges(r *fastglue.Request, providerType string, before, afte
 		changes = app.activityLog.NewChanges()
 	)
 	changes.Value(app.i18n.T("globals.terms.provider"), before.Provider, after.Provider)
-	changes.Value(app.i18n.T("admin.ai.baseUrl"), before.BaseURL, after.BaseURL)
+	changes.URL(app.i18n.T("admin.ai.baseUrl"), before.BaseURL, after.BaseURL)
 	changes.Value(app.i18n.T("globals.terms.model"), before.Model, after.Model)
 	changes.SecretChanged(app.i18n.T("globals.terms.apiKey"), aiAPIKeyChanged(reqAPIKey, before.HasAPIKey))
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), changes.Empty() && !reflect.DeepEqual(before.ProviderConfig, after.ProviderConfig))
 	if changes.Empty() {
 		return
 	}
@@ -741,10 +744,17 @@ func logAIToolChanges(r *fastglue.Request, before, after aimodels.Tool) {
 	)
 	changes.Value(app.i18n.T("globals.terms.name"), before.DisplayName, after.DisplayName)
 	changes.Value(app.i18n.T("admin.ai.tool.method"), before.Method, after.Method)
-	changes.Value(app.i18n.T("globals.terms.url"), before.URL, after.URL)
+	changes.URL(app.i18n.T("globals.terms.url"), before.URL, after.URL)
 	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	changes.Bool(app.i18n.T("admin.ai.tool.availableInCopilot"), before.CopilotEnabled, after.CopilotEnabled)
+	changes.Bool(app.i18n.T("admin.ai.tool.availableInGenerateReply"), before.GenerateReplyEnabled, after.GenerateReplyEnabled)
 	changes.Bool(app.i18n.T("admin.ai.tool.requireAgentApproval"), before.RequiresAgentApproval, after.RequiresAgentApproval)
 	changes.Bool(app.i18n.T("admin.ai.tool.requireVerification"), before.RequiresVerification, after.RequiresVerification)
+	otherChanged := before.Name != after.Name ||
+		before.Description != after.Description ||
+		!jsonEqual(before.Auth, after.Auth) ||
+		!jsonEqual(before.Parameters, after.Parameters)
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), changes.Empty() && otherChanged)
 	if changes.Empty() {
 		return
 	}
