@@ -1493,6 +1493,35 @@ func TestWhatsAppStatusWebhooks(t *testing.T) {
 		)
 		INSERT INTO conversation_messages (type, status, conversation_id, sender_id, sender_type, content, text_content, content_type, source_id)
 		SELECT 'outgoing', 'sent', id, contact_id, 'agent', 'Hello', 'Hello', 'text', 'wamid.1' FROM conv`)
+	t.Run("duplicate receipt waits for the first update", func(t *testing.T) {
+		tx, err := db.Beginx()
+		require.NoError(t, err)
+		defer tx.Rollback()
+		args := []any{"wamid.1", WhatsAppStatusSent, `{"provider_status":"sent"}`, "" /** wabaID **/, "" /** phoneNumberID **/}
+		_, err = tx.Stmtx(m.q.ApplyWhatsAppMessageStatus).Exec(args...)
+		require.NoError(t, err)
+
+		var receipt struct {
+			models.Message
+			Changed bool `db:"changed"`
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- m.q.ApplyWhatsAppMessageStatus.Get(&receipt, args...)
+		}()
+		require.Eventually(t, func() bool {
+			var waiting bool
+			err := db.Get(&waiting, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+				AND wait_event_type = 'Lock' AND query LIKE '%UPDATE conversation_messages%'
+			)`)
+			return err == nil && waiting
+		}, 5*time.Second, 10*time.Millisecond)
+		require.NoError(t, tx.Commit())
+		require.NoError(t, <-done)
+		require.False(t, receipt.Changed)
+	})
+
 	at := time.Now().Truncate(time.Second)
 	for _, tt := range []struct {
 		name   string
