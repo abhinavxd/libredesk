@@ -135,60 +135,61 @@
           </FormItem>
         </FormField>
         <AgentTwoFactor v-if="props.initialValues.id" :agentId="props.initialValues.id" />
-      </FormGrid>
 
-      <div class="mt-5 space-y-2">
-        <Label class="text-muted-foreground">{{ $t('globals.terms.apiKey') }}</Label>
-        <div
-          class="flex h-9 items-center justify-between gap-3 rounded-md border border-input px-3"
-        >
-          <span v-if="apiKeyData.api_key" class="truncate font-mono text-sm">
-            {{ apiKeyData.api_key }}
-          </span>
-          <span v-else class="truncate text-sm text-muted-foreground">
-            {{ $t('admin.agent.apiKey.noKey') }}
-          </span>
-          <div class="flex shrink-0 -mr-2">
-            <Button
-              v-if="!apiKeyData.api_key"
-              type="button"
-              variant="ghost"
-              size="xs"
-              :disabled="isAPIKeyLoading"
-              @click="generateAPIKey"
-            >
-              {{ $t('agent.generateApiKey') }}
-            </Button>
-            <template v-else>
+        <div class="col-start-1 space-y-2">
+          <Label class="text-muted-foreground">{{ $t('globals.terms.apiKey') }}</Label>
+          <div
+            class="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-input px-3 py-0.5"
+          >
+            <span v-if="apiKeyData.api_key" class="break-all font-mono text-sm">
+              {{ apiKeyData.api_key }}
+            </span>
+            <span v-else class="truncate text-sm text-muted-foreground">
+              {{ $t('admin.agent.apiKey.noKey') }}
+            </span>
+            <div class="ml-auto flex shrink-0 -mr-2">
               <Button
+                v-if="!apiKeyData.api_key"
                 type="button"
                 variant="ghost"
                 size="xs"
                 :disabled="isAPIKeyLoading"
-                @click="regenerateAPIKey"
+                @click="generateAPIKey"
               >
-                {{ $t('globals.messages.regenerate') }}
+                {{ $t('agent.generateApiKey') }}
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                class="text-destructive hover:text-destructive"
-                :disabled="isAPIKeyLoading"
-                @click="revokeAPIKey"
-              >
-                {{ $t('globals.messages.revoke') }}
-              </Button>
-            </template>
+              <template v-else>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  :disabled="isAPIKeyLoading"
+                  @click="regenerateAPIKey"
+                >
+                  {{ $t('globals.messages.regenerate') }}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  class="text-destructive hover:text-destructive"
+                  :disabled="isAPIKeyLoading"
+                  @click="revokeAPIKey"
+                >
+                  {{ $t('globals.messages.revoke') }}
+                </Button>
+              </template>
+            </div>
           </div>
+          <p class="ui-description">
+            <template v-if="apiKeyLastUsedAt">
+              {{ $t('globals.messages.lastUsed') }}:
+              {{ format(new Date(apiKeyLastUsedAt), 'PPpp') }}.
+            </template>
+            {{ $t('admin.agent.apiKey.description') }}
+          </p>
         </div>
-        <p class="ui-description">
-          <template v-if="apiKeyLastUsedAt">
-            {{ $t('globals.messages.lastUsed') }}: {{ format(new Date(apiKeyLastUsedAt), 'PPpp') }}.
-          </template>
-          {{ $t('admin.agent.apiKey.description') }}
-        </p>
-      </div>
+      </FormGrid>
     </fieldset>
 
     <!-- API Key Display Dialog -->
