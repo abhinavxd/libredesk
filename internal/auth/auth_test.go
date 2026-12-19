@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -641,5 +643,73 @@ func requireSession(t *testing.T, a *Auth, cookie string, wantID int) {
 		}
 	} else if !errors.Is(err, simplesessions.ErrInvalidSession) {
 		t.Fatalf("revoked session accepted: user=%d err=%v", user.ID, err)
+	}
+}
+
+func TestOIDCScopes(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		configured []string
+		want       []string
+	}{
+		{"defaults when nothing is configured", nil, []string{"openid", "profile", "email"}},
+		{"defaults when only blanks are configured", []string{"", "  "}, []string{"openid", "profile", "email"}},
+		{"adds extra scope", []string{"openid", "profile", "email", "allatclaims"}, []string{"openid", "profile", "email", "allatclaims"}},
+		{"openid is always requested first", []string{"email", "allatclaims"}, []string{"openid", "email", "allatclaims"}},
+		{"duplicates and blanks are dropped", []string{"openid", "email", " email ", "", "openid"}, []string{"openid", "email"}},
+		{"openid alone is respected", []string{"openid"}, []string{"openid"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := oidcScopes(tt.configured); !slices.Equal(got, tt.want) {
+				t.Fatalf("oidcScopes(%q) = %q, want %q", tt.configured, got, tt.want)
+			}
+		})
+	}
+	// The default list must not be shared with callers.
+	oidcScopes(nil)[0] = "changed"
+	if defaultOIDCScopes[0] != "openid" {
+		t.Fatal("default scopes were modified through the returned slice")
+	}
+}
+
+func TestLoginURLRequestsConfiguredScopes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		issuer := "http://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/jwks"})
+	}))
+	defer server.Close()
+	lo := logf.New(logf.Opts{})
+	provider := Provider{ID: 1, ProviderURL: server.URL, ClientID: "desk", RedirectURL: func() (string, error) { return "https://app.example.com/finish", nil }}
+
+	for _, tt := range []struct {
+		name   string
+		scopes []string
+		want   []string
+	}{
+		{"default scopes", nil, []string{"openid", "profile", "email"}},
+		{"configured scopes", []string{"openid", "profile", "email", "allatclaims"}, []string{"openid", "profile", "email", "allatclaims"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, err := New(Config{Providers: []Provider{provider}, Scopes: tt.scopes}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The configured scopes must also survive a reload, which only passes the providers.
+			if err := a.Reload(Config{Providers: []Provider{provider}}); err != nil {
+				t.Fatal(err)
+			}
+			loginURL, err := a.LoginURL(1, "state")
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(loginURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Fields(u.Query().Get("scope")); !slices.Equal(got, tt.want) {
+				t.Fatalf("login URL requests scopes %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
