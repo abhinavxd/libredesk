@@ -7,10 +7,13 @@
             :title="t('admin.security.requireTwoFactor')"
             :description="t('admin.security.requireTwoFactor.description')"
             :checked="requireTwoFactor"
+            :disabled="!isLoaded"
             @update:checked="requireTwoFactor = $event"
           />
           <div class="flex pt-4">
-            <Button type="submit" :isLoading="isSaving">{{ t('globals.messages.save') }}</Button>
+            <Button type="submit" :disabled="!isLoaded" :isLoading="isSaving">
+              {{ t('globals.messages.save') }}
+            </Button>
           </div>
         </form>
       </LoadingOverlay>
@@ -22,7 +25,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import LoadingOverlay from '@main/components/layout/LoadingOverlay.vue'
 import AdminSplitLayout from '@main/layouts/admin/AdminSplitLayout.vue'
@@ -37,7 +40,8 @@ const { t } = useI18n()
 const emitter = useEmitter()
 const isLoading = ref(true)
 const isSaving = ref(false)
-const requireTwoFactor = ref(false)
+const requireTwoFactor = ref()
+const isLoaded = computed(() => typeof requireTwoFactor.value === 'boolean')
 
 onMounted(async () => {
   try {
@@ -54,6 +58,7 @@ onMounted(async () => {
 })
 
 const save = async () => {
+  if (!isLoaded.value) return
   isSaving.value = true
   try {
     const { data } = await api.updateSettings('security', {

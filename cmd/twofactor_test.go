@@ -392,7 +392,8 @@ func TestSystemUserRecoversFromLostAuthenticator(t *testing.T) {
 }
 
 func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
-	app, _, id := newTwoFactorTestApp(t, "twofactor_required_reset")
+	server := miniredis.RunT(t)
+	app, _, id := newTwoFactorTestAppWithRedis(t, "twofactor_required_reset", server)
 	setup, err := app.twoFactor.BeginSetup(id, "agent@example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -416,14 +417,25 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 		t.Fatalf("agent turned off required two-factor: %d %s", disable.RequestCtx.Response.StatusCode(), disable.RequestCtx.Response.Body())
 	}
 
-	reset := twoFactorRequestForTest(app, nil)
-	reset.RequestCtx.SetUserValue("id", strconv.Itoa(id))
-	reset.RequestCtx.SetUserValue("user", amodels.User{ID: id + 1000})
-	if err := handleResetAgentTwoFactor(reset); err != nil {
-		t.Fatal(err)
+	reset := func() *fastglue.Request {
+		r := twoFactorRequestForTest(app, nil)
+		r.RequestCtx.SetUserValue("id", strconv.Itoa(id))
+		r.RequestCtx.SetUserValue("user", amodels.User{ID: id + 1000})
+		if err := handleResetAgentTwoFactor(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
 	}
-	if reset.RequestCtx.Response.StatusCode() != 200 {
-		t.Fatalf("admin reset failed: %s", reset.RequestCtx.Response.Body())
+	server.SetError("storage unavailable")
+	if r := reset(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", r.RequestCtx.Response.StatusCode())
+	}
+	server.SetError("" /** clear error **/)
+	if status, err := app.twoFactor.Status(id); err != nil || !status.Enabled {
+		t.Fatalf("failed signout removed authenticator: %+v %v", status, err)
+	}
+	if r := reset(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("admin reset failed: %s", r.RequestCtx.Response.Body())
 	}
 	if status, err := app.twoFactor.Status(id); err != nil || status.Enabled {
 		t.Fatalf("reset left two-factor enabled: %+v %v", status, err)

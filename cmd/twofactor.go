@@ -198,11 +198,11 @@ func handleResetAgentTwoFactor(r *fastglue.Request) error {
 	if agent.Type != models.UserTypeAgent {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.agent")), nil, envelope.NotFoundError)
 	}
-	if err := app.twoFactor.Reset(id); err != nil {
+	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	app.wsHub.KickUser(id)
-	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+	if err := app.twoFactor.Reset(id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	app.lo.Info("two-factor authentication reset by admin", "user_id", id, "admin_id", auser.ID)

@@ -1,4 +1,5 @@
 const SCRIPT_TIMEOUT_MS = 10000
+const RECAPTCHA_CHALLENGE_TIMEOUT_MS = 120000
 const ONLOAD_CALLBACK = 'libredeskCaptchaLoaded'
 
 // Each provider's render draws one check into the box, reports a token or an error, and returns a cleanup function.
@@ -44,7 +45,12 @@ const providers = {
         'error-callback': onError
       })
       window.grecaptcha.execute(id)
-      return () => window.grecaptcha.reset(id)
+      // Closing the puzzle can leave both callbacks silent.
+      const timer = setTimeout(onError, RECAPTCHA_CHALLENGE_TIMEOUT_MS)
+      return () => {
+        clearTimeout(timer)
+        window.grecaptcha.reset(id)
+      }
     }
   }
 }

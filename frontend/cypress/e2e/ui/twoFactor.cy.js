@@ -200,6 +200,15 @@ describe('Two-factor authentication', () => {
     cy.url().should('include', '/inboxes')
   })
 
+  it('disables the switch and save button when security settings fail to load', () => {
+    apiSignIn(adminEmail)
+    cy.intercept('GET', '**/api/v1/settings/security', { statusCode: 500 }).as('getSecurity')
+    cy.visit('/admin/two-factor')
+    cy.wait('@getSecurity')
+    requireSwitch().should('be.disabled')
+    cy.contains('button', 'Save').should('be.disabled')
+  })
+
   it('refuses to require two-factor while the admin has none', () => {
     signIn(adminEmail)
     cy.url().should('include', '/inboxes')
