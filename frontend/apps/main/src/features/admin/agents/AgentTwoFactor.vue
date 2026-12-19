@@ -1,29 +1,25 @@
 <template>
-  <div class="bg-muted/30 box p-4 space-y-4">
-    <div>
-      <p class="text-base font-semibold text-foreground">{{ $t('globals.terms.twoFactorAuthentication') }}</p>
-      <p class="ui-description">{{ $t('admin.agent.twoFactor.description') }}</p>
-    </div>
-    <div class="flex items-center justify-between p-3 bg-background border rounded-md">
-      <div class="flex items-center gap-3">
-        <ShieldCheck v-if="enabled" class="w-4 h-4 text-muted-foreground" aria-hidden="true" />
-        <ShieldOff v-else class="w-4 h-4 text-muted-foreground" aria-hidden="true" />
-        <p class="text-sm font-medium">
-          {{ $t(enabled ? 'globals.terms.enabled' : 'globals.terms.disabled') }}
-        </p>
-      </div>
+  <div class="space-y-2">
+    <Label class="text-muted-foreground">{{ $t('globals.terms.twoFactorAuthentication') }}</Label>
+    <div class="flex h-9 items-center justify-between rounded-md border border-input px-3">
+      <span class="flex items-center gap-2 text-sm">
+        <ShieldCheck v-if="enabled" class="size-4 text-success" aria-hidden="true" />
+        <ShieldOff v-else class="size-4 text-muted-foreground" aria-hidden="true" />
+        {{ $t(enabled ? 'globals.terms.enabled' : 'globals.terms.disabled') }}
+      </span>
       <Button
         v-if="enabled"
         type="button"
-        variant="destructive"
-        size="sm"
+        variant="ghost"
+        size="xs"
+        class="-mr-2 text-destructive hover:text-destructive"
         :disabled="loading"
         @click="confirmOpen = true"
       >
-        <RotateCcw class="w-4 h-4 mr-1" />
         {{ $t('globals.messages.reset') }}
       </Button>
     </div>
+    <p v-if="enabled" class="ui-description">{{ $t('admin.agent.twoFactor.description') }}</p>
   </div>
 
   <AlertDialog :open="confirmOpen" @update:open="confirmOpen = $event">
@@ -45,8 +41,9 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RotateCcw, ShieldCheck, ShieldOff } from 'lucide-vue-next'
+import { ShieldCheck, ShieldOff } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
+import { Label } from '@shared-ui/components/ui/label'
 import {
   AlertDialog,
   AlertDialogAction,

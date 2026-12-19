@@ -188,7 +188,7 @@ describe('Two-factor authentication', () => {
     cy.intercept('DELETE', `**/api/v1/agents/${agentId}/2fa`).as('resetTwoFactor')
     cy.visit(`/admin/teams/agents/${agentId}/edit`)
 
-    cy.contains('p', 'Two-factor authentication').parent().parent().as('section')
+    cy.contains('label', 'Two-factor authentication').parent().as('section')
     cy.get('@section').should('contain.text', 'Enabled')
     cy.get('@section').contains('button', 'Reset').click()
     cy.get('[role="alertdialog"]').should('contain.text', 'signs them out')
