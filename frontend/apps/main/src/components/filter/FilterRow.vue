@@ -42,7 +42,7 @@
           <SelectContent>
             <SelectGroup>
               <SelectItem v-for="op in fieldOperators" :key="op" :value="op">
-                {{ opLabel(op) }}
+                {{ operatorLabel(op, t, { multiple: fieldType === FIELD_TYPE.MULTI_SELECT }) }}
               </SelectItem>
             </SelectGroup>
           </SelectContent>
@@ -154,9 +154,6 @@ const fieldOptions = computed(() => fieldConfig.value?.options || [])
 const fieldOperators = computed(() => fieldConfig.value?.operators || [])
 const fieldEntity = computed(() => fieldConfig.value?.entity || '')
 const fieldType = computed(() => fieldConfig.value?.type || '')
-
-// "contains any of" only applies to multi-value fields; single-value text stays "contains"
-const opLabel = (op) => (fieldType.value === FIELD_TYPE.MULTI_SELECT ? operatorLabel(op, t) : op)
 
 const isEmptyValue = (v) =>
   v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)
