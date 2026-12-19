@@ -239,6 +239,12 @@ export const adminNavItems = [
         createRouteName: 'new-sso',
         permission: 'oidc:manage',
         icon: 'KeyRound'
+      },
+      {
+        titleKey: 'globals.terms.twoFactorAuthentication',
+        href: '/admin/two-factor',
+        permission: 'general_settings:manage',
+        icon: 'ShieldCheck'
       }
     ]
   },

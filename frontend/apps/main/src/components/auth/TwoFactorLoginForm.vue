@@ -73,7 +73,7 @@ const verify = async () => {
   try {
     const response = await api.verifyTwoFactorLogin({ code: code.value.trim() })
     code.value = ''
-    emit('success', response)
+    emit('success', response.data.data)
   } catch (err) {
     error.value = handleHTTPError(err).message
   } finally {

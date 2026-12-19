@@ -38,5 +38,10 @@ func V2_11_0_RC2(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
     locked_until TIMESTAMPTZ,
     setup_expires_at TIMESTAMPTZ NOT NULL
 );`)
+	if err != nil {
+		return err
+	}
+
+	_, err = db.Exec(`INSERT INTO settings (key, value) VALUES ('security.require_two_factor', 'false'::jsonb) ON CONFLICT (key) DO NOTHING;`)
 	return err
 }

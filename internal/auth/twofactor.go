@@ -23,7 +23,6 @@ const (
 type PendingLogin struct {
 	UserID         int    `json:"user_id"`
 	CredentialHash string `json:"credential_hash"`
-	Next           string `json:"next"`
 }
 
 func (a *Auth) BeginPendingLogin(r *fastglue.Request, pending PendingLogin) error {

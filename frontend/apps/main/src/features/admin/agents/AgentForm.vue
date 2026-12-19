@@ -270,6 +270,8 @@
       </DialogContent>
     </Dialog>
 
+    <AgentTwoFactor v-if="!isNewForm && props.initialValues.id" :agentId="props.initialValues.id" />
+
     <FormField name="send_welcome_email" v-slot="{ value, handleChange }" v-if="isNewForm">
       <FormItem>
         <FormControl>
@@ -306,6 +308,7 @@ import {
   FormMessage
 } from '@shared-ui/components/ui/form/index.js'
 import CopyButton from '@/components/button/CopyButton.vue'
+import AgentTwoFactor from './AgentTwoFactor.vue'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar/index.js'
 import {
   Select,

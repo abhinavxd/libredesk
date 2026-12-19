@@ -540,6 +540,12 @@ const routes = [
             ]
           },
           {
+            path: 'two-factor',
+            name: 'admin-two-factor',
+            component: () => import('@main/views/admin/security/TwoFactorSettings.vue'),
+            meta: { titleKey: 'globals.terms.twoFactorAuthentication' }
+          },
+          {
             path: 'sso',
             component: () => import('@main/views/admin/oidc/OIDC.vue'),
             name: 'sso',

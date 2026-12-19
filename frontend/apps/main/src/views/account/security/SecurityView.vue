@@ -1,7 +1,7 @@
 <template>
   <div class="max-w-xl space-y-6">
     <div class="space-y-2">
-      <h2 class="sub-title">{{ t('twoFactor.title') }}</h2>
+      <h2 class="sub-title">{{ t('globals.terms.twoFactorAuthentication') }}</h2>
       <p class="text-sm text-muted-foreground">{{ t('twoFactor.description') }}</p>
     </div>
     <p v-if="loading" role="status">{{ t('globals.terms.loading') }}</p>
@@ -23,10 +23,18 @@
             >
               {{ t('twoFactor.regenerateCodes') }}
             </Button>
-            <Button type="button" variant="outline" @click="start('disable')">
+            <Button
+              v-if="!status.required"
+              type="button"
+              variant="outline"
+              @click="start('disable')"
+            >
               {{ t('globals.messages.disable') }}
             </Button>
           </div>
+          <p v-if="status.required" class="text-sm text-muted-foreground">
+            {{ t('twoFactor.requiredByAdmin') }}
+          </p>
         </template>
         <Button v-else id="security-setup" type="button" @click="start('setup')">
           {{ t('twoFactor.setUp') }}
@@ -38,15 +46,7 @@
         @submit.prevent="submit"
         class="space-y-5"
       >
-        <template v-if="stage === 'scan'">
-          <p id="setup-hint" class="text-sm text-muted-foreground">{{ t('twoFactor.scanHint') }}</p>
-          <img :src="setup.qr_code" :alt="t('twoFactor.qrAlt')" width="256" height="256" />
-          <details class="text-sm">
-            <summary class="cursor-pointer">{{ t('twoFactor.manualSetup') }}</summary>
-            <p class="mt-2 text-muted-foreground">{{ t('twoFactor.manualHint') }}</p>
-            <code class="mt-2 block break-all select-all">{{ setup.secret }}</code>
-          </details>
-        </template>
+        <TwoFactorQRCode v-if="stage === 'scan'" :setup="setup" />
         <template v-else>
           <p class="text-sm text-muted-foreground">
             {{
@@ -113,21 +113,7 @@
         </div>
       </form>
 
-      <div v-else-if="stage === 'recovery'" class="space-y-4">
-        <h3 class="font-medium" tabindex="-1" id="recovery-heading">
-          {{ t('twoFactor.saveCodes') }}
-        </h3>
-        <p class="text-sm text-muted-foreground">{{ t('twoFactor.saveCodesHint') }}</p>
-        <pre class="rounded-md border p-4 text-sm overflow-x-auto select-all">{{
-          recoveryCodes.join('\n')
-        }}</pre>
-        <div class="flex flex-wrap gap-3">
-          <Button type="button" variant="outline" @click="downloadCodes">{{
-            t('globals.terms.download')
-          }}</Button>
-          <Button type="button" @click="reset">{{ t('twoFactor.codesSaved') }}</Button>
-        </div>
-      </div>
+      <RecoveryCodes v-else-if="stage === 'recovery'" :codes="recoveryCodes" @done="reset" />
     </template>
     <p id="security-error" role="alert" class="text-sm text-destructive">{{ error }}</p>
   </div>
@@ -138,17 +124,23 @@ import { nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '@/api'
 import { handleHTTPError } from '@shared-ui/utils/http'
-import { downloadBlobResponse } from '@shared-ui/utils/file'
 import { Button } from '@shared-ui/components/ui/button'
 import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
+import TwoFactorQRCode from '@main/components/auth/TwoFactorQRCode.vue'
+import RecoveryCodes from '@main/components/auth/RecoveryCodes.vue'
 
 const { t } = useI18n()
 const loading = ref(true)
 const loaded = ref(false)
 const busy = ref(false)
 const error = ref('')
-const status = ref({ enabled: false, recovery_codes_remaining: 0, verification_required: true })
+const status = ref({
+  enabled: false,
+  recovery_codes_remaining: 0,
+  verification_required: true,
+  required: false
+})
 const stage = ref('overview')
 const action = ref('setup')
 const password = ref('')
@@ -217,11 +209,7 @@ const submit = async () => {
     }
     if (action.value === 'disable') {
       await api.disableTwoFactor(data)
-      status.value = {
-        enabled: false,
-        recovery_codes_remaining: 0,
-        verification_required: status.value.verification_required
-      }
+      status.value = { ...status.value, enabled: false, recovery_codes_remaining: 0 }
       reset()
       return
     }
@@ -231,16 +219,14 @@ const submit = async () => {
         : await api.regenerateTwoFactorCodes(data)
     recoveryCodes.value = response.data.data.recovery_codes
     status.value = {
+      ...status.value,
       enabled: true,
-      recovery_codes_remaining: recoveryCodes.value.length,
-      verification_required: status.value.verification_required
+      recovery_codes_remaining: recoveryCodes.value.length
     }
     password.value = ''
     code.value = ''
     setup.value = {}
     stage.value = 'recovery'
-    await nextTick()
-    document.getElementById('recovery-heading')?.focus()
   } catch (err) {
     error.value = handleHTTPError(err).message
     // Recent verification can expire while this form is open.
@@ -254,10 +240,5 @@ const submit = async () => {
   } finally {
     busy.value = false
   }
-}
-
-const downloadCodes = () => {
-  const blob = new Blob([recoveryCodes.value.join('\n') + '\n'], { type: 'text/plain' })
-  downloadBlobResponse({ data: blob }, 'libredesk-recovery-codes.txt')
 }
 </script>

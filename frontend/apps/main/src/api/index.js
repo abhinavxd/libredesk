@@ -160,6 +160,10 @@ const enableTwoFactor = (data) => http.post('/api/v1/users/me/2fa/enable', data)
 const disableTwoFactor = (data) => http.post('/api/v1/users/me/2fa/disable', data)
 const regenerateTwoFactorCodes = (data) => http.post('/api/v1/users/me/2fa/recovery-codes', data)
 const verifyTwoFactorLogin = (data) => http.post('/api/v1/auth/2fa/verify', data)
+const beginLoginTwoFactorSetup = () => http.post('/api/v1/auth/2fa/setup')
+const confirmLoginTwoFactorSetup = (data) => http.post('/api/v1/auth/2fa/setup/confirm', data)
+const getAgentTwoFactor = (id) => http.get(`/api/v1/agents/${id}/2fa`)
+const resetAgentTwoFactor = (id) => http.delete(`/api/v1/agents/${id}/2fa`)
 const login = (data) => http.post(`/api/v1/auth/login`, data, {
   headers: {
     'Content-Type': 'application/json'
@@ -688,6 +692,10 @@ export default {
   disableTwoFactor,
   regenerateTwoFactorCodes,
   verifyTwoFactorLogin,
+  beginLoginTwoFactorSetup,
+  confirmLoginTwoFactorSetup,
+  getAgentTwoFactor,
+  resetAgentTwoFactor,
   logout,
   deleteUser,
   importAgents,

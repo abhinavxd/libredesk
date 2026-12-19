@@ -50,6 +50,7 @@ type queries struct {
 	LockEnrollment   *sqlx.Stmt `query:"lock-enrollment"`
 	SaveEnrollment   *sqlx.Stmt `query:"save-enrollment"`
 	DeleteEnrollment *sqlx.Stmt `query:"delete-enrollment"`
+	GetAgentsWithout *sqlx.Stmt `query:"get-agents-without-two-factor"`
 }
 
 type Status struct {
@@ -144,6 +145,23 @@ func (m *Manager) DisableAfterVerification(userID int) error {
 
 func (m *Manager) RegenerateRecoveryCodesAfterVerification(userID int) ([]string, error) {
 	return m.verifyAndUpdate(userID, "", "regenerate", false)
+}
+
+// Reset removes the user's authenticator and recovery codes without a code, for admins handling a lost device.
+func (m *Manager) Reset(userID int) error {
+	if _, err := m.q.DeleteEnrollment.Exec(userID); err != nil {
+		return m.dbError(err)
+	}
+	return nil
+}
+
+// AgentIDsWithoutTwoFactor returns enabled agents who have not finished two-factor setup.
+func (m *Manager) AgentIDsWithoutTwoFactor() ([]int, error) {
+	var ids []int
+	if err := m.q.GetAgentsWithout.Select(&ids); err != nil {
+		return nil, m.dbError(err)
+	}
+	return ids, nil
 }
 
 func (m *Manager) verifyAndUpdate(userID int, code, action string, verify bool) ([]string, error) {

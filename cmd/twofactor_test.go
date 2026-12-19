@@ -5,18 +5,23 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/golang-jwt/jwt/v5"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/setting"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/twofactor"
 	"github.com/abhinavxd/libredesk/internal/user"
+	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/alicebob/miniredis/v2"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jmoiron/sqlx"
 	"github.com/pquerna/otp/totp"
 	"github.com/redis/go-redis/v9"
@@ -151,7 +156,7 @@ func TestPendingLoginRejectsChangedPasswordAndDisabledAgent(t *testing.T) {
 	}
 }
 
-func TestOIDCLoginRequiresSecondFactor(t *testing.T) {
+func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
 	app, _, id := newTwoFactorTestApp(t, "twofactor_oidc")
 	setup, err := app.twoFactor.BeginSetup(id, "agent@example.com")
 	if err != nil {
@@ -207,18 +212,278 @@ func TestOIDCLoginRequiresSecondFactor(t *testing.T) {
 	}
 	var challenge fasthttp.Cookie
 	challenge.SetKey("libredesk_two_factor")
-	if !callback.RequestCtx.Response.Header.Cookie(&challenge) {
-		t.Fatalf("SSO did not challenge: %s", callback.RequestCtx.Response.Header.String())
+	if callback.RequestCtx.Response.Header.Cookie(&challenge) {
+		t.Fatal("SSO login asked for a second factor")
 	}
-	callback.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", string(challenge.Value()))
-	pending, err := app.auth.PendingLogin(callback)
-	if err != nil || pending.UserID != id || pending.Next != "/account/security" {
-		t.Fatalf("SSO challenge incorrect: %+v %v", pending, err)
+	var loggedIn fasthttp.Cookie
+	loggedIn.SetKey("libredesk_session")
+	if !callback.RequestCtx.Response.Header.Cookie(&loggedIn) {
+		t.Fatal("SSO login did not create a session")
 	}
-	sessionUser, _ := app.auth.ValidateSession(callback)
-	if sessionUser.ID != 0 {
-		t.Fatal("SSO created full session before verification")
+	after := twoFactorRequestForTest(app, nil)
+	after.RequestCtx.Request.Header.SetCookie("libredesk_session", string(loggedIn.Value()))
+	if sessionUser, err := app.auth.ValidateSession(after); err != nil || sessionUser.ID != id {
+		t.Fatalf("SSO session user = %d, %v", sessionUser.ID, err)
 	}
+}
+
+func TestRequiredTwoFactorSetupAtLogin(t *testing.T) {
+	app, _, id := newTwoFactorTestApp(t, "twofactor_required_setup")
+	requireTwoFactorForTest(t)
+
+	login := twoFactorRequestForTest(app, map[string]string{"email": "agent@example.com", "password": "TestPassword123!"})
+	if err := handleLogin(login); err != nil {
+		t.Fatal(err)
+	}
+	var loginResp struct {
+		Data struct {
+			SetupRequired bool `json:"two_factor_setup_required"`
+		}
+	}
+	if err := json.Unmarshal(login.RequestCtx.Response.Body(), &loginResp); err != nil || !loginResp.Data.SetupRequired {
+		t.Fatalf("login did not ask for setup: %s %v", login.RequestCtx.Response.Body(), err)
+	}
+	if responseCookie(login, "libredesk_session") != "" {
+		t.Fatal("password alone created a session while two-factor is required")
+	}
+	pending := responseCookie(login, "libredesk_two_factor")
+	if pending == "" {
+		t.Fatal("missing pending login cookie")
+	}
+
+	verify := twoFactorRequestForTest(app, map[string]string{"code": "123456"})
+	verify.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
+	handleVerifyTwoFactorLogin(verify)
+	if verify.RequestCtx.Response.StatusCode() == 200 {
+		t.Fatal("setup-pending login finished through the code check")
+	}
+
+	begin := twoFactorRequestForTest(app, nil)
+	begin.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
+	if err := handleBeginLoginTwoFactorSetup(begin); err != nil {
+		t.Fatal(err)
+	}
+	var setupResp struct {
+		Data twofactor.Setup
+	}
+	if err := json.Unmarshal(begin.RequestCtx.Response.Body(), &setupResp); err != nil || setupResp.Data.Secret == "" {
+		t.Fatalf("setup did not start: %s %v", begin.RequestCtx.Response.Body(), err)
+	}
+
+	wrong := twoFactorRequestForTest(app, map[string]string{"code": "000000"})
+	wrong.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
+	handleConfirmLoginTwoFactorSetup(wrong)
+	if wrong.RequestCtx.Response.StatusCode() == 200 || responseCookie(wrong, "libredesk_session") != "" {
+		t.Fatal("wrong setup code finished the sign-in")
+	}
+
+	code, _ := totp.GenerateCode(setupResp.Data.Secret, time.Now())
+	confirm := twoFactorRequestForTest(app, map[string]string{"code": code})
+	confirm.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", pending)
+	if err := handleConfirmLoginTwoFactorSetup(confirm); err != nil {
+		t.Fatal(err)
+	}
+	var confirmResp struct {
+		Data struct {
+			User  struct{ ID int } `json:"user"`
+			Codes []string         `json:"recovery_codes"`
+		}
+	}
+	if err := json.Unmarshal(confirm.RequestCtx.Response.Body(), &confirmResp); err != nil || confirmResp.Data.User.ID != id || len(confirmResp.Data.Codes) != 10 {
+		t.Fatalf("setup confirm response wrong: %s %v", confirm.RequestCtx.Response.Body(), err)
+	}
+	if responseCookie(confirm, "libredesk_session") == "" {
+		t.Fatal("finished setup did not create a session")
+	}
+	if status, err := app.twoFactor.Status(id); err != nil || !status.Enabled {
+		t.Fatalf("two-factor not enabled after setup: %+v %v", status, err)
+	}
+
+	// A password-only login for an enrolled agent must not be able to replace the authenticator.
+	again := twoFactorRequestForTest(app, map[string]string{"email": "agent@example.com", "password": "TestPassword123!"})
+	if err := handleLogin(again); err != nil {
+		t.Fatal(err)
+	}
+	replace := twoFactorRequestForTest(app, nil)
+	replace.RequestCtx.Request.Header.SetCookie("libredesk_two_factor", responseCookie(again, "libredesk_two_factor"))
+	handleBeginLoginTwoFactorSetup(replace)
+	if replace.RequestCtx.Response.StatusCode() == 200 {
+		t.Fatal("password-only login replaced an enabled authenticator")
+	}
+}
+
+func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
+	app, _, id := newTwoFactorTestApp(t, "twofactor_required_reset")
+	setup, err := app.twoFactor.BeginSetup(id, "agent@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := totp.GenerateCode(setup.Secret, time.Now())
+	codes, err := app.twoFactor.ConfirmSetup(id, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireTwoFactorForTest(t)
+	session := sessionCookieForTest(t, app, id)
+
+	disable := twoFactorRequestForTest(app, map[string]string{"password": "TestPassword123!", "code": codes[0]})
+	disable.RequestCtx.Request.Header.SetCookie("libredesk_session", session)
+	disable.RequestCtx.Request.Header.SetCookie("csrf_token", "test")
+	disable.RequestCtx.Request.Header.Set("X-CSRFTOKEN", "test")
+	if err := auth(handleDisableTwoFactor)(disable); err != nil {
+		t.Fatal(err)
+	}
+	if disable.RequestCtx.Response.StatusCode() != 403 {
+		t.Fatalf("agent turned off required two-factor: %d %s", disable.RequestCtx.Response.StatusCode(), disable.RequestCtx.Response.Body())
+	}
+
+	reset := twoFactorRequestForTest(app, nil)
+	reset.RequestCtx.SetUserValue("id", strconv.Itoa(id))
+	reset.RequestCtx.SetUserValue("user", amodels.User{ID: id + 1000})
+	if err := handleResetAgentTwoFactor(reset); err != nil {
+		t.Fatal(err)
+	}
+	if reset.RequestCtx.Response.StatusCode() != 200 {
+		t.Fatalf("admin reset failed: %s", reset.RequestCtx.Response.Body())
+	}
+	if status, err := app.twoFactor.Status(id); err != nil || status.Enabled {
+		t.Fatalf("reset left two-factor enabled: %+v %v", status, err)
+	}
+	after := twoFactorRequestForTest(app, nil)
+	after.RequestCtx.Request.Header.SetCookie("libredesk_session", session)
+	if sessionUser, _ := app.auth.ValidateSession(after); sessionUser.ID != 0 {
+		t.Fatal("reset kept the agent signed in")
+	}
+}
+
+func TestSignOutAgentsWithoutTwoFactor(t *testing.T) {
+	app, db, enrolled := newTwoFactorTestApp(t, "twofactor_signout")
+	setup, err := app.twoFactor.BeginSetup(enrolled, "agent@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := totp.GenerateCode(setup.Secret, time.Now())
+	if _, err := app.twoFactor.ConfirmSetup(enrolled, code); err != nil {
+		t.Fatal(err)
+	}
+	var other int
+	if err := db.Get(&other, `INSERT INTO users(type,email,first_name,last_name,enabled) VALUES('agent','other@example.com','Other','Agent',true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	// A setup that was started but never confirmed still counts as no two-factor.
+	if _, err := app.twoFactor.BeginSetup(other, "other@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	enrolledSession := sessionCookieForTest(t, app, enrolled)
+	otherSession := sessionCookieForTest(t, app, other)
+
+	if err := signOutAgentsWithoutTwoFactor(app, twoFactorRequestForTest(app, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cookie string
+		want   int
+	}{{enrolledSession, enrolled}, {otherSession, 0}} {
+		check := twoFactorRequestForTest(app, nil)
+		check.RequestCtx.Request.Header.SetCookie("libredesk_session", tc.cookie)
+		if sessionUser, _ := app.auth.ValidateSession(check); sessionUser.ID != tc.want {
+			t.Fatalf("session user = %d, want %d", sessionUser.ID, tc.want)
+		}
+	}
+}
+
+func TestUpdateSecuritySettings(t *testing.T) {
+	app, db, admin := newTwoFactorTestApp(t, "twofactor_security_settings")
+	prev := ko.Copy()
+	t.Cleanup(func() { ko = prev })
+	// Saving reloads every setting and rebuilds the constants, which needs the upload provider from config.toml.
+	if err := ko.Set("upload.provider", "fs"); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := setting.New(setting.Opts{DB: db, Lo: app.lo, EncryptionKey: "01234567890123456789012345678901"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.setting = settings
+	var other int
+	if err := db.Get(&other, `INSERT INTO users(type,email,first_name,last_name,enabled) VALUES('agent','other@example.com','Other','Agent',true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	otherSession := sessionCookieForTest(t, app, other)
+	turnOn := func() *fastglue.Request {
+		r := twoFactorRequestForTest(app, map[string]bool{"security.require_two_factor": true})
+		r.RequestCtx.SetUserValue("user", amodels.User{ID: admin})
+		if err := handleUpdateSecuritySettings(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	// An admin without two-factor cannot require it, so the change cannot sign them out.
+	if r := turnOn(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", r.RequestCtx.Response.StatusCode())
+	}
+	if twoFactorRequired() {
+		t.Fatal("requirement saved without admin two-factor")
+	}
+
+	setup, err := app.twoFactor.BeginSetup(admin, "agent@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := totp.GenerateCode(setup.Secret, time.Now())
+	if _, err := app.twoFactor.ConfirmSetup(admin, code); err != nil {
+		t.Fatal(err)
+	}
+	if r := turnOn(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("status = %d, body = %s", r.RequestCtx.Response.StatusCode(), r.RequestCtx.Response.Body())
+	}
+	if !twoFactorRequired() {
+		t.Fatal("requirement not loaded after save")
+	}
+	var stored bool
+	if err := db.Get(&stored, `SELECT value::bool FROM settings WHERE key = 'security.require_two_factor'`); err != nil || !stored {
+		t.Fatalf("stored = %v, err = %v", stored, err)
+	}
+	check := twoFactorRequestForTest(app, nil)
+	check.RequestCtx.Request.Header.SetCookie("libredesk_session", otherSession)
+	if sessionUser, _ := app.auth.ValidateSession(check); sessionUser.ID != 0 {
+		t.Fatalf("agent without two-factor still signed in as %d", sessionUser.ID)
+	}
+
+	get := twoFactorRequestForTest(app, nil)
+	if err := handleGetSecuritySettings(get); err != nil {
+		t.Fatal(err)
+	}
+	if body := string(get.RequestCtx.Response.Body()); !strings.Contains(body, `"security.require_two_factor":true`) {
+		t.Fatalf("get body = %s", body)
+	}
+}
+
+func requireTwoFactorForTest(t *testing.T) {
+	t.Helper()
+	if err := ko.Set(requireTwoFactorKey, true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ko.Delete(requireTwoFactorKey) })
+}
+
+func sessionCookieForTest(t *testing.T, app *App, userID int) string {
+	t.Helper()
+	r := twoFactorRequestForTest(app, nil)
+	if err := app.auth.SaveSession(amodels.User{ID: userID}, r); err != nil {
+		t.Fatal(err)
+	}
+	return responseCookie(r, "libredesk_session")
+}
+
+func responseCookie(r *fastglue.Request, name string) string {
+	var cookie fasthttp.Cookie
+	cookie.SetKey(name)
+	if !r.RequestCtx.Response.Header.Cookie(&cookie) {
+		return ""
+	}
+	return string(cookie.Value())
 }
 
 func newTwoFactorTestApp(t *testing.T, name string) (*App, *sqlx.DB, int) {
@@ -253,7 +518,7 @@ func newTwoFactorTestApp(t *testing.T, name string) (*App, *sqlx.DB, int) {
 	if err := db.Get(&id, `INSERT INTO users(type,email,first_name,last_name,password,enabled) VALUES('agent','agent@example.com','Test','Agent',$1,true) RETURNING id`, string(hash)); err != nil {
 		t.Fatal(err)
 	}
-	app := &App{user: users, twoFactor: mfa, auth: a, lo: &lo, i18n: translations, activityLog: logs}
+	app := &App{user: users, twoFactor: mfa, auth: a, lo: &lo, i18n: translations, activityLog: logs, wsHub: ws.NewHub(&lo, users)}
 	app.consts.Store(&constants{AppBaseURL: "http://localhost:9000"})
 	return app, db, id
 }

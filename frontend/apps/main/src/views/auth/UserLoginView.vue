@@ -19,6 +19,11 @@
           @success="finishLogin"
           @cancel="cancelTwoFactor"
         />
+        <TwoFactorSetupLoginForm
+          v-else-if="twoFactorSetupRequired"
+          @success="finishLogin"
+          @cancel="cancelTwoFactor"
+        />
         <template v-else>
           <div v-if="enabledOIDCProviders.length" class="space-y-3">
             <Button
@@ -130,6 +135,7 @@ import { useRouter } from 'vue-router'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import api from '@main/api'
 import TwoFactorLoginForm from '@main/components/auth/TwoFactorLoginForm.vue'
+import TwoFactorSetupLoginForm from '@main/components/auth/TwoFactorSetupLoginForm.vue'
 import { validateEmail } from '@shared-ui/utils/string'
 import { applyTemporaryClass } from '@/utils/temporary-class'
 import { Button } from '@shared-ui/components/ui/button'
@@ -148,6 +154,7 @@ import { Eye, EyeOff } from 'lucide-vue-next'
 const emitter = useEmitter()
 const { t } = useI18n()
 const twoFactorRequired = ref(false)
+const twoFactorSetupRequired = ref(false)
 const errorMessage = ref('')
 const isLoading = ref(false)
 const router = useRouter()
@@ -186,7 +193,6 @@ onMounted(async () => {
     loginForm.value.email = demoCredentials.email
     loginForm.value.password = demoCredentials.password
   }
-  twoFactorRequired.value = router.currentRoute.value.query.two_factor === 'required'
   fetchOIDCProviders()
   showOIDCError()
 })
@@ -251,13 +257,15 @@ const loginAction = () => {
       password: loginForm.value.password
     })
     .then((resp) => {
-      if (resp.data.data.two_factor_required) {
+      const data = resp.data.data
+      if (data.two_factor_required || data.two_factor_setup_required) {
         loginForm.value.password = ''
         errorMessage.value = ''
-        twoFactorRequired.value = true
+        twoFactorRequired.value = !!data.two_factor_required
+        twoFactorSetupRequired.value = !!data.two_factor_setup_required
         return
       }
-      finishLogin(resp)
+      finishLogin(data)
     })
     .catch((error) => {
       errorMessage.value = handleHTTPError(error).message
@@ -268,10 +276,10 @@ const loginAction = () => {
     })
 }
 
-const finishLogin = (resp) => {
-  userStore.setCurrentUser(resp.data.data)
+const finishLogin = (user) => {
+  userStore.setCurrentUser(user)
   appSettingsStore.fetchSettings('general')
-  const next = resp.headers?.['x-login-next'] || router.currentRoute.value.query.next
+  const next = router.currentRoute.value.query.next
   router.push(
     typeof next === 'string' && next.startsWith('/') && !next.startsWith('//')
       ? next
@@ -281,11 +289,9 @@ const finishLogin = (resp) => {
 
 const cancelTwoFactor = async () => {
   twoFactorRequired.value = false
+  twoFactorSetupRequired.value = false
   submitted.value = false
   errorMessage.value = ''
-  const query = { ...router.currentRoute.value.query }
-  delete query.two_factor
-  await router.replace({ query })
   await nextTick()
   document.getElementById('email')?.focus()
 }

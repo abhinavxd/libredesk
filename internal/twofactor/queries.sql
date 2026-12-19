@@ -19,3 +19,8 @@ WHERE user_id = $1;
 
 -- name: delete-enrollment
 DELETE FROM user_two_factor WHERE user_id = $1;
+
+-- name: get-agents-without-two-factor
+SELECT u.id FROM users u
+WHERE u.type = 'agent' AND u.deleted_at IS NULL AND u.enabled
+    AND NOT EXISTS (SELECT 1 FROM user_two_factor t WHERE t.user_id = u.id AND t.enabled);

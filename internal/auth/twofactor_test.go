@@ -20,7 +20,7 @@ func TestPendingLoginIsOneUseAndExpires(t *testing.T) {
 	a := &Auth{rd: client, i18n: testutil.NewI18n(t), logger: &logger}
 	var ctx fasthttp.RequestCtx
 	r := &fastglue.Request{RequestCtx: &ctx}
-	expected := PendingLogin{UserID: 42, CredentialHash: "credential", Next: "/inboxes/assigned"}
+	expected := PendingLogin{UserID: 42, CredentialHash: "credential"}
 	if err := a.BeginPendingLogin(r, expected); err != nil {
 		t.Fatal(err)
 	}
