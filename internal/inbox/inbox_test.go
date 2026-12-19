@@ -213,18 +213,18 @@ func TestLivechatSecretStaysEncryptedOnUpdate(t *testing.T) {
 	require.Equal(t, "widget-secret", record.Secret.String)
 }
 
-func TestTurnstileSecretOnUpdate(t *testing.T) {
-	db := testutil.NewDB(t, "inbox_turnstile_secret")
+func TestCaptchaSecretOnUpdate(t *testing.T) {
+	db := testutil.NewDB(t, "inbox_captcha_secret")
 	lo := logf.New(logf.Opts{})
 	mgr, err := New(&lo, db, testutil.NewI18n(t), "01234567890123456789012345678901")
 	require.NoError(t, err)
 
-	created, err := mgr.Create(imodels.Inbox{Name: "Chat", Channel: ChannelLiveChat, Enabled: true, Config: json.RawMessage(`{"turnstile_site_key":"site","turnstile_secret_key":"cf-secret"}`)})
+	created, err := mgr.Create(imodels.Inbox{Name: "Chat", Channel: ChannelLiveChat, Enabled: true, Config: json.RawMessage(`{"captcha_site_key":"site","captcha_secret_key":"cf-secret"}`)})
 	require.NoError(t, err)
 
 	storedSecret := func() string {
 		var stored string
-		require.NoError(t, db.Get(&stored, `SELECT config->>'turnstile_secret_key' FROM inboxes WHERE id = $1`, created.ID))
+		require.NoError(t, db.Get(&stored, `SELECT config->>'captcha_secret_key' FROM inboxes WHERE id = $1`, created.ID))
 		return stored
 	}
 	require.True(t, crypto.IsEncrypted(storedSecret()))
@@ -236,10 +236,10 @@ func TestTurnstileSecretOnUpdate(t *testing.T) {
 	require.NoError(t, err)
 	record, err := mgr.GetDBRecord(created.ID)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"turnstile_site_key":"site","turnstile_secret_key":"cf-secret"}`, string(record.Config))
+	require.JSONEq(t, `{"captcha_site_key":"site","captcha_secret_key":"cf-secret"}`, string(record.Config))
 
 	// Empty keys clear the secret.
-	created.Config = json.RawMessage(`{"turnstile_site_key":"","turnstile_secret_key":""}`)
+	created.Config = json.RawMessage(`{"captcha_site_key":"","captcha_secret_key":""}`)
 	_, err = mgr.Update(created.ID, created)
 	require.NoError(t, err)
 	require.Empty(t, storedSecret())

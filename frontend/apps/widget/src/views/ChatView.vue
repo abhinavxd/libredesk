@@ -60,14 +60,14 @@ import PreChatForm from '@widget/components/PreChatForm.vue'
 import ProactiveMessage from '@widget/components/ProactiveMessage.vue'
 
 import { useProactiveStore } from '@widget/store/proactive.js'
-import { cancelTurnstile } from '@widget/utils/turnstile.js'
+import { cancelCaptcha } from '@widget/utils/captcha.js'
 const proactive = useProactiveStore()
 const widgetStore = useWidgetStore()
 const userStore = useUserStore()
 const chatStore = useChatStore()
 const errorMessage = ref('')
 
-onBeforeUnmount(cancelTurnstile)
+onBeforeUnmount(cancelCaptcha)
 const messageInput = ref(null)
 const preChatFormSubmitted = ref(false)
 const isInitializing = ref(false)

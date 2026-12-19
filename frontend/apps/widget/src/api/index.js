@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { getTurnstileToken } from '@widget/utils/turnstile.js'
+import { getCaptchaToken, isCaptchaProvider } from '@widget/utils/captcha.js'
 
 let _sessionToken = ''
 let _visitorToken = ''
@@ -136,11 +136,13 @@ const getAvailableLanguages = () => http.get('/api/v1/lang')
 const exchangeJWTForSession = (jwt) => http.post('/api/v1/widget/chat/auth/exchange', { jwt })
 const getAuthMe = () => http.get('/api/v1/widget/chat/auth/me')
 const initChatConversation = async (data) => {
-  const siteKey = _stores?.widgetStore.config.turnstile_site_key
-  if (siteKey && _stores.userStore.isVisitor) {
+  const config = _stores?.widgetStore.config
+  if (isCaptchaProvider(config?.captcha_provider) && _stores.userStore.isVisitor) {
     // A failed check sends an empty token, and the server replies with the translated error.
-    const token = await getTurnstileToken(siteKey).catch(() => '')
-    data = { ...data, turnstile_token: token }
+    const token = await getCaptchaToken(config.captcha_provider, config.captcha_site_key).catch(
+      () => ''
+    )
+    data = { ...data, captcha_token: token }
   }
   return http.post('/api/v1/widget/chat/conversations/init', data)
 }

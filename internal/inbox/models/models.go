@@ -204,8 +204,8 @@ func (m *Inbox) ClearPasswords() error {
 		if err := json.Unmarshal(m.Config, &cfg); err != nil {
 			return err
 		}
-		if v, ok := cfg["turnstile_secret_key"].(string); ok && v != "" {
-			cfg["turnstile_secret_key"] = strings.Repeat(stringutil.PasswordDummy, 10)
+		if v, ok := cfg["captcha_secret_key"].(string); ok && v != "" {
+			cfg["captcha_secret_key"] = strings.Repeat(stringutil.PasswordDummy, 10)
 			cleared, err := json.Marshal(cfg)
 			if err != nil {
 				return err

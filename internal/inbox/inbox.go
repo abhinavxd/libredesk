@@ -507,9 +507,9 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			}
 			inbox.Secret = null.StringFrom(encryptedSecret)
 		}
-		inbox.Config, err = restoreMaskedTurnstileSecret(current.Config, inbox.Config)
+		inbox.Config, err = restoreMaskedCaptchaSecret(current.Config, inbox.Config)
 		if err != nil {
-			m.lo.Error("error restoring turnstile secret", "id", id, "error", err)
+			m.lo.Error("error restoring captcha secret", "id", id, "error", err)
 			return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 	case ChannelWhatsApp:
@@ -1020,7 +1020,7 @@ func (m *Manager) encryptInboxConfig(config json.RawMessage) (json.RawMessage, e
 		}
 	}
 
-	for _, fieldName := range []string{"access_token", "app_secret", "webhook_verify_token", "turnstile_secret_key"} {
+	for _, fieldName := range []string{"access_token", "app_secret", "webhook_verify_token", "captcha_secret_key"} {
 		if value, ok := cfg[fieldName].(string); ok && value != "" && !crypto.IsEncrypted(value) {
 			encrypted, err := crypto.Encrypt(value, m.encryptionKey)
 			if err != nil {
@@ -1096,7 +1096,7 @@ func (m *Manager) decryptInboxConfig(config json.RawMessage) (json.RawMessage, e
 		}
 	}
 
-	for _, fieldName := range []string{"access_token", "app_secret", "webhook_verify_token", "turnstile_secret_key"} {
+	for _, fieldName := range []string{"access_token", "app_secret", "webhook_verify_token", "captcha_secret_key"} {
 		if value, ok := cfg[fieldName].(string); ok && crypto.IsEncrypted(value) {
 			decrypted, err := crypto.Decrypt(value, m.encryptionKey)
 			if err != nil {
@@ -1157,18 +1157,18 @@ func normalizedAuthType(authType string) string {
 	return authType
 }
 
-// restoreMaskedTurnstileSecret puts the stored Turnstile secret back when the update still carries the masked placeholder.
-func restoreMaskedTurnstileSecret(current, update json.RawMessage) (json.RawMessage, error) {
+// restoreMaskedCaptchaSecret puts the stored captcha secret back when the update still carries the masked placeholder.
+func restoreMaskedCaptchaSecret(current, update json.RawMessage) (json.RawMessage, error) {
 	var currentCfg, updateCfg map[string]any
 	if err := json.Unmarshal(update, &updateCfg); err != nil {
 		return nil, err
 	}
-	if secret, _ := updateCfg["turnstile_secret_key"].(string); !strings.Contains(secret, stringutil.PasswordDummy) {
+	if secret, _ := updateCfg["captcha_secret_key"].(string); !strings.Contains(secret, stringutil.PasswordDummy) {
 		return update, nil
 	}
 	if err := json.Unmarshal(current, &currentCfg); err != nil {
 		return nil, err
 	}
-	updateCfg["turnstile_secret_key"] = currentCfg["turnstile_secret_key"]
+	updateCfg["captcha_secret_key"] = currentCfg["captcha_secret_key"]
 	return json.Marshal(updateCfg)
 }

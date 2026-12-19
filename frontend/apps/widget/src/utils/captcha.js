@@ -1,0 +1,103 @@
+const SCRIPT_TIMEOUT_MS = 10000
+const ONLOAD_CALLBACK = 'libredeskCaptchaLoaded'
+
+// Each provider has a script URL and a render function that draws one check into the box, reports a token or an error, and returns a cleanup function.
+const providers = {
+  // The box appears only when Cloudflare asks the visitor to click.
+  turnstile: {
+    scriptUrl: `https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=${ONLOAD_CALLBACK}`,
+    render: (box, siteKey, onToken, onError) => {
+      const id = window.turnstile.render(box, {
+        sitekey: siteKey,
+        appearance: 'interaction-only',
+        callback: onToken,
+        'error-callback': onError
+      })
+      return () => window.turnstile.remove(id)
+    }
+  },
+  hcaptcha: {
+    scriptUrl: `https://js.hcaptcha.com/1/api.js?render=explicit&onload=${ONLOAD_CALLBACK}`,
+    render: (box, siteKey, onToken, onError) => {
+      const id = window.hcaptcha.render(box, {
+        sitekey: siteKey,
+        size: 'invisible',
+        callback: onToken,
+        'error-callback': onError,
+        'chalexpired-callback': onError
+      })
+      window.hcaptcha.execute(id)
+      return () => window.hcaptcha.reset(id)
+    }
+  },
+  // recaptcha.net serves reCAPTCHA where google.com is blocked.
+  recaptcha: {
+    scriptUrl: `https://www.recaptcha.net/recaptcha/api.js?render=explicit&onload=${ONLOAD_CALLBACK}`,
+    render: (box, siteKey, onToken, onError) => {
+      const id = window.grecaptcha.render(box, {
+        sitekey: siteKey,
+        size: 'invisible',
+        callback: onToken,
+        'error-callback': onError
+      })
+      window.grecaptcha.execute(id)
+      return () => window.grecaptcha.reset(id)
+    }
+  }
+}
+
+const scriptLoading = {}
+let cancelPending = null
+
+// loadScript resolves once the provider's script calls the onload callback, which is when its render API is ready.
+function loadScript(provider) {
+  scriptLoading[provider] ||= new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    const fail = () => {
+      delete scriptLoading[provider]
+      script.remove()
+      reject(new Error('captcha script did not load'))
+    }
+    const timer = setTimeout(fail, SCRIPT_TIMEOUT_MS)
+    window[ONLOAD_CALLBACK] = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    script.src = providers[provider].scriptUrl
+    script.async = true
+    script.onerror = fail
+    document.head.appendChild(script)
+  })
+  return scriptLoading[provider]
+}
+
+export const isCaptchaProvider = (provider) => Object.hasOwn(providers, provider ?? '')
+
+// cancelCaptcha removes a check that is still waiting for the visitor.
+export function cancelCaptcha() {
+  cancelPending?.()
+}
+
+// getCaptchaToken runs one captcha check with the given provider and resolves with its single-use token.
+export async function getCaptchaToken(provider, siteKey) {
+  await loadScript(provider)
+  const box = document.createElement('div')
+  box.className = 'fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2'
+  document.body.appendChild(box)
+  return new Promise((resolve, reject) => {
+    let cleanup = () => {}
+    const finish = (settle, value) => {
+      cancelPending = null
+      cleanup()
+      box.remove()
+      settle(value)
+    }
+    cancelPending = () => finish(reject, new Error('captcha check cancelled'))
+    cleanup = providers[provider].render(
+      box,
+      siteKey,
+      (token) => finish(resolve, token),
+      () => finish(reject, new Error('captcha check failed'))
+    )
+  })
+}

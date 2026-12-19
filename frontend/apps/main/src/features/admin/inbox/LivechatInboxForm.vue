@@ -1467,28 +1467,51 @@
                 </FormGrid>
 
                 <FormGrid>
-                  <FormField v-slot="{ componentField }" name="config.turnstile_site_key">
+                  <FormField v-slot="{ componentField }" name="config.captcha_provider">
                     <FormItem>
-                      <FormLabel>{{ $t('admin.inbox.livechat.turnstile.siteKey') }}</FormLabel>
+                      <FormLabel>{{ $t('admin.inbox.livechat.captcha.provider') }}</FormLabel>
                       <FormControl>
-                        <Input type="text" v-bind="componentField" />
+                        <Select v-bind="componentField">
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">{{ $t('globals.terms.none') }}</SelectItem>
+                            <SelectItem
+                              v-for="provider in CAPTCHA_PROVIDERS"
+                              :key="provider.value"
+                              :value="provider.value"
+                            >
+                              {{ provider.label }}
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
                       </FormControl>
-                      <FormDescription>{{
-                        $t('admin.inbox.livechat.turnstile.siteKey.description')
-                      }}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   </FormField>
 
-                  <FormField v-slot="{ componentField }" name="config.turnstile_secret_key">
-                    <FormItem>
-                      <FormLabel>{{ $t('admin.inbox.livechat.turnstile.secretKey') }}</FormLabel>
-                      <FormControl>
-                        <Input type="password" v-bind="componentField" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  </FormField>
+                  <template v-if="form.values.config?.captcha_provider !== 'none'">
+                    <FormField v-slot="{ componentField }" name="config.captcha_site_key">
+                      <FormItem>
+                        <FormLabel>{{ $t('admin.inbox.livechat.captcha.siteKey') }}</FormLabel>
+                        <FormControl>
+                          <Input type="text" v-bind="componentField" />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    </FormField>
+
+                    <FormField v-slot="{ componentField }" name="config.captcha_secret_key">
+                      <FormItem>
+                        <FormLabel>{{ $t('admin.inbox.livechat.captcha.secretKey') }}</FormLabel>
+                        <FormControl>
+                          <Input type="password" v-bind="componentField" />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    </FormField>
+                  </template>
                 </FormGrid>
               </AccordionContent>
             </AccordionItem>
@@ -1610,6 +1633,13 @@ const LEGACY_TAB_SECTION = {
 }
 
 // Ordered: specific prefixes before the general-tab fallbacks.
+// Brand names stay untranslated.
+const CAPTCHA_PROVIDERS = [
+  { value: 'turnstile', label: 'Cloudflare Turnstile' },
+  { value: 'hcaptcha', label: 'hCaptcha' },
+  { value: 'recaptcha', label: 'Google reCAPTCHA' }
+]
+
 const FIELD_SECTION = [
   ['config.help', 'help'],
   ['config.campaign', 'campaigns'],
@@ -1844,8 +1874,9 @@ const form = useForm({
       direct_to_conversation: false,
       trusted_domains: '',
       blocked_ips: '',
-      turnstile_site_key: '',
-      turnstile_secret_key: '',
+      captcha_provider: 'none',
+      captcha_site_key: '',
+      captcha_secret_key: '',
       home_apps: [],
       visitors: {
         start_conversation_button_text: 'Start conversation',
@@ -2192,6 +2223,7 @@ watch(
           prechat_form: pc,
           campaigns: newValues.config?.campaigns || [],
           campaign_cooldown: newValues.config?.campaign_cooldown || '24h',
+          captcha_provider: newValues.config?.captcha_provider || 'none',
           help: newValues.config?.help || defaultWidgetHelp(),
           features: {
             ...newValues.config?.features,
