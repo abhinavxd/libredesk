@@ -190,13 +190,9 @@ func handleServeMedia(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// Public serve as is.
-	if !media.Private {
-		return serveMediaFile(r, app, uuid, &media)
-	}
-
-	// If accessed via signed URL, skip permission checks and serve file directly.
-	if authMethod == authMethodSignedURL {
+	// Widget clients fetch public images and signed attachments without agent credentials.
+	if !media.Private || authMethod == authMethodSignedURL {
+		allowWidgetOrigin(r.RequestCtx, app.widgetOrigins)
 		return serveMediaFile(r, app, uuid, &media)
 	}
 

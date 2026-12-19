@@ -139,6 +139,7 @@ type App struct {
 	contextLink        *contextlink.Manager
 	rateLimit          *ratelimit.Limiter
 	clientIPHeader     string
+	widgetOrigins      []string
 	redis              *redis.Client
 	db                 *sqlx.DB
 	importer           *importer.Importer
@@ -319,6 +320,7 @@ func main() {
 	var app = &App{
 		ctx:              ctx,
 		clientIPHeader:   ko.String("app.server.client_ip_header"),
+		widgetOrigins:    ko.Strings("cors.allowed_origins"),
 		lo:               lo,
 		fs:               fs,
 		sla:              sla,
