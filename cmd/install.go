@@ -79,7 +79,7 @@ func setSystemUserPass(ctx context.Context, db *sqlx.DB) {
 	if err := auth_.DestroyUserSessions(ctx, rd, id); err != nil {
 		log.Fatalf("error destroying system user sessions: %v", err)
 	}
-	fmt.Println("password updated successfully. Login with email 'System' and the new password.")
+	fmt.Println("password updated and two-factor authentication removed. Login with email 'System' and the new password.")
 }
 
 // checkSchema verifies if the DB schema is already installed by querying a table.

@@ -477,13 +477,12 @@ func (m *Manager) evaluatePendingSLAEvents(ctx context.Context) error {
 
 	var (
 		slaPolicyCache = make(map[int]models.SLAPolicy)
+		breaches       = make(map[int][]models.Breach)
 		settledConvIDs []int
 	)
 	for _, event := range slaEvents {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
+		if ctx.Err() != nil {
+			break
 		}
 
 		if event.DeadlineAt.IsZero() {
@@ -500,7 +499,12 @@ func (m *Manager) evaluatePendingSLAEvents(ctx context.Context) error {
 				m.lo.Error("error marking SLA event as breached", "error", err)
 				continue
 			}
-			m.sendBreachedWebhook(event.ConversationID, event.SlaPolicyID, event.Type, event.DeadlineAt)
+			breaches[event.ConversationID] = append(breaches[event.ConversationID], models.Breach{
+				SLAPolicyID: event.SlaPolicyID,
+				Metric:      event.Type,
+				DeadlineAt:  event.DeadlineAt,
+				BreachedAt:  time.Now().UTC(),
+			})
 			settledConvIDs = append(settledConvIDs, event.ConversationID)
 		}
 
@@ -532,8 +536,8 @@ func (m *Manager) evaluatePendingSLAEvents(ctx context.Context) error {
 		}
 	}
 
-	m.recomputeDeadlinesInBatches(settledConvIDs)
-	return nil
+	m.recomputeDeadlinesInBatches(settledConvIDs, breaches)
+	return ctx.Err()
 }
 
 // Run starts Applied SLA and SLA event evaluation loops in separate goroutines.
@@ -929,131 +933,119 @@ func (m *Manager) evaluatePendingSLAs(ctx context.Context) error {
 	if err := m.q.CloseSettledAppliedSLAs.SelectContext(ctx, &settledConvIDs); err != nil {
 		return fmt.Errorf("closing settled SLAs: %w", err)
 	}
-	m.recomputeDeadlinesInBatches(settledConvIDs)
+	m.recomputeDeadlinesInBatches(settledConvIDs, nil /** breaches **/)
 	if len(pendingSLAs) > 0 {
 		m.lo.Info("evaluated pending SLAs", "count", len(pendingSLAs))
 	}
 	return nil
 }
 
-// evaluateSLA stamps met/breached timestamps on an applied SLA and reports whether it recomputed the cached deadline, the terminal status column is left to close-settled-applied-slas.
+// evaluateSLA records metric outcomes and refreshes the conversation deadline before sending breach webhooks.
 func (m *Manager) evaluateSLA(appliedSLA models.AppliedSLA) (bool, error) {
 	m.lo.Debug("evaluating SLA", "conversation_id", appliedSLA.ConversationID, "applied_sla_id", appliedSLA.ID)
 	var changed bool
+	var breaches []models.Breach
 	checkDeadline := func(deadline time.Time, metAt null.Time, metric string) error {
 		if deadline.IsZero() {
 			return nil
 		}
-
-		now := time.Now()
-		if !metAt.Valid && now.After(deadline) {
-			m.lo.Debug("SLA breached as current time is after deadline", "deadline", deadline, "now", now, "metric", metric)
-			if err := m.handleSLABreach(appliedSLA, metric, deadline); err != nil {
-				return fmt.Errorf("updating SLA breach timestamp: %w", err)
+		m.lo.Debug("checking deadline", "deadline", deadline, "met_at", metAt.Time, "metric", metric)
+		now := time.Now().UTC()
+		if !metAt.Valid && !now.After(deadline) {
+			return nil
+		}
+		if metAt.Valid && !metAt.Time.After(deadline) {
+			if _, err := m.q.UpdateAppliedSLAMetAt.Exec(appliedSLA.ID, metric); err != nil {
+				return fmt.Errorf("updating SLA met: %w", err)
 			}
 			changed = true
 			return nil
 		}
 
-		if metAt.Valid {
-			if metAt.Time.After(deadline) {
-				m.lo.Debug("SLA breached as met_at is after deadline", "deadline", deadline, "met_at", metAt.Time, "metric", metric)
-				if err := m.handleSLABreach(appliedSLA, metric, deadline); err != nil {
-					return fmt.Errorf("updating SLA breach: %w", err)
-				}
-				changed = true
-			} else {
-				m.lo.Debug("SLA type met", "deadline", deadline, "met_at", metAt.Time, "metric", metric)
-				if _, err := m.q.UpdateAppliedSLAMetAt.Exec(appliedSLA.ID, metric); err != nil {
-					return fmt.Errorf("updating SLA met: %w", err)
-				}
-				changed = true
-			}
+		res, err := m.q.UpdateAppliedSLABreachedAt.Exec(appliedSLA.ID, metric)
+		if err != nil {
+			return fmt.Errorf("updating SLA breach: %w", err)
 		}
+		if rows, _ := res.RowsAffected(); rows == 0 {
+			return nil
+		}
+		changed = true
+		breaches = append(breaches, models.Breach{
+			SLAPolicyID: appliedSLA.SLAPolicyID,
+			Metric:      metric,
+			DeadlineAt:  deadline,
+			BreachedAt:  now,
+		})
 		return nil
 	}
 
-	// If first response is not breached and not met, check the deadline and set them.
 	if !appliedSLA.FirstResponseBreachedAt.Valid && !appliedSLA.FirstResponseMetAt.Valid {
-		m.lo.Debug("checking deadline", "deadline", appliedSLA.FirstResponseDeadlineAt.Time, "met_at", appliedSLA.ConversationFirstResponseAt.Time, "metric", MetricFirstResponse)
 		if err := checkDeadline(appliedSLA.FirstResponseDeadlineAt.Time, appliedSLA.ConversationFirstResponseAt, MetricFirstResponse); err != nil {
-			return changed, err
+			return false, err
 		}
 	}
 
-	// If resolution is not breached and not met, check the deadine and set them.
+	// A resolution error must not discard a first response breach already recorded.
+	var resolutionErr error
 	if !appliedSLA.ResolutionBreachedAt.Valid && !appliedSLA.ResolutionMetAt.Valid {
-		m.lo.Debug("checking deadline", "deadline", appliedSLA.ResolutionDeadlineAt.Time, "met_at", appliedSLA.ConversationResolvedAt.Time, "metric", MetricResolution)
-		if err := checkDeadline(appliedSLA.ResolutionDeadlineAt.Time, appliedSLA.ConversationResolvedAt, MetricResolution); err != nil {
-			return changed, err
-		}
+		resolutionErr = checkDeadline(appliedSLA.ResolutionDeadlineAt.Time, appliedSLA.ConversationResolvedAt, MetricResolution)
 	}
-
-	// Nothing transitioned, skip the recompute writes that would otherwise run every tick.
 	if !changed {
-		return false, nil
+		return false, resolutionErr
 	}
 
-	if err := m.RecomputeConversationNextSLADeadline(appliedSLA.ConversationID); err != nil {
-		return true, fmt.Errorf("setting conversation next SLA deadline: %w", err)
+	err := m.RecomputeConversationNextSLADeadline(appliedSLA.ConversationID)
+	if err != nil {
+		err = fmt.Errorf("setting conversation next SLA deadline: %w", err)
+	} else {
+		m.sendBreachedWebhooks(appliedSLA.ConversationID, breaches)
 	}
-
-	return true, nil
+	var scheduleErr error
+	if len(breaches) > 0 {
+		scheduleErr = m.scheduleBreachNotifications(appliedSLA, breaches)
+	}
+	return true, errors.Join(resolutionErr, err, scheduleErr)
 }
 
-// handleSLABreach processes a breach for the given SLA metric on an applied SLA.
-// It updates the breach timestamp and schedules breach notifications if applicable.
-func (m *Manager) handleSLABreach(appliedSLA models.AppliedSLA, metric string, deadline time.Time) error {
-	res, err := m.q.UpdateAppliedSLABreachedAt.Exec(appliedSLA.ID, metric)
-	if err != nil {
-		return err
-	}
-	if rows, _ := res.RowsAffected(); rows == 0 {
-		return nil
-	}
-	m.sendBreachedWebhook(appliedSLA.ConversationID, appliedSLA.SLAPolicyID, metric, deadline)
-
-	// Schedule notification for the breach if there are any.
+// scheduleBreachNotifications schedules only the metrics newly breached in this evaluation.
+func (m *Manager) scheduleBreachNotifications(appliedSLA models.AppliedSLA, breaches []models.Breach) error {
 	sla, err := m.Get(appliedSLA.SLAPolicyID)
 	if err != nil {
-		m.lo.Error("error fetching SLA for scheduling breach notification", "error", err)
-		return err
+		return fmt.Errorf("fetching SLA for scheduling breach notification: %w", err)
 	}
-
-	var firstResponse, resolution null.Time
-	if metric == MetricFirstResponse {
-		firstResponse = null.TimeFrom(time.Now())
-	} else if metric == MetricResolution {
-		resolution = null.TimeFrom(time.Now())
+	var times Breaches
+	for _, breach := range breaches {
+		switch breach.Metric {
+		case MetricFirstResponse:
+			times.FirstResponse = null.TimeFrom(breach.BreachedAt)
+		case MetricResolution:
+			times.Resolution = null.TimeFrom(breach.BreachedAt)
+		}
 	}
-
-	// Create notification schedule.
-	m.createNotificationSchedule(sla.Notifications, appliedSLA.ID, null.Int{}, Deadlines{}, Breaches{
-		FirstResponse: firstResponse,
-		Resolution:    resolution,
-	})
-
+	m.createNotificationSchedule(sla.Notifications, appliedSLA.ID, null.Int{}, Deadlines{}, times)
 	return nil
 }
 
-func (m *Manager) sendBreachedWebhook(conversationID, slaPolicyID int, metric string, deadline time.Time) {
+func (m *Manager) sendBreachedWebhooks(conversationID int, breaches []models.Breach) {
 	if m.conversationStore == nil {
 		return
 	}
-	m.conversationStore.SendSLABreachedWebhook(conversationID, models.Breach{
-		SLAPolicyID: slaPolicyID,
-		Metric:      metric,
-		DeadlineAt:  deadline,
-		BreachedAt:  time.Now().UTC(),
-	})
+	for _, breach := range breaches {
+		m.conversationStore.SendSLABreachedWebhook(conversationID, breach)
+	}
 }
 
-// recomputeDeadlinesInBatches recomputes in fixed-size batches to bound the row lock each transaction holds.
-func (m *Manager) recomputeDeadlinesInBatches(conversationIDs []int) {
+// recomputeDeadlinesInBatches limits row locks and sends webhooks only for successfully refreshed conversations.
+func (m *Manager) recomputeDeadlinesInBatches(conversationIDs []int, breaches map[int][]models.Breach) {
 	for start := 0; start < len(conversationIDs); start += deadlineRecomputeBatchSize {
 		batch := conversationIDs[start:min(start+deadlineRecomputeBatchSize, len(conversationIDs))]
 		if err := m.RecomputeConversationNextSLADeadline(batch...); err != nil {
 			m.lo.Error("error updating conversation next SLA deadlines", "conversation_ids", batch, "error", err)
+			continue
+		}
+		for _, id := range batch {
+			m.sendBreachedWebhooks(id, breaches[id])
+			delete(breaches, id)
 		}
 	}
 }

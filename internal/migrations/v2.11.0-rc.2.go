@@ -27,5 +27,21 @@ func V2_11_0_RC2(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 			return err
 		}
 	}
-	return nil
+
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS user_two_factor (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    secret TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    last_step BIGINT NOT NULL DEFAULT -1,
+    recovery_hashes TEXT[] NOT NULL DEFAULT '{}',
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    setup_expires_at TIMESTAMPTZ NOT NULL
+);`)
+	if err != nil {
+		return err
+	}
+
+	_, err = db.Exec(`INSERT INTO settings (key, value) VALUES ('security.require_two_factor', 'false'::jsonb) ON CONFLICT (key) DO NOTHING;`)
+	return err
 }

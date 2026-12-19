@@ -33,9 +33,10 @@ func (m *Manager) automatedEmailRecipients(conv models.Conversation, inb imodels
 	}
 
 	var meta struct {
-		From []string `json:"from"`
-		To   []string `json:"to"`
-		CC   []string `json:"cc"`
+		ContactAddress string   `json:"contact_address"`
+		From           []string `json:"from"`
+		To             []string `json:"to"`
+		CC             []string `json:"cc"`
 	}
 	if err := json.Unmarshal(message.Meta, &meta); err != nil {
 		return nil, nil, fmt.Errorf("decoding latest email recipients: %w", err)
@@ -45,6 +46,10 @@ func (m *Manager) automatedEmailRecipients(conv models.Conversation, inb imodels
 	for _, alias := range inb.Aliases {
 		inboxAddresses = append(inboxAddresses, alias.Email)
 	}
-	to, cc = stringutil.ComputeRecipients(meta.From, meta.To, meta.CC, contact, message.Type == models.MessageIncoming, inboxAddresses...)
+	incoming := message.Type == models.MessageIncoming
+	if incoming && meta.ContactAddress != "" {
+		meta.From = []string{meta.ContactAddress}
+	}
+	to, cc = stringutil.ComputeRecipients(meta.From, meta.To, meta.CC, contact, incoming, inboxAddresses...)
 	return to, cc, nil
 }

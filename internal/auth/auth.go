@@ -377,36 +377,11 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code strin
 
 // SaveSession creates and sets a session (post successful login/auth).
 func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
-	a.sessionMu.RLock()
-	defer a.sessionMu.RUnlock()
+	return a.saveSession(user, r, false)
+}
 
-	sess, err := a.sess.NewSession(r, r)
-	if err != nil {
-		a.logger.Error("error creating login session", "user_id", user.ID, "error", err)
-		return err
-	}
-
-	indexKey := userSessionKeyPrefix + strconv.Itoa(user.ID)
-	p := a.rd.TxPipeline()
-	p.SAdd(r.RequestCtx, indexKey, sess.ID())
-	p.ExpireNX(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
-	p.ExpireGT(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
-	if _, err := p.Exec(r.RequestCtx); err != nil {
-		a.logger.Error("error indexing login session", "user_id", user.ID, "error", err)
-		return err
-	}
-
-	if err := sess.SetMulti(map[string]any{
-		"id":         user.ID,
-		"indexed":    true,
-		"email":      user.Email,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
-	}); err != nil {
-		a.logger.Error("error setting login session", "user_id", user.ID, "error", err)
-		return err
-	}
-	return nil
+func (a *Auth) SaveTwoFactorSession(user amodels.User, r *fastglue.Request) error {
+	return a.saveSession(user, r, true)
 }
 
 // SetSessionValues preserves an existing session and creates one only when the browser has no valid session.
@@ -553,6 +528,43 @@ func (a *Auth) DestroyUserSessions(ctx context.Context, userID int) error {
 	if err := DestroyUserSessions(ctx, a.rd, userID); err != nil {
 		a.logger.Error("error destroying user sessions", "user_id", userID, "error", err)
 		return envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+func (a *Auth) saveSession(user amodels.User, r *fastglue.Request, twoFactorVerified bool) error {
+	a.sessionMu.RLock()
+	defer a.sessionMu.RUnlock()
+
+	sess, err := a.sess.NewSession(r, r)
+	if err != nil {
+		a.logger.Error("error creating login session", "user_id", user.ID, "error", err)
+		return err
+	}
+
+	indexKey := userSessionKeyPrefix + strconv.Itoa(user.ID)
+	p := a.rd.TxPipeline()
+	p.SAdd(r.RequestCtx, indexKey, sess.ID())
+	p.ExpireNX(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
+	p.ExpireGT(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
+	if _, err := p.Exec(r.RequestCtx); err != nil {
+		a.logger.Error("error indexing login session", "user_id", user.ID, "error", err)
+		return err
+	}
+
+	values := map[string]any{
+		"id":         user.ID,
+		"indexed":    true,
+		"email":      user.Email,
+		"first_name": user.FirstName,
+		"last_name":  user.LastName,
+	}
+	if twoFactorVerified {
+		values["two_factor_verified_at"] = time.Now().UTC().Format(time.RFC3339)
+	}
+	if err := sess.SetMulti(values); err != nil {
+		a.logger.Error("error setting login session", "user_id", user.ID, "error", err)
+		return err
 	}
 	return nil
 }
