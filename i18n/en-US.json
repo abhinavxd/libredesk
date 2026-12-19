@@ -331,6 +331,9 @@
   "admin.inbox.livechat.blockedIPs.description": "Enter IP addresses or CIDR ranges to block, one per line. Blocked IPs will be denied access to the widget.",
   "admin.inbox.livechat.blockedIPs.list": "IP block list",
   "admin.inbox.livechat.campaignInvalid": "Proactive message `{name}` is invalid: {field}",
+  "admin.inbox.livechat.captcha.keysRequired": "Enter both captcha keys, or set the captcha to None.",
+  "admin.inbox.livechat.captcha.secretKey": "Captcha secret key",
+  "admin.inbox.livechat.captcha.siteKey": "Captcha site key",
   "admin.inbox.livechat.chatIntroduction": "Chat introduction",
   "admin.inbox.livechat.chatReplyExpectationMessage": "Chat reply expectation message",
   "admin.inbox.livechat.chatReplyExpectationMessage.description": "Message shown to during business hours about expected reply times.",
@@ -1165,6 +1168,7 @@
   "globals.terms.button": "Button | Buttons",
   "globals.terms.buttonText": "Button text",
   "globals.terms.callbackURL": "Callback URL",
+  "globals.terms.captcha": "Captcha",
   "globals.terms.category": "Category",
   "globals.terms.channel": "Channel",
   "globals.terms.clear": "Clear",
@@ -1898,5 +1902,6 @@
   "widget.replyTeam": "Route replies to team",
   "widget.searchArticles": "Search for help",
   "widget.showHelpTab": "Show Help tab",
-  "widget.urlPatternsHint": "One URL or path per line. Use * to match any characters. Empty includes match every page."
+  "widget.urlPatternsHint": "One URL or path per line. Use * to match any characters. Empty includes match every page.",
+  "widget.verificationFailed": "Verification failed. Your message was not sent. Try again."
 }
