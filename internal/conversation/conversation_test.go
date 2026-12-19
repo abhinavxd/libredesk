@@ -27,6 +27,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	vmodels "github.com/abhinavxd/libredesk/internal/view/models"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/abhinavxd/libredesk/internal/whatsapp"
 	"github.com/abhinavxd/libredesk/internal/ws"
@@ -874,6 +875,62 @@ func TestUnassignOpenUnassignsEachOpenConversation(t *testing.T) {
 	}
 	if len(webhooks.events) != 2 {
 		t.Fatalf("unassigned events = %d, want none added for conversations left alone", len(webhooks.events))
+	}
+}
+
+func TestViewTimestampFilters(t *testing.T) {
+	m, conv, agent := automationActionFixture(t, "view_timestamps")
+	m.settingsStore = stubSettingsStore{}
+	db := m.db
+
+	var policy, applied int
+	require.NoError(t, db.Get(&policy, `INSERT INTO sla_policies (name, first_response_time, resolution_time)
+		VALUES ('Support', '1h', '4h') RETURNING id`))
+	// A breach under a replaced policy must not match the current policy.
+	db.MustExec(`INSERT INTO applied_slas (conversation_id, sla_policy_id, status, created_at, resolution_breached_at)
+		VALUES ($1, $2, 'breached', NOW() - INTERVAL '3 days', NOW() - INTERVAL '2 days')`, conv.ID, policy)
+	require.NoError(t, db.Get(&applied, `INSERT INTO applied_slas (conversation_id, sla_policy_id, first_response_breached_at)
+		VALUES ($1, $2, NOW() - INTERVAL '2 hours') RETURNING id`, conv.ID, policy))
+	db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, status, deadline_at, breached_at)
+		VALUES ($1, $2, 'next_response', 'breached', NOW() - INTERVAL '90 minutes', NOW() - INTERVAL '90 minutes'),
+		       ($1, $2, 'next_response', 'breached', NOW() - INTERVAL '30 minutes', NOW() - INTERVAL '30 minutes'),
+		       ($1, $2, 'next_response', 'pending', NOW() + INTERVAL '30 minutes', NULL)`, applied, policy)
+	db.MustExec(`UPDATE conversations SET first_reply_at = NOW() - INTERVAL '2 hours', last_resolved_at = NOW() WHERE id = $1`, conv.ID)
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, type, status, sender_id, sender_type, created_at)
+		VALUES ($1, 'incoming', 'received', $2, 'contact', NOW() - INTERVAL '2 hours'),
+		       ($1, 'outgoing', 'sent', $3, 'agent', NOW())`, conv.ID, conv.ContactID, agent.ID)
+	db.MustExec(`INSERT INTO csat_responses (conversation_id, rating, response_timestamp) VALUES ($1, 2, NOW()), ($1, 0, NULL)`, conv.ID)
+	db.MustExec(`WITH assistant AS (INSERT INTO ai_assistants (user_id) VALUES ($1) RETURNING id)
+		INSERT INTO ai_agent_events (assistant_id, conversation_id, type, created_at)
+		SELECT id, $2, 'handoff', NOW() - INTERVAL '2 hours' FROM assistant`, agent.ID, conv.ID)
+
+	for _, tc := range []struct {
+		field, operator, value string
+		want                   int
+	}{
+		{"first_reply_at", "older than", "1h", 1},
+		{"last_resolved_at", "within the last", "1h", 1},
+		{"last_incoming_at", "older than", "1h", 1},
+		{"csat_responded_at", "within the last", "1h", 1},
+		{"last_ai_handoff_at", "older than", "1h", 1},
+		{"first_response_breached_at", "set", "", 1},
+		{"next_response_breached_at", "within the last", "1h", 1},
+		{"next_response_breached_at", "older than", "1h", 0},
+		{"resolution_breached_at", "not set", "", 1},
+		{"resolution_breached_at", "set", "", 0},
+	} {
+		t.Run(tc.field+"/"+tc.operator, func(t *testing.T) {
+			filter := fmt.Sprintf(`[{"model":"conversations","field":%q,"operator":%q,"value":%q}]`, tc.field, tc.operator, tc.value)
+			require.NoError(t, m.ValidateListFilters(filter))
+			lists := []string{models.AllConversations}
+			rows, err := m.GetViewConversationsList(agent.ID, agent.ID, nil /** teamIDs **/, lists, "desc", "conversations.created_at", filter, 1 /** page **/, 25 /** pageSize **/)
+			require.NoError(t, err)
+			require.Len(t, rows, tc.want)
+			view := vmodels.View{ID: 1, Filters: json.RawMessage(filter)}
+			count, err := m.GetViewCount(agent.ID, []string{am.PermConversationsReadAll}, nil /** teamIDs **/, view)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, count)
+		})
 	}
 }
 

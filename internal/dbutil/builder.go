@@ -83,23 +83,13 @@ func (n FilterNode) isEmpty() bool {
 // AllowedFields is a map of model names to a list of allowed fields for that model.
 type AllowedFields map[string][]string
 
-// FieldRenderer renders a leaf condition for a field that does not map to a plain column,
-// e.g. conversation tags rendered as a subquery. paramIndex is the next positional placeholder.
-type FieldRenderer func(operator, value string, paramIndex int) (string, []any, error)
-
-// FieldRenderers maps model -> field -> renderer.
+// FieldRenderers maps each model and field to its SQL definition.
 type FieldRenderers map[string]map[string]FieldRenderer
 
-func (r FieldRenderers) get(model, field string) (FieldRenderer, bool) {
-	if r == nil {
-		return nil, false
-	}
-	fields, ok := r[model]
-	if !ok {
-		return nil, false
-	}
-	fn, ok := fields[field]
-	return fn, ok
+// FieldRenderer supplies a timestamp expression for date comparisons or renders a complete condition.
+type FieldRenderer struct {
+	Timestamp string
+	Render    func(operator, value string, paramIndex int) (string, []any, error)
 }
 
 // BuildPaginatedQuery builds a paginated query from the given base query, existing arguments, pagination options, filters JSON, allowed fields, and optional custom field renderers.
@@ -324,8 +314,9 @@ func buildNode(node FilterNode, args *[]any, next *int, allowedFields AllowedFie
 }
 
 func buildLeaf(f FilterNode, args *[]any, next *int, allowedFields AllowedFields, renderers FieldRenderers, loc string) (string, error) {
-	if render, ok := renderers.get(f.Model, f.Field); ok {
-		sql, rArgs, err := render(f.Operator, f.Value, *next)
+	renderer := renderers[f.Model][f.Field]
+	if renderer.Render != nil {
+		sql, rArgs, err := renderer.Render(f.Operator, f.Value, *next)
 		if err != nil {
 			return "", err
 		}
@@ -334,26 +325,25 @@ func buildLeaf(f FilterNode, args *[]any, next *int, allowedFields AllowedFields
 		return sql, nil
 	}
 
-	modelFields, ok := allowedFields[f.Model]
-	if !ok {
-		return "", fmt.Errorf("invalid model: %s", f.Model)
-	}
-	if !slices.Contains(modelFields, f.Field) {
-		return "", fmt.Errorf("invalid field: %s for model: %s", f.Field, f.Model)
+	field := renderer.Timestamp
+	if field == "" {
+		modelFields, ok := allowedFields[f.Model]
+		if !ok {
+			return "", fmt.Errorf("invalid model: %s", f.Model)
+		}
+		if !slices.Contains(modelFields, f.Field) {
+			return "", fmt.Errorf("invalid field: %s for model: %s", f.Field, f.Model)
+		}
+		field = f.Model + "." + f.Field
 	}
 
 	if valueRequiredOperators[f.Operator] && strings.TrimSpace(f.Value) == "" {
 		return "", fmt.Errorf("operator %q requires a value", f.Operator)
 	}
 
-	field := fmt.Sprintf("%s.%s", f.Model, f.Field)
-
 	switch f.Operator {
 	case "older than", "within the last", "within the next":
-		switch field {
-		case "conversations.created_at", "conversations.waiting_since", "conversations.last_message_at",
-			"conversations.last_interaction_at", "conversations.next_sla_deadline_at", "conversations.snoozed_until":
-		default:
+		if renderer.Timestamp == "" {
 			return "", fmt.Errorf("operator %q requires a timestamp field", f.Operator)
 		}
 

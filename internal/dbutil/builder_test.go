@@ -15,7 +15,8 @@ var testAllowed = AllowedFields{
 
 var testRenderers = FieldRenderers{
 	"conversations": {
-		"tags": func(operator, value string, paramIndex int) (string, []any, error) {
+		"created_at": {Timestamp: "conversations.created_at"},
+		"tags": {Render: func(operator, value string, paramIndex int) (string, []any, error) {
 			switch operator {
 			case "contains":
 				return fmt.Sprintf("conversations.id IN (SELECT conversation_id FROM conversation_tags WHERE tag_id = ANY($%d::int[]))", paramIndex), []any{value}, nil
@@ -24,7 +25,7 @@ var testRenderers = FieldRenderers{
 			default:
 				return "", nil, fmt.Errorf("bad tag op")
 			}
-		},
+		}},
 	},
 }
 

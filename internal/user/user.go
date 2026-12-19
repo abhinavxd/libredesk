@@ -740,7 +740,7 @@ func (u *Manager) makeUserListQuery(page, pageSize int, userTypes []string, orde
 	}, filtersJSON, dbutil.AllowedFields{
 		"users": {"email", "phone_number", "created_at", "updated_at"},
 	}, dbutil.FieldRenderers{
-		"users": {"full_name": renderUserFullNameFilter},
+		"users": {"full_name": {Render: renderUserFullNameFilter}},
 	})
 }
 
