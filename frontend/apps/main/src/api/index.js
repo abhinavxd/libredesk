@@ -9,6 +9,9 @@ const http = axios.create({
 // LLM calls can take 30-40s+, well past the default request timeout.
 const AI_TIMEOUT = 120000
 
+// Microsoft credential validation can take 15 seconds before the inbox is saved and reloaded.
+const INBOX_SAVE_TIMEOUT = 30000
+
 function getCSRFToken () {
   const name = 'csrf_token='
   const cookies = document.cookie.split(';')
@@ -67,8 +70,8 @@ const updateCustomAttribute = (id, data) =>
     }
   })
 const deleteCustomAttribute = (id) => http.delete(`/api/v1/custom-attributes/${id}`)
-const searchConversations = (params) => http.get('/api/v1/conversations/search', { params })
-const searchMessages = (params) => http.get('/api/v1/messages/search', { params })
+const searchConversations = (params) => http.get('/api/v1/search/conversations', { params })
+const searchMessages = (params) => http.get('/api/v1/search/messages', { params })
 const searchContacts = (params) => http.get('/api/v1/contacts/search', { params })
 const getEmailNotificationSettings = () => http.get('/api/v1/settings/notifications/email')
 const updateEmailNotificationSettings = (data) =>
@@ -162,6 +165,7 @@ const login = (data) => http.post(`/api/v1/auth/login`, data, {
     'Content-Type': 'application/json'
   }
 })
+const logout = () => http.post(`/api/v1/auth/logout`)
 const getAutomationRules = (type) =>
   http.get(`/api/v1/automations/rules`, {
     params: { type: type }
@@ -210,6 +214,12 @@ const updateRole = (id, data) =>
 const deleteRole = (id) => http.delete(`/api/v1/roles/${id}`)
 const getContacts = (params) => http.get('/api/v1/contacts', { params })
 const getContact = (id) => http.get(`/api/v1/contacts/${id}`)
+const createContact = (data) =>
+  http.post('/api/v1/contacts', data, {
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
 const updateContact = (id, data) =>
   http.put(`/api/v1/contacts/${id}`, data, {
     headers: {
@@ -307,12 +317,14 @@ const removeAssignee = (uuid, assignee_type) =>
   http.put(`/api/v1/conversations/${uuid}/assignee/${assignee_type}/remove`)
 const updateContactCustomAttribute = (uuid, data) =>
   http.put(`/api/v1/conversations/${uuid}/contacts/custom-attributes`, data, {
+    params: { merge: true },
     headers: {
       'Content-Type': 'application/json'
     }
   })
 const updateConversationCustomAttribute = (uuid, data) =>
   http.put(`/api/v1/conversations/${uuid}/custom-attributes`, data, {
+    params: { merge: true },
     headers: {
       'Content-Type': 'application/json'
     }
@@ -335,7 +347,7 @@ const updateConversationPriority = (uuid, data) =>
       'Content-Type': 'application/json'
     }
   })
-const updateAssigneeLastSeen = (uuid) => http.put(`/api/v1/conversations/${uuid}/last-seen`)
+const updateAssigneeLastSeen = (uuid, messageUUID) => http.put(`/api/v1/conversations/${uuid}/last-seen`, { message_uuid: messageUUID })
 const markConversationAsUnread = (uuid) => http.put(`/api/v1/conversations/${uuid}/mark-unread`)
 const getConversationMessage = (cuuid, uuid) =>
   http.get(`/api/v1/conversations/${cuuid}/messages/${uuid}`)
@@ -354,6 +366,11 @@ const sendMessage = (uuid, data) =>
 const getConversation = (uuid) => http.get(`/api/v1/conversations/${uuid}`, { abortOnRoute: true })
 const getConversationTranscript = (uuid) =>
   http.get(`/api/v1/conversations/${uuid}/transcript`, { responseType: 'blob' })
+const getTranscriptTemplate = () =>
+  http.get('/static/public/static/transcript.html', {
+    responseType: 'text',
+    headers: { 'Cache-Control': 'no-cache' }
+  })
 const getContactPageVisits = (uuid) => http.get(`/api/v1/conversations/${uuid}/page-visits`, { abortOnRoute: true })
 const getMacrosCompact = (params) => http.get('/api/v1/macros/compact', { params })
 const searchMacros = (params) => http.get('/api/v1/macros/search', { params })
@@ -407,6 +424,7 @@ const getLanguage = (lang) => http.get(`/api/v1/lang/${lang}`)
 const getAvailableLanguages = () => http.get('/api/v1/lang')
 const createInbox = (data) =>
   http.post('/api/v1/inboxes', data, {
+    timeout: INBOX_SAVE_TIMEOUT,
     headers: {
       'Content-Type': 'application/json'
     }
@@ -416,11 +434,32 @@ const getInbox = (id) => http.get(`/api/v1/inboxes/${id}`)
 const toggleInbox = (id) => http.put(`/api/v1/inboxes/${id}/toggle`)
 const updateInbox = (id, data) =>
   http.put(`/api/v1/inboxes/${id}`, data, {
+    timeout: INBOX_SAVE_TIMEOUT,
     headers: {
       'Content-Type': 'application/json'
     }
   })
 const deleteInbox = (id) => http.delete(`/api/v1/inboxes/${id}`)
+const verifyInboxAlias = (id, data) => http.post(`/api/v1/inboxes/${id}/aliases/verify`, data)
+
+const getWhatsAppTemplates = (inboxId) =>
+  http.get('/api/v1/whatsapp/templates', { params: { inbox_id: inboxId } })
+const getWhatsAppTemplate = (id) => http.get(`/api/v1/whatsapp/templates/${id}`)
+const updateWhatsAppTemplate = (id, data) =>
+  http.put(`/api/v1/whatsapp/templates/${id}`, data, {
+    headers: { 'Content-Type': 'application/json' }
+  })
+const createWhatsAppTemplate = (data) =>
+  http.post('/api/v1/whatsapp/templates', data, {
+    headers: { 'Content-Type': 'application/json' }
+  })
+const deleteWhatsAppTemplate = (id) => http.delete(`/api/v1/whatsapp/templates/${id}`)
+const syncWhatsAppTemplates = (inboxId) =>
+  http.post(`/api/v1/whatsapp/templates/sync?inbox_id=${inboxId}`, {})
+const getWhatsAppOpenConversation = (contactId, inboxId) =>
+  http.get(`/api/v1/whatsapp/contacts/${contactId}/open-conversation`, {
+    params: { inbox_id: inboxId }
+  })
 const saveDraft = (uuid, type, data) =>
   http.post(`/api/v1/conversations/${uuid}/draft`, { ...data, type }, {
     headers: {
@@ -465,6 +504,10 @@ const updateSharedView = (id, data) =>
 const deleteSharedView = (id) => http.delete(`/api/v1/shared-views/${id}`)
 
 const getAiPrompts = () => http.get('/api/v1/ai/prompts')
+const getAIPrompt = (id) => http.get(`/api/v1/ai/prompts/${id}`)
+const createAIPrompt = (data) => http.post('/api/v1/ai/prompts', data)
+const updateAIPrompt = (id, data) => http.put(`/api/v1/ai/prompts/${id}`, data)
+const deleteAIPrompt = (id) => http.delete(`/api/v1/ai/prompts/${id}`)
 const aiCompletion = (data) => http.post('/api/v1/ai/completion', data, {
   timeout: AI_TIMEOUT,
   headers: {
@@ -513,6 +556,10 @@ const aiGenerateReply = (data) => http.post('/api/v1/ai/generate-reply', data, {
 const aiSummarizeConversation = (data) => http.post('/api/v1/ai/summarize', data, { timeout: AI_TIMEOUT })
 const aiSuggestTags = (data) => http.post('/api/v1/ai/suggest-tags', data, { timeout: AI_TIMEOUT })
 const aiCopilot = (data) => http.post('/api/v1/ai/copilot', data, { timeout: AI_TIMEOUT })
+const approveAIToolRun = (id) =>
+  http.post(`/api/v1/ai/tool-runs/${id}/approve`, {}, { timeout: AI_TIMEOUT })
+const declineAIToolRun = (id) =>
+  http.post(`/api/v1/ai/tool-runs/${id}/decline`, {}, { timeout: AI_TIMEOUT })
 const getCopilotMessages = (conversationUUID) =>
   http.get('/api/v1/ai/copilot/messages', { params: { conversation_uuid: conversationUUID } })
 const clearCopilotMessages = (conversationUUID) =>
@@ -524,10 +571,10 @@ const createHelpCenter = (data) => http.post('/api/v1/help-centers', data)
 const updateHelpCenter = (id, data) => http.put(`/api/v1/help-centers/${id}`, data)
 const deleteHelpCenter = (id) => http.delete(`/api/v1/help-centers/${id}`)
 const toggleHelpCenter = (id) => http.put(`/api/v1/help-centers/${id}/toggle`)
-const previewHelpCenter = (id, data, page) =>
+const previewHelpCenter = (id, data, page, theme) =>
   http.post(`/api/v1/help-centers/${id}/preview`, data, {
     responseType: 'text',
-    params: page ? { page } : {}
+    params: { ...(page ? { page } : {}), ...(theme ? { theme } : {}) }
   })
 const getHelpCenterTree = (id, locale) =>
   http.get(`/api/v1/help-centers/${id}/tree`, { params: locale ? { locale } : {} })
@@ -552,6 +599,12 @@ const updateArticle = (id, data) => http.put(`/api/v1/articles/${id}`, data)
 const deleteArticle = (collectionId, id) =>
   http.delete(`/api/v1/collections/${collectionId}/articles/${id}`)
 const updateArticleStatus = (id, data) => http.put(`/api/v1/articles/${id}/status`, data)
+const unlinkArticleTranslation = (id) => http.put(`/api/v1/articles/${id}/unlink-translation`)
+const linkArticleTranslation = (id, data) => http.put(`/api/v1/articles/${id}/link-translation`, data)
+const getLinkableArticles = (helpCenterId, excludeLocale) =>
+  http.get(`/api/v1/help-centers/${helpCenterId}/linkable-articles`, {
+    params: { exclude_locale: excludeLocale }
+  })
 const getHelpCenterInsights = (id) => http.get(`/api/v1/help-centers/${id}/insights`)
 const getContactNotes = (id) => http.get(`/api/v1/contacts/${id}/notes`)
 const createContactNote = (id, data) => http.post(`/api/v1/contacts/${id}/notes`, data, {
@@ -619,8 +672,15 @@ const markNotificationAsRead = (id) => http.put(`/api/v1/notifications/${id}/rea
 const markAllNotificationsAsRead = () => http.put('/api/v1/notifications/read-all')
 const deleteNotification = (id) => http.delete(`/api/v1/notifications/${id}`)
 const deleteAllNotifications = () => http.delete('/api/v1/notifications')
+const getNotificationPreferences = () => http.get('/api/v1/notifications/preferences')
+const updateNotificationPreferences = (data) => http.put('/api/v1/notifications/preferences', data)
+const createPushSubscription = (data) => http.post('/api/v1/notifications/push-subscriptions', data)
+const deletePushSubscription = (endpoint) => http.delete('/api/v1/notifications/push-subscriptions', { data: { endpoint } })
+
+const getCampaignStats = (id, params) => http.get(`/api/v1/inboxes/${id}/campaign-stats`, { params })
 
 export default {
+ getCampaignStats,
   login,
   getTwoFactor,
   setupTwoFactor,
@@ -628,6 +688,7 @@ export default {
   disableTwoFactor,
   regenerateTwoFactorCodes,
   verifyTwoFactorLogin,
+  logout,
   deleteUser,
   importAgents,
   getAgentImportStatus,
@@ -680,6 +741,7 @@ export default {
   getConversationMessage,
   getConversationMessages,
   getConversationTranscript,
+  getTranscriptTemplate,
   getCurrentUser,
   getCurrentUserTeams,
   getMacrosCompact,
@@ -716,6 +778,14 @@ export default {
   updateInbox,
   deleteInbox,
   toggleInbox,
+  verifyInboxAlias,
+  getWhatsAppTemplates,
+  getWhatsAppTemplate,
+  updateWhatsAppTemplate,
+  createWhatsAppTemplate,
+  deleteWhatsAppTemplate,
+  syncWhatsAppTemplates,
+  getWhatsAppOpenConversation,
   createTeam,
   updateTeam,
   getSettings,
@@ -758,6 +828,10 @@ export default {
   updateSharedView,
   deleteSharedView,
   getAiPrompts,
+  getAIPrompt,
+  createAIPrompt,
+  updateAIPrompt,
+  deleteAIPrompt,
   aiCompletion,
   getAIConfig,
   updateAIConfig,
@@ -802,6 +876,9 @@ export default {
   updateArticle,
   deleteArticle,
   updateArticleStatus,
+  unlinkArticleTranslation,
+  linkArticleTranslation,
+  getLinkableArticles,
   getHelpCenterInsights,
   getAIFaqSuggestions,
   approveAIFaqSuggestion,
@@ -812,6 +889,8 @@ export default {
   aiSummarizeConversation,
   aiSuggestTags,
   aiCopilot,
+  approveAIToolRun,
+  declineAIToolRun,
   getCopilotMessages,
   clearCopilotMessages,
   searchConversations,
@@ -820,6 +899,7 @@ export default {
   removeAssignee,
   getContacts,
   getContact,
+  createContact,
   updateContact,
   blockContact,
   deleteContact,
@@ -858,5 +938,9 @@ export default {
   markAllNotificationsAsRead,
   deleteNotification,
   deleteAllNotifications,
+  getNotificationPreferences,
+  updateNotificationPreferences,
+  createPushSubscription,
+  deletePushSubscription,
   getContactPageVisits
 }

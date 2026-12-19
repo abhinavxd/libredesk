@@ -1,11 +1,17 @@
 package user
 
 import (
+	"encoding/json/v2"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/jmoiron/sqlx"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
@@ -17,6 +23,28 @@ type userRow struct {
 	Email     string
 	ExtID     string
 	Type      string
+}
+
+type contactWebhooks struct{ events []string }
+
+func (*contactWebhooks) HasSubscribers(wmodels.WebhookEvent) bool { return true }
+
+func (w *contactWebhooks) TriggerEvent(event wmodels.WebhookEvent, data any) {
+	payload := data.(map[string]any)
+	line := string(event)
+	if blocked, ok := payload["blocked"]; ok {
+		line += fmt.Sprintf(" blocked=%v", blocked)
+	}
+	if attributes, ok := payload["custom_attributes"]; ok {
+		line += fmt.Sprintf(" %s", attributes)
+	}
+	if merged, ok := payload["merged_into_id"].(null.Int); ok && merged.Valid {
+		line += " merged"
+	}
+	if payload["contact"].(models.User).ID != payload["contact_id"] {
+		line += " wrong contact"
+	}
+	w.events = append(w.events, line)
 }
 
 func newTestManager(t *testing.T) (*Manager, *sqlx.DB) {
@@ -88,6 +116,46 @@ func insertVisitor(t *testing.T, db *sqlx.DB, email string) int {
 		t.Fatalf("inserting visitor: %v", err)
 	}
 	return id
+}
+
+func TestChannelIdentityIsolation(t *testing.T) {
+	u, db := newTestManager(t)
+	first := newContact("first@example.com", "", "First", "")
+	second := newContact("second@example.com", "", "Second", "")
+	resolve(t, u, first, models.ContactReuse)
+	resolve(t, u, second, models.ContactReuse)
+	before := time.Unix(100, 0)
+	if err := u.LinkChannelReceipt(first.ID, "email", "shared", "account", before); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.LinkChannelReceipt(second.ID, "livechat", "shared", "account", before); err != nil {
+		t.Fatal(err)
+	}
+	change := ChannelIdentityChange{OldUserID: "shared", NewUserID: "new", AccountID: "account", ChangedAt: time.Unix(200, 0)}
+	if err := u.UpdateChannelIdentities("livechat", change); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		channel, recipient       string
+		contactID, previousOwner int
+	}{
+		{"email", "shared", first.ID, 0},
+		{"livechat", "new", second.ID, second.ID},
+	} {
+		if got, err := u.GetChannelRecipient(tc.contactID, tc.channel, "account"); err != nil || got != tc.recipient {
+			t.Errorf("%s recipient = %q, want %q, %v", tc.channel, got, tc.recipient, err)
+		}
+		if got, err := u.ResolveHistoricalSender(tc.channel, []string{"shared"}, before, "" /** phone **/); err != nil || got != tc.previousOwner {
+			t.Errorf("%s previous owner = %d, want %d, %v", tc.channel, got, tc.previousOwner, err)
+		}
+		if err := u.UpdateChannelUsername(first.ID, tc.channel, tc.recipient, before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var namesMatch bool
+	if err := db.Get(&namesMatch, `SELECT meta->>'email_username' = 'shared' AND meta->>'livechat_username' = 'new' FROM users WHERE id = $1`, first.ID); err != nil || !namesMatch {
+		t.Fatalf("channel usernames were not stored separately: %v", err)
+	}
 }
 
 func TestResolveContactReuse(t *testing.T) {
@@ -413,4 +481,285 @@ func TestResolveContactConcurrent(t *testing.T) {
 	race(models.ContactReuse, "race-reuse-ext@example.com", "ext-race-reuse")
 	race(models.ContactSync, "race-sync@example.com", "")
 	race(models.ContactSync, "race-sync-ext@example.com", "ext-race-sync")
+}
+
+func TestUpdateContactPreservesConcurrentAvatarChanges(t *testing.T) {
+	u, _ := newTestManager(t)
+	contact := newContact("alice@example.com", "", "Alice", "Original")
+	resolve(t, u, contact, models.ContactReuse)
+	if err := u.UpdateAvatar(contact.ID, "/uploads/first"); err != nil {
+		t.Fatal(err)
+	}
+	edit, err := u.GetContactOrVisitor(contact.ID, "" /** email **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.LastName = "Updated"
+
+	for _, tc := range []struct {
+		name         string
+		current      string
+		removeAvatar bool
+		want         null.String
+	}{
+		{"keep replacement", "/uploads/second", false, null.StringFrom("/uploads/second")},
+		{"explicit removal", "/uploads/first", true, null.String{}},
+		{"keep removed", "", false, null.String{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := u.UpdateAvatar(contact.ID, tc.current); err != nil {
+				t.Fatal(err)
+			}
+			if err := u.UpdateContact(contact.ID, edit, tc.removeAvatar); err != nil {
+				t.Fatal(err)
+			}
+			got, err := u.GetContactOrVisitor(contact.ID, "" /** email **/)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.LastName != edit.LastName || got.AvatarURL != tc.want {
+				t.Fatalf("last name = %q, avatar = %v, want %q and %v", got.LastName, got.AvatarURL, edit.LastName, tc.want)
+			}
+		})
+	}
+}
+
+func TestContactListSearch(t *testing.T) {
+	u, db := newTestManager(t)
+	if _, err := db.Exec(`
+		INSERT INTO users (type, email, first_name, last_name, phone_number, deleted_at) VALUES
+		('contact', 'person-one@example.test', 'Jane', 'Doe', NULL, NULL),
+		('contact', 'person-two@example.test', 'Jane', 'Doe', NULL, NULL),
+		('contact', 'null-last@example.test', 'Quintessa', NULL, NULL, NULL),
+		('contact', 'emailneedle681@example.test', 'Different', 'Alias', NULL, NULL),
+		('contact', 'phone-only@example.test', 'Different', 'Phone', '+449876543210', NULL),
+		('contact', NULL, 'Noemail', 'Customer', '+12025550181', NULL),
+		('contact', NULL, 'Single', NULL, NULL, NULL),
+		('visitor', NULL, 'Noemail', 'Customer', '+12025550181', NULL),
+		('agent', NULL, 'Noemail', 'Customer', '+12025550181', NULL),
+		('ai_assistant', NULL, 'Noemail', 'Customer', NULL, NULL),
+		('contact', NULL, 'Noemail', 'Customer', '+12025550181', now()),
+		('contact', 'System', 'Noemail', 'Customer', '+12025550181', NULL),
+		('contact', 'percent@example.test', 'Rate%value', '', NULL, NULL),
+		('contact', 'underscore@example.test', 'Under_score', '', NULL, NULL),
+		('contact', 'slash@example.test', 'Back\slash', '', NULL, NULL),
+		('visitor', 'visitor@example.test', 'Visitorfixture', '', NULL, NULL),
+		('agent', 'agent@example.test', 'Jane', 'Doe', NULL, NULL),
+		('contact', 'deleted@example.test', 'Jane', 'Doe', NULL, now())
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	filtersFor := func(term string) string {
+		t.Helper()
+		filter := dbutil.FilterNode{Logic: "OR"}
+		for _, field := range []string{"email", "phone_number", "full_name"} {
+			filter.Rules = append(filter.Rules, dbutil.FilterNode{Model: "users", Field: field, Operator: "ilike", Value: term})
+		}
+		data, err := json.Marshal(filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	for _, tc := range []struct {
+		term string
+		want []string
+	}{
+		{"jAnE", []string{"person-one@example.test", "person-two@example.test"}},
+		{"Doe", []string{"person-one@example.test", "person-two@example.test"}},
+		{"Jane Doe", []string{"person-one@example.test", "person-two@example.test"}},
+		{"ane Do", []string{"person-one@example.test", "person-two@example.test"}},
+		{"Quintessa", []string{"null-last@example.test"}},
+		{"emailneedle681", []string{"emailneedle681@example.test"}},
+		{"9876543210", []string{"phone-only@example.test"}},
+		{"Noemail Customer", []string{""}},
+		{"Single", []string{""}},
+		{"2025550181", []string{""}},
+		{"Visitorfixture", []string{"visitor@example.test"}},
+		{"Rate%value", []string{"percent@example.test"}},
+		{"Under_score", []string{"underscore@example.test"}},
+		{`Back\slash`, []string{"slash@example.test"}},
+		{"no-matching-contact", nil},
+	} {
+		t.Run(tc.term, func(t *testing.T) {
+			page, pageSize := 1, 15
+			results, err := u.GetContacts(page, pageSize, "asc", "users.email", filtersFor(tc.term), "UTC")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var emails []string
+			for _, contact := range results {
+				emails = append(emails, contact.Email.String)
+				if contact.Total != len(tc.want) {
+					t.Fatalf("total = %d, want %d", contact.Total, len(tc.want))
+				}
+			}
+			if !slices.Equal(emails, tc.want) {
+				t.Fatalf("emails = %v, want %v", emails, tc.want)
+			}
+		})
+	}
+
+	pageSize := 1
+	for index, email := range []string{"person-one@example.test", "person-two@example.test"} {
+		results, err := u.GetContacts(index+1, pageSize, "asc", "users.email", filtersFor("Jane Doe"), "UTC")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Email.String != email || results[0].Total != 2 {
+			t.Fatalf("page %d = %+v, want %s with total 2", index+1, results, email)
+		}
+	}
+
+	page, assistantPageSize := 1, 15
+	assistants, err := u.GetAllUsers(page, assistantPageSize, []string{models.UserTypeAIAssistant}, "asc", "users.email", filtersFor("Noemail Customer"), "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assistants) != 1 || assistants[0].Email.Valid {
+		t.Fatalf("assistants without email = %+v, want one assistant", assistants)
+	}
+	for _, name := range []string{"Quintessa", "Single"} {
+		var id int
+		if err := db.Get(&id, `SELECT id FROM users WHERE first_name = $1`, name); err != nil {
+			t.Fatal(err)
+		}
+		contact, err := u.GetContactOrVisitor(id, "" /** email **/)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if contact.ID != id || contact.LastName != "" {
+			t.Fatalf("contact = %+v, want %d with empty last name", contact, id)
+		}
+	}
+}
+
+func TestContactWebhooks(t *testing.T) {
+	u, db := newTestManager(t)
+	webhooks := &contactWebhooks{}
+	u.webhookStore = webhooks
+	agent := insertAgent(t, db, "agent@example.com", "" /** extID **/)
+
+	email := newContact("ann@example.com", "" /** extID **/, "Ann", "Lee")
+	resolve(t, u, email, models.ContactSync)
+	external := newContact("bob@example.com", "crm-1", "Bob", "Ray")
+	resolve(t, u, external, models.ContactSync)
+	reused := newContact("cat@example.com", "" /** extID **/, "Cat", "Orr")
+	resolve(t, u, reused, models.ContactReuse)
+	webhooks.events = nil
+
+	var whatsApp, visitor, merging int
+	for _, tt := range []struct {
+		name string
+		run  func() error
+		want []string
+	}{
+		{"agent adds a contact", func() error {
+			return u.CreateContact(newContact("dan@example.com", "" /** extID **/, "Dan", "Poe"))
+		}, []string{"contact.created"}},
+		{"new email sender", func() error {
+			return u.ResolveContact(newContact("eve@example.com", "" /** extID **/, "Eve", "Fox"), models.ContactSync)
+		}, []string{"contact.created"}},
+		{"same email sender", func() error {
+			return u.ResolveContact(newContact("ann@example.com", "" /** extID **/, "Ann", "Lee"), models.ContactSync)
+		}, nil},
+		{"email sender with a new name", func() error {
+			return u.ResolveContact(newContact("ann@example.com", "" /** extID **/, "Anna", "Lee"), models.ContactSync)
+		}, []string{"contact.updated"}},
+		{"new external contact", func() error {
+			return u.ResolveContact(newContact("gil@example.com", "crm-2", "Gil", "Hay"), models.ContactSync)
+		}, []string{"contact.created"}},
+		{"same external contact", func() error {
+			return u.ResolveContact(newContact("bob@example.com", "crm-1", "Bob", "Ray"), models.ContactSync)
+		}, nil},
+		{"external contact with a new name", func() error {
+			return u.ResolveContact(newContact("bob@example.com", "crm-1", "Rob", "Ray"), models.ContactSync)
+		}, []string{"contact.updated"}},
+		{"external ID added to an email contact", func() error {
+			return u.ResolveContact(newContact("cat@example.com", "crm-3", "Cat", "Orr"), models.ContactSync)
+		}, []string{"contact.updated"}},
+		{"reused contact", func() error {
+			return u.ResolveContact(newContact("cat@example.com", "" /** extID **/, "Other", "Name"), models.ContactReuse)
+		}, nil},
+		{"attribute added", func() error {
+			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, false /** replace **/)
+		}, []string{`contact.attributes_changed {"plan": "pro"}`}},
+		{"same attribute", func() error {
+			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, false /** replace **/)
+		}, nil},
+		{"same attributes replaced", func() error {
+			return u.SaveCustomAttributes(email.ID, map[string]any{"plan": "pro"}, true /** replace **/)
+		}, nil},
+		{"second attribute added", func() error {
+			return u.SaveCustomAttributes(email.ID, map[string]any{"city": "Pune"}, false /** replace **/)
+		}, []string{`contact.attributes_changed {"city": "Pune", "plan": "pro"}`}},
+		{"attribute removed by a merge", func() error {
+			return u.MergeCustomAttributes(email.ID, map[string]any{"city": nil})
+		}, []string{`contact.attributes_changed {"plan": "pro"}`}},
+		{"missing attribute removed by a merge", func() error {
+			return u.MergeCustomAttributes(email.ID, map[string]any{"city": nil})
+		}, nil},
+		{"attribute removed", func() error { return u.RemoveCustomAttribute(email.ID, "plan") }, []string{"contact.attributes_changed {}"}},
+		{"missing attribute removed", func() error { return u.RemoveCustomAttribute(email.ID, "plan") }, nil},
+		{"details edited", func() error {
+			return u.UpdateContact(email.ID, *newContact("ann@example.com", "" /** extID **/, "Ann", "Ode"), false /** removeAvatar **/)
+		}, []string{"contact.updated"}},
+		{"details saved unchanged", func() error {
+			return u.UpdateContact(email.ID, *newContact("ann@example.com", "" /** extID **/, "Ann", "Ode"), false /** removeAvatar **/)
+		}, nil},
+		{"agent avatar", func() error { return u.UpdateAvatar(agent, "/uploads/a") }, nil},
+		{"contact avatar", func() error { return u.UpdateAvatar(email.ID, "/uploads/a") }, []string{"contact.updated"}},
+		{"blocked", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, false) }, []string{"contact.blocked blocked=true"}},
+		{"blocked again", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, false) }, nil},
+		{"unblocked", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, true) }, []string{"contact.blocked blocked=false"}},
+		{"new WhatsApp sender", func() error {
+			var err error
+			whatsApp, err = u.UpsertContactByChannelIdentity("whatsapp", "15550001", "Wes", "" /** lastName **/, time.Now())
+			return err
+		}, []string{"contact.created"}},
+		{"same WhatsApp sender", func() error {
+			_, err := u.UpsertContactByChannelIdentity("whatsapp", "15550001", "Wes", "" /** lastName **/, time.Now())
+			return err
+		}, nil},
+		{"WhatsApp name picked up later", func() error {
+			return u.UpdateContactNameIfDefault(whatsApp, "Contact", "" /** lastName **/, "Wes")
+		}, []string{"contact.updated"}},
+		{"WhatsApp name same as the default", func() error {
+			return u.UpdateContactNameIfDefault(whatsApp, "Contact", "" /** lastName **/, "Contact")
+		}, nil},
+		{"phone filled in", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550001", "" /** countryCode **/) }, []string{"contact.updated"}},
+		{"phone already set", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550002", "" /** countryCode **/) }, nil},
+		{"chat visitor", func() error {
+			user := newContact("" /** email **/, "" /** extID **/, "Guest", "" /** lastName **/)
+			user.CustomAttributes = []byte("{}")
+			err := u.CreateVisitor(user)
+			visitor = user.ID
+			return err
+		}, []string{"contact.created"}},
+		{"visitor email", func() error { return u.UpdateVisitorEmail(visitor, "guest@example.com") }, []string{"contact.updated"}},
+		{"visitor becomes a contact", func() error {
+			_, err := u.UpgradeVisitorToContact(visitor, "guest@example.com")
+			return err
+		}, []string{"contact.updated"}},
+		{"visitor merged into a contact", func() error {
+			merging = insertVisitor(t, db, "merge@example.com")
+			_, err := u.MergeVisitorToContact(merging, email.ID)
+			return err
+		}, []string{"contact.deleted merged"}},
+		{"visitor already merged", func() error {
+			_, err := u.MergeVisitorToContact(merging, email.ID)
+			return err
+		}, nil},
+		{"deleted", func() error { return u.DeleteContact(email.ID) }, []string{"contact.deleted"}},
+	} {
+		webhooks.events = nil
+		if err := tt.run(); err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if !slices.Equal(webhooks.events, tt.want) {
+			t.Errorf("%s sent %v, want %v", tt.name, webhooks.events, tt.want)
+		}
+	}
 }

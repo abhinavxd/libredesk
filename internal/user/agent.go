@@ -82,7 +82,7 @@ func (u *Manager) InvalidateAllAgentCache() {
 // GetAgentsCompact returns agents and AI assistants matching search, all of them when pageSize is 0.
 func (u *Manager) GetAgentsCompact(search, userType string, enabledOnly bool, page, pageSize int) ([]models.UserCompact, error) {
 	var users = make([]models.UserCompact, 0)
-	if err := u.q.GetAgentsCompact.Select(&users, pq.Array([]string{models.UserTypeAgent, models.UserTypeAIAssistant}), search, userType, enabledOnly, pageSize, dbutil.PageOffset(page, pageSize)); err != nil {
+	if err := u.q.GetAgentsCompact.Select(&users, pq.Array([]string{models.UserTypeAgent, models.UserTypeAIAssistant}), search, userType, enabledOnly, pageSize, dbutil.PageOffset(page, pageSize), dbutil.ContainsPattern(search)); err != nil {
 		u.lo.Error("error fetching users from db", "error", err)
 		return users, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -196,6 +196,20 @@ func (u *Manager) MarkInactiveUsersOffline() []models.OfflineUser {
 		u.lo.Info("set inactive users offline", "count", len(users))
 	}
 	return users
+}
+
+// MarkAgentOffline sets an online or idle agent offline and reports whether the status changed.
+func (u *Manager) MarkAgentOffline(id int) bool {
+	res, err := u.q.SetAgentOffline.Exec(id)
+	if err != nil {
+		u.lo.Error("error setting agent offline", "user_id", id, "error", err)
+		return false
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false
+	}
+	u.InvalidateAgentCache(id)
+	return true
 }
 
 // GetAllAgents returns a list of all agents.

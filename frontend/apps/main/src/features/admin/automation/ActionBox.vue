@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6" :class="{ 'box p-5': actions.length > 0 }">
+  <div class="box p-5 space-y-6">
     <div class="space-y-6">
       <div v-for="(action, index) in actions" :key="index" class="space-y-6">
         <div v-if="index > 0">
@@ -9,7 +9,7 @@
         <div class="space-y-3">
           <div class="flex items-start justify-between gap-5">
             <div class="flex gap-5 flex-1 min-w-0">
-              <div class="w-56 shrink-0">
+              <div :class="fieldClass">
                 <!-- Type -->
                 <Select
                   v-model="action.type"
@@ -32,17 +32,61 @@
                 </Select>
               </div>
 
+              <div
+                v-if="action.type && conversationActions[action.type]?.type === 'richtext'"
+                class="flex self-center"
+              >
+                <MessageVariablesHelp automation />
+              </div>
+
               <!-- Value -->
               <div
+                v-if="conversationActions[action.type]?.type === 'custom_attribute'"
+                :class="ACTION_DETAILS_CLASS"
+              >
+                <SelectComboBox
+                  :modelValue="action.value[0] || ''"
+                  :items="attributeOptions(action)"
+                  :placeholder="t('globals.terms.customAttribute')"
+                  :aria-label="t('globals.terms.customAttribute')"
+                  @select="handleAttributeChange($event, index)"
+                />
+                <template v-if="action.value[0] && !conversationActions[action.type].remove">
+                  <SelectComboBox
+                    v-if="['checkbox', 'list'].includes(selectedAttribute(action)?.data_type)"
+                    :modelValue="action.value[1] || ''"
+                    :items="attributeValueOptions(action)"
+                    :placeholder="t('actions.setValue')"
+                    :aria-label="t('actions.setValue')"
+                    @select="handleAttributeValueChange($event, index)"
+                  />
+                  <Input
+                    v-else
+                    :type="
+                      selectedAttribute(action)?.data_type === 'number'
+                        ? 'number'
+                        : selectedAttribute(action)?.data_type === 'date'
+                          ? 'date'
+                          : 'text'
+                    "
+                    :step="selectedAttribute(action)?.data_type === 'number' ? 'any' : undefined"
+                    :modelValue="action.value[1] ?? ''"
+                    :placeholder="t('actions.setValue')"
+                    :aria-label="t('actions.setValue')"
+                    @update:modelValue="handleAttributeValueChange($event, index)"
+                  />
+                </template>
+              </div>
+              <div
                 v-if="action.type && conversationActions[action.type]?.type === 'tag'"
-                class="flex-1 min-w-0"
+                class="flex-1 min-w-0 max-w-md"
               >
                 <SelectTagCombobox multiple v-model="action.value" />
               </div>
 
               <div
                 v-if="action.type && conversationActions[action.type]?.type === 'recipients'"
-                class="flex-1 min-w-0 space-y-3"
+                :class="ACTION_DETAILS_CLASS"
               >
                 <SelectTag
                   :modelValue="action.recipients || []"
@@ -66,7 +110,7 @@
               </div>
 
               <div
-                class="flex-1 min-w-0"
+                :class="fieldClass"
                 v-if="action.type && conversationActions[action.type]?.type === 'select'"
               >
                 <SelectAgentCombobox
@@ -89,7 +133,7 @@
               </div>
 
               <div
-                class="flex gap-3 flex-1 min-w-0"
+                class="flex gap-3 flex-1 min-w-0 max-w-2xl"
                 v-if="action.type && conversationActions[action.type]?.type === 'webhook'"
               >
                 <div class="flex-1 min-w-0">
@@ -114,7 +158,7 @@
               </div>
 
               <div
-                class="flex-1 min-w-0"
+                :class="fieldClass"
                 v-if="action.type && conversationActions[action.type]?.type === 'text'"
               >
                 <Input
@@ -152,6 +196,8 @@
 </template>
 
 <script setup>
+const ACTION_DETAILS_CLASS = 'flex-1 min-w-0 max-w-md space-y-3'
+
 import { toRefs, computed, watch, onMounted } from 'vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { Input } from '@shared-ui/components/ui/input'
@@ -169,6 +215,7 @@ import {
   SelectValue
 } from '@shared-ui/components/ui/select'
 import { SelectTag } from '@shared-ui/components/ui/select'
+import MessageVariablesHelp from '@main/components/editor/MessageVariablesHelp.vue'
 import { useConversationFilters } from '@main/composables/useConversationFilters'
 import { getTextFromHTML } from '@shared-ui/utils/string'
 import { useI18n } from 'vue-i18n'
@@ -177,6 +224,7 @@ import SelectComboBox from '@main/components/combobox/SelectCombobox.vue'
 import SelectAgentCombobox from '@main/components/combobox/SelectAgentCombobox.vue'
 import SelectTeamCombobox from '@main/components/combobox/SelectTeamCombobox.vue'
 import SelectTagCombobox from '@main/components/combobox/SelectTagCombobox.vue'
+import { useCustomAttributeStore } from '@main/stores/customAttributes'
 
 const props = defineProps({
   actions: {
@@ -185,14 +233,16 @@ const props = defineProps({
   }
 })
 
+const fieldClass = 'flex-1 min-w-0 max-w-xs'
+
 const { actions } = toRefs(props)
 const { t } = useI18n()
 const emit = defineEmits(['update-actions', 'add-action', 'remove-action'])
 const webhookStore = useWebhookStore()
 const uStore = useUsersStore()
 const tStore = useTeamStore()
+const customAttributeStore = useCustomAttributeStore()
 const { conversationActions } = useConversationFilters()
-
 webhookStore.fetchWebhooks()
 
 const recipientKeywords = computed(() => [
@@ -200,26 +250,36 @@ const recipientKeywords = computed(() => [
   { label: t('globals.terms.assignedTeam'), value: 'assigned_team' }
 ])
 
-const toTeamRecipients = (options) => options.map((o) => ({
+const toTeamRecipients = (options) =>
+  options.map((o) => ({
     label: `${t('globals.terms.team')}: ${o.label}`,
     value: `team:${o.value}`
   }))
 
-const toUserRecipients = (options) => options.map((o) => ({
+const toUserRecipients = (options) =>
+  options.map((o) => ({
     label: `${t('globals.terms.agent')}: ${o.label}`,
     value: `user:${o.value}`
   }))
 
+// A disabled agent already picked as a recipient stays so its name still renders.
+const selectableUsers = computed(() => {
+  const selected = recipientIDs('user')
+  return uStore.options.filter(
+    (option) => uStore.isEnabled(option) || selected.includes(String(option.value))
+  )
+})
+
 const notifyRecipientOptions = computed(() => [
   ...recipientKeywords.value,
   ...toTeamRecipients(tStore.options),
-  ...toUserRecipients(uStore.options)
+  ...toUserRecipients(selectableUsers.value)
 ])
 
 const searchRecipients = async (query) => {
   const [teams, users] = await Promise.all([
     tStore.searchTeams(query),
-    uStore.searchUsers(query)
+    uStore.searchEnabledUsers(query)
   ])
   return [
     ...recipientKeywords.value,
@@ -239,7 +299,34 @@ const recipientIDs = (prefix) =>
 onMounted(() => {
   uStore.fetchUsers()
   tStore.fetchTeams()
+  customAttributeStore.fetchCustomAttributes()
 })
+
+const attributeOptions = (action) =>
+  conversationActions.value[action.type]?.scope === 'contact'
+    ? customAttributeStore.contactAttributeOptions
+    : customAttributeStore.conversationAttributeOptions
+
+const selectedAttribute = (action) =>
+  attributeOptions(action).find((attribute) => String(attribute.id) === action.value[0])
+
+const attributeValueOptions = (action) =>
+  selectedAttribute(action)?.data_type === 'checkbox'
+    ? [
+        { label: t('globals.messages.true'), value: 'true' },
+        { label: t('globals.messages.false'), value: 'false' }
+      ]
+    : (selectedAttribute(action)?.values || []).map((value) => ({ label: value, value }))
+
+const handleAttributeChange = (value, index) => {
+  actions.value[index].value = [String(value?.value ?? value)]
+  emitUpdate(index)
+}
+
+const handleAttributeValueChange = (value, index) => {
+  actions.value[index].value = [actions.value[index].value[0], String(value?.value ?? value)]
+  emitUpdate(index)
+}
 
 // Keyed on the ids alone: a deep watch on actions would refire on every subject/message keystroke.
 const recipientIDKey = computed(() => JSON.stringify([recipientIDs('user'), recipientIDs('team')]))

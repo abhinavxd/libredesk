@@ -54,7 +54,7 @@ export function useGlobalShortcuts() {
 
   const setStatus = (status) => () => {
     if (!conversationOpen() || !userStore.can(perms.CONVERSATIONS_UPDATE_STATUS)) return false
-    if (conversationStore.current.status !== status) conversationStore.updateStatus(status)
+    if (conversationStore.current.status !== status) conversationStore.updateStatus(conversationStore.current.uuid, status)
     return true
   }
 
@@ -62,6 +62,12 @@ export function useGlobalShortcuts() {
     if (!conversationOpen() || !userStore.can(permission)) return false
     emitter.emit(EMITTER_EVENTS.REPLY_BOX_SET_TYPE, type)
     emitter.emit(EMITTER_EVENTS.REPLY_BOX_FOCUS)
+    return true
+  }
+
+  const toggleComposerMinimize = () => {
+    if (!conversationOpen()) return false
+    emitter.emit(EMITTER_EVENTS.REPLY_BOX_TOGGLE_MINIMIZE)
     return true
   }
 
@@ -92,6 +98,7 @@ export function useGlobalShortcuts() {
     KeyA: openGroup('conv.assign-agent', perms.CONVERSATIONS_UPDATE_USER_ASSIGNEE),
     KeyR: compose('reply', perms.MESSAGES_WRITE),
     KeyN: compose('private_note', perms.MESSAGES_WRITE_PRIVATE),
+    KeyM: toggleComposerMinimize,
     KeyX: toggleSelectCurrent,
     KeyC: newConversation,
     KeyE: setStatus(CONVERSATION_DEFAULT_STATUSES.RESOLVED),

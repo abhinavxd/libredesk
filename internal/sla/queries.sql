@@ -160,7 +160,10 @@ UPDATE applied_slas SET
    first_response_breached_at = CASE WHEN $2 = 'first_response' THEN NOW() ELSE first_response_breached_at END,
    resolution_breached_at = CASE WHEN $2 = 'resolution' THEN NOW() ELSE resolution_breached_at END,
    updated_at = NOW()
-WHERE id = $1;
+-- The sweep and a status change can judge the same deadline together. Only the first one may stamp it.
+WHERE id = $1
+  AND ($2 != 'first_response' OR first_response_breached_at IS NULL)
+  AND ($2 != 'resolution' OR resolution_breached_at IS NULL);
 
 -- name: update-applied-sla-met-at
 UPDATE applied_slas SET
@@ -233,34 +236,57 @@ FROM scheduled_sla_notifications
 WHERE send_at <= NOW() AND processed_at IS NULL
 ORDER BY send_at;
 
--- name: get-applied-sla
-SELECT a.id,
-   a.created_at,
-   a.updated_at,
-   a.conversation_id,
-   a.sla_policy_id,
-   a.first_response_deadline_at,
-   a.resolution_deadline_at,
-   a.first_response_met_at,
-   a.resolution_met_at,
-   a.first_response_breached_at,
-   a.resolution_breached_at,
-   a.status,
-   c.first_reply_at as conversation_first_response_at,
-   c.resolved_at as conversation_resolved_at,
-   c.uuid as conversation_uuid,
-   c.reference_number as conversation_reference_number,
-   c.subject as conversation_subject,
-   c.assigned_user_id as conversation_assigned_user_id,
-   s.name as conversation_status,
-   s.category as conversation_status_category
-FROM applied_slas a INNER JOIN conversations c on a.conversation_id = c.id
-LEFT JOIN conversation_statuses s ON c.status_id = s.id
+-- name: get-notification-data
+-- A queued breach can outlive its policy assignment. Only the current assignment owns the next live deadline.
+SELECT c.id, c.uuid, c.reference_number, c.subject, c.created_at, c.closed_at, c.resolved_at,
+   c.assigned_user_id, c.custom_attributes,
+   p.name AS priority, s.name AS status, s.category AS status_category,
+   inb.name AS inbox_name, inb.channel::TEXT AS inbox_channel,
+   COALESCE(inb.from, '') AS inbox_mail, COALESCE(inb.config->>'reply_to', '') AS inbox_reply_to,
+   ct.first_name AS "contact.first_name", COALESCE(ct.last_name, '') AS "contact.last_name",
+   ct.email AS "contact.email", ct.phone_number AS "contact.phone_number",
+   ct.phone_number_country_code AS "contact.phone_number_country_code", ct.country AS "contact.country",
+   ct.external_user_id AS "contact.external_user_id", ct.custom_attributes AS "contact.custom_attributes",
+   team.name AS assigned_team_name, agent.email AS assignee_email,
+   json_build_object('first_name', agent.first_name, 'last_name', agent.last_name) AS assignee,
+   (SELECT json_agg(t.name) FROM tags t
+    JOIN conversation_tags link ON link.tag_id = t.id WHERE link.conversation_id = c.id) AS tags,
+   a.id AS applied_sla_id, sla.name AS sla_policy_name,
+   a.first_response_deadline_at, a.resolution_deadline_at,
+   a.first_response_met_at, a.resolution_met_at,
+   a.first_response_breached_at, a.resolution_breached_at,
+   e.deadline_at AS next_response_deadline_at, e.met_at AS next_response_met_at,
+   e.breached_at AS next_response_breached_at,
+   CASE WHEN a.id = (SELECT id FROM applied_slas WHERE conversation_id = c.id
+                     ORDER BY created_at DESC, id DESC LIMIT 1)
+        THEN c.next_sla_deadline_at END AS next_sla_deadline_at
+FROM applied_slas a
+JOIN sla_policies sla ON sla.id = a.sla_policy_id
+JOIN conversations c ON c.id = a.conversation_id
+JOIN inboxes inb ON inb.id = c.inbox_id
+JOIN users ct ON ct.id = c.contact_id
+LEFT JOIN users agent ON agent.id = c.assigned_user_id
+   AND agent.deleted_at IS NULL AND (agent.email != 'System' OR agent.type = 'ai_assistant')
+LEFT JOIN teams team ON team.id = c.assigned_team_id
+LEFT JOIN conversation_priorities p ON p.id = c.priority_id
+LEFT JOIN conversation_statuses s ON s.id = c.status_id
+LEFT JOIN LATERAL (
+   SELECT deadline_at, met_at, breached_at
+   FROM sla_events
+   WHERE applied_sla_id = a.id AND type = 'next_response' AND ($2::BIGINT IS NULL OR id = $2)
+   ORDER BY created_at DESC, id DESC LIMIT 1
+) e ON true
 WHERE a.id = $1;
 
 -- name: update-notification-processed
 UPDATE scheduled_sla_notifications
 SET processed_at = NOW(),
+      updated_at = NOW()
+WHERE id = $1;
+
+-- name: update-notification-recipients
+UPDATE scheduled_sla_notifications
+SET recipients = $2,
       updated_at = NOW()
 WHERE id = $1;
 
@@ -298,11 +324,6 @@ WHERE id = $1;
 -- name: update-sla-event-as-met
 UPDATE sla_events
 SET status = 'met'
-WHERE id = $1;
-
--- name: get-sla-event
-SELECT id, created_at, updated_at, applied_sla_id, sla_policy_id, type, deadline_at, met_at, breached_at
-FROM sla_events
 WHERE id = $1;
 
 -- name: get-pending-sla-events

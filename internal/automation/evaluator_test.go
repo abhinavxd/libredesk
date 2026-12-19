@@ -2,6 +2,9 @@ package automation
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,6 +13,7 @@ import (
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -38,6 +42,259 @@ func (m *mockConversationStore) GetConversationsCreatedAfter(t time.Time, afterI
 	return args.Get(0).([]cmodels.ConversationRef), args.Error(1)
 }
 
+func TestAdditionalConversationConditions(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	conv := createTestConversation(func(c *cmodels.Conversation) {
+		c.InboxChannel = "whatsapp"
+		c.StatusCategory = null.StringFrom("open")
+		// A private note follows the last public message from the contact.
+		c.LastMessageSender = null.StringFrom("agent")
+		c.LastInteractionSender = null.StringFrom("contact")
+		c.WaitingSince = null.TimeFrom(time.Now().Add(-90 * time.Minute))
+		c.LastMessageAt = null.TimeFrom(time.Now().Add(-30 * time.Minute))
+		c.LastInteractionAt = null.TimeFrom(time.Now().Add(-26 * time.Hour))
+		c.LastIncomingAt = c.LastInteractionAt
+		c.SLAPolicyID = null.IntFrom(7)
+		c.SLABreached = true
+		c.NextSLADeadlineAt = null.TimeFrom(time.Now().Add(30 * time.Minute))
+		c.CSATRating = null.IntFrom(1)
+		c.CSATFeedback = null.StringFrom("Needs help")
+		c.CSATRespondedAt = null.TimeFrom(time.Now())
+		c.Contact.Country = null.StringFrom("JP")
+		c.Contact.ExternalUserID = null.StringFrom("customer-123")
+		c.Contact.PhoneNumber = null.StringFrom("9876543210")
+		c.Contact.Type = "contact"
+	})
+	data, err := os.ReadFile("testdata/conditions.json")
+	require.NoError(t, err)
+	var conditions []models.RuleDetail
+	require.NoError(t, json.Unmarshal(data, &conditions))
+	require.NotEmpty(t, conditions)
+	engine.SetBusinessHoursChecker(func(int, time.Time) (bool, error) { return false, nil })
+	for _, condition := range conditions {
+		t.Run(condition.Field, func(t *testing.T) {
+			assert.True(t, engine.evaluateRule(condition, conv, nil /** previousValues **/))
+		})
+	}
+
+	for _, condition := range []models.RuleDetail{
+		{Field: models.ConversationChannel, Operator: models.RuleOperatorEquals, Value: "email"},
+		{Field: models.ConversationHoursWaiting, Operator: models.RuleOperatorGreaterThan, Value: "2"},
+		{Field: models.ConversationHoursUntilSLADeadline, Operator: models.RuleOperatorLessThan, Value: "0"},
+	} {
+		assert.False(t, engine.evaluateRule(condition, conv, nil /** previousValues **/), condition.Field)
+	}
+	assert.True(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorEquals, Value: "1"}, conv, nil /** previousValues **/))
+	for _, field := range []string{models.ConversationHoursWaiting, models.ConversationHoursSinceLastMessage,
+		models.ConversationHoursSinceLastIncoming, models.ConversationHoursSinceLastActivity,
+		models.ConversationHoursUntilSLADeadline, models.ConversationCSATRating} {
+		t.Run(field+"/unset", func(t *testing.T) {
+			empty := cmodels.Conversation{}
+			assert.True(t, engine.evaluateRule(models.RuleDetail{Field: field, Operator: models.RuleOperatorNotSet}, empty, nil))
+			assert.False(t, engine.evaluateRule(models.RuleDetail{Field: field, Operator: models.RuleOperatorSet}, empty, nil))
+			assert.False(t, engine.evaluateRule(models.RuleDetail{Field: field, Operator: models.RuleOperatorLessThan, Value: "5"}, empty, nil))
+		})
+	}
+	conv.CSATRespondedAt = null.Time{}
+	assert.False(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorSet}, conv, nil))
+	conv.CSATRespondedAt = null.TimeFrom(time.Now())
+	conv.CSATRating = null.IntFrom(0)
+	assert.False(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorSet}, conv, nil))
+	assert.False(t, engine.evaluateRule(models.RuleDetail{Field: models.ConversationCSATRating, Operator: models.RuleOperatorLessThan, Value: "3"}, conv, nil))
+}
+
+func TestContentIgnoresInternalMessages(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	conv := createTestConversation(func(c *cmodels.Conversation) {
+		c.LastInteraction = null.StringFrom("I want a refund")
+		c.LastMessage = null.StringFrom("Agent added tag billing")
+	})
+	condition := models.RuleDetail{Field: models.ConversationContent, Operator: models.RuleOperatorContains, Value: "refund"}
+	assert.True(t, engine.evaluateRule(condition, conv, nil /** previousValues **/))
+	condition.Value = "billing"
+	assert.False(t, engine.evaluateRule(condition, conv, nil /** previousValues **/))
+}
+
+func TestHoursWaitingOnlyCountsOpenConversations(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	for category, waiting := range map[string]bool{"open": true, "waiting": false, "resolved": false} {
+		conv := cmodels.Conversation{
+			StatusCategory: null.StringFrom(category),
+			WaitingSince:   null.TimeFrom(time.Now().Add(-5 * time.Hour)),
+		}
+		assert.Equal(t, waiting, engine.evaluateRule(models.RuleDetail{Field: models.ConversationHoursWaiting, Operator: models.RuleOperatorGreaterThan, Value: "4"}, conv, nil /** previousValues **/), category)
+		assert.Equal(t, !waiting, engine.evaluateRule(models.RuleDetail{Field: models.ConversationHoursWaiting, Operator: models.RuleOperatorNotSet}, conv, nil /** previousValues **/), category)
+	}
+}
+
+func TestDurationConditions(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	now := time.Now()
+	past := null.TimeFrom(now.Add(-24*time.Hour - time.Second))
+	conv := cmodels.Conversation{
+		StatusCategory: null.StringFrom("open"), WaitingSince: past, LastInteractionAt: past, LastIncomingAt: past, LastMessageAt: past,
+		NextSLADeadlineAt: null.TimeFrom(now.Add(24*time.Hour - time.Second)),
+	}
+	for _, field := range []string{models.ConversationHoursWaiting, models.ConversationHoursSinceLastMessage,
+		models.ConversationHoursSinceLastIncoming, models.ConversationHoursSinceLastActivity, models.ConversationHoursUntilSLADeadline} {
+		t.Run(field, func(t *testing.T) {
+			countdown := field == models.ConversationHoursUntilSLADeadline
+			for _, tc := range []struct {
+				operator, value string
+				want            bool
+			}{
+				{models.RuleOperatorEquals, "24", true},
+				{models.RuleOperatorNotEqual, "24", false},
+				{models.RuleOperatorEquals, "23", false},
+				{models.RuleOperatorEquals, "25", false},
+				{models.RuleOperatorEquals, "23.5", !countdown},
+				{models.RuleOperatorEquals, "24.5", countdown},
+				{models.RuleOperatorNotEqual, "25", true},
+				{models.RuleOperatorGreaterThan, "24", !countdown},
+				{models.RuleOperatorLessThan, "24", countdown},
+				{models.RuleOperatorNotEqual, "NaN", false},
+			} {
+				rule := models.RuleDetail{Field: field, Operator: tc.operator, Value: tc.value}
+				assert.Equal(t, tc.want, engine.evaluateRule(rule, conv, nil /** previousValues **/), "%s %s", tc.operator, tc.value)
+			}
+		})
+	}
+}
+
+func TestDurationValues(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	ago := func(d time.Duration) null.Time { return null.TimeFrom(time.Now().Add(-d)) }
+	elapsed := 2*time.Hour + 20*time.Minute
+	conv := cmodels.Conversation{
+		StatusCategory: null.StringFrom("open"), CreatedAt: time.Now().Add(-elapsed),
+		FirstReplyAt: ago(elapsed), LastReplyAt: ago(elapsed), ResolvedAt: ago(elapsed), LastResolvedAt: ago(elapsed),
+		WaitingSince: ago(elapsed), LastInteractionAt: ago(elapsed), LastIncomingAt: ago(elapsed), LastMessageAt: ago(elapsed),
+	}
+	rounded := []string{models.ConversationHoursSinceCreated, models.ConversationHoursSinceFirstReply, models.ConversationHoursSinceLastReply,
+		models.ConversationHoursSinceResolved, models.ConversationHoursSinceLastResolved}
+	exact := []string{models.ConversationHoursWaiting, models.ConversationHoursSinceLastMessage,
+		models.ConversationHoursSinceLastIncoming, models.ConversationHoursSinceLastActivity}
+	for _, field := range slices.Concat(rounded, exact) {
+		for _, tc := range []struct {
+			operator, value string
+			want            bool
+		}{
+			{models.RuleOperatorGreaterThan, "23m", true},
+			{models.RuleOperatorGreaterThan, "2h19m", true},
+			{models.RuleOperatorGreaterThan, "2h21m", false},
+			{models.RuleOperatorLessThan, "2h21m", true},
+			{models.RuleOperatorLessThan, " 150m ", true},
+			{models.RuleOperatorEquals, "2h", true},
+			{models.RuleOperatorEquals, "1h", false},
+			{models.RuleOperatorNotEqual, "1h", true},
+			{models.RuleOperatorGreaterThan, "soon", false},
+			{models.RuleOperatorGreaterThan, "1", true},
+			{models.RuleOperatorLessThan, "3", true},
+			{models.RuleOperatorEquals, "2", true},
+			// Older fields round 2h20m down to 2 hours before comparing a plain number.
+			{models.RuleOperatorGreaterThan, "2", slices.Contains(exact, field)},
+		} {
+			rule := models.RuleDetail{Field: field, Operator: tc.operator, Value: tc.value}
+			assert.Equal(t, tc.want, engine.evaluateRule(rule, conv, nil /** previousValues **/), "%s %s %q", field, tc.operator, tc.value)
+		}
+		if field != models.ConversationHoursSinceCreated {
+			rule := models.RuleDetail{Field: field, Operator: models.RuleOperatorLessThan, Value: "23m"}
+			assert.False(t, engine.evaluateRule(rule, cmodels.Conversation{}, nil /** previousValues **/), field)
+		}
+	}
+
+	conv.NextSLADeadlineAt = ago(time.Hour)
+	overdue := models.RuleDetail{Field: models.ConversationHoursUntilSLADeadline, Operator: models.RuleOperatorLessThan, Value: "-30m"}
+	assert.True(t, engine.evaluateRule(overdue, conv, nil /** previousValues **/))
+	overdue.Value = "-1h30m"
+	assert.False(t, engine.evaluateRule(overdue, conv, nil /** previousValues **/))
+}
+
+func TestAutomationTagConditions(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	for _, tc := range []struct {
+		name, tags, operator, value string
+		want                        bool
+	}{
+		{"any match", `["billing","vip"]`, models.RuleOperatorContains, `["refund","vip"]`, true},
+		{"whole names", `["billing"]`, models.RuleOperatorContains, `["bill"]`, false},
+		{"comma in name", `["billing,refund"]`, models.RuleOperatorContains, `["billing,refund"]`, true},
+		{"comma is not a separator", `["billing,refund"]`, models.RuleOperatorContains, `["billing","refund"]`, false},
+		{"duplicates", `["vip","vip"]`, models.RuleOperatorContains, `["vip","vip"]`, true},
+		{"none match", `["billing"]`, models.RuleOperatorNotContains, `["vip","refund"]`, true},
+		{"one disallowed", `["billing","vip"]`, models.RuleOperatorNotContains, `["vip","refund"]`, false},
+		{"empty tags", `[]`, models.RuleOperatorNotContains, `["vip"]`, true},
+		{"empty selection", `["vip"]`, models.RuleOperatorNotContains, `[]`, false},
+		{"invalid selection", `["vip"]`, models.RuleOperatorContains, `vip`, false},
+		{"is set", `["vip"]`, models.RuleOperatorSet, "", true},
+		{"is not set", `[]`, models.RuleOperatorNotSet, "", true},
+		{"malformed data", `{}`, models.RuleOperatorNotSet, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := cmodels.Conversation{Tags: null.JSONFrom([]byte(tc.tags))}
+			assert.Equal(t, tc.want, engine.evaluateRule(models.RuleDetail{Field: models.ConversationTags, Operator: tc.operator, Value: tc.value}, conv, nil))
+		})
+	}
+}
+
+func TestConversationAttributeConditions(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	conv := cmodels.Conversation{
+		CustomAttributes: json.RawMessage(`{"plan":"conversation","score":1.5,"enabled":false,"zero":0,"date":"2026-10-25","empty":null}`),
+		Contact:          cmodels.ConversationContact{CustomAttributes: json.RawMessage(`{"plan":"contact"}`)},
+	}
+	for _, tc := range []struct {
+		field, operator, value string
+		want                   bool
+	}{
+		{"plan", models.RuleOperatorEquals, "conversation", true},
+		{"plan", models.RuleOperatorEquals, "contact", false},
+		{"score", models.RuleOperatorGreaterThan, "1.25", true},
+		{"score", models.RuleOperatorEquals, "1.5", true},
+		{"enabled", models.RuleOperatorEquals, "false", true},
+		{"enabled", models.RuleOperatorSet, "", true},
+		{"zero", models.RuleOperatorEquals, "0", true},
+		{"zero", models.RuleOperatorSet, "", true},
+		{"date", models.RuleOperatorGreaterThan, "2026-10-24", true},
+		{"date", models.RuleOperatorLessThan, "2026-10-26", true},
+		{"date", models.RuleOperatorGreaterThan, "2026-10-25", false},
+		{"date", models.RuleOperatorGreaterThan, "bad date", false},
+		{"empty", models.RuleOperatorNotSet, "", true},
+		{"empty", models.RuleOperatorSet, "", false},
+		{"missing", models.RuleOperatorLessThan, "10", false},
+	} {
+		t.Run(tc.field+"/"+tc.operator+"/"+tc.value, func(t *testing.T) {
+			assert.Equal(t, tc.want, engine.evaluateRule(models.RuleDetail{Field: tc.field, FieldType: models.FieldTypeConversationCustomAttribute, Operator: tc.operator, Value: tc.value}, conv, nil))
+		})
+	}
+}
+
+func TestBusinessHoursConditionErrorsDoNotMatch(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	conv := cmodels.Conversation{AssignedTeamID: null.IntFrom(7)}
+	condition := models.RuleDetail{Field: models.ConversationWithinBusinessHours, Operator: models.RuleOperatorEquals, Value: "false"}
+	assert.False(t, engine.evaluateRule(condition, conv, nil))
+	engine.SetBusinessHoursChecker(func(teamID int, at time.Time) (bool, error) {
+		assert.Equal(t, 7, teamID)
+		assert.WithinDuration(t, time.Now(), at, time.Second)
+		return false, nil
+	})
+	assert.True(t, engine.evaluateRule(condition, conv, nil))
+	engine.SetBusinessHoursChecker(func(int, time.Time) (bool, error) { return true, nil })
+	assert.False(t, engine.evaluateRule(condition, conv, nil))
+	engine.SetBusinessHoursChecker(func(int, time.Time) (bool, error) { return false, fmt.Errorf("missing schedule") })
+	assert.False(t, engine.evaluateRule(condition, conv, nil))
+}
+
+func TestRuleComparisonRejectsInvalidNumbers(t *testing.T) {
+	for _, value := range []string{"", "invalid", "NaN", "Inf", "-Inf"} {
+		_, ok := compareRuleValues(value, "5")
+		assert.False(t, ok, value)
+		_, ok = compareRuleValues("5", value)
+		assert.False(t, ok, value)
+	}
+}
+
 // Test Helpers
 func createTestEngine(store *mockConversationStore) *Engine {
 	logger := logf.New(logf.Opts{Level: logf.DebugLevel})
@@ -61,11 +318,11 @@ func createTestConversation(opts ...func(*cmodels.Conversation)) cmodels.Convers
 			LastName:  "User",
 		},
 	}
-	
+
 	for _, opt := range opts {
 		opt(&conv)
 	}
-	
+
 	return conv
 }
 
@@ -108,7 +365,7 @@ func TestEvaluateGroup_AND_AllTrue(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "ApplyAction should be called once")
 	assert.Equal(t, models.ActionSetStatus, mockStore.appliedActions[0].Type)
 }
@@ -142,7 +399,7 @@ func TestEvaluateGroup_AND_ShortCircuit(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 0, mockStore.callCount, "ApplyAction should not be called when AND conditions fail")
 }
 
@@ -176,7 +433,7 @@ func TestEvaluateGroup_OR_OnlyOneTrue(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "ApplyAction should be called once for OR condition")
 }
 
@@ -217,7 +474,7 @@ func TestTwoGroups_AND_BothMustPass(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "ApplyAction should be called when both groups pass")
 }
 
@@ -254,7 +511,7 @@ func TestEmptyGroup_Skipped(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "ApplyAction should be called, empty group is skipped")
 }
 
@@ -302,7 +559,7 @@ func TestExecutionMode_FirstMatch(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Only first matching rule should execute in first_match mode")
 	assert.Equal(t, models.ActionSetStatus, mockStore.appliedActions[0].Type)
 }
@@ -351,7 +608,7 @@ func TestExecutionMode_All(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 2, mockStore.callCount, "All matching rules should execute in 'all' mode")
 }
 
@@ -386,7 +643,7 @@ func TestNullFields_SetNotSet(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Should handle null fields with set/not set operators")
 }
 
@@ -426,7 +683,7 @@ func TestCustomAttributes_StringComparison(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Custom attributes should be compared correctly")
 	assert.Equal(t, models.ActionSendCSAT, mockStore.appliedActions[0].Type)
 }
@@ -464,8 +721,55 @@ func TestCustomAttributes_MissingField(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 0, mockStore.callCount, "Missing custom attribute should fail the rule")
+}
+
+func TestCustomAttributes_SetNotSet(t *testing.T) {
+	tests := []struct {
+		name      string
+		attrs     json.RawMessage
+		operator  string
+		wantMatch bool
+	}{
+		{"missing field is not set", json.RawMessage(`{"client_id":"YYYYYY"}`), models.RuleOperatorNotSet, true},
+		{"missing field is not set", json.RawMessage(`{"client_id":"YYYYYY"}`), models.RuleOperatorSet, false},
+		{"empty value is not set", json.RawMessage(`{"plan":""}`), models.RuleOperatorNotSet, true},
+		{"empty value is not set", json.RawMessage(`{"plan":""}`), models.RuleOperatorSet, false},
+		{"contact with no attributes saved", nil, models.RuleOperatorNotSet, true},
+		{"contact with no attributes saved", nil, models.RuleOperatorSet, false},
+		{"filled value is set", json.RawMessage(`{"plan":"pro"}`), models.RuleOperatorNotSet, false},
+		{"filled value is set", json.RawMessage(`{"plan":"pro"}`), models.RuleOperatorSet, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+"/"+tt.operator, func(t *testing.T) {
+			mockStore := new(mockConversationStore)
+			mockStore.On("ApplyAction", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			engine := createTestEngine(mockStore)
+			conversation := createTestConversation(func(c *cmodels.Conversation) {
+				c.Contact.CustomAttributes = tt.attrs
+			})
+			rules := []models.Rule{
+				{
+					Groups: []models.RuleGroup{
+						{
+							LogicalOp: models.OperatorAnd,
+							Rules: []models.RuleDetail{
+								{Field: "plan", Operator: tt.operator, FieldType: models.FieldTypeContactCustomAttribute},
+							},
+						},
+					},
+					Actions:       []models.RuleAction{{Type: models.ActionSetStatus, Value: []string{"2"}}},
+					GroupOperator: models.OperatorAnd,
+					ExecutionMode: models.ExecutionModeAll,
+				},
+			}
+
+			engine.evalConversationRules(rules, conversation, nil)
+
+			assert.Equal(t, tt.wantMatch, mockStore.callCount == 1)
+		})
+	}
 }
 
 // Test: Contains operator with multiple values
@@ -497,7 +801,7 @@ func TestContainsOperator_MultipleValues(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Contains operator should match with comma-separated values")
 }
 
@@ -530,7 +834,7 @@ func TestNotContainsOperator(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Not contains operator should pass when values are not present")
 }
 
@@ -563,7 +867,7 @@ func TestNumericComparisons(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Greater than operator should work with numeric comparisons")
 }
 
@@ -611,7 +915,7 @@ func TestRealWorld_CSATAutomation(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "CSAT should be sent when status is resolved and client_id matches")
 	assert.Equal(t, models.ActionSendCSAT, mockStore.appliedActions[0].Type)
 }
@@ -647,7 +951,7 @@ func TestRealWorld_NewTicketAutomation(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 2, mockStore.callCount, "Both actions should be executed for new ticket")
 	assert.Equal(t, models.ActionSendPrivateNote, mockStore.appliedActions[0].Type)
 	assert.Equal(t, models.ActionSetSLA, mockStore.appliedActions[1].Type)
@@ -734,7 +1038,7 @@ func TestCaseSensitivity_ContainsOperators(t *testing.T) {
 			}
 
 			engine.evalConversationRules(rules, conversation, nil)
-			
+
 			if tc.shouldMatch {
 				assert.Equal(t, 1, mockStore.callCount, "Expected action to be triggered")
 			} else {
@@ -779,7 +1083,7 @@ func TestCaseSensitivity_Equals(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Case insensitive comparison should match")
 }
 
@@ -809,7 +1113,7 @@ func TestInvalidOperator(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 0, mockStore.callCount, "Invalid operator should not trigger action")
 }
 
@@ -842,7 +1146,7 @@ func TestContradictoryConditions(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 0, mockStore.callCount, "Contradictory conditions should never match")
 }
 
@@ -876,7 +1180,7 @@ func TestTautologyCondition(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Tautology condition should always match")
 }
 
@@ -887,10 +1191,10 @@ func TestCustomAttributeTypes(t *testing.T) {
 	engine := createTestEngine(mockStore)
 
 	customAttrs := map[string]interface{}{
-		"age":        25,          // int
-		"score":      98.5,        // float64
-		"is_premium": true,        // bool
-		"name":       "TestUser",  // string
+		"age":        25,         // int
+		"score":      98.5,       // float64
+		"is_premium": true,       // bool
+		"name":       "TestUser", // string
 	}
 	customJSON, _ := json.Marshal(customAttrs)
 
@@ -929,7 +1233,7 @@ func TestCustomAttributeTypes(t *testing.T) {
 					{
 						LogicalOp: models.OperatorOR,
 						Rules: []models.RuleDetail{
-							{Field: "score", Operator: models.RuleOperatorEquals, Value: "98", FieldType: models.FieldTypeContactCustomAttribute},
+							{Field: "score", Operator: models.RuleOperatorEquals, Value: "98.5", FieldType: models.FieldTypeContactCustomAttribute},
 						},
 					},
 				},
@@ -943,7 +1247,7 @@ func TestCustomAttributeTypes(t *testing.T) {
 		mockStore.appliedActions = nil
 		mockStore.callCount = 0
 		engine.evalConversationRules(rules, conversation, nil)
-		assert.Equal(t, 1, mockStore.callCount, "Float custom attribute should be converted to int for comparison")
+		assert.Equal(t, 1, mockStore.callCount, "Float custom attribute should retain its decimal value")
 	})
 
 	t.Run("Boolean comparison", func(t *testing.T) {
@@ -999,7 +1303,7 @@ func TestHoursSinceFields_NullHandling(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 0, mockStore.callCount, "Should not trigger action when time field is null")
 }
 
@@ -1035,7 +1339,7 @@ func TestMultipleActions(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 4, mockStore.callCount, "All actions should be executed")
 	assert.Equal(t, models.ActionSetStatus, mockStore.appliedActions[0].Type)
 	assert.Equal(t, models.ActionSetPriority, mockStore.appliedActions[1].Type)
@@ -1078,7 +1382,7 @@ func TestContainsOperator_TextNormalization(t *testing.T) {
 	engine := createTestEngine(mockStore)
 
 	conversation := createTestConversation(func(c *cmodels.Conversation) {
-		c.LastMessage = null.StringFrom("This   has    multiple     spaces")
+		c.LastInteraction = null.StringFrom("This   has    multiple     spaces")
 	})
 
 	rules := []models.Rule{
@@ -1100,26 +1404,26 @@ func TestContainsOperator_TextNormalization(t *testing.T) {
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	assert.Equal(t, 1, mockStore.callCount, "Contains should normalize whitespace and match")
 }
 
 // Test: Mock verification precision (The Mock Verifier's Gauntlet)
 func TestMockVerificationPrecision(t *testing.T) {
 	mockStore := new(mockConversationStore)
-	
+
 	expectedAction := models.RuleAction{
 		Type:  models.ActionReply,
 		Value: []string{"<p>Test reply automation!</p>"},
 	}
-	
+
 	conversation := createTestConversation(func(c *cmodels.Conversation) {
 		c.Contact.Email = null.StringFrom("libredesk.io@gmail.com")
 	})
-	
+
 	// Set up precise expectation
 	mockStore.On("ApplyAction", expectedAction, conversation, umodels.User{}).Return(nil).Once()
-	
+
 	engine := createTestEngine(mockStore)
 
 	rules := []models.Rule{
@@ -1132,14 +1436,14 @@ func TestMockVerificationPrecision(t *testing.T) {
 					},
 				},
 			},
-			Actions: []models.RuleAction{expectedAction},
+			Actions:       []models.RuleAction{expectedAction},
 			GroupOperator: models.OperatorOR,
 			ExecutionMode: models.ExecutionModeAll,
 		},
 	}
 
 	engine.evalConversationRules(rules, conversation, nil)
-	
+
 	// This will verify the exact parameters were passed
 	mockStore.AssertExpectations(t)
 	assert.Equal(t, 1, mockStore.callCount, "Action should be called exactly once")
@@ -1646,7 +1950,6 @@ func TestGreaterThanOperator_EqualValueIsStrict(t *testing.T) {
 	assert.Equal(t, 0, equal, "greater than is strict, equal value should not match")
 }
 
-// Atoi failures fall back to 0 on either side; pins current behavior.
 func TestNumericOperators_NonNumericValues(t *testing.T) {
 	conv := createTestConversation(func(c *cmodels.Conversation) {
 		c.Subject = null.StringFrom("hello")
@@ -1655,12 +1958,12 @@ func TestNumericOperators_NonNumericValues(t *testing.T) {
 	gt := runSingleRule(t, conv, models.RuleDetail{
 		Field: models.ConversationSubject, Operator: models.RuleOperatorGreaterThan, Value: "5", FieldType: models.FieldTypeConversationField,
 	})
-	assert.Equal(t, 0, gt, "non-numeric compares as 0, 0 > 5 is false")
+	assert.Equal(t, 0, gt, "non-numeric values must not match numeric conditions")
 
 	lt := runSingleRule(t, conv, models.RuleDetail{
 		Field: models.ConversationSubject, Operator: models.RuleOperatorLessThan, Value: "5", FieldType: models.FieldTypeConversationField,
 	})
-	assert.Equal(t, 1, lt, "non-numeric compares as 0, 0 < 5 is true")
+	assert.Equal(t, 0, lt, "non-numeric values must not match numeric conditions")
 }
 
 func TestStartsWithOperator_CaseSensitive(t *testing.T) {
@@ -1785,4 +2088,21 @@ func TestMoreThanTwoGroups_RuleSkipped(t *testing.T) {
 	engine.evalConversationRules(rules, createTestConversation(), nil)
 
 	assert.Equal(t, 0, mockStore.callCount, "rules with more than 2 groups must be skipped entirely")
+}
+
+func TestContactEmail_IgnoresCaseSensitiveFlag(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	conversation := createTestConversation(func(c *cmodels.Conversation) {
+		c.Contact.Email = null.StringFrom("Customer@Example.com")
+	})
+
+	rule := models.RuleDetail{
+		Field:              models.ContactEmail,
+		FieldType:          models.FieldTypeConversationField,
+		Operator:           models.RuleOperatorEquals,
+		Value:              "customer@example.com",
+		CaseSensitiveMatch: true,
+	}
+
+	assert.True(t, engine.evaluateRule(rule, conversation, nil))
 }

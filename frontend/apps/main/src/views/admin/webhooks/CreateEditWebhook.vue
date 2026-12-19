@@ -3,7 +3,7 @@
     <CustomBreadcrumb :links="breadcrumbLinks" />
   </div>
   <LoadingOverlay :loading="isLoading">
-    <WebhookForm @submit.prevent="onSubmit" :form="form" :isNewForm="isNewForm">
+    <WebhookForm ref="formEl" @submit.prevent="onSubmit" :form="form" :isNewForm="isNewForm">
       <template #footer>
         <div class="flex space-x-3">
           <Button type="submit" :isLoading="formLoading">
@@ -27,7 +27,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref, computed } from 'vue'
+import { onMounted, ref, computed, nextTick } from 'vue'
 import api from '../../../api'
 import WebhookForm from '@/features/admin/webhooks/WebhookForm.vue'
 import LoadingOverlay from '@/components/layout/LoadingOverlay.vue'
@@ -48,6 +48,7 @@ const emitter = useEmitter()
 const isLoading = ref(false)
 const formLoading = ref(false)
 const testLoading = ref(false)
+const formEl = ref(null)
 
 const props = defineProps({
   id: {
@@ -93,6 +94,9 @@ const onSubmit = form.handleSubmit(async (values) => {
   } finally {
     formLoading.value = false
   }
+}, async () => {
+  await nextTick()
+  formEl.value?.$el.querySelector('[role="alert"]')?.scrollIntoView({ block: 'center' })
 })
 
 const handleTestWebhook = async () => {

@@ -97,9 +97,7 @@ func (a *Auth) HasRecentTwoFactorVerification(r *fastglue.Request) bool {
 }
 
 func (a *Auth) setPendingLoginCookie(r *fastglue.Request, value string, maxAge int) {
-	a.mu.RLock()
 	secure := a.cfg.SecureCookies
-	a.mu.RUnlock()
 	var cookie fasthttp.Cookie
 	cookie.SetKey(pendingLoginCookie)
 	cookie.SetValue(value)

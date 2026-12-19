@@ -5,8 +5,11 @@ It holds two fake accounts and looks them up by the contact's external user id,
 which libredesk sends in the `X-Libredesk-Contact-External-Id` header. Add your
 own test users by editing the `users` map in `main.go`.
 
-Custom tools are only called by AI assistants. Copilot gets the built-in tools
-and never touches these.
+AI assistants call every enabled custom tool. Copilot and Generate Reply call the
+ones with "Available in Copilot" or "Available in Generate Reply" turned on, and a
+tool with "Require agent approval" on waits for the agent to approve the call there.
+"Require verified contact" applies to assistant runs only, since an agent is the one
+asking on the Copilot and Generate Reply surfaces.
 
 ## Run
 
@@ -29,6 +32,7 @@ This happens server-side, so the model cannot see or change any of it:
 | `X-Libredesk-Contact-External-Id` | external user id (from the livechat JWT), if any    |
 | `X-Libredesk-Contact-Type`        | `contact` or `visitor`                             |
 | `X-Libredesk-Contact-Email`       | contact email, if known                            |
+| `X-Libredesk-Contact-Phone`       | contact phone number, if known                     |
 | `X-Libredesk-Contact-Verified`    | `true` only after OTP/JWT identity verification    |
 | `X-Libredesk-Conversation-UUID`   | conversation uuid                                  |
 | `X-Libredesk-Inbox-Id`            | inbox id                                           |

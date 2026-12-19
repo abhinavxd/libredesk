@@ -7,9 +7,11 @@ import (
 	"net/mail"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/inbucket/html2text"
 	"github.com/yuin/goldmark"
@@ -31,12 +33,55 @@ var (
 	regexpHyphens         = regexp.MustCompile(`-+`)
 	regexpConvUUID        = regexp.MustCompile(`(?i)\+conv-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[a-f0-9]{4}-[a-f0-9]{12}@`)
 
+	// Italy, San Marino, Côte d'Ivoire and Congo keep the leading 0 in international numbers.
+	trunkZeroKeptDialCodes = map[string]bool{"39": true, "378": true, "225": true, "242": true}
+
 	// markdownRenderer escapes raw HTML in the input; single newlines render as <br>.
 	markdownRenderer = goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
 		goldmark.WithRendererOptions(html.WithHardWraps()),
 	)
 )
+
+// NormalizeWhatsAppPhone strips formatting to the bare digit string Meta uses as the wa_id.
+func NormalizeWhatsAppPhone(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// WhatsAppPhoneForDialCode returns the Meta wa_id digits and whether an explicit international number matches the selected country.
+func WhatsAppPhoneForDialCode(phone, dialCode string) (string, bool) {
+	trimmed := strings.TrimSpace(phone)
+	digits := NormalizeWhatsAppPhone(trimmed)
+	isInternational := strings.HasPrefix(trimmed, "+") || strings.HasPrefix(digits, "00")
+	digits = strings.TrimPrefix(digits, "00")
+	if dialCode == "" {
+		return "", false
+	}
+	if digits == "" {
+		return "", true
+	}
+	national := digits
+	if isInternational {
+		if !strings.HasPrefix(digits, dialCode) {
+			return "", false
+		}
+		national = strings.TrimPrefix(digits, dialCode)
+	}
+	if !trunkZeroKeptDialCodes[dialCode] {
+		national = strings.TrimPrefix(national, "0")
+	}
+	if national == "" {
+		return "", true
+	}
+	return dialCode + national, true
+}
 
 // SanitizeUTF8 removes NUL bytes and replaces invalid UTF-8 byte sequences with the Unicode replacement character.
 func SanitizeUTF8(s string) string {
@@ -45,6 +90,40 @@ func SanitizeUTF8(s string) string {
 	}
 	s = strings.ReplaceAll(s, "\x00", "")
 	return strings.ToValidUTF8(s, "�")
+}
+
+func TruncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
+}
+
+func TruncateRunes(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	for i := range s {
+		if limit == 0 {
+			prefix := s[:i]
+			if !utf8.ValidString(prefix) {
+				return string([]rune(prefix))
+			}
+			// Avoid retaining the original string's backing storage.
+			return strings.Clone(prefix)
+		}
+		limit--
+	}
+	return s
 }
 
 // GenerateSlug generates a URL-friendly slug from a title; a script with no ASCII form falls back to a random slug.
@@ -248,6 +327,60 @@ func DedupAndExcludeString(list []string, exclude string) []string {
 	return cleaned
 }
 
+// DedupAndExcludePlusVariants keeps valid addresses once, matching exclusions across case and conversation tags.
+func DedupAndExcludePlusVariants(list []string, excludeAddresses ...string) []string {
+	seen := make(map[string]struct{}, len(excludeAddresses))
+	for _, value := range excludeAddresses {
+		if address, err := ExtractEmail(value); err == nil {
+			seen[recipientAddressKey(address)] = struct{}{}
+		}
+	}
+
+	var cleaned []string
+	for _, value := range list {
+		address, err := ExtractEmail(value)
+		if err != nil {
+			continue
+		}
+		key := recipientAddressKey(address)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		cleaned = append(cleaned, address)
+	}
+	return cleaned
+}
+
+// ComputeRecipients uses the sender of incoming mail or the To of outgoing mail, carrying the remaining recipients in CC.
+func ComputeRecipients(from, to, cc []string, contactEmail string, lastMessageIncoming bool, inboxAddresses ...string) (finalTo, finalCC []string) {
+	finalTo = to
+	finalCC = cc
+	if lastMessageIncoming {
+		finalTo = from
+		finalCC = append(slices.Clone(cc), to...)
+	}
+	finalTo = DedupAndExcludePlusVariants(finalTo, inboxAddresses...)
+	contact := DedupAndExcludePlusVariants([]string{contactEmail}, inboxAddresses...)
+	if len(finalTo) == 0 {
+		finalTo = contact
+	}
+	finalCC = DedupAndExcludePlusVariants(finalCC, append(slices.Clone(inboxAddresses), finalTo...)...)
+
+	if len(contact) > 0 {
+		key := recipientAddressKey(contact[0])
+		matchesContact := func(address string) bool { return recipientAddressKey(address) == key }
+		if !slices.ContainsFunc(finalTo, matchesContact) && !slices.ContainsFunc(finalCC, matchesContact) {
+			if lastMessageIncoming {
+				finalCC = append(finalCC, contact[0])
+			} else {
+				finalTo = append(finalTo, contact[0])
+			}
+		}
+	}
+	return finalTo, finalCC
+}
+
 // ExtractConvUUID extracts the conversation UUID from a plus-addressed email.
 // e.g., support+conv-abc12345-1234-4123-1234-123456789abc@domain.com -> abc12345-1234-4123-1234-123456789abc
 // Returns empty string if no valid UUIDv4 found.
@@ -258,6 +391,11 @@ func ExtractConvUUID(email string) string {
 	}
 	// match is "+conv-{uuid}@", extract just the UUID (skip "+conv-" prefix and "@" suffix)
 	return match[6 : len(match)-1]
+}
+
+// RemoveConvPlusAddress strips the +conv-{uuid} tag, e.g. support+conv-{uuid}@domain.com -> support@domain.com.
+func RemoveConvPlusAddress(email string) string {
+	return regexpConvUUID.ReplaceAllString(email, "@")
 }
 
 // ExtractUUID finds and returns the first valid UUID v4 in the given text.
@@ -293,6 +431,15 @@ func SplitName(name string) (string, string) {
 	return fields[0], strings.Join(fields[1:], " ")
 }
 
+// CapitalizeFirst uppercases the first letter of s and leaves the rest unchanged.
+func CapitalizeFirst(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
 func htmlToText(html string, opts html2text.Options) string {
 	out, err := html2text.FromString(html, opts)
 	if err != nil {
@@ -310,4 +457,8 @@ func foldAccents(s string) string {
 		b.WriteRune(r)
 	}
 	return norm.NFC.String(b.String())
+}
+
+func recipientAddressKey(address string) string {
+	return strings.ToLower(RemoveConvPlusAddress(address))
 }

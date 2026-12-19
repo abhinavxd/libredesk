@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -20,11 +19,12 @@ import (
 	bhmodels "github.com/abhinavxd/libredesk/internal/business_hours/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
+	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
-	realip "github.com/ferluci/fast-realip"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/valyala/fasthttp"
 	"github.com/volatiletech/null/v9"
@@ -38,6 +38,7 @@ const (
 	defaultSessionTTL               = 180 * 24 * time.Hour
 	minSessionTTL                   = 1 * time.Hour
 	maxChatMessageLength            = 10000
+	maxChatSubjectLength            = 255
 	maxEmailLength                  = 254
 	maxNameLength                   = 128
 	maxExternalUserIDLength         = 128
@@ -47,19 +48,9 @@ const (
 	phoneCountryCodeSuffix          = "_country_code"
 )
 
-// WidgetSession holds session data stored in Redis.
-type WidgetSession struct {
-	UserID         int
-	InboxID        int
-	IsVisitor      bool
-	ExternalUserID string
-}
-
 // Claims holds JWT claims for a JWT user.
 type Claims struct {
-	UserID                  int            `json:"user_id,omitempty"`
 	ExternalUserID          string         `json:"external_user_id,omitempty"`
-	IsVisitor               bool           `json:"is_visitor,omitempty"`
 	Email                   string         `json:"email,omitempty"`
 	FirstName               string         `json:"first_name,omitempty"`
 	LastName                string         `json:"last_name,omitempty"`
@@ -82,11 +73,21 @@ type customAttributeWidget struct {
 }
 
 type chatInitReq struct {
-	Message  string         `json:"message"`
+	DeliveryID string         `json:"delivery_id"`
+	BrowserKey string         `json:"browser_key"`
+	Message    string         `json:"message"`
+	Subject    string         `json:"subject"`
+	FormData   map[string]any `json:"form_data"`
+}
+
+type handoffFormReq struct {
 	FormData map[string]any `json:"form_data"`
 }
 
 type chatSettingsResponse struct {
+	Campaigns            *struct{} `json:"campaigns,omitempty"`
+	HasCampaigns         bool      `json:"has_campaigns"`
+	CampaignDelaySeconds int       `json:"campaign_delay_seconds"`
 	livechat.Config
 	// Hide server-side fields from the public widget response.
 	TrustedDomains         *struct{}                     `json:"trusted_domains,omitempty"`
@@ -114,10 +115,7 @@ func handleGetChatLauncherSettings(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, err.Error(), nil))
 	}
 
-	return r.SendEnvelope(map[string]any{
-		"launcher": config.Launcher,
-		"colors":   config.Colors,
-	})
+	return r.SendEnvelope(chatLauncherSettings(config))
 }
 
 // handleGetChatSettings returns the live chat settings for the widget
@@ -128,9 +126,16 @@ func handleGetChatSettings(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, err.Error(), nil))
 	}
+	customAttributes := map[int]customAttributeWidget(nil)
+	if config.PreChatForm.Enabled {
+		config, customAttributes = filterPreChatForms(config, app)
+	}
 
 	response := chatSettingsResponse{
-		Config: config,
+		Config:               config,
+		HasCampaigns:         slices.ContainsFunc(config.Campaigns, func(c proactive.Campaign) bool { return c.Enabled }),
+		CampaignDelaySeconds: earliestCampaignDelay(config.Campaigns),
+		CustomAttributes:     customAttributes,
 	}
 
 	// Get business hours data if office hours feature is enabled.
@@ -163,15 +168,6 @@ func handleGetChatSettings(r *fastglue.Request) error {
 		}
 	}
 
-	// Filter out pre-chat form fields for which custom attributes don't exist anymore.
-	if config.PreChatForm.Enabled && len(config.PreChatForm.Fields) > 0 {
-		filteredFields, customAttributes := filterPreChatFormFields(config.PreChatForm.Fields, app)
-		response.PreChatForm.Fields = filteredFields
-		if len(customAttributes) > 0 {
-			response.CustomAttributes = customAttributes
-		}
-	}
-
 	return r.SendEnvelope(response)
 }
 
@@ -180,17 +176,15 @@ func handleChatInit(r *fastglue.Request) error {
 	var (
 		app               = r.Context.(*App)
 		req               = chatInitReq{}
-		clientIP          = realip.FromRequest(r.RequestCtx)
+		clientIP          = httputil.ClientIP(r.RequestCtx, app.clientIPHeader)
 		userAgent         = string(r.RequestCtx.Request.Header.Peek("User-Agent"))
-		contactID         int
-		isVisitor         bool
 		newSessionToken   string
 		conversationAttrs map[string]any
 		visitor           umodels.User
 	)
 
 	if err := r.Decode(&req, "json"); err != nil {
-		app.lo.Error("error unmarshalling chat init request", "error", err)
+		app.lo.Debug("error unmarshalling chat init request", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 
@@ -200,6 +194,7 @@ func handleChatInit(r *fastglue.Request) error {
 	if len(req.Message) > maxChatMessageLength {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.Ts("globals.messages.maxLength", "max", strconv.Itoa(maxChatMessageLength)), nil, envelope.InputError)
 	}
+	req.Subject = normalizeChatSubject(req.Subject)
 
 	inbox, err := getWidgetInbox(r)
 	if err != nil {
@@ -211,19 +206,18 @@ func handleChatInit(r *fastglue.Request) error {
 	if err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
 	}
+	isVisitor := getWidgetIsVisitor(r)
+	initialConfig := resolveInitialChatConfig(config, isVisitor)
 
-	// Check if user is already authenticated (has session token).
-	contactID, _ = getWidgetContactID(r)
+	if req.DeliveryID != "" {
+		return handleWidgetCampaignReply(r, req, inbox, initialConfig)
+	}
+
+	contactID := widgetContact(r).ID
 	if contactID > 0 {
-		// Returning user (visitor or contact) with session token.
-		// Custom attributes from JWT were already saved during /auth/exchange.
-		// Only process form-level attributes here.
-		isVisitor = getWidgetIsVisitor(r)
-		conversationAttrs = saveContactAttrsAndCollectConvoAttrs(app, contactID, nil, req.FormData, config)
+		conversationAttrs = saveContactAttrsAndCollectConvoAttrs(app, contactID, req.FormData, initialConfig)
 	} else {
-		// New visitor - create visitor and session token.
-		isVisitor = true
-		visitor, newSessionToken, conversationAttrs, err = createVisitorContact(app, req.FormData, config, inbox)
+		visitor, newSessionToken, conversationAttrs, err = createVisitorContact(app, req.FormData, initialConfig, inbox)
 		if err != nil {
 			return sendErrorEnvelope(r, err)
 		}
@@ -247,7 +241,7 @@ func handleChatInit(r *fastglue.Request) error {
 		inbox.ID,
 		"",
 		time.Now(),
-		"",
+		req.Subject,
 		false,
 		meta,
 		conversationAttrs,
@@ -283,7 +277,7 @@ func handleChatInit(r *fastglue.Request) error {
 	}
 
 	// Process post-message hooks for the new conversation and initial message.
-	if err := app.conversation.ProcessIncomingMessageHooks(conversationUUID, true); err != nil {
+	if err := app.conversation.ProcessIncomingMessageHooks(message, true); err != nil {
 		app.lo.Error("error processing incoming message hooks for initial message", "conversation_uuid", conversationUUID, "error", err)
 	}
 
@@ -369,7 +363,7 @@ func handleAuthExchange(r *fastglue.Request) error {
 	// Verify the customer-generated JWT.
 	claims, err := verifyStandardJWT(req.JWT, inbox.Secret.String)
 	if err != nil {
-		app.lo.Error("invalid JWT in auth exchange", "error", err)
+		app.lo.Warn("widget authentication rejected: invalid JWT", "inbox_id", inbox.ID, "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
 	}
 
@@ -412,7 +406,9 @@ func handleAuthExchange(r *fastglue.Request) error {
 	sessionTTL := getSessionDuration(config)
 
 	sendSession := func(token string) error {
-		app.redis.Set(ctx, reverseKey, token, sessionTTL)
+		if err := app.redis.Set(ctx, reverseKey, token, sessionTTL).Err(); err != nil {
+			app.lo.Warn("error indexing widget session", "inbox_id", inbox.ID, "contact_id", contactID, "error", err)
+		}
 		return r.SendEnvelope(map[string]any{
 			"session_token": token,
 			"user": map[string]any{
@@ -426,13 +422,14 @@ func handleAuthExchange(r *fastglue.Request) error {
 
 	// Reuse existing valid session and refresh its TTL.
 	if oldToken, err := app.redis.Get(ctx, reverseKey).Result(); err == nil && oldToken != "" {
-		if _, err := loadSession(app, oldToken, config); err == nil {
+		contact, err := loadSession(app, oldToken, inbox.ID, config)
+		if err == nil && contact.ID == contactID && contact.ExternalUserID.String == claims.ExternalUserID {
 			return sendSession(oldToken)
 		}
 	}
 
 	// Generate new session token.
-	token, err := generateSessionToken(app, contactID, inbox.ID, false, claims.ExternalUserID, sessionTTL)
+	token, err := generateSessionToken(app, contactID, inbox.ID, claims.ExternalUserID, sessionTTL)
 	if err != nil {
 		app.lo.Error("error generating session token", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
@@ -442,16 +439,10 @@ func handleAuthExchange(r *fastglue.Request) error {
 
 // handleWidgetAuthMe returns the current authenticated user's metadata.
 func handleWidgetAuthMe(r *fastglue.Request) error {
-	app := r.Context.(*App)
-
-	contactID, err := getWidgetContactID(r)
-	if err != nil {
+	u := widgetContact(r)
+	if u.ID == 0 {
+		app := r.Context.(*App)
 		return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
-	}
-
-	u, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact, umodels.UserTypeVisitor})
-	if err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
 	}
 
 	return r.SendEnvelope(map[string]any{
@@ -510,6 +501,18 @@ func handleGetConversations(r *fastglue.Request) error {
 		app.lo.Error("error fetching conversations for contact", "contact_id", contactID, "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
 	}
+	unreadMessages, err := app.conversation.GetContactUnreadPreviewMessages(contactID, inbox.ID, 3)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	for _, message := range unreadMessages {
+		for i := range chatConversations {
+			if chatConversations[i].UUID == message.ConversationUUID {
+				chatConversations[i].UnreadMessages = append(chatConversations[i].UnreadMessages, message)
+				break
+			}
+		}
+	}
 
 	return r.SendEnvelope(chatConversations)
 }
@@ -526,7 +529,7 @@ func handleChatSendMessage(r *fastglue.Request) error {
 	)
 
 	if err := r.Decode(&req, "json"); err != nil {
-		app.lo.Error("error unmarshalling chat message request", "error", err)
+		app.lo.Debug("error unmarshalling chat message request", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 
@@ -564,6 +567,46 @@ func handleChatSendMessage(r *fastglue.Request) error {
 	}
 
 	return sendChatMessageResponse(app, r, message.UUID)
+}
+
+// handleChatSubmitHandoffForm saves the form the AI agent asks the visitor to fill before it hands the chat to a human agent.
+func handleChatSubmitHandoffForm(r *fastglue.Request) error {
+	var (
+		app              = r.Context.(*App)
+		conversationUUID = r.RequestCtx.UserValue("uuid").(string)
+		req              handoffFormReq
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	_, conversation, err := getContactConversation(r, conversationUUID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	config, err := getWidgetConfig(r)
+	if err != nil {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	prompt, err := app.conversation.GetPendingHandoffPrompt(conversation)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	config = resolvePendingHandoffForm(app, config, conversation, prompt.Fields)
+	if !config.PreChatForm.Enabled || !config.PreChatForm.HandoffOnly {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, app.i18n.T("ai.agent.handoffFormUnavailable"), nil, envelope.ConflictError)
+	}
+	if err := validateRequiredFormFields(req.FormData, config, app); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	form, err := validateFormData(app, req.FormData, config)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	form.HandoffPromptID = prompt.ID
+	if err := app.aiAgent.CompleteHandoff(conversation, form); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(true)
 }
 
 // handleWidgetMediaUpload handles media uploads for the widget.
@@ -628,7 +671,7 @@ func handleWidgetMediaUpload(r *fastglue.Request) error {
 	// Check file size
 	consts := app.consts.Load().(*constants)
 	if bytesToMegabytes(srcFileSize) > float64(consts.MaxFileUploadSizeMB) {
-		app.lo.Error("error: uploaded file size is larger than max allowed", "size", bytesToMegabytes(srcFileSize), "max_allowed", consts.MaxFileUploadSizeMB)
+		app.lo.Debug("widget upload rejected: file exceeds size limit", "size_mb", bytesToMegabytes(srcFileSize), "max_allowed_mb", consts.MaxFileUploadSizeMB)
 		return r.SendErrorEnvelope(
 			fasthttp.StatusRequestEntityTooLarge,
 			app.i18n.Ts("media.fileSizeTooLarge", "size", fmt.Sprintf("%dMB", consts.MaxFileUploadSizeMB)),
@@ -694,10 +737,12 @@ func sendChatMessageResponse(app *App, r *fastglue.Request, messageUUID string) 
 	author.Email = null.String{}
 
 	return r.SendEnvelope(cmodels.ChatMessage{
+		ID:               message.ID,
 		UUID:             message.UUID,
 		CreatedAt:        message.CreatedAt,
 		Content:          message.Content,
 		TextContent:      message.TextContent,
+		ContentType:      message.ContentType,
 		ConversationUUID: message.ConversationUUID,
 		Status:           message.Status,
 		Author:           author,
@@ -729,7 +774,7 @@ func getContactConversation(r *fastglue.Request, conversationUUID string) (int, 
 	}
 
 	if conversation.ContactID != contactID || conversation.InboxID != inbox.ID {
-		app.lo.Error("unauthorized access to conversation", "conversation_uuid", conversationUUID, "contact_id", contactID, "conversation_contact_id", conversation.ContactID, "session_inbox_id", inbox.ID, "conversation_inbox_id", conversation.InboxID)
+		app.lo.Warn("widget conversation access denied: contact or inbox does not match", "conversation_uuid", conversationUUID, "contact_id", contactID, "conversation_contact_id", conversation.ContactID, "session_inbox_id", inbox.ID, "conversation_inbox_id", conversation.InboxID)
 		return 0, cmodels.Conversation{}, envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil)
 	}
 
@@ -743,19 +788,11 @@ func userTypeLabel(isVisitor bool) string {
 	return "user"
 }
 
-// saveContactAttrsAndCollectConvoAttrs validates and saves contact custom attributes from JWT and form data.
-// Returns conversation custom attributes from the pre-chat form for the caller to apply after conversation creation.
-func saveContactAttrsAndCollectConvoAttrs(app *App, contactID int, claims *Claims, formData map[string]any, config livechat.Config) map[string]any {
+// Save the contact fields and return the remaining attributes for the new conversation.
+func saveContactAttrsAndCollectConvoAttrs(app *App, contactID int, formData map[string]any, config livechat.Config) map[string]any {
 	formContactAttrs, formConvoAttrs := validateCustomAttributes(formData, config, app)
-
-	// Merge JWT contact attributes with form contact attributes (JWT takes precedence).
-	var jwtContactAttrs map[string]any
-	if claims != nil {
-		jwtContactAttrs = claims.ContactCustomAttributes
-	}
-	mergedContactAttrs := mergeCustomAttributes(jwtContactAttrs, formContactAttrs)
-	if len(mergedContactAttrs) > 0 {
-		if err := app.user.SaveCustomAttributes(contactID, mergedContactAttrs, false); err != nil {
+	if len(formContactAttrs) > 0 {
+		if err := app.user.SaveCustomAttributes(contactID, formContactAttrs, false /** replace **/); err != nil {
 			app.lo.Error("error updating contact custom attributes", "contact_id", contactID, "error", err)
 		}
 	}
@@ -765,7 +802,7 @@ func saveContactAttrsAndCollectConvoAttrs(app *App, contactID int, claims *Claim
 
 // resolveOrCreateExternalContact finds a contact by external_user_id (syncing changed JWT fields) or creates one.
 func resolveOrCreateExternalContact(app *App, claims Claims) (int, error) {
-	user, err := resolveUserFromClaims(app, claims)
+	user, err := app.user.GetContactByExternalID(claims.ExternalUserID)
 	if err != nil {
 		if envErr, ok := err.(envelope.Error); !ok || envErr.ErrorType != envelope.NotFoundError {
 			return 0, err
@@ -773,7 +810,10 @@ func resolveOrCreateExternalContact(app *App, claims Claims) (int, error) {
 	}
 
 	// Sync name/email/phone from JWT only if changed.
-	if user.ID > 0 && claims.ExternalUserID != "" {
+	if user.ID > 0 {
+		if !user.Enabled {
+			return 0, envelope.NewError(envelope.PermissionError, "User is disabled", nil /** data **/)
+		}
 		if user.FirstName != claims.FirstName || user.LastName != claims.LastName || user.Email.String != claims.Email ||
 			user.PhoneNumber.String != claims.PhoneNumber || user.PhoneNumberCountryCode.String != claims.PhoneNumberCountryCode {
 			if err := app.user.UpdateContactBasicInfo(user.ID, claims.FirstName, claims.LastName, claims.Email, claims.PhoneNumber, claims.PhoneNumberCountryCode); err != nil {
@@ -784,20 +824,17 @@ func resolveOrCreateExternalContact(app *App, claims Claims) (int, error) {
 	}
 
 	// Create contact if not found.
-	if claims.ExternalUserID != "" {
-		user := umodels.User{
-			FirstName:              claims.FirstName,
-			LastName:               claims.LastName,
-			Email:                  null.NewString(claims.Email, claims.Email != ""),
-			PhoneNumber:            null.NewString(claims.PhoneNumber, claims.PhoneNumber != ""),
-			PhoneNumberCountryCode: null.NewString(claims.PhoneNumberCountryCode, claims.PhoneNumberCountryCode != ""),
-			ExternalUserID:         null.NewString(claims.ExternalUserID, true),
-			CustomAttributes:       marshalCustomAttributes(claims.ContactCustomAttributes, app),
-		}
-		if err := app.user.ResolveContact(&user, umodels.ContactSync); err != nil {
-			return 0, err
-		}
-		return user.ID, nil
+	user = umodels.User{
+		FirstName:              claims.FirstName,
+		LastName:               claims.LastName,
+		Email:                  null.NewString(claims.Email, claims.Email != ""),
+		PhoneNumber:            null.NewString(claims.PhoneNumber, claims.PhoneNumber != ""),
+		PhoneNumberCountryCode: null.NewString(claims.PhoneNumberCountryCode, claims.PhoneNumberCountryCode != ""),
+		ExternalUserID:         null.NewString(claims.ExternalUserID, true),
+		CustomAttributes:       marshalCustomAttributes(claims.ContactCustomAttributes, app),
+	}
+	if err := app.user.ResolveContact(&user, umodels.ContactSync); err != nil {
+		return 0, err
 	}
 
 	return user.ID, nil
@@ -805,21 +842,17 @@ func resolveOrCreateExternalContact(app *App, claims Claims) (int, error) {
 
 // createVisitorContact creates a new visitor contact from form data.
 func createVisitorContact(app *App, formData map[string]any, config livechat.Config, inbox imodels.Inbox) (umodels.User, string, map[string]any, error) {
-	// Validate form data and get final name/email/phone for new visitor.
-	finalName, finalEmail, finalPhone, finalPhoneCountryCode, err := validateFormData(app, formData, config, nil)
+	form, err := validateFormData(app, formData, config)
 	if err != nil {
 		return umodels.User{}, "", nil, err
 	}
 
-	// Process custom attributes from form data, split by applies_to.
-	formContactAttrs, formConvoAttrs := validateCustomAttributes(formData, config, app)
-
 	visitor := umodels.User{
-		Email:                  null.NewString(finalEmail, finalEmail != ""),
-		FirstName:              finalName,
-		PhoneNumber:            null.NewString(finalPhone, finalPhone != ""),
-		PhoneNumberCountryCode: null.NewString(finalPhoneCountryCode, finalPhoneCountryCode != ""),
-		CustomAttributes:       marshalCustomAttributes(formContactAttrs, app),
+		Email:                  null.NewString(form.Email, form.Email != ""),
+		FirstName:              form.Name,
+		PhoneNumber:            null.NewString(form.Phone, form.Phone != ""),
+		PhoneNumberCountryCode: null.NewString(form.PhoneCountryCode, form.PhoneCountryCode != ""),
+		CustomAttributes:       marshalCustomAttributes(form.ContactAttributes, app),
 	}
 
 	if err := app.user.CreateVisitor(&visitor); err != nil {
@@ -827,13 +860,13 @@ func createVisitorContact(app *App, formData map[string]any, config livechat.Con
 		return umodels.User{}, "", nil, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
-	token, err := generateSessionToken(app, visitor.ID, inbox.ID, true, "", defaultSessionTTL)
+	token, err := generateSessionToken(app, visitor.ID, inbox.ID, "" /** externalUserID **/, defaultSessionTTL)
 	if err != nil {
 		app.lo.Error("error generating session token for visitor", "error", err)
 		return umodels.User{}, "", nil, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
-	return visitor, token, formConvoAttrs, nil
+	return visitor, token, form.ConversationAttributes, nil
 }
 
 // checkConversationPermissions checks if the user is allowed to start a conversation based on inbox config.
@@ -886,33 +919,6 @@ func buildConversationResponseWithBusinessHours(app *App, conversation cmodels.C
 	return resp, nil
 }
 
-// resolveUserFromClaims resolves the actual user from JWT claims,
-// handling both regular user_id and external_user_id cases.
-func resolveUserFromClaims(app *App, claims Claims) (umodels.User, error) {
-	var (
-		user umodels.User
-		err  error
-	)
-
-	switch {
-	case claims.UserID > 0:
-		user, err = app.user.Get(claims.UserID, "", []string{umodels.UserTypeContact, umodels.UserTypeVisitor})
-	case claims.ExternalUserID != "":
-		user, err = app.user.GetContactByExternalID(claims.ExternalUserID)
-	default:
-		return umodels.User{}, errors.New("error fetching user")
-	}
-
-	if err != nil {
-		app.lo.Error("error fetching user", "user_id", claims.UserID, "external_user_id", claims.ExternalUserID, "error", err)
-		return umodels.User{}, err
-	}
-	if !user.Enabled {
-		return umodels.User{}, envelope.NewError(envelope.PermissionError, "User is disabled", nil)
-	}
-	return user, nil
-}
-
 // verifyJWT verifies and validates a JWT token with proper signature verification.
 func verifyJWT(tokenString string, secretKey []byte) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
@@ -950,8 +956,12 @@ func verifyStandardJWT(jwtToken string, inboxSecret string) (Claims, error) {
 	return *claims, nil
 }
 
+func normalizeChatSubject(subject string) string {
+	return stringutil.TruncateRunes(strings.Join(strings.Fields(subject), " "), maxChatSubjectLength)
+}
+
 // generateSessionToken creates a random session token and stores it in Redis.
-func generateSessionToken(app *App, userID, inboxID int, isVisitor bool, externalUserID string, ttl time.Duration) (string, error) {
+func generateSessionToken(app *App, userID, inboxID int, externalUserID string, ttl time.Duration) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("generating random token: %w", err)
@@ -963,7 +973,6 @@ func generateSessionToken(app *App, userID, inboxID int, isVisitor bool, externa
 	fields := map[string]any{
 		"user_id":          strconv.Itoa(userID),
 		"inbox_id":         strconv.Itoa(inboxID),
-		"is_visitor":       strconv.FormatBool(isVisitor),
 		"external_user_id": externalUserID,
 	}
 	pipe := app.redis.Pipeline()
@@ -975,41 +984,49 @@ func generateSessionToken(app *App, userID, inboxID int, isVisitor bool, externa
 	return token, nil
 }
 
-// loadSession retrieves a session from Redis and refreshes its TTL using the
-// default duration for visitors and the current config duration for contacts.
-func loadSession(app *App, token string, config livechat.Config) (*WidgetSession, error) {
+// loadSession validates the inbox and login before refreshing the token and returning the current contact.
+func loadSession(app *App, token string, inboxID int, config livechat.Config) (umodels.User, error) {
 	ctx := context.Background()
 	key := widgetSessionPrefix + token
-
 	data, err := app.redis.HGetAll(ctx, key).Result()
 	if err != nil {
-		return nil, fmt.Errorf("looking up session: %w", err)
+		app.lo.Error("error loading widget session", "error", err)
+		return umodels.User{}, fmt.Errorf("looking up session: %w", err)
 	}
-	if len(data) == 0 {
-		return nil, fmt.Errorf("session not found or expired")
+	if data["inbox_id"] != strconv.Itoa(inboxID) {
+		return umodels.User{}, fmt.Errorf("no session for this inbox")
 	}
 
 	userID, _ := strconv.Atoi(data["user_id"])
-	inboxID, _ := strconv.Atoi(data["inbox_id"])
-	isVisitor, _ := strconv.ParseBool(data["is_visitor"])
-
-	ttl := getSessionDuration(config)
-	if isVisitor {
-		ttl = defaultSessionTTL
+	contact, err := sessionContact(app, userID, data["external_user_id"])
+	if err != nil {
+		return umodels.User{}, err
 	}
-	app.redis.Expire(ctx, key, ttl)
 
-	return &WidgetSession{
-		UserID:         userID,
-		InboxID:        inboxID,
-		IsVisitor:      isVisitor,
-		ExternalUserID: data["external_user_id"],
-	}, nil
+	ttl := defaultSessionTTL
+	if contact.ExternalUserID.String != "" {
+		ttl = getSessionDuration(config)
+	}
+	if err := app.redis.Expire(ctx, key, ttl).Err(); err != nil {
+		app.lo.Warn("error refreshing widget session expiry", "inbox_id", inboxID, "contact_id", userID, "error", err)
+	}
+	return contact, nil
+}
+
+// sessionContact allows a visitor upgrade but rejects a disabled contact or a different login.
+func sessionContact(app *App, userID int, externalUserID string) (umodels.User, error) {
+	contact, err := app.user.GetContactOrVisitor(userID, "" /** email **/)
+	if err != nil || !contact.Enabled || contact.ExternalUserID.String != externalUserID {
+		return umodels.User{}, fmt.Errorf("widget session no longer matches an active user")
+	}
+	return contact, nil
 }
 
 // deleteSessionToken removes a session from Redis.
 func deleteSessionToken(app *App, token string) {
-	app.redis.Del(context.Background(), widgetSessionPrefix+token)
+	if err := app.redis.Del(context.Background(), widgetSessionPrefix+token).Err(); err != nil {
+		app.lo.Error("error deleting widget session", "error", err)
+	}
 }
 
 // marshalCustomAttributes marshals custom attributes to JSON, returning "{}" on error or empty input.
@@ -1023,15 +1040,6 @@ func marshalCustomAttributes(attrs map[string]any, app *App) []byte {
 		return []byte("{}")
 	}
 	return b
-}
-
-// mergeCustomAttributes merges JWT and form custom attributes.
-// JWT attributes take precedence as they are server-signed and trusted.
-func mergeCustomAttributes(jwtAttributes, formAttributes map[string]any) map[string]any {
-	merged := make(map[string]any)
-	maps.Copy(merged, formAttributes)
-	maps.Copy(merged, jwtAttributes)
-	return merged
 }
 
 // validateCustomAttributes validates pre chat form data and splits into contact and conversation attributes based on applies_to.
@@ -1121,7 +1129,7 @@ func validateAttributeValue(key string, value any, app *App) any {
 		const maxValueLength = 1000
 		if len(strValue) > maxValueLength {
 			app.lo.Warn("form field value exceeds maximum length", "key", key, "length", len(strValue), "max", maxValueLength)
-			return strValue[:maxValueLength]
+			return stringutil.TruncateUTF8(strValue, maxValueLength)
 		}
 		return strValue
 	}
@@ -1147,20 +1155,11 @@ func validateAttributeValue(key string, value any, app *App) any {
 	return nil
 }
 
-// validateFormData returns the final name/email/phone/phone country code to persist from the pre-chat form.
-func validateFormData(app *App, formData map[string]any, config livechat.Config, existingUser *umodels.User) (string, string, string, string, error) {
-	var finalName, finalEmail, finalPhone, finalPhoneCountryCode string
-
+// validateFormData accepts only the fields enabled for this form.
+func validateFormData(app *App, formData map[string]any, config livechat.Config) (cmodels.ChatForm, error) {
+	var form cmodels.ChatForm
 	if !config.PreChatForm.Enabled {
-		return finalName, finalEmail, finalPhone, finalPhoneCountryCode, nil
-	}
-
-	var exName, exEmail, exPhone, exPhoneCountryCode string
-	if existingUser != nil {
-		exName = existingUser.FirstName
-		exEmail = existingUser.Email.String
-		exPhone = existingUser.PhoneNumber.String
-		exPhoneCountryCode = existingUser.PhoneNumberCountryCode.String
+		return form, nil
 	}
 
 	for _, field := range config.PreChatForm.Fields {
@@ -1170,55 +1169,92 @@ func validateFormData(app *App, formData map[string]any, config livechat.Config,
 
 		switch field.Key {
 		case "name":
-			finalName = resolveFormField(formData, field.Key, exName)
-			if field.Required && finalName == "" {
-				return "", "", "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.name}"), nil)
+			form.Name, _ = formData[field.Key].(string)
+			if field.Required && form.Name == "" {
+				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.name}"), nil)
 			}
-			if len(finalName) > maxNameLength {
-				return "", "", "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.fieldTooLong", "field", "{globals.terms.name}", "max", strconv.Itoa(maxNameLength)), nil)
+			if len(form.Name) > maxNameLength {
+				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.fieldTooLong", "field", "{globals.terms.name}", "max", strconv.Itoa(maxNameLength)), nil)
 			}
 
 		case "email":
-			finalEmail = resolveFormField(formData, field.Key, exEmail)
-			if field.Required && finalEmail == "" {
-				return "", "", "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.email}"), nil)
+			form.Email, _ = formData[field.Key].(string)
+			if field.Required && form.Email == "" {
+				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.email}"), nil)
 			}
-			if len(finalEmail) > maxEmailLength {
-				return "", "", "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.fieldTooLong", "field", "{globals.terms.email}", "max", strconv.Itoa(maxEmailLength)), nil)
+			if len(form.Email) > maxEmailLength {
+				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.fieldTooLong", "field", "{globals.terms.email}", "max", strconv.Itoa(maxEmailLength)), nil)
 			}
-			if finalEmail != "" && !stringutil.ValidEmail(finalEmail) {
-				return "", "", "", "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidEmail"), nil)
+			if form.Email != "" && !stringutil.ValidEmail(form.Email) {
+				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidEmail"), nil)
 			}
 
 		case fieldTypePhone:
-			finalPhone = resolveFormField(formData, field.Key, exPhone)
-			finalPhoneCountryCode = resolveFormField(formData, field.Key+phoneCountryCodeSuffix, exPhoneCountryCode)
-			if field.Required && (finalPhone == "" || finalPhoneCountryCode == "") {
-				return "", "", "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.phoneNumber}"), nil)
+			form.Phone, _ = formData[field.Key].(string)
+			form.PhoneCountryCode, _ = formData[field.Key+phoneCountryCodeSuffix].(string)
+			if field.Required && (form.Phone == "" || form.PhoneCountryCode == "") {
+				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "{globals.terms.phoneNumber}"), nil)
 			}
-			if len(finalPhone) > maxPhoneNumberLength {
-				return "", "", "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.fieldTooLong", "field", "{globals.terms.phoneNumber}", "max", strconv.Itoa(maxPhoneNumberLength)), nil)
+			if len(form.Phone) > maxPhoneNumberLength {
+				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.fieldTooLong", "field", "{globals.terms.phoneNumber}", "max", strconv.Itoa(maxPhoneNumberLength)), nil)
 			}
-			if len(finalPhoneCountryCode) > maxPhoneCountryCodeLength {
-				return "", "", "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.fieldTooLong", "field", "{globals.terms.countryCode}", "max", strconv.Itoa(maxPhoneCountryCodeLength)), nil)
+			if len(form.PhoneCountryCode) > maxPhoneCountryCodeLength {
+				return cmodels.ChatForm{}, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.fieldTooLong", "field", "{globals.terms.countryCode}", "max", strconv.Itoa(maxPhoneCountryCodeLength)), nil)
 			}
-			if finalPhone == "" {
-				finalPhoneCountryCode = ""
+			if form.Phone == "" {
+				form.PhoneCountryCode = ""
 			}
 		}
 	}
 
-	return finalName, finalEmail, finalPhone, finalPhoneCountryCode, nil
+	form.ContactAttributes, form.ConversationAttributes = validateCustomAttributes(formData, config, app)
+	return form, nil
 }
 
-func resolveFormField(formData map[string]any, key, existing string) string {
-	if existing != "" {
-		return existing
+func validateRequiredFormFields(formData map[string]any, config livechat.Config, app *App) error {
+	for _, field := range config.PreChatForm.Fields {
+		if !field.Enabled || !field.Required || field.Type == "checkbox" {
+			continue
+		}
+		value, exists := formData[field.Key]
+		if !exists || !isFormFieldValuePresent(field, value) {
+			return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", field.Label), nil)
+		}
 	}
-	if value, ok := formData[key].(string); ok {
-		return value
+	return nil
+}
+
+func isFormFieldValuePresent(field livechat.PreChatFormField, value any) bool {
+	switch field.Type {
+	case "checkbox":
+		_, ok := value.(bool)
+		return ok
+	case "number":
+		number, ok := value.(float64)
+		return ok && !math.IsNaN(number) && !math.IsInf(number, 0)
+	default:
+		text, ok := value.(string)
+		return ok && strings.TrimSpace(text) != ""
 	}
-	return ""
+}
+
+// Keep only unanswered fields that the widget can display for this prompt.
+func resolvePendingHandoffForm(app *App, config livechat.Config, conversation cmodels.Conversation, requested []string) livechat.Config {
+	config = config.ResolveHandoffForm(conversation, app.customAttribute.Get)
+	if requested != nil {
+		config.PreChatForm.Fields = slices.DeleteFunc(config.PreChatForm.Fields, func(field livechat.PreChatFormField) bool {
+			return !slices.Contains(requested, field.Key)
+		})
+	}
+	return config
+}
+
+func resolveInitialChatConfig(config livechat.Config, isVisitor bool) livechat.Config {
+	config = config.ResolvePreChatForm(isVisitor)
+	if config.PreChatForm.HandoffOnly {
+		config.PreChatForm.Enabled = false
+	}
+	return config
 }
 
 // filterPreChatFormFields filters out pre-chat form fields that reference non-existent custom attributes while retaining the default fields
@@ -1276,6 +1312,27 @@ func filterPreChatFormFields(fields []livechat.PreChatFormField, app *App) ([]li
 	return filteredFields, existingCustomAttrs
 }
 
+func filterPreChatForms(config livechat.Config, app *App) (livechat.Config, map[int]customAttributeWidget) {
+	customAttributes := make(map[int]customAttributeWidget)
+	filter := func(fields []livechat.PreChatFormField) []livechat.PreChatFormField {
+		filtered, attributes := filterPreChatFormFields(fields, app)
+		maps.Copy(customAttributes, attributes)
+		return filtered
+	}
+
+	config.PreChatForm.Fields = filter(config.PreChatForm.Fields)
+	if config.PreChatForm.Visitors != nil && config.PreChatForm.Visitors.Fields != nil {
+		config.PreChatForm.Visitors.Fields = filter(config.PreChatForm.Visitors.Fields)
+	}
+	if config.PreChatForm.Users != nil && config.PreChatForm.Users.Fields != nil {
+		config.PreChatForm.Users.Fields = filter(config.PreChatForm.Users.Fields)
+	}
+	if len(customAttributes) == 0 {
+		return config, nil
+	}
+	return config, customAttributes
+}
+
 // getSessionDuration returns the configured session TTL for authenticated users.
 // Falls back to defaultSessionTTL if the config value is empty or invalid.
 // Enforces a minimum of 1 hour.
@@ -1308,4 +1365,22 @@ func canReply(r *fastglue.Request, conversation cmodels.Conversation) error {
 		return envelope.NewError(envelope.PermissionError, app.i18n.T("widget.conversationClosed"), nil)
 	}
 	return nil
+}
+
+func launcherBranding(b livechat.Branding) map[string]any {
+	return map[string]any{
+		"colors":   b.Colors,
+		"launcher": b.Launcher,
+	}
+}
+
+func chatLauncherSettings(config livechat.Config) map[string]any {
+	return map[string]any{
+		"theme":    config.Theme,
+		"launcher": config.Launcher,
+		"branding": map[string]any{
+			"light": launcherBranding(config.Branding.Light),
+			"dark":  launcherBranding(config.Branding.Dark),
+		},
+	}
 }

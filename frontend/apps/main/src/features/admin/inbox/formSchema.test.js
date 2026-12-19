@@ -84,6 +84,20 @@ describe('Email Inbox Form Schema', () => {
         expect(() => schema.parse({ ...validForm, from: '' })).toThrow()
     })
 
+    test('rejects duplicate aliases and the primary address', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            aliases: [
+                { email: 'billing@example.com' },
+                { email: 'BILLING@example.com' }
+            ]
+        })).toThrow()
+        expect(() => schema.parse({
+            ...validForm,
+            aliases: [{ email: 'desk@example.com' }]
+        })).toThrow()
+    })
+
     test('from_name_template defaults to empty string', () => {
         expect(schema.parse(validForm).from_name_template).toBe('')
     })
@@ -131,9 +145,83 @@ describe('Email Inbox Form Schema', () => {
         expect(() => schema.parse({ ...validForm, auth_type: 'oauth2' })).not.toThrow()
     })
 
+    test('oauth tenant_id kept', () => {
+        const parsed = schema.parse({ ...validForm, auth_type: 'oauth2', oauth: { provider: 'microsoft', tenant_id: 'contoso' } })
+        expect(parsed.oauth.tenant_id).toBe('contoso')
+    })
+
+    test('delegated OAuth does not need passwords', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            auth_type: 'oauth2',
+            imap: { ...validImap, password: '' },
+            smtp: { ...validSmtp, password: '' }
+        })).not.toThrow()
+    })
+
+    describe('app-only', () => {
+        const appOnly = {
+            ...validForm,
+            auth_type: 'oauth2_app',
+            oauth: { provider: 'microsoft', tenant_id: 'contoso.onmicrosoft.com', client_id: 'app-id', client_secret: 'secret' },
+            imap: { ...validImap, password: '' },
+            smtp: { ...validSmtp, password: '' }
+        }
+        const issuePaths = (form) => schema.safeParse(form).error?.issues.map((issue) => issue.path.join('.')) ?? []
+
+        test('valid without IMAP or SMTP passwords', () => {
+            expect(() => schema.parse(appOnly)).not.toThrow()
+        })
+
+        test('allows sending without an IMAP configuration', () => {
+            expect(issuePaths({ ...appOnly, imap_enabled: false, imap: undefined })).toEqual([])
+        })
+
+        test('requires tenant, client ID and secret', () => {
+            for (const field of ['tenant_id', 'client_id', 'client_secret']) {
+                for (const value of ['', '  ', undefined]) {
+                    expect(issuePaths({ ...appOnly, oauth: { ...appOnly.oauth, [field]: value } })).toContain(`oauth.${field}`)
+                }
+            }
+            expect(issuePaths({ ...appOnly, oauth: undefined })).toEqual(
+                expect.arrayContaining(['oauth.tenant_id', 'oauth.client_id', 'oauth.client_secret'])
+            )
+        })
+
+        test('rejects multi-tenant authorities', () => {
+            for (const tenant_id of ['common', 'Organizations', 'consumers']) {
+                expect(issuePaths({ ...appOnly, oauth: { ...appOnly.oauth, tenant_id } })).toEqual(['oauth.tenant_id'])
+            }
+        })
+
+        test('requires the mailbox as IMAP and SMTP username', () => {
+            expect(issuePaths({ ...appOnly, imap: { ...appOnly.imap, username: '' } })).toEqual(['imap.username'])
+            expect(issuePaths({ ...appOnly, smtp: { ...appOnly.smtp, username: '' } })).toEqual(['smtp.username'])
+        })
+    })
+
     test('imap block missing', () => {
         const { imap, ...form } = validForm
         expect(() => schema.parse(form)).toThrow()
+    })
+
+    test('imap off needs no imap block', () => {
+        const { imap, ...form } = validForm
+        expect(() => schema.parse({ ...form, imap_enabled: false })).not.toThrow()
+    })
+
+    test('imap off ignores an invalid imap block', () => {
+        expect(() => schema.parse({ ...withImap({ host: '' }), imap_enabled: false })).not.toThrow()
+    })
+
+    test('imap on still validates the imap block', () => {
+        expect(() => schema.parse({ ...withImap({ host: '' }), imap_enabled: true })).toThrow()
+    })
+
+    test('imap errors keep their imap.* path', () => {
+        const result = schema.safeParse(withImap({ host: '' }))
+        expect(result.success).toBe(false)
+        expect(result.error.issues.some((i) => i.path.join('.') === 'imap.host')).toBe(true)
     })
 
     test('imap host empty', () => {
@@ -231,6 +319,28 @@ describe('Email Inbox Form Schema', () => {
     test('all smtp auth_protocol values accepted', () => {
         for (const auth_protocol of ['login', 'cram', 'plain', 'none']) {
             expect(() => schema.parse(withSmtp({ auth_protocol }))).not.toThrow()
+        }
+    })
+
+    test('unauthenticated SMTP accepts empty and omitted credentials', () => {
+        for (const credential of ['', undefined]) {
+            expect(() => schema.parse(withSmtp({
+                auth_protocol: 'none', username: credential, password: credential
+            }))).not.toThrow()
+        }
+    })
+
+    test('authenticated SMTP requires both credentials', () => {
+        for (const auth_protocol of ['login', 'cram', 'plain']) {
+            for (const field of ['username', 'password']) {
+                for (const credential of ['', undefined]) {
+                    const result = schema.safeParse(withSmtp({ auth_protocol, [field]: credential }))
+                    expect(result.success).toBe(false)
+                    expect(result.error.issues).toEqual(expect.arrayContaining([
+                        expect.objectContaining({ path: ['smtp', field] })
+                    ]))
+                }
+            }
         }
     })
 

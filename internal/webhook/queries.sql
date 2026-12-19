@@ -70,6 +70,9 @@ WHERE
     is_active = true AND
     $1 = ANY(events);
 
+-- name: has-webhooks-by-event
+SELECT EXISTS(SELECT 1 FROM webhooks WHERE is_active = true AND $1 = ANY(events));
+
 -- name: insert-webhook
 INSERT INTO
     webhooks (name, url, events, secret, is_active)

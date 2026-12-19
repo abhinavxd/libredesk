@@ -21,7 +21,7 @@
             />
 
             <div class="flex gap-2 justify-start items-center">
-              <h2 class="text-xl font-semibold text-foreground">
+              <h2 class="ui-display-heading">
                 {{ contact.first_name }} {{ contact.last_name }}
               </h2>
               <Badge v-if="contact.type" variant="secondary">
@@ -80,6 +80,23 @@
             >
               <IdCardIcon size="14" class="flex-shrink-0" />
               {{ contact.external_user_id }}
+            </div>
+
+            <div v-if="contact?.meta?.whatsapp_username" class="flex items-center gap-1.5 text-xs text-muted-foreground break-all">
+              <WhatsAppIcon class="size-3.5 flex-shrink-0" />
+              @{{ contact.meta.whatsapp_username }}
+            </div>
+            <div
+              v-for="identity in contact.channel_identities"
+              :key="identity.channel + identity.identifier"
+              class="flex items-center gap-1.5 text-xs text-muted-foreground"
+            >
+              <WhatsAppIcon
+                v-if="identity.channel === 'whatsapp'"
+                class="size-3.5 flex-shrink-0"
+              />
+              <IdCardIcon v-else size="14" class="flex-shrink-0" />
+              {{ identity.channel === 'whatsapp' && /^\d+$/.test(identity.identifier) ? '+' + identity.identifier : identity.identifier }}
             </div>
 
             <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -183,6 +200,7 @@ import ContactDetail from '@/layouts/contact/ContactDetail.vue'
 import api from '@/api'
 import ContactForm from '@/features/contact/ContactForm.vue'
 import ContactNotes from '@/features/contact/ContactNotes.vue'
+import WhatsAppIcon from '@/components/icons/WhatsAppIcon.vue'
 import { createFormSchema } from '@/features/contact/formSchema.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS, CONTACT_ACTIONS } from '@/constants/emitterEvents'
@@ -203,7 +221,7 @@ const userStore = useUserStore()
 const contactStore = useContactStore()
 
 const form = useForm({
-  validationSchema: toTypedSchema(createFormSchema(t))
+  validationSchema: computed(() => toTypedSchema(createFormSchema(t, contact.value?.channel_identities)))
 })
 
 const canOpenActionsMenu = computed(
@@ -314,7 +332,8 @@ async function onUpload(file) {
   try {
     formLoading.value = true
     const formData = new FormData()
-    formData.append('files', file)
+    if (file) formData.append('files', file)
+    else formData.append('remove_avatar', 'true')
     formData.append('first_name', form.values.first_name)
     formData.append('last_name', form.values.last_name)
     formData.append('email', form.values.email)

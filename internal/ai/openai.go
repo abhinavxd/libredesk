@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,16 +48,24 @@ const (
 	// The API rejects an empty/whitespace-only string in the input array with a 400 that fails the
 	// whole batch; a lone space is a harmless stand-in that keeps input/output indices aligned.
 	emptyEmbeddingPlaceholder = " "
+
+	timeContextPrompt = `Workspace time zone: %s.
+Current date and time: %s (%s).
+Read today, tomorrow and other relative dates in the workspace time zone unless another time zone is explicitly provided.`
 )
 
 // Endpoints (baseURL+model) that rejected max_tokens and require max_completion_tokens.
 var wantsMaxCompletionTokens sync.Map
+
+// messageContent is a reply's text. Some providers (Mistral with reasoning on) send a list of typed parts in place of a string.
+type messageContent string
 
 // OpenAIClient talks to any OpenAI-compatible API (base URL selects the host).
 type OpenAIClient struct {
 	cfg    models.ProviderConfig
 	lo     *logf.Logger
 	client *http.Client
+	loc    *time.Location
 }
 
 type embeddingBatch struct{ start, end int }
@@ -63,7 +73,7 @@ type embeddingBatch struct{ start, end int }
 type chatCompletionResponse struct {
 	Choices []struct {
 		Message struct {
-			Content   string            `json:"content"`
+			Content   messageContent    `json:"content"`
 			ToolCalls []models.ToolCall `json:"tool_calls"`
 		} `json:"message"`
 	} `json:"choices"`
@@ -84,12 +94,12 @@ type apiErrorResponse struct {
 	} `json:"error"`
 }
 
-func NewOpenAIClient(cfg models.ProviderConfig, lo *logf.Logger, client *http.Client) *OpenAIClient {
+func NewOpenAIClient(cfg models.ProviderConfig, lo *logf.Logger, client *http.Client, loc *time.Location) *OpenAIClient {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = defaultOpenAIBaseURL
 	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
-	return &OpenAIClient{cfg: cfg, lo: lo, client: client}
+	return &OpenAIClient{cfg: cfg, lo: lo, client: client, loc: loc}
 }
 
 // SendPrompt runs a single system+user prompt and returns the assistant text.
@@ -121,7 +131,7 @@ func (o *OpenAIClient) SendChatCompletion(ctx context.Context, payload models.Ch
 		maxTokens = 1024
 	}
 
-	messages := payload.Messages
+	messages := withTimeContext(payload.Messages, time.Now() /** now **/, o.loc)
 	sentImages := 0
 	for _, msg := range messages {
 		sentImages += len(msg.Images)
@@ -172,7 +182,7 @@ func (o *OpenAIClient) SendChatCompletion(ctx context.Context, payload models.Ch
 	}
 	o.lo.Debug("chat completion response", "model", model, "prompt_tokens", usage.PromptTokens, "completion_tokens", usage.CompletionTokens, "total_tokens", usage.TotalTokens)
 	return models.ChatCompletionResult{
-		Content:   parsed.Choices[0].Message.Content,
+		Content:   string(parsed.Choices[0].Message.Content),
 		ToolCalls: parsed.Choices[0].Message.ToolCalls,
 		Usage:     usage,
 	}, nil
@@ -302,6 +312,9 @@ func (o *OpenAIClient) post(ctx context.Context, path string, body map[string]an
 		if err == nil {
 			return respBytes, nil
 		}
+		if errors.Is(err, context.Canceled) {
+			return nil, err
+		}
 		if !retryable {
 			if adaptations < maxParamAdaptations {
 				if param, ok := adaptUnsupportedParam(body, respBytes); ok {
@@ -350,14 +363,12 @@ func (o *OpenAIClient) doRequest(ctx context.Context, path string, bodyBytes []b
 
 	resp, err := o.client.Do(req)
 	if err != nil {
-		o.lo.Error("error making request to AI provider", "error", err)
 		return nil, 0, true, fmt.Errorf("%w: making HTTP request: %w", ErrProviderUnavailable, err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponseBytes))
 	if err != nil {
-		o.lo.Error("error reading AI provider response", "error", err)
 		return nil, 0, true, fmt.Errorf("reading response body: %w", err)
 	}
 	switch {
@@ -367,15 +378,38 @@ func (o *OpenAIClient) doRequest(ctx context.Context, path string, bodyBytes []b
 		o.lo.Error("unauthorized from AI provider (401)", "base_url", o.cfg.BaseURL, "response", string(respBytes))
 		return nil, 0, false, ErrInvalidAPIKey
 	case resp.StatusCode == http.StatusTooManyRequests:
-		o.lo.Error("rate limited by AI provider (429)", "response", string(respBytes))
 		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), true, fmt.Errorf("%w: status %d: %s", ErrRateLimited, resp.StatusCode, string(respBytes))
 	case resp.StatusCode >= 500:
-		o.lo.Error("server error from AI provider", "status", resp.StatusCode, "response", string(respBytes))
 		return nil, 0, true, fmt.Errorf("%w: status %d: %s", ErrProviderUnavailable, resp.StatusCode, string(respBytes))
 	default:
-		o.lo.Error("non-ok response from AI provider", "status", resp.StatusCode, "response", string(respBytes))
 		return respBytes, 0, false, fmt.Errorf("provider API error: status %d: %s", resp.StatusCode, string(respBytes))
 	}
+}
+
+// UnmarshalJSON accepts a string, null, or a list of parts, keeping only the "text" parts so reasoning ("thinking") parts never reach the reply.
+func (c *messageContent) UnmarshalJSON(data []byte) error {
+	var text *string
+	if err := json.Unmarshal(data, &text); err == nil {
+		if text != nil {
+			*c = messageContent(*text)
+		}
+		return nil
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return fmt.Errorf("message content is neither a string nor a list of parts: %w", err)
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		if p.Type == "text" {
+			b.WriteString(p.Text)
+		}
+	}
+	*c = messageContent(b.String())
+	return nil
 }
 
 func backoffDelay(attempt int) time.Duration {
@@ -455,4 +489,15 @@ func embeddingBatches(inputs []string) []embeddingBatch {
 		batches = append(batches, embeddingBatch{start, len(inputs)})
 	}
 	return batches
+}
+
+func withTimeContext(msgs []models.ChatMessage, now time.Time, loc *time.Location) []models.ChatMessage {
+	local := now.In(loc)
+	timeContext := fmt.Sprintf(timeContextPrompt, loc, local.Format(time.RFC3339), local.Weekday())
+	if len(msgs) > 0 && msgs[0].Role == models.RoleSystem {
+		out := slices.Clone(msgs)
+		out[0].Content += "\n\n" + timeContext
+		return out
+	}
+	return append([]models.ChatMessage{{Role: models.RoleSystem, Content: timeContext}}, msgs...)
 }

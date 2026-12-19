@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Bell,
   Bot,
   BookOpen,
   CircleDot,
@@ -23,15 +24,18 @@ import {
   Timer,
   UserRound,
   UsersRound,
+  WandSparkles,
   Webhook,
   Workflow,
   Wrench,
   Zap
 } from 'lucide-vue-next'
+import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 
 // Icon names referenced by string in navigation.js.
 export const navIconMap = {
   BarChart3,
+  Bell,
   Bot,
   BookOpen,
   CircleDot,
@@ -55,8 +59,10 @@ export const navIconMap = {
   Timer,
   UserRound,
   UsersRound,
+  WandSparkles,
   Webhook,
   Workflow,
   Wrench,
-  Zap
+  Zap,
+  WhatsApp: WhatsAppIcon
 }

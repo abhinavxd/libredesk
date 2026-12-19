@@ -8,7 +8,7 @@
     >
       <CardContent class="p-6 space-y-5">
         <div class="space-y-1 text-center">
-          <CardTitle class="text-2xl font-bold text-foreground">
+          <CardTitle class="ui-display-heading">
             {{ appSettingsStore.public_config?.['app.site_name'] || 'libredesk' }}
           </CardTitle>
           <p class="text-sm text-muted-foreground">{{ t('auth.signIn') }}</p>
@@ -38,28 +38,27 @@
               {{ oidcProvider.name }}
             </Button>
 
-            <div class="relative">
+            <div v-if="localLoginEnabled" class="relative">
               <div class="absolute inset-0 flex items-center">
                 <span class="w-full border-t border-border"></span>
               </div>
               <div class="relative flex justify-center text-xs uppercase">
-                <span class="px-2 text-muted-foreground bg-card">{{
-                  t('auth.orContinueWith')
-                }}</span>
+                <span class="px-2 text-muted-foreground bg-card">{{ t('auth.orContinueWith') }}</span>
               </div>
             </div>
           </div>
 
-          <form @submit.prevent="loginAction" class="space-y-3">
+          <form v-if="localLoginEnabled" @submit.prevent="loginAction" class="space-y-3">
             <div class="space-y-2">
-              <Label for="email" class="text-muted-foreground">{{
-                t('globals.terms.email')
-              }}</Label>
+              <Label for="email" class="text-muted-foreground">{{ t('globals.terms.email') }}</Label>
               <Input
                 id="email"
                 type="text"
                 autofocus
                 autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+                :aria-invalid="emailHasError || undefined"
                 v-model.trim="loginForm.email"
                 :class="{ 'border-destructive': emailHasError }"
               />
@@ -74,19 +73,22 @@
                   id="password"
                   :type="showPassword ? 'text' : 'password'"
                   autocomplete="current-password"
+                  :aria-invalid="passwordHasError || undefined"
                   v-model="loginForm.password"
                   :class="{ 'border-destructive': passwordHasError }"
                   class="pr-10"
                 />
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon"
                   :aria-label="showPassword ? t('auth.hidePassword') : t('auth.showPassword')"
-                  class="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground"
+                  class="absolute right-0 top-0 text-muted-foreground"
                   @click="showPassword = !showPassword"
                 >
-                  <Eye v-if="!showPassword" class="w-5 h-5" />
-                  <EyeOff v-else class="w-5 h-5" />
-                </button>
+                  <Eye v-if="!showPassword" class="w-5 h-5" aria-hidden="true" />
+                  <EyeOff v-else class="w-5 h-5" aria-hidden="true" />
+                </Button>
               </div>
             </div>
 
@@ -126,8 +128,8 @@
 import { ref, onMounted, computed, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import api from '@/api'
-import TwoFactorLoginForm from '@/components/auth/TwoFactorLoginForm.vue'
+import api from '@main/api'
+import TwoFactorLoginForm from '@main/components/auth/TwoFactorLoginForm.vue'
 import { validateEmail } from '@shared-ui/utils/string'
 import { applyTemporaryClass } from '@/utils/temporary-class'
 import { Button } from '@shared-ui/components/ui/button'
@@ -135,11 +137,11 @@ import { Error } from '@shared-ui/components/ui/error'
 import { Card, CardContent, CardTitle } from '@shared-ui/components/ui/card'
 import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
-import { useEmitter } from '@/composables/useEmitter'
-import { useUserStore } from '@/stores/user'
+import { useEmitter } from '@main/composables/useEmitter'
+import { useUserStore } from '@main/stores/user'
 import { useI18n } from 'vue-i18n'
-import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
-import { useAppSettingsStore } from '@/stores/appSettings'
+import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
+import { useAppSettingsStore } from '@main/stores/appSettings'
 import AuthLayout from '@/layouts/auth/AuthLayout.vue'
 import { Eye, EyeOff } from 'lucide-vue-next'
 
@@ -174,6 +176,7 @@ const oidcErrorKeys = {
   oidc_session_expired: 'auth.oidcSessionExpired',
   oidc_no_account: 'auth.oidcNoAccount',
   oidc_account_disabled: 'user.accountDisabled',
+  oidc_email_not_verified: 'auth.oidcEmailNotVerified',
   oidc_login_failed: 'auth.oidcLoginFailed'
 }
 
@@ -290,6 +293,10 @@ const cancelTwoFactor = async () => {
 const enabledOIDCProviders = computed(() => {
   return oidcProviders.value.filter((provider) => !provider.disabled)
 })
+
+const localLoginEnabled = computed(
+  () => appSettingsStore.public_config?.['auth.local_login_enabled'] !== false
+)
 
 const emailHasError = computed(() => {
   if (!submitted.value) return false

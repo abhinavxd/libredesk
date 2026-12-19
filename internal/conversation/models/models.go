@@ -2,10 +2,12 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/attachment"
+	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -56,10 +58,16 @@ var (
 	ActivityTagRemoved          = "tag_removed"
 	ActivitySLASet              = "sla_set"
 	ActivityParticipantAdded    = "participant_added"
+	ActivityCSATNotSent         = "csat_not_sent"
 
 	ContentTypeText = "text"
 	ContentTypeHTML = "html"
 )
+
+type ConversationReadState struct {
+	LastSeenAt  time.Time `db:"last_seen_at" json:"last_seen_at"`
+	ReadVersion int64     `db:"read_version" json:"read_version"`
+}
 
 type ContinuityConversation struct {
 	ID                        int         `db:"id"`
@@ -85,27 +93,33 @@ type ContinuityUnreadMessage struct {
 }
 
 type LastChatMessage struct {
-	Content   string           `db:"content" json:"content"`
-	CreatedAt time.Time        `db:"created_at" json:"created_at"`
-	Author    umodels.ChatUser `db:"author" json:"author"`
+	Attachments attachment.Attachments `db:"attachments" json:"attachments"`
+	Content     string                 `db:"content" json:"content"`
+	CreatedAt   time.Time              `db:"created_at" json:"created_at"`
+	Author      umodels.ChatUser       `db:"author" json:"author"`
 }
 
 type ChatConversation struct {
+	ContactLastSeenAt  time.Time         `db:"contact_last_seen_at" json:"contact_last_seen_at"`
 	CreatedAt          time.Time         `db:"created_at" json:"created_at"`
 	UUID               string            `db:"uuid" json:"uuid"`
+	Subject            string            `db:"subject" json:"subject"`
 	Status             string            `db:"status" json:"status"`
 	LastChatMessage    LastChatMessage   `db:"last_message" json:"last_message"`
+	UnreadMessages     []ChatMessage     `db:"-" json:"unread_messages,omitempty"`
 	UnreadMessageCount int               `db:"unread_message_count" json:"unread_message_count"`
 	Assignee           *umodels.ChatUser `db:"assignee" json:"assignee"`
 }
 
 type ChatMessage struct {
+	ID               int                    `json:"id"`
 	UUID             string                 `json:"uuid"`
 	Status           string                 `json:"status"`
 	ConversationUUID string                 `json:"conversation_uuid"`
 	CreatedAt        time.Time              `json:"created_at"`
 	Content          string                 `json:"content"`
 	TextContent      string                 `json:"text_content"`
+	ContentType      string                 `json:"content_type"`
 	Author           MessageAuthor          `json:"author"`
 	Attachments      attachment.Attachments `json:"attachments"`
 	Meta             json.RawMessage        `json:"meta"`
@@ -127,6 +141,7 @@ type ConversationListItem struct {
 	FirstReplyAt          null.Time               `db:"first_reply_at" json:"first_reply_at"`
 	LastReplyAt           null.Time               `db:"last_reply_at" json:"last_reply_at"`
 	ResolvedAt            null.Time               `db:"resolved_at" json:"resolved_at"`
+	LastResolvedAt        null.Time               `db:"last_resolved_at" json:"last_resolved_at"`
 	Subject               null.String             `db:"subject" json:"subject"`
 	LastMessage           null.String             `db:"last_message" json:"last_message"`
 	LastMessageAt         null.Time               `db:"last_message_at" json:"last_message_at"`
@@ -138,6 +153,7 @@ type ConversationListItem struct {
 	PriorityID            null.Int                `db:"priority_id" json:"priority_id"`
 	AssignedUserID        null.Int                `db:"assigned_user_id" json:"assigned_user_id"`
 	AssignedTeamID        null.Int                `db:"assigned_team_id" json:"assigned_team_id"`
+	Assignee              json.RawMessage         `db:"assignee" json:"assignee"`
 	UnreadMessageCount    int                     `db:"unread_message_count" json:"unread_message_count"`
 	Status                null.String             `db:"status" json:"status"`
 	Priority              null.String             `db:"priority" json:"priority"`
@@ -174,6 +190,7 @@ type Conversation struct {
 	InboxID                   int                    `db:"inbox_id" json:"inbox_id"`
 	ClosedAt                  null.Time              `db:"closed_at" json:"closed_at"`
 	ResolvedAt                null.Time              `db:"resolved_at" json:"resolved_at"`
+	LastResolvedAt            null.Time              `db:"last_resolved_at" json:"last_resolved_at"`
 	ContactLastSeenAt         null.Time              `db:"contact_last_seen_at" json:"contact_last_seen_at"`
 	ReferenceNumber           string                 `db:"reference_number" json:"reference_number"`
 	Priority                  null.String            `db:"priority" json:"priority"`
@@ -185,11 +202,15 @@ type Conversation struct {
 	LastReplyAt               null.Time              `db:"last_reply_at" json:"last_reply_at"`
 	AssignedUserID            null.Int               `db:"assigned_user_id" json:"assigned_user_id"`
 	AssignedTeamID            null.Int               `db:"assigned_team_id" json:"assigned_team_id"`
+	AssignedTeamName          null.String            `db:"assigned_team_name" json:"-"`
+	AssigneeEmail             null.String            `db:"assignee_email" json:"-"`
+	Assignee                  json.RawMessage        `db:"assignee" json:"assignee"`
 	WaitingSince              null.Time              `db:"waiting_since" json:"waiting_since"`
 	SnoozedUntil              null.Time              `db:"snoozed_until" json:"snoozed_until"`
 	Subject                   null.String            `db:"subject" json:"subject"`
 	InboxMail                 string                 `db:"inbox_mail" json:"inbox_mail"`
 	InboxReplyTo              string                 `db:"inbox_reply_to" json:"inbox_reply_to"`
+	InboxAliases              imodels.EmailAliases   `db:"inbox_aliases" json:"inbox_aliases"`
 	InboxName                 string                 `db:"inbox_name" json:"inbox_name"`
 	InboxChannel              string                 `db:"inbox_channel" json:"inbox_channel"`
 	Tags                      null.JSON              `db:"tags" json:"tags"`
@@ -206,15 +227,35 @@ type Conversation struct {
 	SlaPolicyName             null.String            `db:"sla_policy_name" json:"sla_policy_name"`
 	AppliedSLAID              null.Int               `db:"applied_sla_id" json:"applied_sla_id"`
 	NextSLADeadlineAt         null.Time              `db:"next_sla_deadline_at" json:"next_sla_deadline_at"`
+	SLABreached               bool                   `db:"sla_breached" json:"-"`
 	FirstResponseDueAt        null.Time              `db:"first_response_deadline_at" json:"first_response_deadline_at"`
 	ResolutionDueAt           null.Time              `db:"resolution_deadline_at" json:"resolution_deadline_at"`
 	NextResponseDueAt         null.Time              `db:"next_response_deadline_at" json:"next_response_deadline_at"`
 	NextResponseMetAt         null.Time              `db:"next_response_met_at" json:"next_response_met_at"`
 	LastContinuityEmailSentAt null.Time              `db:"last_continuity_email_sent_at" json:"-"`
+	LastInboundAt             null.Time              `db:"last_inbound_at" json:"last_inbound_at"`
+	ContactLastInboundAt      null.Time              `db:"contact_last_inbound_at" json:"contact_last_inbound_at"`
+	LastIncomingAt            null.Time              `db:"last_incoming_at" json:"-"`
 	CSATRating                null.Int               `db:"csat_rating" json:"csat_rating"`
 	CSATFeedback              null.String            `db:"csat_feedback" json:"csat_feedback"`
 	CSATRespondedAt           null.Time              `db:"csat_responded_at" json:"csat_responded_at"`
 	PreviousConversations     []PreviousConversation `db:"-" json:"previous_conversations"`
+	IncomingTo                []string               `db:"-" json:"-"`
+}
+
+type HandoffPrompt struct {
+	ID     int            `db:"id"`
+	Fields pq.StringArray `db:"fields"`
+}
+
+type ChatForm struct {
+	HandoffPromptID        int
+	Name                   string
+	Email                  string
+	Phone                  string
+	PhoneCountryCode       string
+	ContactAttributes      map[string]any
+	ConversationAttributes map[string]any
 }
 
 type ConversationContact struct {
@@ -230,11 +271,14 @@ type ConversationContact struct {
 	PhoneNumber            null.String     `db:"phone_number" json:"phone_number"`
 	PhoneNumberCountryCode null.String     `db:"phone_number_country_code" json:"phone_number_country_code"`
 	Country                null.String     `db:"country" json:"country"`
+	Meta                   json.RawMessage `db:"meta" json:"meta"`
 	CustomAttributes       json.RawMessage `db:"custom_attributes" json:"custom_attributes"`
 	Enabled                bool            `db:"enabled" json:"enabled"`
 	LastActiveAt           null.Time       `db:"last_active_at" json:"last_active_at"`
 	LastLoginAt            null.Time       `db:"last_login_at" json:"last_login_at"`
 	ExternalUserID         null.String     `db:"external_user_id" json:"external_user_id"`
+
+	ChannelIdentities umodels.ChannelIdentities `db:"channel_identities" json:"channel_identities,omitempty"`
 }
 
 func (c *ConversationContact) FullName() string {
@@ -314,6 +358,7 @@ type NewConversationsStats struct {
 
 // Message represents a message in a conversation
 type Message struct {
+	UploadUserID      int                    `db:"-" json:"-"`
 	Total             int                    `db:"total" json:"-"`
 	ID                int                    `db:"id" json:"id"`
 	CreatedAt         time.Time              `db:"created_at" json:"created_at"`
@@ -340,6 +385,7 @@ type Message struct {
 	CC                pq.StringArray         `db:"cc" json:"-"`
 	BCC               pq.StringArray         `db:"bcc" json:"-"`
 	MessageReceiverID int                    `db:"message_receiver_id" json:"-"`
+	ReferenceNumber   string                 `db:"reference_number" json:"-"`
 	Media             []mmodels.Media        `json:"-"`
 	Author            MessageAuthor          `db:"author" json:"author"`
 }
@@ -353,6 +399,12 @@ func (m *Message) IsContinuityMessage() bool {
 	isContinuity, _ := meta["continuity_email"].(bool)
 	return isContinuity
 }
+
+// SendFrom returns the immutable sender address stored for an outgoing message.
+func (m *Message) SendFrom() string { return metaString(m.Meta, "send_from") }
+
+// InboxAddress returns the owned address that received an incoming message.
+func (m *Message) InboxAddress() string { return metaString(m.Meta, "inbox_address") }
 
 // ShouldEvaluateAutomation reports whether this outgoing message may trigger automation rules; machine-generated messages must not, else they loop.
 func (m *Message) ShouldEvaluateAutomation(systemUserID int) bool {
@@ -426,14 +478,25 @@ func (m *Message) CensorCSATContentWithStatus(csatSubmitted bool, csatUUID strin
 	}
 }
 
-// StripCSATUUID removes the csat_uuid from the message meta.
-// Used to hide CSAT links from agent sessions while keeping them for API key callers.
 func (m *Message) StripCSATUUID() {
 	var meta map[string]any
-	if err := json.Unmarshal([]byte(m.Meta), &meta); err != nil {
+	if err := json.Unmarshal(m.Meta, &meta); err != nil {
+		return
+	}
+	isCSAT, _ := meta["is_csat"].(bool)
+	_, hasUUID := meta["csat_uuid"]
+	if !isCSAT && !hasUUID {
 		return
 	}
 	delete(meta, "csat_uuid")
+	if params, ok := meta["whatsapp_template_params"].(map[string]any); ok {
+		delete(params, "button_url_0")
+	}
+	if whatsapp, ok := meta["whatsapp"].(map[string]any); ok {
+		if params, ok := whatsapp["template_params"].(map[string]any); ok {
+			delete(params, "button_url_0")
+		}
+	}
 	if updatedMeta, err := json.Marshal(meta); err == nil {
 		m.Meta = json.RawMessage(updatedMeta)
 	}
@@ -464,9 +527,10 @@ type OutboundMessage struct {
 	SourceID string
 
 	// Threading (email)
-	References []string
-	InReplyTo  string
-	ReplyTo    string
+	References             []string
+	InReplyTo              string
+	ReplyTo                string
+	AliasVerificationToken string
 
 	// Attachments
 	Attachments attachment.Attachments
@@ -580,8 +644,19 @@ type MentionInput struct {
 	ID   int    `json:"id"`
 }
 
-// Transcript renders the last max messages as a plaintext "Customer:/Agent:" transcript for AI context.
-func Transcript(msgs []Message, max int) string {
+// Transcript renders recent messages with workspace timestamps for agent tools.
+func Transcript(msgs []Message, max int, loc *time.Location) string {
+	return transcript(msgs, max, loc)
+}
+
+// TranscriptWithoutTimestamps keeps message times out of the customer assistant's conversation history.
+func TranscriptWithoutTimestamps(msgs []Message, max int) string {
+	return transcript(msgs, max, nil /** loc **/)
+}
+
+// transcript labels the latest messages by sender and includes timestamps only when a location is provided.
+func transcript(msgs []Message, max int, loc *time.Location) string {
+	truncated := len(msgs) > max || (len(msgs) > 0 && msgs[0].Total > len(msgs))
 	if len(msgs) > max {
 		msgs = msgs[len(msgs)-max:]
 	}
@@ -597,13 +672,37 @@ func Transcript(msgs []Message, max int) string {
 				text = t
 			}
 		}
+		for _, att := range msg.Attachments {
+			if text != "" {
+				text += "\n"
+			}
+			text += fmt.Sprintf("[Attachment: %q (%s). Contents are unavailable in this transcript.]", att.Name, att.ContentType)
+		}
 		if text == "" {
-			continue
+			if msg.SenderType != SenderTypeContact {
+				continue
+			}
+			text = "[The customer sent a message with no readable text.]"
+		}
+		if loc != nil && !msg.CreatedAt.IsZero() {
+			fmt.Fprintf(&b, "[%s] ", msg.CreatedAt.In(loc).Format(time.RFC3339))
 		}
 		b.WriteString(role)
 		b.WriteString(": ")
 		b.WriteString(text)
 		b.WriteString("\n")
 	}
+	if truncated && b.Len() > 0 {
+		return "[Earlier messages are omitted. This transcript contains only the latest public messages.]\n" + b.String()
+	}
 	return b.String()
+}
+
+func metaString(meta json.RawMessage, key string) string {
+	var values map[string]any
+	if err := json.Unmarshal(meta, &values); err != nil {
+		return ""
+	}
+	value, _ := values[key].(string)
+	return value
 }

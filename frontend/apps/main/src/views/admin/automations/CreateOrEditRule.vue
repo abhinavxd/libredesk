@@ -24,28 +24,30 @@
               </FormItem>
             </FormField>
 
-            <FormField v-slot="{ field }" name="name">
-              <FormItem>
-                <FormLabel>{{ $t('globals.terms.name') }}</FormLabel>
-                <FormControl>
-                  <Input type="text" placeholder="" v-bind="field" @keydown.enter.prevent />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            </FormField>
+            <FormGrid>
+              <FormField v-slot="{ field }" name="name">
+                <FormItem>
+                  <FormLabel>{{ $t('globals.terms.name') }}</FormLabel>
+                  <FormControl>
+                    <Input type="text" placeholder="" v-bind="field" @keydown.enter.prevent />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              </FormField>
 
-            <FormField v-slot="{ field }" name="description">
-              <FormItem>
-                <FormLabel>{{ $t('globals.terms.description') }}</FormLabel>
-                <FormControl>
-                  <Input type="text" placeholder="" v-bind="field" @keydown.enter.prevent />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            </FormField>
+              <FormField v-slot="{ field }" name="description">
+                <FormItem>
+                  <FormLabel>{{ $t('globals.terms.description') }}</FormLabel>
+                  <FormControl>
+                    <Input type="text" placeholder="" v-bind="field" @keydown.enter.prevent />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              </FormField>
+            </FormGrid>
 
             <FormField v-slot="{ componentField, handleInput }" name="type">
-              <FormItem>
+              <FormItem class="max-w-xl">
                 <FormLabel>{{ $t('globals.terms.type') }}</FormLabel>
                 <FormControl>
                   <Select v-bind="componentField" @update:modelValue="handleInput">
@@ -93,7 +95,7 @@
             </div>
           </div>
 
-          <h4 class="text-base font-semibold text-foreground">
+          <h4 class="ui-heading">
             {{ $t('admin.automation.matchTheseRules') }}
           </h4>
 
@@ -135,7 +137,7 @@
             :type="form.values.type"
             :groupIndex="1"
           />
-          <h4 class="text-base font-semibold text-foreground mt-2">
+          <h4 class="ui-heading mt-2">
             {{ $t('admin.automation.performTheseActions') }}
           </h4>
 
@@ -155,21 +157,24 @@
 </template>
 
 <script setup>
+import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { onMounted, ref, computed } from 'vue'
 import { Input } from '@shared-ui/components/ui/input'
 import { Button } from '@shared-ui/components/ui/button'
 import RuleBox from '@/features/admin/automation/RuleBox.vue'
 import ActionBox from '@/features/admin/automation/ActionBox.vue'
-import api from '../../../api'
+import api from '@main/api'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
-import { createFormSchema } from '../../../features/admin/automation/formSchema.js'
-import { EMITTER_EVENTS } from '../../../constants/emitterEvents.js'
-import { useEmitter } from '../../../composables/useEmitter'
+import { createFormSchema } from '@main/features/admin/automation/formSchema.js'
+import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
+import { useEmitter } from '@main/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { SelectTag } from '@shared-ui/components/ui/select'
-import { OPERATOR } from '../../../constants/filterConfig'
+import { OPERATOR, FIELD_TYPE, AUTOMATION_ACTIONS_WITHOUT_VALUE } from '@main/constants/filterConfig'
+import { hoursToGoDuration, isSignedGoDuration } from '@shared-ui/utils/string'
+import { useConversationFilters } from '@/composables/useConversationFilters'
 import { useI18n } from 'vue-i18n'
 import {
   Select,
@@ -197,6 +202,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const emitter = useEmitter()
+const { conversationFilters } = useConversationFilters()
 const rule = ref({
   id: 0,
   name: '',
@@ -232,7 +238,17 @@ const conversationEventOptions = [
   { label: t('admin.automation.event.priority.change'), value: 'conversation.priority.change' },
   { label: t('admin.automation.event.status.change'), value: 'conversation.status.change' },
   { label: t('admin.automation.event.message.outgoing'), value: 'conversation.message.outgoing' },
-  { label: t('admin.automation.event.message.incoming'), value: 'conversation.message.incoming' }
+  { label: t('admin.automation.event.message.incoming'), value: 'conversation.message.incoming' },
+  { label: t('admin.automation.event.tags.change'), value: 'conversation.tags.change' },
+  {
+    label: t('admin.automation.event.customAttributes.change'),
+    value: 'conversation.custom_attributes.change'
+  },
+  {
+    label: t('admin.automation.event.contactCustomAttributes.change'),
+    value: 'conversation.contact.custom_attributes.change'
+  },
+  { label: t('admin.automation.event.csat.submitted'), value: 'conversation.csat.submitted' }
 ]
 
 const props = defineProps({
@@ -246,7 +262,6 @@ const breadcrumbPageLabel = () => {
   if (props.id > 0) return t('automation.editRule')
   return t('automation.newRule')
 }
-
 
 const isNewForm = computed(() => {
   return props.id ? false : true
@@ -363,6 +378,10 @@ const handleSave = async (values) => {
   }
 }
 
+const isDurationCondition = (condition) =>
+  (condition.field_type || 'conversation') === 'conversation' &&
+  conversationFilters.value[condition.field]?.type === FIELD_TYPE.DURATION
+
 // Returns a specific validation error message, or empty string if valid.
 const getRulesValidationError = () => {
   // Must have groups.
@@ -390,6 +409,21 @@ const getRulesValidationError = () => {
       if (rule.operator !== OPERATOR.SET && rule.operator !== OPERATOR.NOT_SET && !rule.value) {
         return t('admin.automation.validation.setConditionValue')
       }
+      if (
+        isDurationCondition(rule) &&
+        ![OPERATOR.SET, OPERATOR.NOT_SET].includes(rule.operator) &&
+        !isSignedGoDuration(rule.value)
+      ) {
+        return t('validation.invalidDuration')
+      }
+      if (
+        rule.field === 'tags' &&
+        (rule.field_type || 'conversation') === 'conversation' &&
+        ![OPERATOR.SET, OPERATOR.NOT_SET].includes(rule.operator) &&
+        rule.value === '[]'
+      ) {
+        return t('admin.automation.validation.setConditionValue')
+      }
     }
   }
 
@@ -404,10 +438,7 @@ const getRulesValidationError = () => {
       return t('admin.automation.validation.selectActionType')
     }
 
-    // CSAT action does not require value, set dummy value.
-    if (action.type === 'send_csat') {
-      action.value = ['0']
-    }
+    if (AUTOMATION_ACTIONS_WITHOUT_VALUE.includes(action.type)) continue
 
     // Notify uses its own fields instead of value.
     if (action.type === 'notify') {
@@ -419,6 +450,13 @@ const getRulesValidationError = () => {
 
     // Empty array, no value selected.
     if (action.value.length === 0) {
+      return t('admin.automation.validation.setActionValue')
+    }
+
+    if (
+      ['set_contact_custom_attribute', 'set_conversation_custom_attribute'].includes(action.type) &&
+      action.value.length !== 2
+    ) {
       return t('admin.automation.validation.setActionValue')
     }
 
@@ -438,6 +476,10 @@ onMounted(async () => {
       isLoading.value = true
       let resp = await api.getAutomationRule(props.id)
       rule.value = resp.data.data
+      // Older rules store time as a plain number of hours.
+      for (const condition of rule.value.rules.flatMap(({ groups }) => groups.flatMap(({ rules }) => rules))) {
+        if (isDurationCondition(condition)) condition.value = hoursToGoDuration(condition.value)
+      }
       if (resp.data.data.type === 'conversation_update') {
         rule.value.rules.events = []
       }

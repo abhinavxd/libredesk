@@ -6,7 +6,7 @@
       </DialogHeader>
       <div class="mt-2 space-y-6">
         <div v-for="group in groups" :key="group.title" class="space-y-3">
-          <h4 class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <h4 class="sidebar-section-label">
             {{ group.title }}
           </h4>
           <div class="space-y-2">
@@ -81,6 +81,7 @@ const groups = computed(() => [
     items: [
       { label: t('actions.openMacros'), keys: [mod, 'M'] },
       { label: t('shortcuts.toggleReplyType'), keys: [mod, 'P'] },
+      { label: t('shortcuts.minimizeReplyBox'), keys: [alt, 'M'] },
       { label: t('actions.sendReply'), keys: ['Ctrl', 'Enter'] },
       { label: t('globals.terms.bold'), keys: [mod, 'B'] },
       { label: t('globals.terms.italic'), keys: [mod, 'I'] }

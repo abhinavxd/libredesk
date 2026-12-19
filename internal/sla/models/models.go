@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 )
@@ -85,12 +86,23 @@ type AppliedSLA struct {
 	// Conversation fields.
 	ConversationFirstResponseAt null.Time `db:"conversation_first_response_at"`
 	ConversationResolvedAt      null.Time `db:"conversation_resolved_at"`
-	ConversationUUID            string    `db:"conversation_uuid"`
-	ConversationReferenceNumber string    `db:"conversation_reference_number"`
-	ConversationSubject         string    `db:"conversation_subject"`
-	ConversationAssignedUserID  null.Int  `db:"conversation_assigned_user_id"`
-	ConversationStatus          string    `db:"conversation_status"`
-	ConversationStatusCategory  string    `db:"conversation_status_category"`
+}
+
+// NotificationData pairs the current recipient and conversation with the SLA that scheduled the alert.
+type NotificationData struct {
+	cmodels.Conversation
+	FirstResponseMetAt      null.Time `db:"first_response_met_at"`
+	ResolutionMetAt         null.Time `db:"resolution_met_at"`
+	FirstResponseBreachedAt null.Time `db:"first_response_breached_at"`
+	ResolutionBreachedAt    null.Time `db:"resolution_breached_at"`
+	NextResponseBreachedAt  null.Time `db:"next_response_breached_at"`
+}
+
+type Breach struct {
+	SLAPolicyID int
+	Metric      string
+	DeadlineAt  time.Time
+	BreachedAt  time.Time
 }
 
 type SLAEvent struct {
