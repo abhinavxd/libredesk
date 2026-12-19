@@ -6,6 +6,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/volatiletech/null/v9"
 )
 
@@ -22,6 +23,7 @@ func (u *Manager) CreateVisitor(user *models.User) error {
 		u.lo.Error("error inserting contact", "error", err)
 		return fmt.Errorf("insert contact: %w", err)
 	}
+	u.SendContactWebhook(wmodels.EventContactCreated, user.ID)
 	return nil
 }
 

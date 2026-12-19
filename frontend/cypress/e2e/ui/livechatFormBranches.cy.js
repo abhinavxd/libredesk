@@ -40,12 +40,7 @@ const linkEmailInbox = (name) => {
 }
 
 // The accordion's open animation makes ':visible' flaky, so these scope by section instead.
-const audienceEnabledSwitch = () =>
-  cy
-    .inboxSection('Pre-chat form')
-    .contains('p', 'Show form to this audience')
-    .parent()
-    .find('button[role="switch"]')
+const audienceEnabledSwitch = () => cy.switchFieldIn('Pre-chat form', 'Show form to this audience')
 
 const enablePreChatForm = () =>
   cy.switchField('Enable pre-chat form').then(($switch) => {

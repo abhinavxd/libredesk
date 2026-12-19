@@ -82,6 +82,8 @@ const submitForm = (values) => {
       reply_to: values.reply_to,
       original_sender_headers: values.original_sender_headers || [],
       enable_plus_addressing: values.enable_plus_addressing,
+      allow_auto_generated: values.allow_auto_generated,
+      cc_on_automated_replies: values.cc_on_automated_replies,
       imap: values.imap_enabled === false ? [] : [{ ...values.imap }],
       smtp: [{ ...values.smtp }]
     }
@@ -240,6 +242,8 @@ const setInboxData = (inboxData) => {
   inboxData.auth_type = inboxData?.config?.auth_type || AUTH_TYPE_PASSWORD
   inboxData.oauth = inboxData?.config?.oauth || {}
   inboxData.enable_plus_addressing = inboxData?.config?.enable_plus_addressing || false
+  inboxData.allow_auto_generated = inboxData?.config?.allow_auto_generated ?? false
+  inboxData.cc_on_automated_replies = inboxData?.config?.cc_on_automated_replies ?? false
   inboxData.reply_to = inboxData?.config?.reply_to || ''
   inboxData.original_sender_headers = inboxData?.config?.original_sender_headers || []
   inboxData.aliases = inboxData?.aliases || []

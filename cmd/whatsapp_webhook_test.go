@@ -21,6 +21,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/abhinavxd/libredesk/internal/whatsapp"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/alicebob/miniredis/v2"
@@ -29,6 +30,14 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/zerodha/logf"
 )
+
+type noWebhooks struct{}
+
+func (noWebhooks) HasSubscribers(wmodels.WebhookEvent) bool { return false }
+
+func (noWebhooks) TriggerEvent(wmodels.WebhookEvent, any) {}
+
+func (noWebhooks) TriggerWebhook(int, wmodels.WebhookEvent, any) {}
 
 func TestIngestWhatsAppMessageBlockedContact(t *testing.T) {
 	app, db := newWhatsAppIngestApp(t)
@@ -1351,7 +1360,7 @@ func newWhatsAppIngestApp(t *testing.T) (*App, *sqlx.DB) {
 		nil, /** csatStore **/
 		nil, /** automation **/
 		nil, /** template **/
-		nil, /** webhook **/
+		noWebhooks{},
 		nil, /** dispatcher **/
 		conversation.Opts{DB: db, Lo: app.lo},
 	)

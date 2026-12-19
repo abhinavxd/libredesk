@@ -141,23 +141,47 @@ const webhookEvents = ref([
     events: [
       {
         value: 'conversation.created',
-        label: 'Conversation created'
+        label: t('admin.webhook.events.conversationCreated')
       },
       {
         value: 'conversation.status_changed',
-        label: 'Conversation status changed'
+        label: t('admin.webhook.events.conversationStatusChanged')
+      },
+      {
+        value: 'conversation.priority_changed',
+        label: t('admin.webhook.events.conversationPriorityChanged')
       },
       {
         value: 'conversation.tags_changed',
-        label: 'Conversation tags changed'
+        label: t('admin.webhook.events.conversationTagsChanged')
+      },
+      {
+        value: 'conversation.attributes_changed',
+        label: t('admin.automation.event.customAttributes.change')
       },
       {
         value: 'conversation.assigned',
-        label: 'Conversation assigned'
+        label: t('admin.webhook.events.conversationAssigned')
+      },
+      {
+        value: 'conversation.team_assigned',
+        label: t('admin.webhook.events.conversationTeamAssigned')
+      },
+      {
+        value: 'conversation.team_unassigned',
+        label: t('admin.webhook.events.conversationTeamUnassigned')
       },
       {
         value: 'conversation.unassigned',
-        label: 'Conversation unassigned'
+        label: t('admin.webhook.events.conversationUnassigned')
+      },
+      {
+        value: 'csat.submitted',
+        label: t('admin.automation.event.csat.submitted')
+      },
+      {
+        value: 'ai.handed_off',
+        label: t('admin.webhook.events.aiHandedOff')
       }
     ]
   },
@@ -166,11 +190,53 @@ const webhookEvents = ref([
     events: [
       {
         value: 'message.created',
-        label: 'Message created'
+        label: t('admin.webhook.events.messageCreated')
       },
       {
         value: 'message.updated',
-        label: 'Message updated'
+        label: t('admin.webhook.events.messageUpdated')
+      },
+      {
+        value: 'message.deleted',
+        label: t('admin.webhook.events.messageDeleted')
+      }
+    ]
+  },
+  {
+    name: t('globals.terms.contact'),
+    events: [
+      {
+        value: 'contact.created',
+        label: t('admin.webhook.events.contactCreated')
+      },
+      {
+        value: 'contact.updated',
+        label: t('admin.webhook.events.contactUpdated')
+      },
+      {
+        value: 'contact.attributes_changed',
+        label: t('admin.automation.event.contactCustomAttributes.change')
+      },
+      {
+        value: 'contact.deleted',
+        label: t('activityLog.entryType.contactDeleted')
+      },
+      {
+        value: 'contact.blocked',
+        label: t('admin.webhook.events.contactBlocked')
+      }
+    ]
+  },
+  {
+    name: t('globals.terms.sla'),
+    events: [
+      {
+        value: 'sla.applied',
+        label: t('admin.webhook.events.slaApplied')
+      },
+      {
+        value: 'sla.breached',
+        label: t('globals.terms.slaBreached')
       }
     ]
   }

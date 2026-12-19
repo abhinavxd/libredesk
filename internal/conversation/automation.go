@@ -1,7 +1,6 @@
 package conversation
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"math"
@@ -72,20 +71,23 @@ func (m *Manager) applyCustomAttributeAction(action amodels.RuleAction, conv mod
 		m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationContactAttributesChange, actor)
 		return nil
 	}
-	var attributes jsontext.Value
+	var saved savedAttributes
 	if remove {
-		err = m.q.RemoveConversationCustomAttribute.Get(&attributes, conv.UUID, attribute.Key)
+		err = m.q.RemoveConversationCustomAttribute.Get(&saved, conv.UUID, attribute.Key)
 	} else {
 		encoded, encodeErr := json.Marshal(map[string]any{attribute.Key: value})
 		if encodeErr != nil {
 			return encodeErr
 		}
-		err = m.q.MergeConversationCustomAttributes.Get(&attributes, conv.UUID, encoded)
+		err = m.q.MergeConversationCustomAttributes.Get(&saved, conv.UUID, encoded)
 	}
 	if err != nil {
 		return fmt.Errorf("updating conversation custom attribute: %w", err)
 	}
-	m.BroadcastConversationUpdate(conv.UUID, map[string]any{"custom_attributes": attributes})
+	if saved.Changed {
+		m.sendAttributesChangedWebhook(conv.UUID, saved.CustomAttributes, actor.ID)
+	}
+	m.BroadcastConversationUpdate(conv.UUID, map[string]any{"custom_attributes": saved.CustomAttributes})
 	m.automation.EvaluateConversationUpdateRulesByID(conv.ID, conv.UUID, amodels.EventConversationAttributesChange, actor)
 	return nil
 }

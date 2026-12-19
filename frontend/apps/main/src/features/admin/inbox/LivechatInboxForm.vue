@@ -35,17 +35,11 @@
 
                 <FormField v-slot="{ componentField, handleChange }" name="csat_enabled">
                   <FormItem>
-                    <SwitchField
-                      :title="$t('admin.inbox.csatSurveys')"
-                      :description="$t('admin.inbox.csatSurveys.description_1')"
+                    <InboxCSATSwitch
                       :checked="componentField.modelValue"
                       @update:checked="handleChange"
                     />
                   </FormItem>
-                  <p :class="HINT_CLASS">
-                    <Lightbulb class="size-4" />
-                    <span>{{ $t('admin.inbox.csatSurveys.description_3') }}</span>
-                  </p>
                 </FormField>
 
                 <FormField v-slot="{ componentField, handleChange }" name="prompt_tags_on_reply">
@@ -1509,6 +1503,7 @@ import {
 import { Input } from '@shared-ui/components/ui/input'
 import { Textarea } from '@shared-ui/components/ui/textarea'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
+import InboxCSATSwitch from './InboxCSATSwitch.vue'
 import { Button } from '@shared-ui/components/ui/button'
 import {
   Select,
@@ -1526,7 +1521,7 @@ import {
 } from '@shared-ui/components/ui/accordion'
 import { RadioGroup, RadioGroupItem } from '@shared-ui/components/ui/radio-group'
 import { Label } from '@shared-ui/components/ui/label'
-import { Plus, X, TriangleAlert, GripVertical, Lightbulb, Sun, Moon } from 'lucide-vue-next'
+import { Plus, X, TriangleAlert, GripVertical, Sun, Moon } from 'lucide-vue-next'
 import Draggable from 'vuedraggable'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'

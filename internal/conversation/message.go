@@ -469,14 +469,21 @@ func (m *Manager) UpdateMessageStatus(message *models.Message, status string) er
 
 	m.broadcastReplyUpdate(message, map[string]any{"status": status})
 
-	// Trigger webhook for message update.
-	if updated, err := m.GetMessage(message.UUID); err != nil {
-		m.lo.Error("error fetching message for webhook event", "uuid", message.UUID, "error", err)
-	} else {
-		m.webhookStore.TriggerEvent(wmodels.EventMessageUpdated, updated)
-	}
+	m.sendMessageWebhook(wmodels.EventMessageUpdated, message.UUID)
 
 	return nil
+}
+
+func (m *Manager) sendMessageWebhook(event wmodels.WebhookEvent, uuid string) {
+	if !m.webhookStore.HasSubscribers(event) {
+		return
+	}
+	message, err := m.GetMessage(uuid)
+	if err != nil {
+		m.lo.Error("error fetching message for webhook event", "uuid", uuid, "error", err)
+		return
+	}
+	m.webhookStore.TriggerEvent(event, message)
 }
 
 func (m *Manager) UpdateMessageSourceID(messageUUID, sourceID string) error {
@@ -588,8 +595,13 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 	if err != nil {
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	var merged json.RawMessage
-	err = m.q.SubmitHandoffForm.Get(&merged, conv.ID, conv.ContactID, conv.AssignedUserID, conv.Contact.Type,
+	var saved struct {
+		CustomAttributes         json.RawMessage `db:"custom_attributes"`
+		AttributesChanged        bool            `db:"attributes_changed"`
+		ContactChanged           bool            `db:"contact_changed"`
+		ContactAttributesChanged bool            `db:"contact_attributes_changed"`
+	}
+	err = m.q.SubmitHandoffForm.Get(&saved, conv.ID, conv.ContactID, conv.AssignedUserID, conv.Contact.Type,
 		form.Name, strings.ToLower(strings.TrimSpace(form.Email)), form.Phone, form.PhoneCountryCode, contactAttrs, conversationAttrs, form.HandoffPromptID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return envelope.NewError(envelope.ConflictError, m.i18n.T("ai.agent.handoffFormUnavailable"), nil)
@@ -599,7 +611,19 @@ func (m *Manager) SubmitHandoffForm(conv models.Conversation, form models.ChatFo
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	if len(form.ConversationAttributes) > 0 {
-		m.BroadcastConversationUpdate(conv.UUID, map[string]any{"custom_attributes": merged})
+		m.BroadcastConversationUpdate(conv.UUID, map[string]any{"custom_attributes": saved.CustomAttributes})
+	}
+	if saved.ContactChanged {
+		m.userStore.SendContactWebhook(wmodels.EventContactUpdated, conv.ContactID)
+	}
+	if saved.ContactAttributesChanged {
+		m.userStore.SendContactWebhook(wmodels.EventContactAttributesChanged, conv.ContactID)
+	}
+	if saved.AttributesChanged {
+		m.sendConversationWebhook(wmodels.EventConversationAttributesChanged, conv.ID, "" /** uuid **/, map[string]any{
+			"custom_attributes": saved.CustomAttributes,
+			"actor_id":          conv.ContactID,
+		})
 	}
 	return nil
 }
@@ -1034,6 +1058,14 @@ func (m *Manager) getMessageActivityContent(activityType, newValue, actorName st
 // conversations, and creates a new conversation if necessary. It also
 // inserts the message, uploads any attachments, and queues the conversation evaluation of automation rules.
 func (m *Manager) ProcessIncomingMessage(in models.IncomingMessage) (models.Message, error) {
+	// Two workers can receive the same email before either saves it in the database.
+	if id := in.SourceID.String; id != "" {
+		if _, loaded := m.incomingProcessingMessages.LoadOrStore(id, struct{}{}); loaded {
+			return models.Message{}, nil
+		}
+		defer m.incomingProcessingMessages.Delete(id)
+	}
+
 	// Return early if this message already exists (same source ID).
 	dupConvID, err := m.messageExistsBySourceID([]string{in.SourceID.String})
 	if err != nil && err != errConversationNotFound {
