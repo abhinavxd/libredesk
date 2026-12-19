@@ -26,6 +26,8 @@ const condition = (groupIndex, rowIndex, field, operator, value) => {
 
 const awaitFocusedName = () => {
   dialog().should('be.visible')
+  // Radix measures the dropdown against the trigger, whose width changes during the dialog animation.
+  dialog().should(([el]) => expect(el.getAnimations()).to.be.empty)
   dialog().find('input[name="name"]').should('be.focused')
 }
 
