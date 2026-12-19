@@ -202,11 +202,14 @@
         </FormField>
 
         <div v-if="webhookURL" class="space-y-2">
-          <Label class="text-muted-foreground">{{ $t('globals.terms.callbackURL') }}</Label>
-          <div class="flex items-center gap-2">
-            <Input :model-value="webhookURL" readonly class="font-mono text-xs" />
-            <CopyButton :text="webhookURL" />
-          </div>
+          <Label for="whatsapp-callback-url" class="text-muted-foreground">{{
+            $t('globals.terms.callbackURL')
+          }}</Label>
+          <CopyInput
+            id="whatsapp-callback-url"
+            :model-value="webhookURL"
+            class="font-mono text-xs"
+          />
         </div>
       </div>
     </div>
@@ -244,7 +247,7 @@ import { Textarea } from '@shared-ui/components/ui/textarea/index.js'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
 import InboxCSATSwitch from './InboxCSATSwitch.vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
-import CopyButton from '@/components/button/CopyButton.vue'
+import CopyInput from '@/components/CopyInput.vue'
 import { Lightbulb, TriangleAlert } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 

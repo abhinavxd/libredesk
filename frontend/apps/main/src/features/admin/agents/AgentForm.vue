@@ -230,29 +230,21 @@
           <DialogDescription> </DialogDescription>
         </DialogHeader>
         <div class="space-y-4">
-          <div>
-            <Label class="text-sm font-medium">{{ $t('globals.terms.apiKey') }}</Label>
-            <div class="flex items-center gap-2 mt-1">
-              <Input v-model="newAPIKeyData.api_key" readonly class="font-mono text-sm" />
-              <CopyButton
-                :text="newAPIKeyData.api_key"
-                variant="outline"
-                size="sm"
-                :show-text="false"
-              />
-            </div>
+          <div class="space-y-1">
+            <Label for="generated-api-key">{{ $t('globals.terms.apiKey') }}</Label>
+            <CopyInput
+              id="generated-api-key"
+              :model-value="newAPIKeyData.api_key"
+              class="font-mono text-sm"
+            />
           </div>
-          <div>
-            <Label class="text-sm font-medium">{{ $t('globals.terms.secret') }}</Label>
-            <div class="flex items-center gap-2 mt-1">
-              <Input v-model="newAPIKeyData.api_secret" readonly class="font-mono text-sm" />
-              <CopyButton
-                :text="newAPIKeyData.api_secret"
-                variant="outline"
-                size="sm"
-                :show-text="false"
-              />
-            </div>
+          <div class="space-y-1">
+            <Label for="generated-api-secret">{{ $t('globals.terms.secret') }}</Label>
+            <CopyInput
+              id="generated-api-secret"
+              :model-value="newAPIKeyData.api_secret"
+              class="font-mono text-sm"
+            />
           </div>
           <Alert>
             <AlertTriangle class="h-4 w-4" />
@@ -305,7 +297,7 @@ import {
   FormLabel,
   FormMessage
 } from '@shared-ui/components/ui/form/index.js'
-import CopyButton from '@/components/button/CopyButton.vue'
+import CopyInput from '@/components/CopyInput.vue'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar/index.js'
 import {
   Select,
