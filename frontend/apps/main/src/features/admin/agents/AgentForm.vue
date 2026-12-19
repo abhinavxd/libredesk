@@ -138,10 +138,12 @@
 
         <div class="col-start-1 space-y-2">
           <Label class="text-muted-foreground">{{ $t('globals.terms.apiKey') }}</Label>
-          <div
-            class="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-input px-3 py-0.5"
-          >
-            <span v-if="apiKeyData.api_key" class="break-all font-mono text-sm">
+          <div class="flex h-9 items-center gap-3 rounded-md border border-input px-3">
+            <span
+              v-if="apiKeyData.api_key"
+              class="truncate font-mono text-sm"
+              :title="apiKeyData.api_key"
+            >
               {{ apiKeyData.api_key }}
             </span>
             <span v-else class="truncate text-sm text-muted-foreground">
@@ -159,6 +161,7 @@
                 {{ $t('agent.generateApiKey') }}
               </Button>
               <template v-else>
+                <CopyButton :text="apiKeyData.api_key" :aria-label="$t('globals.terms.copy')" />
                 <Button
                   type="button"
                   variant="ghost"
