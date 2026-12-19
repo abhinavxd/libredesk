@@ -12,7 +12,7 @@ import (
 	"github.com/volatiletech/null/v9"
 )
 
-func TestAutomatedEmailCC(t *testing.T) {
+func TestAutomatedEmailRecipients(t *testing.T) {
 	db := testutil.NewDB(t, "automated_email_cc")
 	m := &Manager{}
 	require.NoError(t, dbutil.ScanSQLFile("queries.sql", &m.q, db, efs))
@@ -31,8 +31,9 @@ func TestAutomatedEmailCC(t *testing.T) {
 		Config:  json.RawMessage(`{"reply_to":"reply@example.com","cc_on_automated_replies":true}`),
 	}
 
-	cc, err := m.automatedEmailCC(conv, inb)
+	to, cc, err := m.automatedEmailRecipients(conv, inb)
 	require.NoError(t, err)
+	require.Equal(t, []string{"customer@example.com"}, to)
 	require.Empty(t, cc)
 
 	_, err = db.Exec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, private, meta)
@@ -48,13 +49,27 @@ func TestAutomatedEmailCC(t *testing.T) {
 		($1, $2, 'agent', 'outgoing', 'sent', true, '{"cc":["private@example.com"]}')`, conv.ID, conv.ContactID)
 	require.NoError(t, err)
 
-	cc, err = m.automatedEmailCC(conv, inb)
+	to, cc, err = m.automatedEmailRecipients(conv, inb)
 	require.NoError(t, err)
-	require.Equal(t, []string{"lead@example.com", "other@example.com"}, cc)
+	require.Equal(t, []string{"customer@example.com", "lead@example.com"}, to)
+	require.Equal(t, []string{"other@example.com"}, cc)
+
+	_, err = db.Exec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, private, meta)
+		VALUES ($1, $2, 'contact', 'incoming', 'received', false, '{
+			"from": ["customer@example.com"],
+			"to": ["support@example.com", "lead@example.com"],
+			"cc": ["other@example.com"]
+		}')`, conv.ID, conv.ContactID)
+	require.NoError(t, err)
+	to, cc, err = m.automatedEmailRecipients(conv, inb)
+	require.NoError(t, err)
+	require.Equal(t, []string{"customer@example.com"}, to)
+	require.Equal(t, []string{"other@example.com", "lead@example.com"}, cc)
 	for _, config := range []string{`{}`, `{"cc_on_automated_replies":false}`} {
 		inb.Config = json.RawMessage(config)
-		cc, err = m.automatedEmailCC(conv, inb)
+		to, cc, err = m.automatedEmailRecipients(conv, inb)
 		require.NoError(t, err)
+		require.Equal(t, []string{"customer@example.com"}, to)
 		require.Empty(t, cc)
 	}
 }

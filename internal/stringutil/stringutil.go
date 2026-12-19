@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -326,6 +327,60 @@ func DedupAndExcludeString(list []string, exclude string) []string {
 	return cleaned
 }
 
+// DedupAndExcludePlusVariants keeps valid addresses once, matching exclusions across case and conversation tags.
+func DedupAndExcludePlusVariants(list []string, excludeAddresses ...string) []string {
+	seen := make(map[string]struct{}, len(excludeAddresses))
+	for _, value := range excludeAddresses {
+		if address, err := ExtractEmail(value); err == nil {
+			seen[recipientAddressKey(address)] = struct{}{}
+		}
+	}
+
+	var cleaned []string
+	for _, value := range list {
+		address, err := ExtractEmail(value)
+		if err != nil {
+			continue
+		}
+		key := recipientAddressKey(address)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		cleaned = append(cleaned, address)
+	}
+	return cleaned
+}
+
+// ComputeRecipients uses the sender of incoming mail or the To of outgoing mail, carrying the remaining recipients in CC.
+func ComputeRecipients(from, to, cc []string, contactEmail string, lastMessageIncoming bool, inboxAddresses ...string) (finalTo, finalCC []string) {
+	finalTo = to
+	finalCC = cc
+	if lastMessageIncoming {
+		finalTo = from
+		finalCC = append(slices.Clone(cc), to...)
+	}
+	finalTo = DedupAndExcludePlusVariants(finalTo, inboxAddresses...)
+	contact := DedupAndExcludePlusVariants([]string{contactEmail}, inboxAddresses...)
+	if len(finalTo) == 0 {
+		finalTo = contact
+	}
+	finalCC = DedupAndExcludePlusVariants(finalCC, append(slices.Clone(inboxAddresses), finalTo...)...)
+
+	if len(contact) > 0 {
+		key := recipientAddressKey(contact[0])
+		matchesContact := func(address string) bool { return recipientAddressKey(address) == key }
+		if !slices.ContainsFunc(finalTo, matchesContact) && !slices.ContainsFunc(finalCC, matchesContact) {
+			if lastMessageIncoming {
+				finalCC = append(finalCC, contact[0])
+			} else {
+				finalTo = append(finalTo, contact[0])
+			}
+		}
+	}
+	return finalTo, finalCC
+}
+
 // ExtractConvUUID extracts the conversation UUID from a plus-addressed email.
 // e.g., support+conv-abc12345-1234-4123-1234-123456789abc@domain.com -> abc12345-1234-4123-1234-123456789abc
 // Returns empty string if no valid UUIDv4 found.
@@ -402,4 +457,8 @@ func foldAccents(s string) string {
 		b.WriteRune(r)
 	}
 	return norm.NFC.String(b.String())
+}
+
+func recipientAddressKey(address string) string {
+	return strings.ToLower(RemoveConvPlusAddress(address))
 }

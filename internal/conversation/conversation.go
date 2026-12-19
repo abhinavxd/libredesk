@@ -411,7 +411,7 @@ type queries struct {
 	GetMessageSourceIDs                *sqlx.Stmt `query:"get-message-source-ids"`
 	GetPreviousMessages                *sqlx.Stmt `query:"get-previous-messages"`
 	GetEmailSenderMessage              *sqlx.Stmt `query:"get-email-sender-message"`
-	GetAutomatedReplyRecipientMeta     *sqlx.Stmt `query:"get-automated-reply-recipient-meta"`
+	GetAutomatedReplyMessage           *sqlx.Stmt `query:"get-automated-reply-message"`
 	GetConversationUUIDFromMessageUUID *sqlx.Stmt `query:"get-conversation-uuid-from-message-uuid"`
 	MessageExistsBySourceID            *sqlx.Stmt `query:"message-exists-by-source-id"`
 	GetConversationByMessageID         *sqlx.Stmt `query:"get-conversation-by-message-id"`
@@ -1780,9 +1780,9 @@ func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversatio
 			if err != nil {
 				return fmt.Errorf("fetching inbox for reply action: %w", err)
 			}
-			cc, err = m.automatedEmailCC(conv, inb)
+			to, cc, err = m.automatedEmailRecipients(conv, inb)
 			if err != nil {
-				return fmt.Errorf("getting CC recipients for reply action: %w", err)
+				return fmt.Errorf("getting recipients for reply action: %w", err)
 			}
 		}
 		_, err := m.QueueReply(
@@ -2045,10 +2045,9 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 	}
 	var to, cc []string
 	if isEmail {
-		to = []string{conversation.Contact.Email.String}
-		cc, err = m.automatedEmailCC(conversation, inb)
+		to, cc, err = m.automatedEmailRecipients(conversation, inb)
 		if err != nil {
-			m.lo.Error("error getting CSAT CC recipients", "conversation_uuid", conversation.UUID, "error", err)
+			m.lo.Error("error getting CSAT recipients", "conversation_uuid", conversation.UUID, "error", err)
 			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 	}

@@ -987,8 +987,8 @@ WHERE c.uuid = $1 AND m.private = false AND m.type IN ('incoming', 'outgoing')
 ORDER BY (m.type = 'outgoing') DESC, m.id DESC
 LIMIT 1;
 
--- name: get-automated-reply-recipient-meta
-SELECT COALESCE(m.meta, '{}'::jsonb)
+-- name: get-automated-reply-message
+SELECT m.type, COALESCE(m.meta, '{}'::jsonb) AS meta
 FROM conversation_messages m
 WHERE m.conversation_id = $1
 AND m.private = false
