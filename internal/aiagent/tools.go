@@ -34,7 +34,7 @@ var (
 	queryParams = types.JSONText(`{
 		"type": "object",
 		"properties": {
-			"query": {"type": "string", "description": "The specific question or task to look up."}
+			"query": {"type": "string", "description": "Describe the task in full. Resolve references like 'step 2' using the conversation and include the feature name and user role when relevant."}
 		},
 		"required": ["query"]
 	}`)
