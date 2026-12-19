@@ -31,7 +31,7 @@
             </div>
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
-                <p class="text-sm text-foreground">{{ t('twoFactor.authenticatorApp') }}</p>
+                <p class="text-sm text-foreground">{{ t('globals.terms.authenticatorApp') }}</p>
                 <Badge
                   v-if="status.enabled"
                   variant="success"
@@ -79,7 +79,7 @@
               <KeyRound class="size-4" aria-hidden="true" />
             </div>
             <div class="min-w-0 space-y-0.5">
-              <p class="text-sm text-foreground">{{ t('twoFactor.recoveryCode', 2) }}</p>
+              <p class="text-sm text-foreground">{{ t('globals.terms.recoveryCode', 2) }}</p>
               <p class="text-xs text-muted-foreground tabular-nums">
                 {{
                   t('globals.messages.countRemaining', { count: status.recovery_codes_remaining })
@@ -115,7 +115,7 @@
       >
         <div class="space-y-1">
           <h3 class="ui-subheading">{{ stageTitle }}</h3>
-          <p v-if="stage === 'password'" class="ui-description">{{ stageHint }}</p>
+          <p v-if="stageHint" class="ui-description">{{ stageHint }}</p>
         </div>
 
         <div
@@ -256,9 +256,10 @@ const stageTitle = computed(() => {
   return t('twoFactor.setUp')
 })
 const stageHint = computed(() => {
+  if (stage.value !== 'password') return ''
   if (action.value === 'disable') return t('twoFactor.disableHint')
   if (action.value === 'regenerate') return t('twoFactor.regenerateHint')
-  return t('twoFactor.passwordHint')
+  return ''
 })
 const submitLabel = computed(() => {
   if (stage.value === 'scan') return t('globals.messages.enable')

@@ -110,7 +110,7 @@ func (a *Auth) setPendingLoginCookie(r *fastglue.Request, value string, maxAge i
 
 func (a *Auth) pendingLoginError(err error) error {
 	if errors.Is(err, redis.Nil) {
-		return envelope.NewError(envelope.UnauthorizedError, a.i18n.T("twoFactor.loginExpired"), nil)
+		return envelope.NewError(envelope.UnauthorizedError, a.i18n.T("auth.oidcSessionExpired"), nil)
 	}
 	a.logger.Error("pending two-factor login failed", "error", err)
 	return envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)

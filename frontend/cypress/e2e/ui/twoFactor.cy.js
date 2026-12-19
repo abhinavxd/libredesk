@@ -147,15 +147,15 @@ describe('Two-factor authentication', () => {
     cy.getCookie('libredesk_session').should('be.null')
     cy.url().should('not.include', '/inboxes')
 
-    cy.contains('button', 'Verify code').click()
+    cy.contains('button', 'Verify').click()
     cy.get('#two-factor-error').should('contain.text', 'No code entered')
 
     cy.get('#two-factor-code').type('000000')
-    cy.contains('button', 'Verify code').click()
+    cy.contains('button', 'Verify').click()
     cy.get('#two-factor-error').should('contain.text', 'invalid')
 
     cy.then(() => enterCode('#two-factor-code', agentSecret))
-    cy.contains('button', 'Verify code').click()
+    cy.contains('button', 'Verify').click()
     cy.url().should('include', '/inboxes')
   })
 
@@ -163,13 +163,13 @@ describe('Two-factor authentication', () => {
     signIn(agentEmail)
     cy.contains('button', 'Use a recovery code').click()
     cy.get('#two-factor-code').type(agentCodes[0])
-    cy.contains('button', 'Verify code').click()
+    cy.contains('button', 'Verify').click()
     cy.url().should('include', '/inboxes')
 
     signIn(agentEmail)
     cy.contains('button', 'Use a recovery code').click()
     cy.get('#two-factor-code').type(agentCodes[0])
-    cy.contains('button', 'Verify code').click()
+    cy.contains('button', 'Verify').click()
     cy.get('#two-factor-error').should('contain.text', 'invalid')
   })
 

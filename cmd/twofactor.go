@@ -44,7 +44,7 @@ func handleVerifyTwoFactorLogin(r *fastglue.Request) error {
 func handleBeginLoginTwoFactorSetup(r *fastglue.Request) error {
 	app := r.Context.(*App)
 	if !twoFactorRequired() {
-		return sendErrorEnvelope(r, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("twoFactor.loginExpired"), nil))
+		return sendErrorEnvelope(r, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("auth.oidcSessionExpired"), nil))
 	}
 	_, user, err := pendingLoginUser(r)
 	if err != nil {
@@ -258,7 +258,7 @@ func pendingLoginUser(r *fastglue.Request) (auth_.PendingLogin, models.User, err
 	}
 	// A password reset invalidates any unfinished sign-in.
 	if !user.Enabled || user.Type != models.UserTypeAgent || credentialHash(user.Password.String) != pending.CredentialHash {
-		return pending, user, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("twoFactor.loginExpired"), nil)
+		return pending, user, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("auth.oidcSessionExpired"), nil)
 	}
 	return pending, user, nil
 }

@@ -68,7 +68,7 @@
     </fieldset>
 
     <fieldset class="min-w-0">
-      <legend :class="SECTION_HEADING_CLASS">{{ $t('admin.agent.teamsAndRoles') }}</legend>
+      <legend :class="SECTION_HEADING_CLASS">{{ $t('globals.messages.teamsAndRoles') }}</legend>
       <FormGrid
         ><FormField v-slot="{ componentField, handleChange }" name="teams">
           <FormItem v-auto-animate>

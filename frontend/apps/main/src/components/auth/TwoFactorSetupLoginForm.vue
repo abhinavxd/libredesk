@@ -68,7 +68,7 @@ const confirm = async () => {
   if (busy.value) return
   error.value = ''
   if (!code.value.trim()) {
-    error.value = t('twoFactor.enterCode')
+    error.value = t('twoFactor.enterSetupCode')
     document.getElementById('two-factor-setup-code')?.focus()
     return
   }

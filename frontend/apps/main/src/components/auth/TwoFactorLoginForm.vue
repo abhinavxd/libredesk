@@ -5,7 +5,7 @@
     </p>
     <div class="space-y-2">
       <Label for="two-factor-code">{{
-        t(recovery ? 'twoFactor.recoveryCode' : 'globals.terms.authenticationCode')
+        t(recovery ? 'globals.terms.recoveryCode' : 'globals.terms.authenticationCode')
       }}</Label>
       <Input
         id="two-factor-code"
@@ -22,7 +22,7 @@
     </div>
     <p id="two-factor-error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <Button type="submit" class="w-full" :isLoading="busy" :disabled="busy">
-      {{ t('globals.messages.verifyCode') }}
+      {{ t('globals.messages.verify') }}
     </Button>
     <div class="flex flex-wrap justify-between gap-2">
       <Button type="button" variant="link" class="px-0" :disabled="busy" @click="toggleRecovery">
