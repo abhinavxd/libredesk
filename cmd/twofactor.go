@@ -30,10 +30,10 @@ func handleVerifyTwoFactorLogin(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.twoFactor.Verify(user.ID, req.Code); err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	if err := app.auth.ConsumePendingLogin(r); err != nil {
+	err = app.twoFactor.VerifyLogin(user.ID, req.Code, func() error {
+		return app.auth.ConsumePendingLogin(r)
+	})
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	r.RequestCtx.SetUserValue("two_factor_verified", true)

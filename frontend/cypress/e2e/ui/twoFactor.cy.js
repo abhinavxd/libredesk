@@ -182,6 +182,21 @@ describe('Two-factor authentication', () => {
     cy.get('#password').should('have.value', '')
   })
 
+  it('lets an admin retry an unavailable status without showing Disabled', () => {
+    cy.login()
+    cy.intercept(
+      { method: 'GET', url: `**/api/v1/agents/${agentId}/2fa`, times: 1 },
+      { statusCode: 500 }
+    )
+    cy.visit(`/admin/teams/agents/${agentId}/edit`)
+    cy.contains('label', 'Two-factor authentication').parent().as('section')
+    cy.get('@section')
+      .should('contain.text', 'Status unavailable')
+      .and('not.contain.text', 'Disabled')
+    cy.get('@section').contains('button', 'Try again').click()
+    cy.get('@section').should('contain.text', 'Enabled')
+  })
+
   it("lets an admin reset an agent's two-factor", () => {
     cy.login()
     cy.intercept('DELETE', `**/api/v1/agents/${agentId}/2fa`).as('resetTwoFactor')
@@ -283,7 +298,12 @@ describe('Two-factor authentication', () => {
     cy.contains('Two-factor authentication is required for all agents').should('be.visible')
     cy.contains('button', 'Disable').should('not.exist')
 
-    cy.api('POST', '/api/v1/users/me/2fa/disable', { password, code: '000000' }, { failOnStatusCode: false })
+    cy.api(
+      'POST',
+      '/api/v1/users/me/2fa/disable',
+      { password, code: '000000' },
+      { failOnStatusCode: false }
+    )
       .its('status')
       .should('eq', 403)
   })

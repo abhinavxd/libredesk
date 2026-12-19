@@ -2,13 +2,25 @@
   <div class="space-y-2">
     <Label class="text-muted-foreground">{{ $t('globals.terms.twoFactorAuthentication') }}</Label>
     <div class="flex h-9 items-center justify-between rounded-md border border-input px-3">
-      <span class="flex items-center gap-2 text-sm">
+      <span v-if="enabled === null" role="status" class="text-sm text-muted-foreground">
+        {{ $t(loading ? 'globals.terms.loading' : 'globals.messages.statusUnavailable') }}
+      </span>
+      <span v-else class="flex items-center gap-2 text-sm">
         <ShieldCheck v-if="enabled" class="size-4 text-success" aria-hidden="true" />
         <ShieldOff v-else class="size-4 text-muted-foreground" aria-hidden="true" />
         {{ $t(enabled ? 'globals.terms.enabled' : 'globals.terms.disabled') }}
       </span>
       <Button
-        v-if="enabled"
+        v-if="enabled === null && !loading"
+        type="button"
+        variant="ghost"
+        size="xs"
+        @click="loadStatus"
+      >
+        {{ $t('globals.terms.tryAgain') }}
+      </Button>
+      <Button
+        v-else-if="enabled"
         type="button"
         variant="ghost"
         size="xs"
@@ -26,7 +38,9 @@
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>{{ $t('globals.messages.areYouAbsolutelySure') }}</AlertDialogTitle>
-        <AlertDialogDescription>{{ $t('admin.agent.twoFactor.resetConfirmation') }}</AlertDialogDescription>
+        <AlertDialogDescription>{{
+          $t('admin.agent.twoFactor.resetConfirmation')
+        }}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel>{{ $t('globals.messages.cancel') }}</AlertDialogCancel>
@@ -64,11 +78,12 @@ const props = defineProps({
 })
 const { t } = useI18n()
 const emitter = useEmitter()
-const enabled = ref(false)
-const loading = ref(false)
+const enabled = ref(null)
+const loading = ref(true)
 const confirmOpen = ref(false)
 
-onMounted(async () => {
+const loadStatus = async () => {
+  loading.value = true
   try {
     enabled.value = (await api.getAgentTwoFactor(props.agentId)).data.data.enabled
   } catch (error) {
@@ -76,8 +91,12 @@ onMounted(async () => {
       variant: 'destructive',
       description: handleHTTPError(error).message
     })
+  } finally {
+    loading.value = false
   }
-})
+}
+
+onMounted(loadStatus)
 
 const reset = async () => {
   loading.value = true

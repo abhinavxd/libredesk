@@ -121,30 +121,31 @@ func (m *Manager) BeginSetup(userID int, account string) (Setup, error) {
 }
 
 func (m *Manager) ConfirmSetup(userID int, code string) ([]string, error) {
-	return m.verifyAndUpdate(userID, code, "confirm", true)
+	return m.verifyAndUpdate(userID, code, "confirm", true /** verify **/, nil /** consumePendingLogin **/)
 }
 
-func (m *Manager) Verify(userID int, code string) error {
-	_, err := m.verifyAndUpdate(userID, code, "verify", true)
+// VerifyLogin commits a valid code only after the pending login has been consumed.
+func (m *Manager) VerifyLogin(userID int, code string, consumePendingLogin func() error) error {
+	_, err := m.verifyAndUpdate(userID, code, "verify", true /** verify **/, consumePendingLogin)
 	return err
 }
 
 func (m *Manager) Disable(userID int, code string) error {
-	_, err := m.verifyAndUpdate(userID, code, "disable", true)
+	_, err := m.verifyAndUpdate(userID, code, "disable", true /** verify **/, nil /** consumePendingLogin **/)
 	return err
 }
 
 func (m *Manager) RegenerateRecoveryCodes(userID int, code string) ([]string, error) {
-	return m.verifyAndUpdate(userID, code, "regenerate", true)
+	return m.verifyAndUpdate(userID, code, "regenerate", true /** verify **/, nil /** consumePendingLogin **/)
 }
 
 func (m *Manager) DisableAfterVerification(userID int) error {
-	_, err := m.verifyAndUpdate(userID, "", "disable", false)
+	_, err := m.verifyAndUpdate(userID, "" /** code **/, "disable", false /** verify **/, nil /** consumePendingLogin **/)
 	return err
 }
 
 func (m *Manager) RegenerateRecoveryCodesAfterVerification(userID int) ([]string, error) {
-	return m.verifyAndUpdate(userID, "", "regenerate", false)
+	return m.verifyAndUpdate(userID, "" /** code **/, "regenerate", false /** verify **/, nil /** consumePendingLogin **/)
 }
 
 // Reset removes the user's authenticator and recovery codes without a code, for admins handling a lost device.
@@ -164,13 +165,13 @@ func (m *Manager) AgentIDsWithoutTwoFactor() ([]int, error) {
 	return ids, nil
 }
 
-func (m *Manager) verifyAndUpdate(userID int, code, action string, verify bool) ([]string, error) {
+// verifyAndUpdate locks the enrollment until the change or failed attempt has been recorded.
+func (m *Manager) verifyAndUpdate(userID int, code, action string, verify bool, consumePendingLogin func() error) ([]string, error) {
 	tx, err := m.db.Beginx()
 	if err != nil {
 		return nil, m.dbError(err)
 	}
 	defer tx.Rollback()
-	// Verification and code consumption must hold the same row lock.
 	var state enrollment
 	if err := tx.Stmtx(m.q.LockEnrollment).Get(&state, userID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -234,6 +235,11 @@ func (m *Manager) verifyAndUpdate(userID int, code, action string, verify bool) 
 	}
 	if err != nil {
 		return nil, m.dbError(err)
+	}
+	if action == "verify" {
+		if err := consumePendingLogin(); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, m.dbError(err)

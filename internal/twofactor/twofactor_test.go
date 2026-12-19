@@ -1,6 +1,7 @@
 package twofactor
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -67,18 +68,37 @@ func TestRecoveryAfterKeyRotation(t *testing.T) {
 	require.NoError(t, err)
 
 	m.key = "12345678901234567890123456789012"
-	require.NoError(t, m.Verify(id, codes[0]))
+	require.NoError(t, m.VerifyLogin(id, codes[0], acceptLogin))
 	status, err := m.Status(id)
 	require.NoError(t, err)
 	require.Equal(t, recoveryCodeCount-1, status.RecoveryCodesRemaining)
 
 	var rejected envelope.Error
 	for range maxAttempts - 1 {
-		require.ErrorAs(t, m.Verify(id, codes[0]), &rejected)
+		require.ErrorAs(t, m.VerifyLogin(id, codes[0], acceptLogin), &rejected)
 		require.Equal(t, envelope.InputError, rejected.ErrorType)
 	}
-	require.ErrorAs(t, m.Verify(id, "invalid"), &rejected)
+	require.ErrorAs(t, m.VerifyLogin(id, "invalid", acceptLogin), &rejected)
 	require.Equal(t, envelope.RateLimitError, rejected.ErrorType)
-	require.ErrorAs(t, m.Verify(id, codes[1]), &rejected)
+	require.ErrorAs(t, m.VerifyLogin(id, codes[1], acceptLogin), &rejected)
 	require.Equal(t, envelope.RateLimitError, rejected.ErrorType)
 }
+
+func TestRecoveryCodeSurvivesPendingLoginFailure(t *testing.T) {
+	m, _, id := newTestManager(t, "twofactor_pending_login")
+	codes := enroll(t, m, id)
+	for _, code := range codes[:len(codes)-1] {
+		require.NoError(t, m.VerifyLogin(id, code, acceptLogin))
+	}
+
+	last := codes[len(codes)-1]
+	expired := errors.New("pending login expired")
+	require.ErrorIs(t, m.VerifyLogin(id, last, func() error { return expired }), expired)
+	require.NoError(t, m.VerifyLogin(id, last, acceptLogin))
+	require.Error(t, m.VerifyLogin(id, last, func() error {
+		t.Fatal("a reused code consumed the pending login")
+		return nil
+	}))
+}
+
+func acceptLogin() error { return nil }

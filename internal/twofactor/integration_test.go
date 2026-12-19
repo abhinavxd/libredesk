@@ -28,7 +28,7 @@ func TestEnrollmentAndRecovery(t *testing.T) {
 	if err != nil || status.Enabled {
 		t.Fatalf("setup enabled before verification: %+v %v", status, err)
 	}
-	if err := m.Verify(id, "123456"); err == nil {
+	if err := m.VerifyLogin(id, "123456", acceptLogin); err == nil {
 		t.Fatal("pending setup accepted for login")
 	}
 	code, _ := totp.GenerateCode(setup.Secret, time.Now())
@@ -39,13 +39,13 @@ func TestEnrollmentAndRecovery(t *testing.T) {
 	if _, err := m.BeginSetup(id, "agent@example.com"); err == nil {
 		t.Fatal("overwrote active enrollment")
 	}
-	if err := m.Verify(id, code); err == nil {
+	if err := m.VerifyLogin(id, code, acceptLogin); err == nil {
 		t.Fatal("reused setup code")
 	}
-	if err := m.Verify(id, codes[0]); err != nil {
+	if err := m.VerifyLogin(id, codes[0], acceptLogin); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Verify(id, codes[0]); err == nil {
+	if err := m.VerifyLogin(id, codes[0], acceptLogin); err == nil {
 		t.Fatal("reused recovery code")
 	}
 	status, _ = m.Status(id)
@@ -56,7 +56,7 @@ func TestEnrollmentAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Verify(id, codes[2]); err == nil {
+	if err := m.VerifyLogin(id, codes[2], acceptLogin); err == nil {
 		t.Fatal("accepted superseded recovery code")
 	}
 	if err := m.Disable(id, regenerated[0]); err != nil {
@@ -79,10 +79,10 @@ func TestAuthenticatorLoginAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, _ := totp.GenerateCode(setup.Secret, time.Now().Add(30*time.Second))
-	if err := m.Verify(id, current); err != nil {
+	if err := m.VerifyLogin(id, current, acceptLogin); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Verify(id, current); err == nil {
+	if err := m.VerifyLogin(id, current, acceptLogin); err == nil {
 		t.Fatal("reused authentication code")
 	}
 }
@@ -94,7 +94,7 @@ func TestConcurrentRecoveryUse(t *testing.T) {
 	var successes atomic.Int32
 	for range 4 {
 		wg.Go(func() {
-			if m.Verify(id, codes[0]) == nil {
+			if m.VerifyLogin(id, codes[0], acceptLogin) == nil {
 				successes.Add(1)
 			}
 		})
@@ -109,15 +109,15 @@ func TestVerificationLockout(t *testing.T) {
 	m, db, id := newTestManager(t, "twofactor_lockout")
 	codes := enroll(t, m, id)
 	for range 5 {
-		if m.Verify(id, "invalid") == nil {
+		if m.VerifyLogin(id, "invalid", acceptLogin) == nil {
 			t.Fatal("invalid code accepted")
 		}
 	}
-	if m.Verify(id, codes[0]) == nil {
+	if m.VerifyLogin(id, codes[0], acceptLogin) == nil {
 		t.Fatal("valid code bypassed lockout")
 	}
 	db.MustExec(`UPDATE user_two_factor SET locked_until=NOW()-INTERVAL '1 second' WHERE user_id=$1`, id)
-	if err := m.Verify(id, codes[0]); err != nil {
+	if err := m.VerifyLogin(id, codes[0], acceptLogin); err != nil {
 		t.Fatalf("could not recover after lockout: %v", err)
 	}
 }

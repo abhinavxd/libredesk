@@ -1103,6 +1103,7 @@
   "globals.messages.sortBy": "Sort by",
   "globals.messages.startNewConversation": "Start new conversation",
   "globals.messages.startTypingToSearch": "Start typing to search...",
+  "globals.messages.statusUnavailable": "Status unavailable",
   "globals.messages.strongPassword": "Password must be between {min} and {max} characters long, should contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
   "globals.messages.submit": "Submit",
   "globals.messages.submitFeedback": "Submit feedback",
