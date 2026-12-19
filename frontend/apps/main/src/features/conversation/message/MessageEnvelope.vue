@@ -15,7 +15,7 @@
               class="inline-flex items-center gap-1 rounded text-left text-warning-600 underline decoration-warning/40 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <TriangleAlert class="size-3.5 shrink-0" aria-hidden="true" />
-              {{ $t('conversation.sentBy', { address: message.meta?.from?.join(', ') }) }}
+              {{ $t('globals.messages.sentBy', { address: message.meta?.from?.join(', ') }) }}
             </button>
           </TooltipTrigger>
           <TooltipContent side="top" align="start" class="max-w-72 text-xs leading-relaxed">
