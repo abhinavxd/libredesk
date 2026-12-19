@@ -771,7 +771,7 @@
             <div class="grid gap-4 sm:grid-cols-2">
               <FormField v-slot="{ componentField, handleChange, meta }" name="from_name_template">
                 <FormItem>
-                  <div class="flex items-center gap-1">
+                  <div class="flex h-5 items-center gap-1">
                     <FormLabel>{{ $t('admin.inbox.fromNameTemplate') }}</FormLabel>
                     <HelpPopover :text="fromNameVariablesHelp" />
                   </div>
