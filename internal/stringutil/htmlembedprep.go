@@ -14,12 +14,34 @@ func prepareHTMLForEmbedding(htmlContent string) string {
 	}
 	inlineAnchorMarkdown(doc)
 	flattenTables(doc)
+	unwrapInlineFormatting(doc)
 
 	var b strings.Builder
 	if err := html.Render(&b, doc); err != nil {
 		return htmlContent
 	}
 	return b.String()
+}
+
+// unwrapInlineFormatting prevents the text converter from adding periods after bold labels and spaces between highlighted tokens.
+func unwrapInlineFormatting(n *html.Node) {
+	var next *html.Node
+	for child := n.FirstChild; child != nil; child = next {
+		next = child.NextSibling
+		if child.Type != html.ElementNode || nonContentElements[child.Data] {
+			continue
+		}
+		unwrapInlineFormatting(child)
+		switch child.Data {
+		case "b", "strong", "span", "em", "i":
+			for child.FirstChild != nil {
+				part := child.FirstChild
+				child.RemoveChild(part)
+				n.InsertBefore(part, child)
+			}
+			n.RemoveChild(child)
+		}
+	}
 }
 
 // flattenTables turns each table into a <pre> of one header-labelled line per row, which also keeps it unsplittable.

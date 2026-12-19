@@ -348,6 +348,20 @@ func TestChunkHTMLContent_InlineRunStaysOneSentence(t *testing.T) {
 	assert.Contains(t, chunks[0], "The price is $10 per month, billed yearly.")
 }
 
+func TestChunkHTMLContentInlineFormatting(t *testing.T) {
+	body := `<p>Open <strong>Setup</strong>, then <b>Installation</b>.</p>
+<p>See <strong><a href="https://example.org/guide">the guide</a></strong> for steps.</p>
+<pre><code><span>&lt;<span>script</span>&gt;</span>
+window.<span>Widget</span>.<span>show</span>();
+<span>&lt;/<span>script</span>&gt;</span></code></pre>`
+	chunks, err := ChunkHTMLContent("Widget", body)
+	require.NoError(t, err)
+	text := strings.Join(chunks, "\n")
+	assert.Contains(t, text, "Open Setup, then Installation.")
+	assert.Contains(t, text, "See [the guide](https://example.org/guide) for steps.")
+	assert.Contains(t, text, "<script>\nwindow.Widget.show();\n</script>")
+}
+
 // TestChunkHTMLContent_TextlessMarkup pins the title-only fallback: zero chunks would let the caller
 // record the snippet as embedded while nothing reached the index.
 func TestChunkHTMLContent_TextlessMarkup(t *testing.T) {

@@ -43,6 +43,23 @@ func TestSearchKnowledgeResults(t *testing.T) {
 	}
 }
 
+func TestSearchSourceTypes(t *testing.T) {
+	results := []aimodels.SearchResult{
+		{SourceType: aimodels.SourceSnippet, SourceID: 12, Score: 1, ChunkText: "Shortcut"},
+		{SourceType: aimodels.SourceHelpArticle, SourceID: 12, Score: 1, ChunkText: "Guide"},
+	}
+	for _, enabled := range []bool{false, true} {
+		tool := &searchKnowledgeTool{citationsEnabled: enabled}
+		got := tool.formatResults(results)
+		if !strings.Contains(got, "source_type: snippet\nShortcut") || !strings.Contains(got, "source_type: help_article\n") {
+			t.Fatalf("missing source type with citations enabled=%t: %s", enabled, got)
+		}
+		if strings.Contains(got, "article_id: 12") != enabled {
+			t.Fatalf("unexpected article ID with citations enabled=%t: %s", enabled, got)
+		}
+	}
+}
+
 func TestSendEmailVerificationUsesCurrentEmail(t *testing.T) {
 	db := testutil.NewDB(t, "verification_email")
 	m, _ := newOTPTestManager(t)
