@@ -68,6 +68,9 @@ var (
 const (
 	conversationsListMaxPageSize = 500
 
+	// A replacement SLA starts a new set of targets for the conversation.
+	latestAppliedSLA = `FROM applied_slas WHERE conversation_id = conversations.id ORDER BY created_at DESC, id DESC LIMIT 1`
+
 	automationNotifyEmailContent = `<p style="white-space: pre-line;">{{ .Message.Content }}</p>
 
 <p>
@@ -78,7 +81,25 @@ const (
 
 var ListFilterRenderers = dbutil.FieldRenderers{
 	"conversations": {
-		"tags": renderTagFilter,
+		"tags":                 {Render: renderTagFilter},
+		"created_at":           {Timestamp: "conversations.created_at"},
+		"waiting_since":        {Timestamp: "conversations.waiting_since"},
+		"snoozed_until":        {Timestamp: "conversations.snoozed_until"},
+		"last_message_at":      {Timestamp: "conversations.last_message_at"},
+		"last_interaction_at":  {Timestamp: "conversations.last_interaction_at"},
+		"next_sla_deadline_at": {Timestamp: "conversations.next_sla_deadline_at"},
+		"first_reply_at":       {Timestamp: "conversations.first_reply_at"},
+		"last_resolved_at":     {Timestamp: "conversations.last_resolved_at"},
+		"last_incoming_at": {Timestamp: `(SELECT MAX(created_at) FROM conversation_messages
+			WHERE conversation_id = conversations.id AND type = 'incoming')`},
+		"csat_responded_at": {Timestamp: `(SELECT MAX(response_timestamp) FROM csat_responses
+			WHERE conversation_id = conversations.id)`},
+		"last_ai_handoff_at": {Timestamp: `(SELECT MAX(created_at) FROM ai_agent_events
+			WHERE conversation_id = conversations.id AND type = 'handoff')`},
+		"first_response_breached_at": {Timestamp: "(SELECT first_response_breached_at " + latestAppliedSLA + ")"},
+		"resolution_breached_at":     {Timestamp: "(SELECT resolution_breached_at " + latestAppliedSLA + ")"},
+		"next_response_breached_at": {Timestamp: `(SELECT MAX(breached_at) FROM sla_events
+			WHERE type = 'next_response' AND applied_sla_id = (SELECT id ` + latestAppliedSLA + `))`},
 	},
 }
 
@@ -2332,6 +2353,9 @@ func (c *Manager) ValidateListFilters(filtersJSON string) error {
 		return nil
 	}
 	c.lo.Debug("error validating view filters", "error", err)
+	if errors.Is(err, dbutil.ErrInvalidDuration) {
+		return envelope.NewError(envelope.InputError, c.i18n.T("validation.invalidDuration"), nil)
+	}
 	if errors.Is(err, dbutil.ErrTooManyGroups) {
 		return envelope.NewError(envelope.InputError, c.i18n.Ts("conversation.filters.tooManyGroups", "max", fmt.Sprintf("%d", dbutil.MaxFilterGroups)), nil)
 	}

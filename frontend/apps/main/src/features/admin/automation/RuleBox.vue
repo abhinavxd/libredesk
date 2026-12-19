@@ -100,7 +100,7 @@
                       :key="key"
                       :value="op"
                     >
-                      {{ operatorLabel(op, t) }}
+                      {{ operatorLabel(op, t, { multiple: true }) }}
                     </SelectItem>
                   </SelectGroup>
                 </SelectContent>
