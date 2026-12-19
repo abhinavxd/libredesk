@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -39,8 +42,9 @@ func handleImportAgents(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("importer.csvMustContainHeadersAndData"), nil, envelope.InputError)
 	}
 
+	actor := activityActor(r)
 	err = app.importer.Submit("agents", func() error {
-		return processAgentImport(app, records)
+		return processAgentImport(app, records, actor)
 	})
 
 	if err != nil {
@@ -60,7 +64,7 @@ func handleGetAgentImportStatus(r *fastglue.Request) error {
 	return r.SendEnvelope(status)
 }
 
-func processAgentImport(app *App, records [][]string) error {
+func processAgentImport(app *App, records [][]string, actor activitylog.Actor) error {
 	// Parse headers
 	headerMap := make(map[string]int)
 	for i, h := range records[0] {
@@ -225,6 +229,11 @@ func processAgentImport(app *App, records [][]string) error {
 		"success", fmt.Sprintf("%d", status.Success),
 		"total", fmt.Sprintf("%d", status.Total),
 		"errors", fmt.Sprintf("%d", status.Errors)))
+
+	if status.Success > 0 {
+		app.activityLog.Record(almodels.AgentsImported, actor, umodels.UserModel, 0 /** target_model_id **/, "activityLog.agentsImported",
+			"count", fmt.Sprintf("%d", status.Success))
+	}
 
 	return nil
 }

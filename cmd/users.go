@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
@@ -15,6 +17,7 @@ import (
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
@@ -261,6 +264,12 @@ func handleCreateAgent(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	app.activityLog.Record(almodels.AgentCreated, activityActor(r), models.UserModel, agent.ID, "activityLog.agentCreated",
+		"targetEmail", agent.Email.String,
+		"targetId", fmt.Sprintf("#%d", agent.ID),
+		"roles", joinOrNone(app, agent.Roles),
+		"teams", joinOrNone(app, teamNames(agent.Teams)))
+
 	return r.SendEnvelope(agent)
 }
 
@@ -293,7 +302,7 @@ func handleUpdateAgent(r *fastglue.Request) error {
 	if agent.Type != models.UserTypeAgent {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.agent")), nil, envelope.NotFoundError)
 	}
-	oldAvailabilityStatus := agent.AvailabilityStatus
+	oldAgent := agent
 
 	// Update agent with individual fields
 	if err = app.user.UpdateAgent(id, req.FirstName, req.LastName, req.Email, req.Roles, req.Enabled, req.AvailabilityStatus, req.NewPassword); err != nil {
@@ -316,7 +325,7 @@ func handleUpdateAgent(r *fastglue.Request) error {
 	}
 
 	// Create activity log if user availability status changed.
-	if oldAvailabilityStatus != req.AvailabilityStatus {
+	if oldAgent.AvailabilityStatus != req.AvailabilityStatus {
 		if err := app.activityLog.UserAvailability(auser.ID, auser.Email, req.AvailabilityStatus, ip, req.Email, id); err != nil {
 			app.lo.Error("error creating activity log", "error", err)
 		}
@@ -340,6 +349,8 @@ func handleUpdateAgent(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	logAgentChanges(r, oldAgent, agent)
+
 	return r.SendEnvelope(agent)
 }
 
@@ -359,10 +370,19 @@ func handleDeleteAgent(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("user.userCannotDeleteSelf"), nil, envelope.InputError)
 	}
 
+	agent, err := app.user.GetAgent(id, "")
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	// Soft delete user.
 	if err = app.user.SoftDeleteAgent(id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	app.activityLog.Record(almodels.AgentDeleted, activityActor(r), models.UserModel, id, "activityLog.agentDeleted",
+		"targetEmail", agent.Email.String,
+		"targetId", fmt.Sprintf("#%d", id))
 
 	defer app.wsHub.KickUser(id)
 	defer app.user.InvalidateAgentCache(id)
@@ -506,6 +526,15 @@ func handleSetPassword(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	// The request has no session, so the agent who used the reset link is the actor.
+	if agent, err := app.user.GetAgent(id, ""); err == nil {
+		app.activityLog.Record(almodels.AgentPasswordSet, activitylog.Actor{
+			ID:    id,
+			Email: agent.Email.String,
+			IP:    httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
+		}, models.UserModel, id, "activityLog.agentPasswordReset")
+	}
+
 	return r.SendEnvelope(true)
 }
 
@@ -611,6 +640,10 @@ func handleGenerateAPIKey(r *fastglue.Request) error {
 	}
 	app.user.InvalidateAgentCache(user.ID)
 
+	app.activityLog.Record(almodels.AgentAPIKeyGenerated, activityActor(r), models.UserModel, user.ID, "activityLog.agentApiKeyGenerated",
+		"targetEmail", user.Email.String,
+		"targetId", fmt.Sprintf("#%d", user.ID))
+
 	// Return the API key and secret (only shown once)
 	response := struct {
 		APIKey    string `json:"api_key"`
@@ -648,6 +681,10 @@ func handleRevokeAPIKey(r *fastglue.Request) error {
 	}
 	app.user.InvalidateAgentCache(id)
 
+	app.activityLog.Record(almodels.AgentAPIKeyRevoked, activityActor(r), models.UserModel, id, "activityLog.agentApiKeyRevoked",
+		"targetEmail", user.Email.String,
+		"targetId", fmt.Sprintf("#%d", id))
+
 	return r.SendEnvelope(true)
 }
 
@@ -678,4 +715,50 @@ func validateAgentRequest(app *App, req *agentReq) error {
 	}
 
 	return nil
+}
+
+// logAgentChanges records an enable or disable entry and an entry listing role and team changes between two loads of an agent.
+func logAgentChanges(r *fastglue.Request, before, after models.User) {
+	var (
+		app   = r.Context.(*App)
+		actor = activityActor(r)
+		email = after.Email.String
+		ref   = fmt.Sprintf("#%d", after.ID)
+	)
+
+	if before.Enabled != after.Enabled {
+		key := "activityLog.agentDisabled"
+		if after.Enabled {
+			key = "activityLog.agentEnabled"
+		}
+		app.activityLog.Record(almodels.AgentUpdated, actor, models.UserModel, after.ID, key, "targetEmail", email, "targetId", ref)
+	}
+
+	changes := app.activityLog.NewChanges()
+	changes.List(app.i18n.Tc("globals.terms.role", 2), before.Roles, after.Roles)
+	changes.List(app.i18n.Tc("globals.terms.team", 2), teamNames(before.Teams), teamNames(after.Teams))
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.AgentUpdated, actor, models.UserModel, after.ID, "activityLog.agentUpdated",
+		"targetEmail", email,
+		"targetId", ref,
+		"changes", changes.String())
+}
+
+// teamNames returns the names of the given teams.
+func teamNames(teams tmodels.TeamsCompact) []string {
+	names := make([]string, 0, len(teams))
+	for _, t := range teams {
+		names = append(names, t.Name)
+	}
+	return names
+}
+
+// joinOrNone joins names with commas, or returns the translated "None" for an empty list.
+func joinOrNone(app *App, names []string) string {
+	if len(names) == 0 {
+		return app.i18n.T("globals.terms.none")
+	}
+	return strings.Join(names, ", ")
 }

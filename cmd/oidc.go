@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
 
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/oidc/models"
 	"github.com/valyala/fasthttp"
@@ -89,9 +91,18 @@ func handleUpdateOIDC(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	before, err := app.oidc.Get(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	updatedOIDC, err := app.oidc.Update(id, req)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+
+	if after, err := app.oidc.Get(id); err == nil {
+		logOIDCChanges(r, before, after)
 	}
 	if !updatedOIDC.Enabled {
 		app.auth.RemoveProvider(id)
@@ -123,4 +134,24 @@ func handleDeleteOIDC(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
 	}
 	return r.SendEnvelope(true)
+}
+
+// logOIDCChanges records the provider settings that differ between two loads of an OIDC provider.
+func logOIDCChanges(r *fastglue.Request, before, after models.OIDC) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Value(app.i18n.T("globals.terms.providerURL"), before.ProviderURL, after.ProviderURL)
+	changes.Secret(app.i18n.T("globals.terms.clientID"), before.ClientID, after.ClientID)
+	changes.Secret(app.i18n.T("globals.terms.clientSecret"), before.ClientSecret, after.ClientSecret)
+	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.OIDCUpdated, activityActor(r), almodels.TargetOIDC, after.ID, "activityLog.oidcUpdated",
+		"name", after.Name,
+		"id", fmt.Sprintf("#%d", after.ID),
+		"changes", changes.String())
 }

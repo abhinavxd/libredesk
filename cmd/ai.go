@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/ai"
 	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
 	"github.com/abhinavxd/libredesk/internal/aiagent"
@@ -174,8 +175,15 @@ func handleUpdateAIConfig(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
+	before, err := app.ai.GetProviderConfig(providerType)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	if err := app.ai.UpdateProviderConfig(providerType, req); err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+	if after, err := app.ai.GetProviderConfig(providerType); err == nil {
+		logAIProviderChanges(r, providerType, before, after, req.APIKey)
 	}
 	return r.SendEnvelope(true)
 }
@@ -233,6 +241,17 @@ func handleCreateAITool(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	createdKey := "activityLog.aiToolCreatedWithoutApproval"
+	if tool.RequiresAgentApproval {
+		createdKey = "activityLog.aiToolCreated"
+	}
+	app.activityLog.Record(almodels.AIToolCreated, activityActor(r), almodels.TargetAITool, tool.ID, createdKey,
+		"name", tool.DisplayName,
+		"id", fmt.Sprintf("#%d", tool.ID),
+		"method", tool.Method,
+		"url", tool.URL)
+
 	return r.SendEnvelope(tool)
 }
 
@@ -248,20 +267,22 @@ func handleUpdateAITool(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
+	existing, err := app.ai.GetTool(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	toolInput := req.Tool
-	if req.RequiresAgentApproval == nil {
-		existing, err := app.ai.GetTool(id)
-		if err != nil {
-			return sendErrorEnvelope(r, err)
-		}
-		toolInput.RequiresAgentApproval = existing.RequiresAgentApproval
-	} else {
+	toolInput.RequiresAgentApproval = existing.RequiresAgentApproval
+	if req.RequiresAgentApproval != nil {
 		toolInput.RequiresAgentApproval = *req.RequiresAgentApproval
 	}
 	tool, err := app.ai.UpdateTool(id, toolInput)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	logAIToolChanges(r, existing, tool)
+
 	return r.SendEnvelope(tool)
 }
 
@@ -692,4 +713,54 @@ func agentToolContext(conv *cmodels.Conversation) ai.ToolContext {
 		// own OTP state does not gate an agent-initiated lookup.
 		Verified: func() bool { return true },
 	}
+}
+
+// logAIProviderChanges records provider, endpoint, model and API key changes for one AI provider type.
+func logAIProviderChanges(r *fastglue.Request, providerType string, before, after ai.ProviderConfigView, reqAPIKey string) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.provider"), before.Provider, after.Provider)
+	changes.Value(app.i18n.T("admin.ai.baseUrl"), before.BaseURL, after.BaseURL)
+	changes.Value(app.i18n.T("globals.terms.model"), before.Model, after.Model)
+	changes.SecretChanged(app.i18n.T("globals.terms.apiKey"), aiAPIKeyChanged(reqAPIKey, before.HasAPIKey))
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.AISettingsUpdated, activityActor(r), almodels.TargetAIProvider, 0 /** target_model_id **/, "activityLog.aiProviderUpdated",
+		"providerType", providerType,
+		"changes", changes.String())
+}
+
+// logAIToolChanges records the endpoint, switches and approval rules that differ between two versions of an AI tool.
+func logAIToolChanges(r *fastglue.Request, before, after aimodels.Tool) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.name"), before.DisplayName, after.DisplayName)
+	changes.Value(app.i18n.T("admin.ai.tool.method"), before.Method, after.Method)
+	changes.Value(app.i18n.T("globals.terms.url"), before.URL, after.URL)
+	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	changes.Bool(app.i18n.T("admin.ai.tool.requireAgentApproval"), before.RequiresAgentApproval, after.RequiresAgentApproval)
+	changes.Bool(app.i18n.T("admin.ai.tool.requireVerification"), before.RequiresVerification, after.RequiresVerification)
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.AIToolUpdated, activityActor(r), almodels.TargetAITool, after.ID, "activityLog.aiToolUpdated",
+		"name", after.DisplayName,
+		"id", fmt.Sprintf("#%d", after.ID),
+		"changes", changes.String())
+}
+
+// aiAPIKeyChanged reports whether an update replaces or clears the stored API key. A masked key keeps it and a blank key clears it.
+func aiAPIKeyChanged(reqAPIKey string, hadAPIKey bool) bool {
+	if strings.Contains(reqAPIKey, stringutil.PasswordDummy) {
+		return false
+	}
+	if reqAPIKey == "" {
+		return hadAPIKey
+	}
+	return true
 }

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
 
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
@@ -43,10 +45,18 @@ func handleDeleteRole(r *fastglue.Request) error {
 		app   = r.Context.(*App)
 		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
 	)
+	role, err := app.role.Get(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	userIDs, _ := app.user.GetUserIDsByRole(id)
 	if err := app.role.Delete(id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	app.activityLog.Record(almodels.RoleDeleted, activityActor(r), almodels.TargetRole, id, "activityLog.roleDeleted",
+		"roleName", role.Name,
+		"roleId", fmt.Sprintf("#%d", id))
 
 	app.user.InvalidateAllAgentCache()
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -12,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -298,12 +301,13 @@ func handleUpdateInbox(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	previous, err := app.inbox.GetDBRecord(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	// Credentials arrive masked. The check must run on the merged config, before anything is persisted.
 	if inbox.Channel == whatsappChannel.ChannelWhatsApp {
-		previous, err := app.inbox.GetDBRecord(id)
-		if err != nil {
-			return sendErrorEnvelope(r, err)
-		}
 		merged, err := app.inbox.MergeWhatsAppSecrets(previous.Config, inbox.Config)
 		if err != nil {
 			return sendErrorEnvelope(r, err)
@@ -315,10 +319,6 @@ func handleUpdateInbox(r *fastglue.Request) error {
 	}
 
 	if inbox.Channel == "email" {
-		previous, err := app.inbox.GetDBRecord(id)
-		if err != nil {
-			return sendErrorEnvelope(r, err)
-		}
 		if err := checkAppOnlyCredentials(app, inbox.Config, previous.Config); err != nil {
 			return sendErrorEnvelope(r, err)
 		}
@@ -332,6 +332,10 @@ func handleUpdateInbox(r *fastglue.Request) error {
 	if err := reloadInbox(app, id); err != nil {
 		app.lo.Error("error reloading inbox", "id", id, "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
+	}
+
+	if current, err := app.inbox.GetDBRecord(id); err == nil {
+		logInboxChanges(r, previous, current)
 	}
 
 	if updatedInbox.Channel == whatsappChannel.ChannelWhatsApp {
@@ -364,6 +368,14 @@ func handleToggleInbox(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	toggleKey := "activityLog.inboxDisabled"
+	if toggledInbox.Enabled {
+		toggleKey = "activityLog.inboxEnabled"
+	}
+	app.activityLog.Record(almodels.InboxUpdated, activityActor(r), almodels.TargetInbox, id, toggleKey,
+		"name", toggledInbox.Name,
+		"id", fmt.Sprintf("#%d", id))
+
 	if err := reloadInbox(app, id); err != nil {
 		app.lo.Error("error reloading inbox", "id", id, "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
@@ -389,6 +401,11 @@ func handleDeleteInbox(r *fastglue.Request) error {
 	err := app.inbox.SoftDelete(id)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+	if recErr == nil {
+		app.activityLog.Record(almodels.InboxDeleted, activityActor(r), almodels.TargetInbox, id, "activityLog.inboxDeleted",
+			"name", deleted.Name,
+			"id", fmt.Sprintf("#%d", id))
 	}
 	if err := reloadInbox(app, id); err != nil {
 		app.lo.Error("error reloading inbox", "id", id, "error", err)
@@ -922,4 +939,100 @@ func trimEmailConfig(cfg *imodels.Config) {
 		cfg.OAuth.ClientID = strings.TrimSpace(cfg.OAuth.ClientID)
 		cfg.OAuth.TenantID = strings.TrimSpace(cfg.OAuth.TenantID)
 	}
+}
+
+// logInboxChanges records the inbox fields and credentials that differ between two decrypted loads of an inbox.
+func logInboxChanges(r *fastglue.Request, before, after imodels.Inbox) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	changes.Value(app.i18n.T("globals.terms.fromEmailAddress"), before.From, after.From)
+	changes.Bool(app.i18n.T("admin.inbox.csatSurveys"), before.CSATEnabled, after.CSATEnabled)
+	changes.Int(app.i18n.T("admin.inbox.whatsapp.reopenWindow"), before.ReopenWindowHours, after.ReopenWindowHours)
+	changes.Secret(app.i18n.T("globals.terms.secret"), before.Secret.String, after.Secret.String)
+
+	switch after.Channel {
+	case "email":
+		addEmailConfigChanges(app, changes, before.Config, after.Config)
+	case whatsappChannel.ChannelWhatsApp:
+		addWhatsAppConfigChanges(app, changes, before.Config, after.Config)
+	}
+
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.InboxUpdated, activityActor(r), almodels.TargetInbox, after.ID, "activityLog.inboxUpdated",
+		"name", after.Name,
+		"id", fmt.Sprintf("#%d", after.ID),
+		"changes", changes.String())
+}
+
+// addEmailConfigChanges adds IMAP, SMTP and OAuth app changes of an email inbox, comparing servers by position.
+func addEmailConfigChanges(app *App, changes *activitylog.Changes, beforeRaw, afterRaw json.RawMessage) {
+	var before, after imodels.Config
+	if err := json.Unmarshal(beforeRaw, &before); err != nil {
+		return
+	}
+	if err := json.Unmarshal(afterRaw, &after); err != nil {
+		return
+	}
+
+	for i := range max(len(before.IMAP), len(after.IMAP)) {
+		var b, a imodels.IMAPConfig
+		if i < len(before.IMAP) {
+			b = before.IMAP[i]
+		}
+		if i < len(after.IMAP) {
+			a = after.IMAP[i]
+		}
+		changes.Value(app.i18n.T("activityLog.field.imapHost"), b.Host, a.Host)
+		changes.Int(app.i18n.T("activityLog.field.imapPort"), b.Port, a.Port)
+		changes.Value(app.i18n.T("activityLog.field.imapUsername"), b.Username, a.Username)
+		changes.Secret(app.i18n.T("activityLog.field.imapPassword"), b.Password, a.Password)
+		changes.Value(app.i18n.T("activityLog.field.imapMailbox"), b.Mailbox, a.Mailbox)
+	}
+
+	for i := range max(len(before.SMTP), len(after.SMTP)) {
+		var b, a imodels.SMTPConfig
+		if i < len(before.SMTP) {
+			b = before.SMTP[i]
+		}
+		if i < len(after.SMTP) {
+			a = after.SMTP[i]
+		}
+		changes.Value(app.i18n.T("activityLog.field.smtpHost"), b.Host, a.Host)
+		changes.Int(app.i18n.T("activityLog.field.smtpPort"), b.Port, a.Port)
+		changes.Value(app.i18n.T("activityLog.field.smtpUsername"), b.Username, a.Username)
+		changes.Secret(app.i18n.T("activityLog.field.smtpPassword"), b.Password, a.Password)
+	}
+
+	var beforeOAuth, afterOAuth imodels.OAuthConfig
+	if before.OAuth != nil {
+		beforeOAuth = *before.OAuth
+	}
+	if after.OAuth != nil {
+		afterOAuth = *after.OAuth
+	}
+	changes.Secret(app.i18n.T("globals.terms.clientID"), beforeOAuth.ClientID, afterOAuth.ClientID)
+	changes.Secret(app.i18n.T("globals.terms.clientSecret"), beforeOAuth.ClientSecret, afterOAuth.ClientSecret)
+}
+
+// addWhatsAppConfigChanges adds changes to the access token and app secret of a WhatsApp inbox.
+func addWhatsAppConfigChanges(app *App, changes *activitylog.Changes, beforeRaw, afterRaw json.RawMessage) {
+	var before, after map[string]any
+	if err := json.Unmarshal(beforeRaw, &before); err != nil {
+		return
+	}
+	if err := json.Unmarshal(afterRaw, &after); err != nil {
+		return
+	}
+	beforeToken, _ := before["access_token"].(string)
+	afterToken, _ := after["access_token"].(string)
+	changes.Secret(app.i18n.T("globals.terms.accessToken"), beforeToken, afterToken)
+	beforeSecret, _ := before["app_secret"].(string)
+	afterSecret, _ := after["app_secret"].(string)
+	changes.Secret(app.i18n.T("globals.terms.appSecret"), beforeSecret, afterSecret)
 }

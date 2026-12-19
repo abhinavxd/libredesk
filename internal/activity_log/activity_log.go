@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/activity_log/models"
@@ -15,6 +17,11 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
 	"github.com/zerodha/logf"
+)
+
+const (
+	// maxChangeValueLen caps each value written into a change list, so long reply or note bodies stay readable.
+	maxChangeValueLen = 100
 )
 
 var (
@@ -40,6 +47,19 @@ type Opts struct {
 type queries struct {
 	GetAllActivities string     `query:"get-all-activities"`
 	InsertActivity   *sqlx.Stmt `query:"insert-activity"`
+}
+
+// Actor is the agent who made a change, with the client IP the request came from.
+type Actor struct {
+	ID    int
+	Email string
+	IP    string
+}
+
+// Changes collects one readable part per changed field for an update entry. Secret values are never written.
+type Changes struct {
+	i18n  *i18n.I18n
+	parts []string
 }
 
 // New creates and returns a new instance of the Manager.
@@ -293,6 +313,17 @@ func (al *Manager) ContactDataExported(actorID int, actorEmail, ip string, conta
 	)
 }
 
+// Record writes an entry rendered from the i18n key with the actor's email and ID plus params, and logs a failed write without returning it.
+func (m *Manager) Record(activityType string, actor Actor, targetModelType string, targetModelID int, key string, params ...string) {
+	params = append([]string{"actorEmail", actor.Email, "actorId", fmt.Sprintf("#%d", actor.ID)}, params...)
+	_ = m.create(activityType, m.i18n.Ts(key, params...), actor.ID, targetModelType, targetModelID, actor.IP)
+}
+
+// NewChanges returns an empty change list for an update entry.
+func (m *Manager) NewChanges() *Changes {
+	return &Changes{i18n: m.i18n}
+}
+
 // create creates a new activity log in DB.
 func (m *Manager) create(activityType, activityDescription string, actorID int, targetModelType string, targetModelID int, ip string) error {
 	if _, err := m.q.InsertActivity.Exec(activityType, activityDescription, actorID, targetModelType, targetModelID, ip); err != nil {
@@ -317,4 +348,110 @@ func (m *Manager) makeQuery(page, pageSize int, order, orderBy, filtersJSON, loc
 	}, filtersJSON, dbutil.AllowedFields{
 		"activity_logs": {"activity_type", "actor_id", "ip", "created_at"},
 	}, nil)
+}
+
+// Value adds "field old -> new" when the values differ, writing None for an empty value.
+func (c *Changes) Value(field, oldVal, newVal string) {
+	if oldVal == newVal {
+		return
+	}
+	c.parts = append(c.parts, c.i18n.Ts("activityLog.change.value",
+		"field", field,
+		"old", c.display(oldVal),
+		"new", c.display(newVal)))
+}
+
+// Int adds "field old -> new" when the numbers differ.
+func (c *Changes) Int(field string, oldVal, newVal int) {
+	c.Value(field, strconv.Itoa(oldVal), strconv.Itoa(newVal))
+}
+
+// Bool adds "field turned on" or "field turned off" when the values differ.
+func (c *Changes) Bool(field string, oldVal, newVal bool) {
+	if oldVal == newVal {
+		return
+	}
+	key := "activityLog.change.turnedOff"
+	if newVal {
+		key = "activityLog.change.turnedOn"
+	}
+	c.parts = append(c.parts, c.i18n.Ts(key, "field", field))
+}
+
+// Secret adds "field changed" when the values differ, without writing either value.
+func (c *Changes) Secret(field, oldVal, newVal string) {
+	c.SecretChanged(field, oldVal != newVal)
+}
+
+// SecretChanged adds "field changed" when changed is true, for secrets whose stored value can't be compared.
+func (c *Changes) SecretChanged(field string, changed bool) {
+	if !changed {
+		return
+	}
+	c.parts = append(c.parts, c.i18n.Ts("activityLog.change.secret", "field", field))
+}
+
+// List adds the items added to and removed from a list, ignoring order and duplicates.
+func (c *Changes) List(field string, oldVals, newVals []string) {
+	added := missingFrom(newVals, oldVals)
+	removed := missingFrom(oldVals, newVals)
+	switch {
+	case len(added) > 0 && len(removed) > 0:
+		c.parts = append(c.parts, c.i18n.Ts("activityLog.change.addedRemoved",
+			"field", field,
+			"added", c.joinValues(added),
+			"removed", c.joinValues(removed)))
+	case len(added) > 0:
+		c.parts = append(c.parts, c.i18n.Ts("activityLog.change.added", "field", field, "values", c.joinValues(added)))
+	case len(removed) > 0:
+		c.parts = append(c.parts, c.i18n.Ts("activityLog.change.removed", "field", field, "values", c.joinValues(removed)))
+	}
+}
+
+// Empty reports whether no field changed.
+func (c *Changes) Empty() bool {
+	return len(c.parts) == 0
+}
+
+// String joins the changed fields with semicolons, since list values already use commas.
+func (c *Changes) String() string {
+	return strings.Join(c.parts, "; ")
+}
+
+// display shortens a value for the change list and writes None for an empty one.
+func (c *Changes) display(v string) string {
+	if v == "" {
+		return c.i18n.T("globals.terms.none")
+	}
+	return truncate(v)
+}
+
+// joinValues shortens each list item and joins them with commas.
+func (c *Changes) joinValues(vals []string) string {
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		out = append(out, truncate(v))
+	}
+	return strings.Join(out, ", ")
+}
+
+// missingFrom returns the unique items of vals that are not in other, in their original order.
+func missingFrom(vals, other []string) []string {
+	var out []string
+	for _, v := range vals {
+		if slices.Contains(other, v) || slices.Contains(out, v) {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// truncate cuts a value to maxChangeValueLen characters and marks the cut with "...".
+func truncate(v string) string {
+	r := []rune(v)
+	if len(r) <= maxChangeValueLen {
+		return v
+	}
+	return string(r[:maxChangeValueLen]) + "..."
 }

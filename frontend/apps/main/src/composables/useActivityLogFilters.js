@@ -42,6 +42,75 @@ export function useActivityLogFilters () {
             }, {
                 label: t('activityLog.entryType.contactDataExported'),
                 value: 'contact_data_exported'
+            }, {
+                label: t('activityLog.entryType.agentCreated'),
+                value: 'agent_created'
+            }, {
+                label: t('activityLog.entryType.agentsImported'),
+                value: 'agents_imported'
+            }, {
+                label: t('activityLog.entryType.agentUpdated'),
+                value: 'agent_updated'
+            }, {
+                label: t('activityLog.entryType.agentDeleted'),
+                value: 'agent_deleted'
+            }, {
+                label: t('activityLog.entryType.agentApiKeyGenerated'),
+                value: 'agent_api_key_generated'
+            }, {
+                label: t('activityLog.entryType.agentApiKeyRevoked'),
+                value: 'agent_api_key_revoked'
+            }, {
+                label: t('activityLog.entryType.roleDeleted'),
+                value: 'role_deleted'
+            }, {
+                label: t('activityLog.entryType.oidcUpdated'),
+                value: 'oidc_updated'
+            }, {
+                label: t('activityLog.entryType.inboxUpdated'),
+                value: 'inbox_updated'
+            }, {
+                label: t('activityLog.entryType.inboxDeleted'),
+                value: 'inbox_deleted'
+            }, {
+                label: t('activityLog.entryType.automationRuleUpdated'),
+                value: 'automation_rule_updated'
+            }, {
+                label: t('activityLog.entryType.automationRuleDeleted'),
+                value: 'automation_rule_deleted'
+            }, {
+                label: t('activityLog.entryType.slaUpdated'),
+                value: 'sla_updated'
+            }, {
+                label: t('activityLog.entryType.slaDeleted'),
+                value: 'sla_deleted'
+            }, {
+                label: t('activityLog.entryType.businessHoursUpdated'),
+                value: 'business_hours_updated'
+            }, {
+                label: t('activityLog.entryType.settingsUpdated'),
+                value: 'settings_updated'
+            }, {
+                label: t('activityLog.entryType.webhookCreated'),
+                value: 'webhook_created'
+            }, {
+                label: t('activityLog.entryType.webhookUpdated'),
+                value: 'webhook_updated'
+            }, {
+                label: t('activityLog.entryType.aiSettingsUpdated'),
+                value: 'ai_settings_updated'
+            }, {
+                label: t('activityLog.entryType.aiToolCreated'),
+                value: 'ai_tool_created'
+            }, {
+                label: t('activityLog.entryType.aiToolUpdated'),
+                value: 'ai_tool_updated'
+            }, {
+                label: t('activityLog.entryType.privateNoteDeleted'),
+                value: 'private_note_deleted'
+            }, {
+                label: t('activityLog.entryType.contactBlocked'),
+                value: 'contact_blocked'
             }]
         },
     }))

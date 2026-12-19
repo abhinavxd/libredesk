@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/webhook/models"
@@ -84,6 +86,12 @@ func handleCreateWebhook(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	app.activityLog.Record(almodels.WebhookCreated, activityActor(r), almodels.TargetWebhook, webhook.ID, "activityLog.webhookCreated",
+		"name", webhook.Name,
+		"id", fmt.Sprintf("#%d", webhook.ID),
+		"events", strings.Join(webhook.Events, ", "),
+		"url", webhook.URL)
+
 	// Clear secret before returning
 	webhook.Secret = strings.Repeat(stringutil.PasswordDummy, 10)
 
@@ -111,10 +119,17 @@ func handleUpdateWebhook(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	before, err := app.webhook.Get(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	updatedWebhook, err := app.webhook.Update(id, webhook)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	logWebhookChanges(r, before, updatedWebhook)
 
 	// Clear secret before returning
 	updatedWebhook.Secret = strings.Repeat(stringutil.PasswordDummy, 10)
@@ -191,4 +206,24 @@ func validateWebhook(app *App, webhook models.Webhook) error {
 		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "`events`"), nil)
 	}
 	return nil
+}
+
+// logWebhookChanges records the destination, events and secret changes between two decrypted versions of a webhook.
+func logWebhookChanges(r *fastglue.Request, before, after models.Webhook) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Value(app.i18n.T("globals.terms.url"), before.URL, after.URL)
+	changes.List(app.i18n.Tc("globals.terms.event", 2), before.Events, after.Events)
+	changes.Secret(app.i18n.T("globals.terms.secret"), before.Secret, after.Secret)
+	changes.Bool(app.i18n.T("globals.terms.enabled"), before.IsActive, after.IsActive)
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.WebhookUpdated, activityActor(r), almodels.TargetWebhook, after.ID, "activityLog.webhookUpdated",
+		"name", after.Name,
+		"id", fmt.Sprintf("#%d", after.ID),
+		"changes", changes.String())
 }
