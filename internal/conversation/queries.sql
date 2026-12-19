@@ -1215,6 +1215,15 @@ RETURNING m.uuid, m.id, m.created_at, c.uuid AS conversation_uuid, m.meta;
 -- Meta guard is monotonic (rank order) and sticky on failure. The enum status only guards against un-failing a failed message.
 WITH ranks(status, rank) AS (
   VALUES ('sent', 1), ('delivered', 2), ('read', 3), ('failed', 4)
+), previous AS (
+  SELECT m.id, m.status, m.meta, c.uuid AS conversation_uuid, c.contact_id
+  FROM conversation_messages m
+  JOIN conversations c ON c.id = m.conversation_id
+  JOIN inboxes i ON i.id = c.inbox_id
+  WHERE m.source_id = $1 AND m.type = 'outgoing' AND i.channel = 'whatsapp'
+    AND ($4 = '' OR i.config->>'waba_id' = $4)
+    AND ($5 = '' OR i.config->>'phone_number_id' = $5)
+  FOR UPDATE OF m
 )
 UPDATE conversation_messages m
 SET status = CASE WHEN m.status != 'failed' THEN $2::message_status ELSE m.status END,
@@ -1231,14 +1240,10 @@ SET status = CASE WHEN m.status != 'failed' THEN $2::message_status ELSE m.statu
       ELSE m.meta
     END,
     updated_at = NOW()
-FROM conversations c
-JOIN inboxes i ON i.id = c.inbox_id
-WHERE m.source_id = $1 AND m.type = 'outgoing'
-  AND c.id = m.conversation_id AND i.channel = 'whatsapp'
-  AND ($4 = '' OR i.config->>'waba_id' = $4)
-  AND ($5 = '' OR i.config->>'phone_number_id' = $5)
-RETURNING m.uuid, m.id, m.created_at, c.uuid AS conversation_uuid, m.status, m.meta, c.contact_id AS message_receiver_id,
-  (SELECT (old.status, old.meta) IS DISTINCT FROM (m.status, m.meta) FROM conversation_messages old WHERE old.id = m.id) AS changed;
+FROM previous
+WHERE m.id = previous.id
+RETURNING m.uuid, m.id, m.created_at, previous.conversation_uuid, m.status, m.meta, previous.contact_id AS message_receiver_id,
+  (previous.status, previous.meta) IS DISTINCT FROM (m.status, m.meta) AS changed;
 
 -- name: get-whatsapp-read-receipt-target
 SELECT cm.source_id, c.inbox_id
