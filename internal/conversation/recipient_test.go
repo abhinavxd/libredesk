@@ -96,7 +96,8 @@ func TestAutomatedEmailDeliveryRecipients(t *testing.T) {
 			require.NoError(t, err)
 			m.db.MustExec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, meta)
 				VALUES ($1, $2, 'contact', 'incoming', 'received', '{
-					"from":["customer@example.com"], "to":["support@example.com","lead@example.com"],
+					"from":["forwarder@example.com"], "contact_address":"customer@example.com",
+					"to":["support@example.com","lead@example.com"],
 					"cc":["team@example.com"], "bcc":["hidden@example.com"]
 				}')`, conv.ID, conv.ContactID)
 
