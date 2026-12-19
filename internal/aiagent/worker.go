@@ -846,16 +846,17 @@ func (m *Manager) messageText(msg cmodels.Message) string {
 func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome) (string, string, []int) {
 	partial := strings.Contains(answer, partialMarker)
 	answer = strings.ReplaceAll(answer, partialMarker, "")
-	answer, articleIDs := splitArticleSources(answer, search.hits, search.citationsEnabled)
 	main, confirm, _ := strings.Cut(answer, confirmMarker)
-	main = strings.TrimSpace(main)
+	main, articleIDs := splitArticleSources(main, search.hits, search.citationsEnabled)
 	if partial || main == "" || outcome.handedOff || outcome.resolved {
 		return main, "", articleIDs
 	}
-	if search.searched && len(search.hits) == 0 {
+	// A custom tool can answer the request independently of an empty search.
+	if search.searched && len(search.hits) == 0 && len(outcome.calledTools) == 0 {
 		return main, "", articleIDs
 	}
-	confirm = strings.TrimSpace(strings.ReplaceAll(confirm, confirmMarker, ""))
+	// Citations belong to the answer, never to the confirmation question.
+	confirm, _ = splitArticleSources(strings.ReplaceAll(confirm, confirmMarker, ""), nil, false /** enabled **/)
 	return main, confirm, articleIDs
 }
 

@@ -28,6 +28,7 @@ func TestSplitReply(t *testing.T) {
 	}
 	miss := &searchKnowledgeTool{searched: true}
 	noSearch := &searchKnowledgeTool{}
+	action := runOutcome{calledTools: []calledTool{{name: "cancel_order"}}}
 	tests := []struct {
 		name    string
 		answer  string
@@ -41,6 +42,11 @@ func TestSplitReply(t *testing.T) {
 		{"partial with citation", "[[partial]]\n" + partial + confirm, match, runOutcome{}, partial, "", []int{12}},
 		{"partial without question", "[[partial]]\nUnsure.", miss, runOutcome{}, "Unsure.", "", nil},
 		{"no matches", "Unsure." + confirm, miss, runOutcome{}, "Unsure.", "", nil},
+		{"action after miss", "Cancelled." + confirm, miss, action, "Cancelled.", question, nil},
+		{"failed action", "[[partial]] Could not cancel." + confirm, miss, action, "Could not cancel.", "", nil},
+		{"discarded citation", "[[partial]] Unsure." + confirm + "[[cite:12]]", match, runOutcome{}, "Unsure.", "", nil},
+		{"question citation", "Yes.\n[[confirm]] Did that help?[[cite:12]]", match, runOutcome{}, "Yes.", "Did that help?", nil},
+		{"legacy citation", "Yes.\n[[sources]] [12]" + confirm, match, runOutcome{}, "Yes.", question, []int{12}},
 		{"no search needed", "Done." + confirm, noSearch, runOutcome{}, "Done.", question, nil},
 		{"handoff", "Transferring." + confirm, match, runOutcome{handedOff: true}, "Transferring.", "", nil},
 		{"resolved", "Thanks." + confirm, match, runOutcome{resolved: true}, "Thanks.", "", nil},
