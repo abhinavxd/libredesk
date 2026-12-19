@@ -233,9 +233,13 @@ func (m *Manager) GetDBRecord(identifier any) (imodels.Inbox, error) {
 		}
 	}
 
+	return m.decryptRecord(inbox)
+}
+
+func (m *Manager) decryptRecord(inbox imodels.Inbox) (imodels.Inbox, error) {
 	decryptedConfig, err := m.decryptInboxConfig(inbox.Config)
 	if err != nil {
-		m.lo.Error("error decrypting inbox config", "identifier", identifier, "error", err)
+		m.lo.Error("error decrypting inbox config", "id", inbox.ID, "error", err)
 		return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	inbox.Config = decryptedConfig
@@ -621,11 +625,15 @@ func (m *Manager) MergeWhatsAppSecrets(current, update json.RawMessage) (json.Ra
 
 // Toggle toggles the status of an inbox in the DB.
 func (m *Manager) Toggle(ctx context.Context, id int) (imodels.Inbox, error) {
-	if _, err := m.queries.Toggle.ExecContext(ctx, id); err != nil {
+	var inbox imodels.Inbox
+	if err := m.queries.Toggle.GetContext(ctx, &inbox, id); err != nil {
+		if err == sql.ErrNoRows {
+			return imodels.Inbox{}, envelope.NewError(envelope.InputError, m.i18n.T("validation.notFoundInbox"), nil)
+		}
 		m.lo.Error("error toggling inbox", "error", err)
 		return imodels.Inbox{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return m.GetDBRecord(id)
+	return m.decryptRecord(inbox)
 }
 
 // SoftDelete reports whether this request deleted the inbox.

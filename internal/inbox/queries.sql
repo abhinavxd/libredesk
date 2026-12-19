@@ -36,8 +36,11 @@ UPDATE inboxes set deleted_at = now(), updated_at = now(), config = '{}', enable
 -- name: toggle
 UPDATE inboxes
 SET enabled = NOT enabled, updated_at = NOW()
-WHERE id = $1
-RETURNING *;
+WHERE id = $1 AND deleted_at IS NULL
+RETURNING *, COALESCE((
+    SELECT jsonb_agg(jsonb_build_object('email', email, 'verification_status', verification_status, 'verified_at', verified_at) ORDER BY position, id)
+    FROM inbox_email_addresses WHERE inbox_id = inboxes.id AND kind = 'alias'
+), '[]'::jsonb) AS aliases;
 
 -- name: update-config
 UPDATE inboxes
