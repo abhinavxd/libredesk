@@ -48,7 +48,7 @@ describe('General settings form', () => {
 
     cy.get('input[name="site_name"]').should('have.value', original['app.site_name'])
     cy.get('input[name="root_url"]').should('have.value', original['app.root_url'])
-    cy.get('input[name="favicon_url"]').should('have.value', original['app.favicon_url'])
+    cy.checkImageURL('Favicon', original['app.favicon_url'])
     timezoneField().should('contain.text', `${original['app.timezone'].replaceAll('_', ' ')} (`)
   })
 
@@ -116,4 +116,48 @@ describe('General settings form', () => {
     cy.contains('Site name should be at least 1 character').should('exist')
     cy.get('@saveGeneral.all').should('have.length', 0)
   })
+  it('uploads, replaces and removes an image without submitting the form', () => {
+    cy.intercept('POST', '**/api/v1/media').as('uploadImage')
+    cy.intercept('PUT', '**/api/v1/settings/general').as('saveGeneral')
+    cy.visit(path)
+    cy.openImagePicker('Logo')
+    cy.get('[role="dialog"] input[type="file"]').selectFile({
+      contents: Cypress.Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGOw6LhLEmIY1TCqYfhqAADrCZ0Q5A00UwAAAABJRU5ErkJggg==', 'base64'),
+      fileName: 'logo.png', mimeType: 'image/png'
+    }, { force: true })
+    cy.wait('@uploadImage').then(({ response }) => {
+      expect(response.statusCode).to.eq(200)
+      expect(response.body.data.private).to.eq(false)
+      const imagePath = `/uploads/${response.body.data.uuid}`
+      cy.get('[role="dialog"]').should('not.exist')
+      cy.get('img[alt="Logo"]').should('have.attr', 'src', imagePath)
+      cy.get('@saveGeneral.all').should('have.length', 0)
+      cy.get('button[type="submit"]').click()
+      cy.wait('@saveGeneral').its('response.statusCode').should('eq', 200)
+      cy.reload()
+      cy.checkImageURL('Logo', imagePath)
+      cy.setImageURL('Logo', 'https://example.com/replacement.png')
+      cy.checkImageURL('Logo', 'https://example.com/replacement.png')
+      cy.contains('label', /^Logo$/).parent().contains('button', 'Remove').click()
+      cy.get('button[type="submit"]').click()
+      cy.wait('@saveGeneral').its('response.statusCode').should('eq', 200)
+      cy.api('GET', '/api/v1/settings/general').then(({ body }) => {
+        expect(body.data['app.logo_url']).to.eq('')
+      })
+    })
+  })
+
+  it('validates pasted URLs on submit and leaves the image unchanged on cancel', () => {
+    cy.visit(path)
+    cy.openImagePicker('Favicon')
+    cy.contains('[role="dialog"] [role="tab"]', 'Paste URL').click()
+    cy.get('[role="dialog"] input[type="text"]').clear()
+    cy.get('[role="dialog"] input[type="text"]').type('invalid')
+    cy.get('[role="alert"]').should('not.exist')
+    cy.get('[role="dialog"] input[type="text"]').type('{enter}')
+    cy.get('[role="alert"]').should('contain.text', 'This image URL is invalid')
+    cy.contains('[role="dialog"] button', 'Cancel').click()
+    cy.checkImageURL('Favicon', original['app.favicon_url'])
+  })
+
 })

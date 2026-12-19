@@ -91,19 +91,19 @@ func New(opt Opts) (*Manager, error) {
 
 // queries holds the prepared SQL statements.
 type queries struct {
-	Insert                      *sqlx.Stmt `query:"insert-media"`
-	Get                         *sqlx.Stmt `query:"get-media"`
-	GetByUUID                   *sqlx.Stmt `query:"get-media-by-uuid"`
-	Delete                      *sqlx.Stmt `query:"delete-media"`
-	LinkMessageMedia            *sqlx.Stmt `query:"link-message-media"`
-	GetByModel                  *sqlx.Stmt `query:"get-model-media"`
-	GetUnlinkedMessageMedia     *sqlx.Stmt `query:"get-unlinked-message-media"`
-	GetUnlinkedHelpArticleMedia *sqlx.Stmt `query:"get-unlinked-help-article-media"`
-	LinkHelpArticleMedia        *sqlx.Stmt `query:"link-help-article-media"`
-	UnlinkHelpArticleMedia      *sqlx.Stmt `query:"unlink-help-article-media"`
-	ContentIDExists             *sqlx.Stmt `query:"content-id-exists"`
-	GetByContentIDs             *sqlx.Stmt `query:"get-media-by-content-ids"`
-	GetDraftInlineMedia         *sqlx.Stmt `query:"get-draft-inline-media"`
+	Insert                  *sqlx.Stmt `query:"insert-media"`
+	Get                     *sqlx.Stmt `query:"get-media"`
+	GetByUUID               *sqlx.Stmt `query:"get-media-by-uuid"`
+	Delete                  *sqlx.Stmt `query:"delete-media"`
+	LinkMessageMedia        *sqlx.Stmt `query:"link-message-media"`
+	GetByModel              *sqlx.Stmt `query:"get-model-media"`
+	GetUnlinkedMessageMedia *sqlx.Stmt `query:"get-unlinked-message-media"`
+	GetUnlinkedPublicMedia  *sqlx.Stmt `query:"get-unlinked-public-media"`
+	LinkHelpArticleMedia    *sqlx.Stmt `query:"link-help-article-media"`
+	UnlinkHelpArticleMedia  *sqlx.Stmt `query:"unlink-help-article-media"`
+	ContentIDExists         *sqlx.Stmt `query:"content-id-exists"`
+	GetByContentIDs         *sqlx.Stmt `query:"get-media-by-content-ids"`
+	GetDraftInlineMedia     *sqlx.Stmt `query:"get-draft-inline-media"`
 }
 
 // UploadAndInsert uploads file on storage and inserts an entry in db.
@@ -368,7 +368,7 @@ func (m *Manager) DeleteUnlinkedMedia(ctx context.Context) {
 
 // deleteUnlinked runs all unlinked-media sweeps.
 func (m *Manager) deleteUnlinked() {
-	for _, stmt := range []*sqlx.Stmt{m.queries.GetUnlinkedMessageMedia, m.queries.GetUnlinkedHelpArticleMedia} {
+	for _, stmt := range []*sqlx.Stmt{m.queries.GetUnlinkedMessageMedia, m.queries.GetUnlinkedPublicMedia} {
 		if err := m.deleteUnlinkedRows(stmt); err != nil {
 			m.lo.Error("error deleting unlinked media", "error", err)
 		}

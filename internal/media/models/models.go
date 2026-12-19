@@ -15,6 +15,10 @@ const (
 	ModelMessages     = "messages"
 	ModelUser         = "users"
 	ModelHelpArticles = "help_articles"
+	ModelHelpCenters  = "help_centers"
+	ModelSettings     = "settings"
+	ModelInboxes      = "inboxes"
+	ModelOIDC         = "oidc"
 
 	DispositionInline     = "inline"
 	DispositionAttachment = "attachment"
@@ -22,11 +26,6 @@ const (
 	ContentTypeOctetStream = "application/octet-stream"
 	ContentTypePDF         = "application/pdf"
 )
-
-// IsPublicModel reports whether media linked to the model type is served without authentication.
-func IsPublicModel(modelType string) bool {
-	return modelType == ModelHelpArticles
-}
 
 // Media represents an uploaded object in DB and storage backend.
 type Media struct {
@@ -54,6 +53,22 @@ type Media struct {
 // UploadedByUser reports whether the given user uploaded this media.
 func (m Media) UploadedByUser(userID int) bool {
 	return m.UploadedBy.Valid && m.UploadedBy.Int == userID
+}
+
+// PublicModelPermission returns the permission needed to upload media served without authentication.
+func PublicModelPermission(modelType string) (string, string, bool) {
+	switch modelType {
+	case ModelHelpArticles, ModelHelpCenters:
+		return "help_center", "manage", true
+	case ModelSettings:
+		return "general_settings", "manage", true
+	case ModelInboxes:
+		return "inboxes", "manage", true
+	case ModelOIDC:
+		return "oidc", "manage", true
+	default:
+		return "", "", false
+	}
 }
 
 // NormalizeContentType returns the lowercased type/subtype of a Content-Type value, or application/octet-stream if it does not parse.

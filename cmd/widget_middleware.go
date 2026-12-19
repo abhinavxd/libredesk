@@ -25,6 +25,18 @@ const (
 	hdrClearVisitorToken  = "X-Libredesk-Clear-Visitor"
 )
 
+// rewriteWidgetImages maps image fields between stored paths and public URLs without changing links or text.
+func rewriteWidgetImages(config *livechat.Config, rewrite func(string) string) {
+	for _, branding := range []*livechat.Branding{&config.Branding.Light, &config.Branding.Dark} {
+		branding.LogoURL = rewrite(branding.LogoURL)
+		branding.Launcher.LogoURL = rewrite(branding.Launcher.LogoURL)
+		branding.HomeScreen.Background.ImageURL = rewrite(branding.HomeScreen.Background.ImageURL)
+	}
+	for i := range config.HomeApps {
+		config.HomeApps[i].ImageURL = rewrite(config.HomeApps[i].ImageURL)
+	}
+}
+
 // validateWidgetInbox middleware validates the inbox from the request header or query param,
 // checks IP/domain restrictions, and sets inbox + config in context.
 func validateWidgetInbox(next func(*fastglue.Request) error) func(*fastglue.Request) error {
@@ -58,6 +70,9 @@ func validateWidgetInbox(next func(*fastglue.Request) error) func(*fastglue.Requ
 			app.lo.Error("error parsing live chat config", "error", err)
 			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
 		}
+
+		root := helpCenterRootURL(app)
+		rewriteWidgetImages(&config, func(u string) string { return absoluteURL(root, u) })
 
 		if len(config.BlockedIPs) > 0 {
 			clientIP := httputil.ClientIP(r.RequestCtx, app.clientIPHeader)

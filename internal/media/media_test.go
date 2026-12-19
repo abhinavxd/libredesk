@@ -113,3 +113,46 @@ func TestPendingMediaOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestUnlinkedPublicMedia(t *testing.T) {
+	db := testutil.NewDB(t, "public_media")
+	var q queries
+	if err := dbutil.ScanSQLFile("queries.sql", &q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	upload := func(model string) string {
+		t.Helper()
+		var uuid string
+		if err := db.Get(&uuid, `INSERT INTO media (store, filename, content_type, content_id, size, model_type, private, updated_at)
+			VALUES ('fs', 'image.png', 'image/png', '', 1, $1, false, NOW() - INTERVAL '8 days') RETURNING uuid`, model); err != nil {
+			t.Fatal(err)
+		}
+		return uuid
+	}
+	// Paths can be pasted into another form, so the original model alone cannot determine usage.
+	logo := upload(models.ModelSettings)
+	db.MustExec(`INSERT INTO oidc (provider_url, client_id, client_secret, logo_url) VALUES ('https://example.com', 'id', '', $1)`, PublicURI+"/"+logo)
+	db.MustExec(`UPDATE settings SET value = to_jsonb($1::text) WHERE key = 'app.favicon_url'`, PublicURI+"/"+upload(models.ModelSettings))
+	db.MustExec(`INSERT INTO inboxes (name, channel, config) VALUES ('Chat', 'livechat', jsonb_build_object('logo_url', $1::text))`, PublicURI+"/"+upload(models.ModelInboxes))
+	db.MustExec(`INSERT INTO help_centers (name, slug, theme) VALUES ('Help', 'help', jsonb_build_object('logo_url_dark', $1::text))`, PublicURI+"/"+upload(models.ModelHelpCenters))
+	db.MustExec(`INSERT INTO article_collections (help_center_id, name, slug) SELECT id, 'Docs', 'docs' FROM help_centers`)
+	db.MustExec(`INSERT INTO help_articles (collection_id, title, slug, meta_image_url) SELECT id, 'Article', 'article', $1 FROM article_collections`, PublicURI+"/"+upload(models.ModelHelpArticles))
+	fresh := upload(models.ModelOIDC)
+	db.MustExec(`UPDATE media SET updated_at = NOW() WHERE uuid = $1`, fresh)
+	check := func(want string) {
+		t.Helper()
+		var rows []models.Media
+		if err := q.GetUnlinkedPublicMedia.Select(&rows); err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && len(rows) == 0 {
+			return
+		}
+		if len(rows) != 1 || rows[0].UUID != want {
+			t.Fatalf("cleanup selected %v, want %q", rows, want)
+		}
+	}
+	check("")
+	db.MustExec(`UPDATE oidc SET logo_url = ''`)
+	check(logo)
+}

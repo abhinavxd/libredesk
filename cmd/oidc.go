@@ -50,6 +50,8 @@ func handleCreateOIDC(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.GeneralError)
 	}
 
+	req.LogoURL = publicAssetPaths(app, req.LogoURL)
+
 	// Test OIDC provider URL by performing a discovery.
 	if err := app.auth.TestProvider(req.ProviderURL); err != nil {
 		return sendErrorEnvelope(r, err)
@@ -85,6 +87,8 @@ func handleUpdateOIDC(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.GeneralError)
 	}
+
+	req.LogoURL = publicAssetPaths(app, req.LogoURL)
 
 	// Test OIDC provider URL by performing a discovery.
 	if err := app.auth.TestProvider(req.ProviderURL); err != nil {

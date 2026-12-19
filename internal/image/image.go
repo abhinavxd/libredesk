@@ -53,6 +53,23 @@ func IsImageByContent(r io.ReadSeeker) bool {
 	return false
 }
 
+// IsBrandingImage checks the file signature against the supported branding formats and rewinds the reader.
+func IsBrandingImage(r io.ReadSeeker) bool {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return false
+	}
+	defer r.Seek(0, io.SeekStart)
+	mtype, err := mimetype.DetectReader(r)
+	if err != nil {
+		return false
+	}
+	switch mtype.String() {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon", "image/vnd.microsoft.icon":
+		return true
+	}
+	return false
+}
+
 // GetDimensions returns the width and height of the image in the provided file without decoding the bitmap.
 func GetDimensions(r io.Reader) (int, int, error) {
 	cfg, _, err := image.DecodeConfig(r)

@@ -484,6 +484,9 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 			}
 			return time.Now().Format(layout)
 		},
+		"EmailLogoURL": func() string {
+			return absoluteURL(strings.TrimRight(consts.AppBaseURL, "/"), consts.LogoURL)
+		},
 		"LogoURL": func() string {
 			return consts.LogoURL
 		},

@@ -366,11 +366,17 @@
                     <FormMessage />
                   </FormItem>
                 </FormField>
-                <FormField v-slot="{ componentField }" name="meta_image_url">
+                <FormField v-slot="{ value, handleChange, meta }" name="meta_image_url">
                   <FormItem>
-                    <FormLabel>{{ t('helpCenter.metaImageURL') }}</FormLabel>
+                    <FormLabel>{{ t('helpCenter.metaImage') }}</FormLabel>
                     <FormControl>
-                      <Input type="text" placeholder="https://" v-bind="componentField" />
+                      <ImagePicker
+                        linked-model="help_articles"
+                        :label="$t('helpCenter.metaImage')"
+                        crop
+                        :model-value="value"
+                        @update:model-value="handleChange($event, meta.validated)"
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -469,6 +475,7 @@
 </template>
 
 <script setup>
+import ImagePicker from '@main/components/ImagePicker.vue'
 import { ref, watch, computed, nextTick } from 'vue'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'

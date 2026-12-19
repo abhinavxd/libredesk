@@ -118,20 +118,30 @@
     <fieldset class="min-w-0">
       <legend :class="SECTION_HEADING_CLASS">{{ t('globals.terms.branding') }}</legend>
       <FormGrid>
-        <FormField v-slot="{ field }" name="logo_url" :value="props.initialValues.logo_url">
+        <FormField v-slot="{ value, handleChange, meta }" name="logo_url" :value="props.initialValues.logo_url">
           <FormItem>
-            <FormLabel>{{ t('globals.terms.logoUrl') }}</FormLabel>
+            <FormLabel>{{ t('globals.terms.logo') }}</FormLabel>
             <FormControl>
-              <Input type="text" v-bind="field" />
+              <ImagePicker
+                linked-model="settings"
+                :label="$t('globals.terms.logo')"
+                :model-value="value"
+                @update:model-value="handleChange($event, meta.validated)"
+              />
             </FormControl>
             <FormMessage />
           </FormItem>
         </FormField>
-        <FormField v-slot="{ field }" name="favicon_url" :value="props.initialValues.favicon_url">
+        <FormField v-slot="{ value, handleChange, meta }" name="favicon_url" :value="props.initialValues.favicon_url">
           <FormItem>
-            <FormLabel>{{ t('admin.general.faviconURL') }}</FormLabel>
+            <FormLabel>{{ t('globals.terms.favicon') }}</FormLabel>
             <FormControl>
-              <Input type="text" v-bind="field" />
+              <ImagePicker
+                linked-model="settings"
+                :label="$t('globals.terms.favicon')"
+                :model-value="value"
+                @update:model-value="handleChange($event, meta.validated)"
+              />
             </FormControl>
             <FormMessage />
           </FormItem>
@@ -191,6 +201,7 @@
 const SECTION_HEADING_CLASS = 'mb-4 ui-heading'
 
 import FormGrid from '@shared-ui/components/FormGrid.vue'
+import ImagePicker from '@main/components/ImagePicker.vue'
 import { watch, ref, onMounted } from 'vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { useForm } from 'vee-validate'

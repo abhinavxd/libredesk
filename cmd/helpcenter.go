@@ -472,7 +472,7 @@ func handleCreateArticle(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.media.LinkHelpArticleMedia(article.ID, article.Content); err != nil {
+	if err := app.media.LinkHelpArticleMedia(article.ID, article.Content+" "+article.MetaImageURL); err != nil {
 		app.lo.Error("error linking help article media", "article_id", article.ID, "error", err)
 	}
 	return r.SendEnvelope(article)
@@ -1160,7 +1160,7 @@ func handleUpdateArticle(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.media.LinkHelpArticleMedia(article.ID, article.Content); err != nil {
+	if err := app.media.LinkHelpArticleMedia(article.ID, article.Content+" "+article.MetaImageURL); err != nil {
 		app.lo.Error("error linking help article media", "article_id", article.ID, "error", err)
 	}
 	return r.SendEnvelope(article)

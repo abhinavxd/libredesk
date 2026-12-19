@@ -11,6 +11,31 @@ import (
 	"testing"
 )
 
+func TestIsBrandingImage(t *testing.T) {
+	tests := []struct {
+		name   string
+		reader *bytes.Reader
+		want   bool
+	}{
+		{"png", encodePNG(t, 16, 16), true},
+		{"ico", bytes.NewReader([]byte{0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0}), true},
+		{"svg", bytes.NewReader([]byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)), false},
+		{"html", bytes.NewReader([]byte("<!DOCTYPE html><html></html>")), false},
+		{"empty", bytes.NewReader(nil), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.reader.Seek(1, 0)
+			if got := IsBrandingImage(tt.reader); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+			if offset, _ := tt.reader.Seek(0, 1); offset != 0 {
+				t.Fatal("reader not rewound")
+			}
+		})
+	}
+}
+
 func encodePNG(t *testing.T, w, h int) *bytes.Reader {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))

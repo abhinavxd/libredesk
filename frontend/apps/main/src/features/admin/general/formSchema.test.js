@@ -63,8 +63,8 @@ describe('General Form Schema', () => {
         expect(() => schema.parse(form)).toThrow()
     })
 
-    test('favicon_url not a url', () => {
-        expect(() => schema.parse({ ...validForm, favicon_url: '/favicon.ico' })).toThrow()
+    test('favicon_url accepts a local path', () => {
+        expect(() => schema.parse({ ...validForm, favicon_url: '/favicon.ico' })).not.toThrow()
     })
 
     test('logo_url optional', () => {
@@ -120,4 +120,11 @@ describe('General Form Schema', () => {
     test('empty object', () => {
         expect(() => schema.parse({})).toThrow()
     })
+})
+
+test.each(['', '/uploads/123', 'https://cdn.example.com/logo.png'])('accepts uploaded or removed branding: %s', (url) => {
+    expect(() => schema.parse({ ...validForm, favicon_url: url, logo_url: url })).not.toThrow()
+})
+test.each(['//other.example/logo', 'javascript:alert(1)', '/\\other.example/logo', 'data:image/png;base64,AAAA'])('rejects unsafe branding URLs: %s', (url) => {
+    expect(() => schema.parse({ ...validForm, favicon_url: url, logo_url: url })).toThrow()
 })
