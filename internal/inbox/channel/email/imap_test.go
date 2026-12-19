@@ -3,8 +3,10 @@ package email
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +34,7 @@ import (
 	"github.com/emersion/go-message/mail"
 	"github.com/jhillyerd/enmime/v2"
 	"github.com/stretchr/testify/require"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
@@ -44,7 +47,9 @@ type fakeMessageStore struct {
 	enqueued []models.IncomingMessage
 }
 
-type fakeUserStore struct{}
+type fakeUserStore struct {
+	blocked map[string]bool
+}
 
 type failingFetchSession struct {
 	imapserver.Session
@@ -64,7 +69,7 @@ func (fakeUserStore) GetChannelRecipientContext(context.Context, int, string, st
 	return "", nil
 }
 
-func (fakeUserStore) IsEmailBlocked(string) (bool, error) { return false, nil }
+func (f fakeUserStore) IsEmailBlocked(email string) (bool, error) { return f.blocked[email], nil }
 
 func (s *failingFetchSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet, options *imap.FetchOptions) error {
 	if options.Envelope == s.failEnvelope {
@@ -2281,6 +2286,88 @@ func serveEncodedSenderEnvelope(listener net.Listener, from string) error {
 		}
 	}
 	return nil
+}
+
+func TestOriginalSenderHeaders(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		headers    []string
+		raw        string
+		want       string
+		wantHeader string
+		blocked    bool
+		fromOwned  bool
+		from       string
+	}{
+		{name: "disabled", raw: "Reply-To: customer@example.com\r\n", want: "forms@example.com"},
+		{name: "missing", headers: []string{"Reply-To"}, want: "forms@example.com"},
+		{name: "empty", headers: []string{"Reply-To"}, raw: "Reply-To: \r\n", want: "forms@example.com"},
+		{name: "reply address", headers: []string{"Reply-To"}, raw: "Reply-To: Customer Name <CUSTOMER@example.com>\r\n", want: "customer@example.com", wantHeader: "Reply-To"},
+		{name: "priority", headers: []string{"Reply-To", "X-Original-Sender"}, raw: "Reply-To: customer@example.com\r\nX-Original-Sender: other@example.com\r\n", want: "customer@example.com", wantHeader: "Reply-To"},
+		{name: "reversed priority", headers: []string{"X-Original-Sender", "Reply-To"}, raw: "Reply-To: customer@example.com\r\nX-Original-Sender: other@example.com\r\n", want: "other@example.com", wantHeader: "X-Original-Sender"},
+		{name: "invalid fallback", headers: []string{"Reply-To", "X-Original-Sender"}, raw: "Reply-To: invalid\r\nX-Original-Sender: customer@example.com\r\n", want: "customer@example.com", wantHeader: "X-Original-Sender"},
+		{name: "custom header", headers: []string{"X-Form-Customer"}, raw: "X-Form-Customer: customer@example.com\r\n", want: "customer@example.com", wantHeader: "X-Form-Customer"},
+		{name: "case insensitive", headers: []string{"reply-to"}, raw: "Reply-To: customer@example.com\r\n", want: "customer@example.com", wantHeader: "reply-to"},
+		{name: "same address", headers: []string{"Reply-To"}, raw: "Reply-To: FORMS@example.com\r\n", want: "forms@example.com"},
+		{name: "owned address skipped", headers: []string{"Reply-To"}, raw: "Reply-To: support@example.com, customer@example.com\r\n", want: "customer@example.com", wantHeader: "Reply-To"},
+		{name: "from before reply address", headers: []string{"From", "Reply-To"}, raw: "Reply-To: customer@example.com\r\n", want: "forms@example.com"},
+		{name: "from after reply address", headers: []string{"Reply-To", "From"}, raw: "Reply-To: customer@example.com\r\n", want: "customer@example.com", wantHeader: "Reply-To"},
+		{name: "case insensitive from", headers: []string{"fRoM", "Reply-To"}, raw: "Reply-To: customer@example.com\r\n", want: "forms@example.com"},
+		{name: "repeated from", headers: []string{"From", "From", "Reply-To"}, raw: "Reply-To: customer@example.com\r\n", want: "forms@example.com"},
+		{name: "owned from skipped", headers: []string{"From", "Reply-To"}, raw: "Reply-To: customer@example.com\r\n", want: "customer@example.com", wantHeader: "Reply-To", fromOwned: true},
+		{name: "owned from ignores reply address without config", raw: "Reply-To: customer@example.com\r\n", want: "forms@example.com", fromOwned: true},
+		{name: "owned from without reply address", fromOwned: true, want: "forms@example.com"},
+		{name: "owned from with owned reply address", raw: "Reply-To: support@example.com\r\n", fromOwned: true, want: "forms@example.com"},
+		{name: "owned from keeps configured priority", headers: []string{"X-Original-Sender"}, raw: "X-Original-Sender: other@example.com\r\nReply-To: customer@example.com\r\n", want: "other@example.com", wantHeader: "X-Original-Sender", fromOwned: true},
+		{name: "encoded name with comma", headers: []string{"Reply-To"}, raw: "Reply-To: =?UTF-8?Q?M=C3=BCller=2C_Hans?= <hans@example.com>\r\n", want: "hans@example.com", wantHeader: "Reply-To"},
+		{name: "encoded name in custom header", headers: []string{"X-Form-Customer"}, raw: "X-Form-Customer: =?UTF-8?Q?M=C3=BCller=2C_Hans?= <hans@example.com>\r\n", want: "hans@example.com", wantHeader: "X-Form-Customer"},
+		{name: "from inbox reply address ignores reply address without config", raw: "Reply-To: customer@example.com\r\n", from: "help@example.com", want: "help@example.com"},
+		{name: "inbox reply address skipped", headers: []string{"Reply-To"}, raw: "Reply-To: Help <help@example.com>, customer@example.com\r\n", want: "customer@example.com", wantHeader: "Reply-To"},
+		{name: "conversation reply address skipped", headers: []string{"Reply-To"}, raw: "Reply-To: support+conv-13216cf7-6626-4b0d-a938-46ce65a20701@example.com\r\n", want: "forms@example.com"},
+		{name: "custom header before from", headers: []string{"X-Original-Sender", "From", "Reply-To"}, raw: "X-Original-Sender: other@example.com\r\nReply-To: customer@example.com\r\n", want: "other@example.com", wantHeader: "X-Original-Sender"},
+		{name: "blocked contact", headers: []string{"Reply-To"}, raw: "Reply-To: customer@example.com\r\n", blocked: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logger := logf.New(logf.Opts{Writer: io.Discard})
+			store := &fakeMessageStore{}
+			e := &Email{
+				originalSenderHeaders: tt.headers,
+				receiveAddresses:      map[string]struct{}{"support@example.com": {}},
+				replyTo:               "Help <help@example.com>",
+				lo:                    &logger,
+				messageStore:          store,
+				userStore:             fakeUserStore{blocked: map[string]bool{"customer@example.com": tt.blocked}},
+			}
+			from := cmp.Or(tt.from, "forms@example.com")
+			if tt.fromOwned {
+				e.receiveAddresses[from] = struct{}{}
+			}
+			message := models.IncomingMessage{
+				Contact: models.IncomingContact{FirstName: "Forms", Email: null.StringFrom(from)},
+				Meta:    json.RawMessage(`{"from":["` + from + `"],"to":["support@example.com"]}`),
+			}
+			raw := "From: Forms <" + from + ">\r\nTo: support@example.com\r\n" + tt.raw + "\r\nHello"
+			err := e.processFullMessage(nil /** client **/, imapclient.FetchItemDataBodySection{Literal: strings.NewReader(raw)}, message)
+			require.NoError(t, err)
+			if tt.blocked {
+				require.Empty(t, store.enqueued)
+				return
+			}
+			require.Len(t, store.enqueued, 1)
+			got := store.enqueued[0]
+			require.Equal(t, tt.want, got.Contact.Email.String)
+			require.Equal(t, tt.wantHeader != "", got.ContactFromHeader)
+			var meta map[string]any
+			require.NoError(t, json.Unmarshal(got.Meta, &meta))
+			require.Equal(t, []any{from}, meta["from"])
+			if tt.wantHeader != "" {
+				require.Equal(t, tt.wantHeader, meta["contact_header"])
+				require.Equal(t, tt.want, meta["contact_address"])
+			} else {
+				require.NotContains(t, meta, "contact_header")
+			}
+		})
+	}
 }
 
 func serveStalledMailbox(conn net.Conn, stage string, stalled chan<- struct{}) error {

@@ -408,8 +408,18 @@ func (u *Manager) UpsertContactByChannelIdentity(channel, identifier, firstName,
 
 // UpdateChannelUsername keeps the last shared username for display only.
 func (u *Manager) UpdateChannelUsername(id int, channel, username string, sentAt time.Time) error {
-	_, err := u.q.UpdateChannelUsername.Exec(id, channel, username, null.NewTime(sentAt, !sentAt.IsZero()))
-	return err
+	var changed bool
+	err := u.q.UpdateChannelUsername.Get(&changed, id, channel, username, null.NewTime(sentAt, !sentAt.IsZero()))
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if changed {
+		u.SendContactWebhook(wmodels.EventContactUpdated, id)
+	}
+	return nil
 }
 
 // SetContactPhoneIfMissing sets phone_number only when it is empty, never clobbering an agent-curated value.
