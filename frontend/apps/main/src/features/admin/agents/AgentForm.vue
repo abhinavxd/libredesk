@@ -1,224 +1,199 @@
 <template>
   <form @submit.prevent="onSubmit" novalidate class="space-y-8">
-    <!-- Summary Section -->
-    <div class="bg-muted/30 box py-6 px-3" v-if="!isNewForm">
-      <div class="flex items-start gap-6">
-        <Avatar class="w-20 h-20">
-          <AvatarImage :src="props.initialValues.avatar_url || ''" :alt="Avatar" />
-          <AvatarFallback>
-            {{ getInitials(props.initialValues.first_name, props.initialValues.last_name) }}
-          </AvatarFallback>
-        </Avatar>
-
-        <div class="space-y-4 flex-2">
-          <div class="flex items-center gap-3">
-            <h3 class="ui-heading">
-              {{ props.initialValues.first_name }} {{ props.initialValues.last_name }}
-            </h3>
-            <Badge :class="['px-2 rounded-full text-xs font-medium', availabilityStatus.color]">
-              {{ availabilityStatus.text }}
-            </Badge>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-6">
-            <div class="flex items-center gap-2">
-              <Clock class="w-5 h-5 text-muted-foreground" />
-              <div>
-                <p class="ui-description">{{ $t('globals.terms.lastActive') }}</p>
-                <p class="text-sm font-medium text-foreground">
-                  {{
-                    props.initialValues.last_active_at
-                      ? format(new Date(props.initialValues.last_active_at), 'PPpp')
-                      : 'N/A'
-                  }}
-                </p>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <LogIn class="w-5 h-5 text-muted-foreground" />
-              <div>
-                <p class="ui-description">{{ $t('globals.terms.lastLogin') }}</p>
-                <p class="text-sm font-medium text-foreground">
-                  {{
-                    props.initialValues.last_login_at
-                      ? format(new Date(props.initialValues.last_login_at), 'PPpp')
-                      : 'N/A'
-                  }}
-                </p>
-              </div>
-            </div>
-          </div>
+    <div v-if="!isNewForm" class="flex items-center gap-4">
+      <Avatar class="size-14">
+        <AvatarImage :src="props.initialValues.avatar_url || ''" :alt="Avatar" />
+        <AvatarFallback>
+          {{ getInitials(props.initialValues.first_name, props.initialValues.last_name) }}
+        </AvatarFallback>
+      </Avatar>
+      <div class="min-w-0 space-y-1">
+        <div class="flex items-center gap-2">
+          <h3 class="ui-heading">
+            {{ props.initialValues.first_name }} {{ props.initialValues.last_name }}
+          </h3>
+          <Badge :class="['px-2 rounded-full text-xs font-medium', availabilityStatus.color]">
+            {{ availabilityStatus.text }}
+          </Badge>
         </div>
+        <p class="text-xs text-muted-foreground">
+          {{ $t('globals.terms.lastActive') }}
+          {{ formatTimestamp(props.initialValues.last_active_at) }} ·
+          {{ $t('globals.terms.lastLogin') }}
+          {{ formatTimestamp(props.initialValues.last_login_at) }}
+        </p>
       </div>
     </div>
 
     <FormField v-slot="{ value, handleChange }" type="checkbox" name="enabled" v-if="!isNewForm">
-      <FormItem class="flex flex-row items-start gap-x-3 space-y-0">
-        <FormControl>
-          <Checkbox :checked="value" @update:checked="handleChange" />
-        </FormControl>
-        <div class="space-y-1 leading-none">
-          <FormLabel> {{ $t('globals.terms.enabled') }} </FormLabel>
-          <FormMessage />
-        </div>
+      <FormItem>
+        <SwitchField
+          :title="$t('globals.terms.enabled')"
+          :checked="value"
+          @update:checked="handleChange"
+        />
       </FormItem>
     </FormField>
 
-    <!-- Form Fields -->
-    <FormGrid
-      ><FormField v-slot="{ field }" name="first_name">
-        <FormItem v-auto-animate>
-          <FormLabel>{{ $t('globals.terms.firstName') }}</FormLabel>
-          <FormControl>
-            <Input type="text" placeholder="" v-bind="field" />
-          </FormControl>
-          <FormMessage />
-        </FormItem>
-      </FormField>
-      <FormField v-slot="{ field }" name="last_name">
-        <FormItem>
-          <FormLabel>{{ $t('globals.terms.lastName') }}</FormLabel>
-          <FormControl>
-            <Input type="text" placeholder="" v-bind="field" />
-          </FormControl>
-          <FormMessage />
-        </FormItem>
-      </FormField>
-      <FormField v-slot="{ field }" name="email">
-        <FormItem v-auto-animate>
-          <FormLabel>{{ $t('globals.terms.email') }}</FormLabel>
-          <FormControl>
-            <Input type="email" placeholder="" v-bind="field" />
-          </FormControl>
-          <FormMessage />
-        </FormItem> </FormField
-    ></FormGrid>
-    <FormGrid
-      ><FormField v-slot="{ componentField, handleChange }" name="teams">
-        <FormItem v-auto-animate>
-          <FormLabel>{{ $t('globals.terms.team', 2) }}</FormLabel>
-          <FormControl>
-            <SelectTag
-              :items="teamOptions"
-              :placeholder="t('placeholders.selectTeams')"
-              v-model="componentField.modelValue"
-              @update:modelValue="handleChange"
-            />
-          </FormControl>
-          <FormMessage />
-        </FormItem>
-      </FormField>
-      <FormField v-slot="{ componentField, handleChange }" name="roles">
-        <FormItem v-auto-animate>
-          <FormLabel>{{ $t('globals.terms.role', 2) }}</FormLabel>
-          <FormControl>
-            <SelectTag
-              :items="roleOptions"
-              :placeholder="t('role.select')"
-              v-model="componentField.modelValue"
-              @update:modelValue="handleChange"
-            />
-          </FormControl>
-          <FormMessage />
-        </FormItem>
-      </FormField>
-      <FormField v-slot="{ componentField }" name="availability_status" v-if="!isNewForm">
-        <FormItem>
-          <FormLabel>{{ t('globals.terms.availabilityStatus') }}</FormLabel>
-          <FormControl>
-            <Select v-bind="componentField" v-model="componentField.modelValue">
-              <SelectTrigger>
-                <SelectValue :placeholder="t('agent.selectAvailabilityStatus')" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="active_group">{{ t('globals.terms.active') }}</SelectItem>
-                  <SelectItem value="away_manual">{{ t('globals.terms.away') }}</SelectItem>
-                  <SelectItem value="away_and_reassigning">
-                    {{ t('globals.terms.awayReassigning') }}
-                  </SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </FormControl>
-          <FormMessage />
-        </FormItem> </FormField
-    ></FormGrid>
-    <FormField v-slot="{ field }" name="new_password" v-if="!isNewForm">
-      <FormItem class="max-w-xl">
-        <FormLabel>{{ t('globals.terms.setPassword') }}</FormLabel>
-        <FormControl>
-          <Input type="password" placeholder="" v-bind="field" />
-        </FormControl>
-        <FormMessage />
-      </FormItem>
-    </FormField>
+    <fieldset class="min-w-0">
+      <legend :class="SECTION_HEADING_CLASS">{{ $t('globals.terms.profile') }}</legend>
+      <FormGrid
+        ><FormField v-slot="{ field }" name="first_name">
+          <FormItem v-auto-animate>
+            <FormLabel>{{ $t('globals.terms.firstName') }}</FormLabel>
+            <FormControl>
+              <Input type="text" placeholder="" v-bind="field" />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ field }" name="last_name">
+          <FormItem>
+            <FormLabel>{{ $t('globals.terms.lastName') }}</FormLabel>
+            <FormControl>
+              <Input type="text" placeholder="" v-bind="field" />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ field }" name="email">
+          <FormItem v-auto-animate>
+            <FormLabel>{{ $t('globals.terms.email') }}</FormLabel>
+            <FormControl>
+              <Input type="email" placeholder="" v-bind="field" />
+            </FormControl>
+            <FormMessage />
+          </FormItem> </FormField
+      ></FormGrid>
+    </fieldset>
 
-    <!-- API Key Management Section -->
-    <div class="bg-muted/30 box p-4 space-y-4" v-if="!isNewForm">
-      <!-- Header -->
-      <div class="flex items-center justify-between">
-        <div>
-          <p class="text-base font-semibold text-foreground">
-            {{ $t('globals.terms.apiKey', 2) }}
-          </p>
+    <fieldset class="min-w-0">
+      <legend :class="SECTION_HEADING_CLASS">{{ $t('globals.messages.teamsAndRoles') }}</legend>
+      <FormGrid
+        ><FormField v-slot="{ componentField, handleChange }" name="teams">
+          <FormItem v-auto-animate>
+            <FormLabel>{{ $t('globals.terms.team', 2) }}</FormLabel>
+            <FormControl>
+              <SelectTag
+                :items="teamOptions"
+                :placeholder="t('placeholders.selectTeams')"
+                v-model="componentField.modelValue"
+                @update:modelValue="handleChange"
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ componentField, handleChange }" name="roles">
+          <FormItem v-auto-animate>
+            <FormLabel>{{ $t('globals.terms.role', 2) }}</FormLabel>
+            <FormControl>
+              <SelectTag
+                :items="roleOptions"
+                :placeholder="t('role.select')"
+                v-model="componentField.modelValue"
+                @update:modelValue="handleChange"
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ componentField }" name="availability_status" v-if="!isNewForm">
+          <FormItem>
+            <FormLabel>{{ t('globals.terms.availabilityStatus') }}</FormLabel>
+            <FormControl>
+              <Select v-bind="componentField" v-model="componentField.modelValue">
+                <SelectTrigger>
+                  <SelectValue :placeholder="t('agent.selectAvailabilityStatus')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="active_group">{{ t('globals.terms.active') }}</SelectItem>
+                    <SelectItem value="away_manual">{{ t('globals.terms.away') }}</SelectItem>
+                    <SelectItem value="away_and_reassigning">
+                      {{ t('globals.terms.awayReassigning') }}
+                    </SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </FormControl>
+            <FormMessage />
+          </FormItem> </FormField
+      ></FormGrid>
+    </fieldset>
+
+    <fieldset v-if="!isNewForm" class="min-w-0">
+      <legend :class="SECTION_HEADING_CLASS">{{ $t('globals.terms.security') }}</legend>
+      <FormGrid>
+        <FormField v-slot="{ field }" name="new_password">
+          <FormItem>
+            <FormLabel>{{ t('globals.terms.setPassword') }}</FormLabel>
+            <FormControl>
+              <Input type="password" placeholder="" v-bind="field" />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <AgentTwoFactor v-if="props.initialValues.id" :agentId="props.initialValues.id" />
+
+        <div class="col-start-1 space-y-2">
+          <Label class="text-muted-foreground">{{ $t('globals.terms.apiKey') }}</Label>
+          <div class="flex h-9 items-center gap-3 rounded-md border border-input px-3">
+            <span
+              v-if="apiKeyData.api_key"
+              class="truncate font-mono text-sm"
+              :title="apiKeyData.api_key"
+            >
+              {{ apiKeyData.api_key }}
+            </span>
+            <span v-else class="truncate text-sm text-muted-foreground">
+              {{ $t('admin.agent.apiKey.noKey') }}
+            </span>
+            <div class="ml-auto flex shrink-0 -mr-2">
+              <Button
+                v-if="!apiKeyData.api_key"
+                type="button"
+                variant="ghost"
+                size="xs"
+                :disabled="isAPIKeyLoading"
+                @click="generateAPIKey"
+              >
+                {{ $t('agent.generateApiKey') }}
+              </Button>
+              <template v-else>
+                <CopyButton :text="apiKeyData.api_key" :aria-label="$t('globals.terms.copy')" />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  :disabled="isAPIKeyLoading"
+                  @click="regenerateAPIKey"
+                >
+                  {{ $t('globals.messages.regenerate') }}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  class="text-destructive hover:text-destructive"
+                  :disabled="isAPIKeyLoading"
+                  @click="revokeAPIKey"
+                >
+                  {{ $t('globals.messages.revoke') }}
+                </Button>
+              </template>
+            </div>
+          </div>
           <p class="ui-description">
+            <template v-if="apiKeyLastUsedAt">
+              {{ $t('globals.messages.lastUsed') }}:
+              {{ format(new Date(apiKeyLastUsedAt), 'PPpp') }}.
+            </template>
             {{ $t('admin.agent.apiKey.description') }}
           </p>
         </div>
-      </div>
-
-      <!-- API Key Display -->
-      <div v-if="apiKeyData.api_key" class="space-y-3">
-        <div class="flex items-center justify-between p-3 bg-background border rounded-md">
-          <div class="flex items-center gap-3">
-            <Key class="w-4 h-4 text-muted-foreground" />
-            <div>
-              <p class="text-sm font-medium">{{ $t('globals.terms.apiKey') }}</p>
-              <p class="text-xs text-muted-foreground font-mono">{{ apiKeyData.api_key }}</p>
-            </div>
-          </div>
-          <div class="flex gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              @click="regenerateAPIKey"
-              :disabled="isAPIKeyLoading"
-            >
-              <RotateCcw class="w-4 h-4 mr-1" />
-              {{ $t('globals.messages.regenerate') }}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              @click="revokeAPIKey"
-              :disabled="isAPIKeyLoading"
-            >
-              <Trash2 class="w-4 h-4 mr-1" />
-              {{ $t('globals.messages.revoke') }}
-            </Button>
-          </div>
-        </div>
-
-        <!-- Last Used Info -->
-        <div v-if="apiKeyLastUsedAt" class="text-xs text-muted-foreground">
-          {{ $t('globals.messages.lastUsed') }}:
-          {{ format(new Date(apiKeyLastUsedAt), 'PPpp') }}
-        </div>
-      </div>
-
-      <!-- No API Key State -->
-      <div v-else class="text-center py-6">
-        <Key class="w-8 h-8 text-muted-foreground mx-auto mb-2" />
-        <p class="ui-description mb-3">{{ $t('admin.agent.apiKey.noKey') }}</p>
-        <Button type="button" @click="generateAPIKey" :disabled="isAPIKeyLoading">
-          <Plus class="w-4 h-4" />
-          {{ $t('agent.generateApiKey') }}
-        </Button>
-      </div>
-    </div>
+      </FormGrid>
+    </fieldset>
 
     <!-- API Key Display Dialog -->
     <Dialog v-model:open="showAPIKeyDialog">
@@ -286,10 +261,11 @@ import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { createFormSchema } from './formSchema.js'
 import { Checkbox } from '@shared-ui/components/ui/checkbox/index.js'
+import SwitchField from '@shared-ui/components/SwitchField.vue'
 import { Label } from '@shared-ui/components/ui/label/index.js'
 import { vAutoAnimate } from '@formkit/auto-animate/vue'
 import { Badge } from '@shared-ui/components/ui/badge/index.js'
-import { Clock, LogIn, Key, RotateCcw, Trash2, Plus, AlertTriangle } from 'lucide-vue-next'
+import { AlertTriangle } from 'lucide-vue-next'
 import {
   FormControl,
   FormField,
@@ -297,7 +273,9 @@ import {
   FormLabel,
   FormMessage
 } from '@shared-ui/components/ui/form/index.js'
+import CopyButton from '@/components/button/CopyButton.vue'
 import CopyInput from '@/components/CopyInput.vue'
+import AgentTwoFactor from './AgentTwoFactor.vue'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar/index.js'
 import {
   Select,
@@ -323,6 +301,8 @@ import { useEmitter } from '@main/composables/useEmitter.js'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { format } from 'date-fns'
 import api from '@main/api/index.js'
+
+const SECTION_HEADING_CLASS = 'mb-4 ui-heading'
 
 const props = defineProps({
   initialValues: {
@@ -412,6 +392,8 @@ const onSubmit = form.handleSubmit((values) => {
   }
   props.submitForm(values)
 })
+
+const formatTimestamp = (value) => (value ? format(new Date(value), 'd MMM yyyy, h:mm a') : 'N/A')
 
 const getInitials = (firstName, lastName) => {
   if (!firstName && !lastName) return ''

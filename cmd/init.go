@@ -54,6 +54,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/tag"
 	"github.com/abhinavxd/libredesk/internal/team"
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
+	"github.com/abhinavxd/libredesk/internal/twofactor"
 	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/abhinavxd/libredesk/internal/view"
 	"github.com/abhinavxd/libredesk/internal/webhook"
@@ -152,7 +153,7 @@ func initFlags() {
 	f.Bool("idempotent-install", false, "run idempotent installation, i.e., skip installion if schema is already installed useful for the first time setup")
 	f.Bool("yes", false, "skip confirmation prompt")
 	f.Bool("upgrade", false, "upgrade the database schema")
-	f.Bool("set-system-user-password", false, "set password for the system user")
+	f.Bool("set-system-user-password", false, "set password for the system user and remove its two-factor authentication")
 	f.String("static-dir", "", "path to a directory with custom static files and templates to override the defaults")
 
 	if err := f.Parse(os.Args[1:]); err != nil {
@@ -1401,6 +1402,14 @@ func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.
 	}
 
 	return limiter
+}
+
+func initTwoFactor(db *sqlx.DB, translations *i18n.I18n) *twofactor.Manager {
+	mgr, err := twofactor.New(db, ko.MustString("app.encryption_key"), translations, initLogger("two_factor"))
+	if err != nil {
+		log.Fatalf("error initializing two-factor manager: %v", err)
+	}
+	return mgr
 }
 
 func initProactive(db *sqlx.DB, i18n *i18n.I18n) *proactive.Manager {

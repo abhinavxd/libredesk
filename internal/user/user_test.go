@@ -2,6 +2,7 @@ package user
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -193,5 +194,45 @@ func TestMergeCustomAttributesRemovesNulls(t *testing.T) {
 	}
 	if got != `{"paid": false, "plan": "basic"}` {
 		t.Fatalf("expected only website to be removed, got %s", got)
+	}
+}
+
+func TestSystemPasswordResetRemovesTwoFactor(t *testing.T) {
+	m, db := newTestManager(t)
+	if err := CreateSystemUser(context.Background(), "Old-System-Pass-1!", db); err != nil {
+		t.Fatal(err)
+	}
+	var systemID, agentID int
+	if err := db.Get(&systemID, `SELECT id FROM users WHERE email = $1`, models.SystemUserEmail); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&agentID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'twofactor@example.com', 'Agent', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	// Both accounts have an authenticator the operator no longer has.
+	for _, id := range []int{systemID, agentID} {
+		db.MustExec(`INSERT INTO user_two_factor (user_id, secret, enabled) VALUES ($1, 'lost', true)`, id)
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("New-System-Pass-2!"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := updateSystemUserPassword(db, hash)
+	if err != nil || id != systemID {
+		t.Fatalf("reset id = %d, err = %v", id, err)
+	}
+
+	if _, err := m.VerifyPassword(models.SystemUserEmail, []byte("New-System-Pass-2!")); err != nil {
+		t.Fatalf("new System password rejected: %v", err)
+	}
+	var systemRows, agentRows int
+	db.Get(&systemRows, `SELECT COUNT(*) FROM user_two_factor WHERE user_id = $1`, systemID)
+	db.Get(&agentRows, `SELECT COUNT(*) FROM user_two_factor WHERE user_id = $1`, agentID)
+	if systemRows != 0 {
+		t.Fatalf("System user still has an authenticator after the reset")
+	}
+	if agentRows != 1 {
+		t.Fatalf("reset removed another agent's authenticator")
 	}
 }

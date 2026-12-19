@@ -628,7 +628,7 @@ func (u *Manager) GetUserIDsByRole(roleID int) ([]int, error) {
 	return ids, nil
 }
 
-// ChangeSystemUserPassword updates the system user's password with a newly prompted one.
+// ChangeSystemUserPassword sets a newly prompted password for the System user and removes its two-factor authentication.
 func ChangeSystemUserPassword(ctx context.Context, db *sqlx.DB) (int, error) {
 	// Prompt for password and get hashed password
 	hashedPassword, err := promptAndHashPassword(ctx)
@@ -722,9 +722,16 @@ func promptAndHashPassword(ctx context.Context) ([]byte, error) {
 }
 
 // updateSystemUserPassword updates the password of the system user in the database.
+// updateSystemUserPassword sets the System user's password and removes its authenticator, so an operator with server access can always recover the account.
 func updateSystemUserPassword(db *sqlx.DB, hashedPassword []byte) (int, error) {
 	var id int
-	err := db.Get(&id, `UPDATE users SET password = $1 WHERE email = $2 RETURNING id`, hashedPassword, models.SystemUserEmail)
+	err := db.Get(&id, `
+		WITH sys AS (
+			UPDATE users SET password = $1 WHERE email = $2 RETURNING id
+		), cleared AS (
+			DELETE FROM user_two_factor WHERE user_id IN (SELECT id FROM sys)
+		)
+		SELECT id FROM sys`, hashedPassword, models.SystemUserEmail)
 	if err != nil {
 		return 0, fmt.Errorf("failed to update system user password: %v", err)
 	}

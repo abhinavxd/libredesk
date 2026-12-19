@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/setting/models"
@@ -109,6 +110,55 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	}
 
 	return r.SendEnvelope(true)
+}
+
+// handleGetSecuritySettings returns the agent sign-in security settings.
+func handleGetSecuritySettings(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	return r.SendEnvelope(models.Security{RequireTwoFactor: app.requireTwoFactor.Load()})
+}
+
+// handleUpdateSecuritySettings saves the agent sign-in security settings.
+func handleUpdateSecuritySettings(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+		req   = models.Security{}
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
+
+	wasRequired := app.requireTwoFactor.Load()
+	// The admin turning on required two-factor must already use it, so the change cannot sign them out.
+	turningOn := req.RequireTwoFactor && !wasRequired
+	if turningOn {
+		status, err := app.twoFactor.Status(auser.ID)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		if !status.Enabled {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("twoFactor.enableBeforeRequiring"), nil, envelope.InputError)
+		}
+		// Leave the requirement off if signout fails so the next save retries it.
+		if err := signOutAgentsWithoutTwoFactor(app, r); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
+
+	if err := app.setting.Update(req); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	// Only a security save can change the running policy. A general settings reload may hold an older value.
+	app.requireTwoFactor.Store(req.RequireTwoFactor)
+
+	if turningOn {
+		app.lo.Info("two-factor authentication required for agents", "admin_id", auser.ID)
+	}
+	if wasRequired && !req.RequireTwoFactor {
+		app.lo.Info("two-factor authentication no longer required for agents", "admin_id", auser.ID)
+	}
+	return r.SendEnvelope(req)
 }
 
 // handleGetEmailNotificationSettings fetches email notification settings.

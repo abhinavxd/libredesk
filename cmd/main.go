@@ -52,6 +52,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/tag"
 	"github.com/abhinavxd/libredesk/internal/team"
 	"github.com/abhinavxd/libredesk/internal/template"
+	"github.com/abhinavxd/libredesk/internal/twofactor"
 	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/abhinavxd/libredesk/internal/webhook"
 	whatsappapi "github.com/abhinavxd/libredesk/internal/whatsapp"
@@ -98,6 +99,8 @@ const (
 // App is the global app context which is passed and injected in the http handlers.
 type App struct {
 	proactive          *proactive.Manager
+	twoFactor          *twofactor.Manager
+	requireTwoFactor   atomic.Bool
 	ctx                context.Context
 	fs                 stuffbin.FileSystem
 	consts             atomic.Value
@@ -260,6 +263,7 @@ func main() {
 		webhook                     = initWebhook(db, i18n, ssrfControl)
 		user                        = initUser(i18n, db, webhook)
 		auth                        = initAuth(oidc, rdb, i18n, ssrfControl)
+		twoFactor                   = initTwoFactor(db, i18n)
 		wsHub                       = initWS(user)
 		notifier                    = initNotifier()
 		userNotification            = initUserNotification(db, i18n)
@@ -342,6 +346,7 @@ func main() {
 		activityLog:      initActivityLog(db, i18n),
 		customAttribute:  attributes,
 		authz:            initAuthz(i18n),
+		twoFactor:        twoFactor,
 		view:             initView(db, i18n),
 		report:           initReport(db, i18n),
 		search:           initSearch(db, i18n, conversation),
@@ -366,6 +371,7 @@ func main() {
 		wsHub:            wsHub,
 	}
 	app.consts.Store(constants)
+	app.requireTwoFactor.Store(ko.Bool("security.require_two_factor"))
 
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
 	if err := ensureWhatsAppIngester(app); err != nil {
