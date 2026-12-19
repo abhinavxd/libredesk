@@ -46,15 +46,20 @@ export function computeRecipientsFromMessage (message, contactEmail, ownedAddres
     const inboxAddresses = (Array.isArray(ownedAddresses) ? ownedAddresses : [ownedAddresses])
         .filter(Boolean)
         .map(e => e.toLowerCase())
-    const clean = list =>
-        Array.from(new Set(list.filter(email =>
-            email && !inboxAddresses.includes(stripConvUUID(email).toLowerCase())
-        )))
+    // Drops inbox addresses and duplicates, comparing addresses without case. The first spelling wins.
+    const clean = (list, taken = new Set()) => list.filter(email => {
+        if (!email) return false
+        const key = email.toLowerCase()
+        if (taken.has(key) || inboxAddresses.includes(stripConvUUID(key))) return false
+        taken.add(key)
+        return true
+    })
 
-    const to = clean(toList)
+    const taken = new Set()
+    const to = clean(toList, taken)
     return {
         to,
-        cc: clean(ccList).filter(email => !to.includes(email)),
+        cc: clean(ccList, taken),
         // BCC stays empty user is supposed to add it manually.
         bcc: [],
     }
