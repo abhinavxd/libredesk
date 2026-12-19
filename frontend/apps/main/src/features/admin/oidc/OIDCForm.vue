@@ -99,7 +99,7 @@
       <FormItem>
         <FormLabel>{{ $t('globals.terms.callbackURL') }}</FormLabel>
         <FormControl>
-          <Input type="text" placeholder="" v-bind="componentField" readonly />
+          <CopyInput v-bind="componentField" class="font-mono text-xs" />
         </FormControl>
         <FormDescription>{{ $t('admin.sso.setThisUrlForCallback') }}</FormDescription>
         <FormMessage />
@@ -153,6 +153,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@shared-ui/components/ui/select/index.js'
+import CopyInput from '@/components/CopyInput.vue'
 import { Input } from '@shared-ui/components/ui/input/index.js'
 
 const props = defineProps({
