@@ -378,6 +378,7 @@ type queries struct {
 	ClaimUnassignedConversation         *sqlx.Stmt `query:"claim-unassigned-conversation"`
 	UpdateConversationAssignedTeam      *sqlx.Stmt `query:"update-conversation-assigned-team"`
 	UpdateConversationCustomAttributes  *sqlx.Stmt `query:"update-conversation-custom-attributes"`
+	UpdateConversationMeta              *sqlx.Stmt `query:"update-conversation-meta"`
 	MergeConversationCustomAttributes   *sqlx.Stmt `query:"merge-conversation-custom-attributes"`
 	RemoveConversationCustomAttribute   *sqlx.Stmt `query:"remove-conversation-custom-attribute"`
 	UpdateConversationSubject           *sqlx.Stmt `query:"update-conversation-subject"`
@@ -2188,6 +2189,20 @@ func (c *Manager) MergeConversationCustomAttributes(uuid string, customAttribute
 	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": saved.CustomAttributes})
 	if c.automation != nil {
 		c.automation.EvaluateConversationUpdateRulesByID(0 /** conversationID **/, uuid, amodels.EventConversationAttributesChange, actor)
+	}
+	return nil
+}
+
+// UpdateConversationMeta merges a JSON patch into a conversation's meta column.
+func (c *Manager) UpdateConversationMeta(uuid string, patch map[string]any) error {
+	jsonb, err := json.Marshal(patch)
+	if err != nil {
+		c.lo.Error("error marshalling conversation meta", "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if _, err := c.q.UpdateConversationMeta.Exec(uuid, jsonb); err != nil {
+		c.lo.Error("error updating conversation meta", "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil
 }

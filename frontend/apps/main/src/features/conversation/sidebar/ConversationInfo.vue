@@ -76,6 +76,17 @@
         <dt class="sidebar-label">{{ $t('globals.terms.slaPolicy') }}</dt>
         <dd :class="INFO_VALUE_CLASS">{{ conversation.sla_policy_name }}</dd>
       </template>
+
+      <template v-if="translationStore.getPreferredLanguage()">
+        <dt class="sidebar-label">Auto-translate</dt>
+        <dd :class="INFO_VALUE_CLASS" class="flex justify-end">
+          <Switch
+            :checked="isAutoTranslateOn"
+            :disabled="isUpdatingTranslation"
+            @update:checked="toggleConversationTranslation"
+          />
+        </dd>
+      </template>
     </dl>
 
     <CustomAttributes
@@ -135,6 +146,8 @@ import { Mail } from 'lucide-vue-next'
 import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
 import SlaBadge from '@/features/sla/SlaBadge.vue'
 import { useConversationStore } from '@main/stores/conversation'
+import { useTranslationStore } from '@main/stores/translation'
+import { Switch } from '@shared-ui/components/ui/switch'
 import CustomAttributes from '@/features/conversation/sidebar/CustomAttributes.vue'
 import { useCustomAttributeStore } from '@main/stores/customAttributes'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
@@ -151,7 +164,31 @@ const emitter = useEmitter()
 const { t } = useI18n()
 const customAttributeStore = useCustomAttributeStore()
 const conversationStore = useConversationStore()
+const translationStore = useTranslationStore()
 const conversation = computed(() => conversationStore.current)
+const isUpdatingTranslation = ref(false)
+const isAutoTranslateOn = computed(() =>
+  translationStore.isConversationAutoTranslateEnabled(conversation.value)
+)
+
+const toggleConversationTranslation = async (enabled) => {
+  const conv = conversationStore.current
+  if (!conv?.uuid) return
+  const prevMeta = conv.meta ? { ...conv.meta } : {}
+  try {
+    isUpdatingTranslation.value = true
+    conv.meta = { ...prevMeta, auto_translate: enabled }
+    await api.updateConversationTranslation(conv.uuid, { auto_translate: enabled })
+  } catch (error) {
+    conv.meta = prevMeta
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isUpdatingTranslation.value = false
+  }
+}
 
 const channelIcon = computed(() => CHANNEL_ICONS[conversation.value?.inbox_channel] || Mail)
 customAttributeStore.fetchCustomAttributes()

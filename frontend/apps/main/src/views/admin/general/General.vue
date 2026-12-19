@@ -7,6 +7,7 @@
           :initial-values="initialValues"
           :available-languages="availableLanguages"
         />
+        <TranslationSettingForm />
       </LoadingOverlay>
     </template>
     <template #help>
@@ -19,6 +20,7 @@
 import { ref, onMounted } from 'vue'
 import LoadingOverlay from '@/components/layout/LoadingOverlay.vue'
 import GeneralSettingForm from '@/features/admin/general/GeneralSettingForm.vue'
+import TranslationSettingForm from '@/features/admin/general/TranslationSettingForm.vue'
 import AdminSplitLayout from '@/layouts/admin/AdminSplitLayout.vue'
 import { useAppSettingsStore } from '@/stores/appSettings'
 import api from '@/api'

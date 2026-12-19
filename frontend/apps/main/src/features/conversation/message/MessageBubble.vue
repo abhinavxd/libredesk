@@ -107,14 +107,14 @@
               :class="{ 'max-h-[400px] overflow-hidden': isExpandable && !isExpanded }"
             >
               <div
-                v-if="message.content_type === 'text' && sanitizedContent"
+                v-if="message.content_type === 'text' && displayedContent"
                 class="mb-1 native-html whitespace-pre-wrap"
                 :class="{ 'mb-3': message.attachments.length > 0 }"
               >
-                {{ sanitizedContent }}
+                {{ displayedContent }}
               </div>
               <div
-                v-else-if="message.content_type !== 'text' && sanitizedContent"
+                v-else-if="message.content_type !== 'text' && displayedContent"
                 ref="messageContentEl"
                 @click="onMessageContentClick"
                 :class="{
@@ -122,13 +122,34 @@
                 }"
               >
                 <Letter
-                  :html="sanitizedContent"
+                  :html="displayedContent"
                   :allowedSchemas="allowedSchemas"
                   :rewriteExternalLinks="rewriteMessageLink"
                   :allowed-css-properties="extendedCssProperties"
                   class="mb-1 native-html break-words"
                   :class="{ 'mb-3': message.attachments.length > 0 }"
                 />
+              </div>
+
+              <div
+                v-if="translationResult?.translated"
+                class="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground"
+              >
+                <Languages class="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {{
+                    showingOriginal
+                      ? `Original (${translationResult.detected_language_name || translationResult.detected_language})`
+                      : `Translated from ${translationResult.detected_language_name || translationResult.detected_language}`
+                  }}
+                </span>
+                <button
+                  type="button"
+                  class="underline hover:text-foreground transition-colors"
+                  @click="translationStore.toggleOriginal(message.uuid)"
+                >
+                  {{ showingOriginal ? 'Show translation' : 'View original' }}
+                </button>
               </div>
 
               <div
@@ -269,6 +290,7 @@ const AUTHOR_LINK_CLASS = 'cursor-pointer text-muted-foreground text-sm font-med
 import { computed, ref, onMounted, nextTick, watch } from 'vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
+import { useTranslationStore } from '@main/stores/translation'
 import { useI18n } from 'vue-i18n'
 import {
   Lock,
@@ -279,7 +301,8 @@ import {
   CircleAlert,
   Maximize2,
   Trash2,
-  MoreHorizontal
+  MoreHorizontal,
+  Languages
 } from 'lucide-vue-next'
 import {
   DropdownMenu,
@@ -360,6 +383,7 @@ const props = defineProps({
 const convStore = useConversationStore()
 const { t } = useI18n()
 const userStore = useUserStore()
+const translationStore = useTranslationStore()
 
 const alertOpen = ref(false)
 
@@ -431,6 +455,62 @@ const sanitizedContent = computed(() => {
     .replace(STRIKE_OPEN_TAG, '<span style="text-decoration: line-through">')
     .replace(STRIKE_CLOSE_TAG, '</span>')
 })
+
+const targetLang = computed(() => translationStore.getPreferredLanguage())
+const autoTranslateEnabled = computed(() =>
+  translationStore.isConversationAutoTranslateEnabled(convStore.current)
+)
+const translationResult = computed(() =>
+  translationStore.getTranslation(props.message.uuid, targetLang.value)
+)
+const showingOriginal = computed(() => translationStore.isShowingOriginal(props.message.uuid))
+const displayedContent = computed(() => {
+  if (
+    autoTranslateEnabled.value &&
+    translationResult.value?.translated &&
+    !showingOriginal.value &&
+    translationResult.value?.translated_text
+  ) {
+    return translationResult.value.translated_text
+  }
+  return sanitizedContent.value
+})
+
+watch(
+  [
+    () => props.message.uuid,
+    () => convStore.current?.uuid,
+    autoTranslateEnabled,
+    targetLang,
+    sanitizedContent
+  ],
+  ([msgUUID, convUUID, enabled, lang, content]) => {
+    if (
+      !enabled ||
+      !lang ||
+      !msgUUID ||
+      !convUUID ||
+      !content ||
+      props.message.private ||
+      props.message.meta?.deleted_at ||
+      props.message.meta?.is_csat
+    ) {
+      return
+    }
+    translationStore.translateMessages(
+      convUUID,
+      [
+        {
+          message_uuid: msgUUID,
+          text: content,
+          content_type: props.message.content_type || 'text'
+        }
+      ],
+      lang
+    )
+  },
+  { immediate: true }
+)
 
 const nonInlineAttachments = computed(() =>
   props.message.attachments.filter((attachment) => attachment.disposition !== 'inline')

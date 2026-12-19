@@ -815,6 +815,12 @@ SET custom_attributes = $2,
     updated_at = NOW()
 WHERE uuid = $1 AND custom_attributes IS DISTINCT FROM $2;
 
+-- name: update-conversation-meta
+UPDATE conversations
+SET meta = COALESCE(meta, '{}'::jsonb) || $2::jsonb,
+    updated_at = NOW()
+WHERE uuid = $1;
+
 -- name: merge-conversation-custom-attributes
 -- Attributes sent as null are removed.
 UPDATE conversations

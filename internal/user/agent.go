@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -70,6 +71,20 @@ func (u *Manager) InvalidateAgentCache(id int) {
 	u.agentCacheMu.Lock()
 	defer u.agentCacheMu.Unlock()
 	delete(u.agentCache, id)
+}
+
+// UpdateAgentMeta merges a JSON patch into an agent's meta column and invalidates cache.
+func (u *Manager) UpdateAgentMeta(id int, patch map[string]any) error {
+	b, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	if _, err := u.q.UpdateUserMeta.Exec(b, id); err != nil {
+		u.lo.Error("error updating user meta", "user_id", id, "error", err)
+		return err
+	}
+	u.InvalidateAgentCache(id)
+	return nil
 }
 
 // InvalidateAllAgentCache clears the entire agent cache.

@@ -264,6 +264,11 @@ const updateCurrentUserAvailability = (data) => http.put('/api/v1/agents/me/avai
     'Content-Type': 'application/json'
   }
 })
+const updateAgentTranslationPrefs = (data) => http.put('/api/v1/agents/me/translation', data)
+const updateConversationTranslation = (uuid, data) => http.put(`/api/v1/conversations/${uuid}/translation`, data)
+const translateConversationMessages = (uuid, data) => http.post(`/api/v1/conversations/${uuid}/translate`, data)
+const getTranslationSettings = () => http.get('/api/v1/settings/translation')
+const updateTranslationSettings = (data) => http.put('/api/v1/settings/translation', data)
 const resetPassword = (data) => http.post('/api/v1/agents/reset-password', data, {
   headers: {
     'Content-Type': 'application/json'
@@ -751,6 +756,11 @@ export default {
   markConversationAsUnread,
   updateUser,
   updateCurrentUserAvailability,
+  updateAgentTranslationPrefs,
+  updateConversationTranslation,
+  translateConversationMessages,
+  getTranslationSettings,
+  updateTranslationSettings,
   updateAutomationRule,
   updateAutomationRuleWeights,
   updateAutomationRulesExecutionMode,
