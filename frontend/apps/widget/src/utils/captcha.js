@@ -24,7 +24,8 @@ const providers = {
         size: 'invisible',
         callback: onToken,
         'error-callback': onError,
-        'chalexpired-callback': onError
+        'chalexpired-callback': onError,
+        'close-callback': onError
       })
       window.hcaptcha.execute(id)
       return () => window.hcaptcha.reset(id)
