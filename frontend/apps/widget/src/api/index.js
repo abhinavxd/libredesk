@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { getCaptchaToken, isCaptchaProvider } from '@widget/utils/captcha.js'
 
 let _sessionToken = ''
 let _visitorToken = ''
@@ -134,7 +135,17 @@ const getLanguage = (lang) => http.get(`/api/v1/lang/${lang}`)
 const getAvailableLanguages = () => http.get('/api/v1/lang')
 const exchangeJWTForSession = (jwt) => http.post('/api/v1/widget/chat/auth/exchange', { jwt })
 const getAuthMe = () => http.get('/api/v1/widget/chat/auth/me')
-const initChatConversation = (data) => http.post('/api/v1/widget/chat/conversations/init', data)
+const initChatConversation = async (data) => {
+  const config = _stores?.widgetStore.config
+  if (isCaptchaProvider(config?.captcha_provider) && _stores.userStore.isVisitor) {
+    // A failed check sends an empty token, and the server replies with the translated error.
+    const token = await getCaptchaToken(config.captcha_provider, config.captcha_site_key).catch(
+      () => ''
+    )
+    data = { ...data, captcha_token: token }
+  }
+  return http.post('/api/v1/widget/chat/conversations/init', data)
+}
 const getChatConversations = () => http.get('/api/v1/widget/chat/conversations')
 const getChatConversation = (uuid) => http.get(`/api/v1/widget/chat/conversations/${uuid}`)
 const downloadTranscript = (uuid) =>

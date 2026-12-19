@@ -32,6 +32,9 @@ describe('Webhook form', () => {
     cy.get('input[name="url"]').type(webhookUrl)
     checkEvent('Conversation created')
     checkEvent('Message created')
+    checkEvent('Contact updated')
+    checkEvent('SLA breached')
+    checkEvent('AI handed off to a human')
     cy.get('input[name="secret"]').type('cypress-secret')
 
     cy.get('button[type="submit"]').click()
@@ -54,6 +57,9 @@ describe('Webhook form', () => {
     cy.get('input[name="url"]').should('have.value', webhookUrl)
     eventCheckbox('Conversation created').should('have.attr', 'data-state', 'checked')
     eventCheckbox('Message created').should('have.attr', 'data-state', 'checked')
+    eventCheckbox('Contact updated').should('have.attr', 'data-state', 'checked')
+    eventCheckbox('SLA breached').should('have.attr', 'data-state', 'checked')
+    eventCheckbox('AI handed off to a human').should('have.attr', 'data-state', 'checked')
     eventCheckbox('Conversation assigned').should('have.attr', 'data-state', 'unchecked')
   })
 

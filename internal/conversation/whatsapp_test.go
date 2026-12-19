@@ -38,6 +38,8 @@ func (whatsAppReplyMedia) LinkMessageMediaTx(*sqlx.Tx, int, []mmodels.Media, []s
 	return nil
 }
 
+func (whatsAppReplyWebhook) HasSubscribers(wmodels.WebhookEvent) bool { return true }
+
 func (whatsAppReplyWebhook) TriggerEvent(wmodels.WebhookEvent, any) {}
 
 func (s whatsAppReplyTemplates) GetByID(int) (wtmodels.Template, error) {

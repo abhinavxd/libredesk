@@ -262,7 +262,7 @@ func main() {
 		team                        = initTeam(db, i18n)
 		businessHours               = initBusinessHours(db, i18n)
 		webhook                     = initWebhook(db, i18n, ssrfControl)
-		user                        = initUser(i18n, db)
+		user                        = initUser(i18n, db, webhook)
 		auth                        = initAuth(oidc, rdb, i18n, ssrfControl)
 		wsHub                       = initWS(user)
 		notifier                    = initNotifier()
@@ -285,6 +285,7 @@ func main() {
 
 	wsHub.SetConversationStore(conversation)
 	automation.SetConversationStore(conversation)
+	sla.SetConversationStore(conversation)
 	automation.SetBusinessHoursChecker(sla.IsWithinBusinessHours)
 	systemUser, err := user.GetSystemUser()
 	if err != nil {

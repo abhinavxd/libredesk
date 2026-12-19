@@ -121,6 +121,7 @@ type Manager struct {
 	whatsappTemplate           WhatsAppTemplateStore
 	incomingMessageQueue       chan models.IncomingMessage
 	outgoingMessageQueue       chan models.Message
+	incomingProcessingMessages sync.Map
 	outgoingProcessingMessages sync.Map
 	closed                     bool
 	closedMu                   sync.RWMutex
@@ -129,6 +130,11 @@ type Manager struct {
 	subjectRefFormat           string
 	aiAgent                    AIAgentEngine
 	customAttributeStore       customAttributeStore
+}
+
+type savedAttributes struct {
+	CustomAttributes json.RawMessage `db:"custom_attributes"`
+	Changed          bool            `db:"changed"`
 }
 
 type replyNotificationGroup struct {
@@ -196,6 +202,7 @@ type userStore interface {
 	UpgradeVisitorToContact(visitorID int, email string) (bool, error)
 	GetChannelRecipient(contactID int, channel, accountID string) (string, error)
 	LinkChannelIdentity(contactID int, channel, identifier string) (int, error)
+	SendContactWebhook(event wmodels.WebhookEvent, id int)
 	SaveCustomAttributes(id int, attributes map[string]any, replace bool) error
 	RemoveCustomAttribute(id int, key string) error
 }
@@ -236,6 +243,7 @@ type csatStore interface {
 }
 
 type webhookStore interface {
+	HasSubscribers(event wmodels.WebhookEvent) bool
 	TriggerEvent(event wmodels.WebhookEvent, data any)
 	TriggerWebhook(webhookID int, event wmodels.WebhookEvent, data any)
 }
@@ -405,6 +413,7 @@ type queries struct {
 	GetMessageSourceIDs                *sqlx.Stmt `query:"get-message-source-ids"`
 	GetPreviousMessages                *sqlx.Stmt `query:"get-previous-messages"`
 	GetEmailSenderMessage              *sqlx.Stmt `query:"get-email-sender-message"`
+	GetAutomatedReplyMessage           *sqlx.Stmt `query:"get-automated-reply-message"`
 	GetConversationUUIDFromMessageUUID *sqlx.Stmt `query:"get-conversation-uuid-from-message-uuid"`
 	MessageExistsBySourceID            *sqlx.Stmt `query:"message-exists-by-source-id"`
 	GetConversationByMessageID         *sqlx.Stmt `query:"get-conversation-by-message-id"`
@@ -806,8 +815,11 @@ func (c *Manager) GetConversations(viewingUserID, userID int, teamIDs []int, lis
 
 // ReOpenConversation reopens a conversation if it's snoozed, resolved or closed.
 func (c *Manager) ReOpenConversation(conversationUUID string, actor umodels.User) (bool, error) {
-	var conversationID int
-	if err := c.q.ReOpenConversation.QueryRow(conversationUUID).Scan(&conversationID); err != nil {
+	var (
+		conversationID int
+		previousStatus string
+	)
+	if err := c.q.ReOpenConversation.QueryRow(conversationUUID).Scan(&conversationID, &previousStatus); err != nil {
 		if err == sql.ErrNoRows {
 			return false, nil
 		}
@@ -819,6 +831,8 @@ func (c *Manager) ReOpenConversation(conversationUUID string, actor umodels.User
 	if err := c.slaStore.EvaluateConversationSLA(conversationID); err != nil {
 		c.lo.Error("error evaluating SLA after reopen", "uuid", conversationUUID, "error", err)
 	}
+
+	c.sendStatusReopenedWebhook(conversationUUID, previousStatus, actor.ID)
 
 	c.BroadcastConversationUpdate(conversationUUID, map[string]any{"status": models.StatusOpen})
 	// Reopening unassigns an agent who is away and reassigning.
@@ -1023,6 +1037,12 @@ func (c *Manager) UpdateConversationTeamAssignee(uuid string, teamID int, actor 
 		if err != nil {
 			c.lo.Error("error fetching conversation after team assignment", "uuid", uuid, "error", err)
 		} else {
+			c.webhookStore.TriggerEvent(wmodels.EventConversationTeamAssigned, map[string]any{
+				"conversation_uuid": uuid,
+				"assigned_team_id":  teamID,
+				"actor_id":          actor.ID,
+				"conversation":      updatedConversation,
+			})
 			c.applyTeamSLA(updatedConversation, teamID)
 			c.automation.EvaluateConversationUpdateRules(updatedConversation, amodels.EventConversationTeamAssigned, previousValues, actor)
 		}
@@ -1098,6 +1118,13 @@ func (c *Manager) UpdateConversationPriority(uuid string, priorityID int, priori
 
 	conversation, err := c.GetConversation(0, uuid, "")
 	if err == nil {
+		c.webhookStore.TriggerEvent(wmodels.EventConversationPriorityChanged, map[string]any{
+			"conversation_uuid": uuid,
+			"previous_priority": previousConversation.Priority,
+			"new_priority":      priority,
+			"actor_id":          actor.ID,
+			"conversation":      conversation,
+		})
 		c.automation.EvaluateConversationUpdateRules(conversation, amodels.EventConversationPriorityChange, amodels.PreviousValues(previousConversation), actor)
 	}
 
@@ -1657,6 +1684,13 @@ func (m *Manager) ApplySLA(conversation models.Conversation, policyID int, actor
 			"next_response_met_at":       nullTimeOrNil(updated.NextResponseMetAt),
 			"next_sla_deadline_at":       nullTimeOrNil(updated.NextSLADeadlineAt),
 		})
+		m.webhookStore.TriggerEvent(wmodels.EventSLAApplied, map[string]any{
+			"conversation_uuid": conversation.UUID,
+			"sla_policy_id":     policyID,
+			"sla_policy_name":   policy.Name,
+			"actor_id":          actor.ID,
+			"conversation":      updated,
+		})
 	}
 
 	return m.RecordSLASet(conversation.UUID, policy.Name, actor)
@@ -1736,14 +1770,22 @@ func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversatio
 			return fmt.Errorf("sending private note: %w", err)
 		}
 	case amodels.ActionReply:
-		// Automated replies always go to the contact only. CCs from the
-		// conversation history are deliberately not carried forward.
-		if conv.InboxChannel == inbox.ChannelEmail && conv.Contact.Email.String == "" {
-			return fmt.Errorf("auto-reply skipped: contact has no email for conversation: %s", conv.UUID)
-		}
-		var to []string
+		var to, cc []string
 		if conv.Contact.Email.String != "" {
 			to = []string{conv.Contact.Email.String}
+		}
+		if conv.InboxChannel == inbox.ChannelEmail {
+			if len(to) == 0 {
+				return fmt.Errorf("auto-reply skipped: contact has no email for conversation: %s", conv.UUID)
+			}
+			inb, err := m.inboxStore.GetDBRecord(conv.InboxID)
+			if err != nil {
+				return fmt.Errorf("fetching inbox for reply action: %w", err)
+			}
+			to, cc, err = m.automatedEmailRecipients(conv, inb)
+			if err != nil {
+				return fmt.Errorf("getting recipients for reply action: %w", err)
+			}
 		}
 		_, err := m.QueueReply(
 			[]mmodels.Media{},
@@ -1753,9 +1795,9 @@ func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversatio
 			conv.UUID,
 			m.RenderStaffTemplate(conv.UUID, user.ID, action.Value[0]),
 			to,
-			nil,
-			nil,
-			"", /** sendFrom **/
+			cc,
+			nil, /** bcc **/
+			"",  /** sendFrom **/
 			map[string]any{"is_automated": true},
 		)
 		if err != nil {
@@ -1984,6 +2026,8 @@ func (m *Manager) afterAssigneeRemoved(uuid, typ string, actor umodels.User, pre
 				"assignee": nil,
 			})
 		}
+	} else {
+		m.sendConversationWebhook(wmodels.EventConversationTeamUnassigned, 0 /** id **/, uuid, map[string]any{"actor_id": actor.ID})
 	}
 
 	m.broadcastReassignment(uuid, prev, prevErr)
@@ -2001,6 +2045,15 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 		m.lo.Info("CSAT reply skipped: contact has no email for conversation: %s", "conversation_uuid", conversation.UUID)
 		return nil
 	}
+	var to, cc []string
+	if isEmail {
+		to, cc, err = m.automatedEmailRecipients(conversation, inb)
+		if err != nil {
+			m.lo.Error("error getting CSAT recipients", "conversation_uuid", conversation.UUID, "error", err)
+			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+	}
+
 	csatResp, err := m.csatStore.Create(conversation.ID)
 	if err != nil {
 		if errors.Is(err, csat.ErrCSATAlreadyExists) {
@@ -2023,10 +2076,7 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 		"csat_uuid":    csatResp.UUID,
 	}
 
-	var (
-		message string
-		to      []string
-	)
+	var message string
 	if isEmail {
 		appRootURL, err := m.settingsStore.GetAppRootURL()
 		if err != nil {
@@ -2044,13 +2094,12 @@ func (m *Manager) SendCSATReply(actorUserID int, conversation models.Conversatio
 			m.lo.Error("error rendering CSAT template", "conversation_uuid", conversation.UUID, "error", err)
 			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
-		to = []string{conversation.Contact.Email.String}
 	} else {
 		// The widget renders the rating form from the meta, the text is what the agent view shows.
 		message = m.i18n.T("globals.messages.pleaseRateConversation")
 	}
 
-	if _, err := m.QueueReply(nil /**media**/, conversation.InboxID, actorUserID, conversation.ContactID, conversation.UUID, message, to, nil, nil, "" /** sendFrom **/, meta); err != nil {
+	if _, err := m.QueueReply(nil /**media**/, conversation.InboxID, actorUserID, conversation.ContactID, conversation.UUID, message, to, cc, nil /** bcc **/, "" /** sendFrom **/, meta); err != nil {
 		m.lo.Error("error sending CSAT reply", "conversation_uuid", conversation.UUID, "error", err)
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -2061,11 +2110,16 @@ func (m *Manager) UpdateCSATResponse(uuid string, rating int, feedback string, m
 	if err := m.csatStore.UpdateResponse(uuid, rating, feedback, meta); err != nil {
 		return err
 	}
-	if m.automation != nil {
-		response, err := m.csatStore.Get(uuid)
-		if err != nil {
-			m.lo.Error("error fetching submitted CSAT response", "error", err)
-		} else {
+	if response, err := m.csatStore.Get(uuid); err != nil {
+		m.lo.Error("error fetching submitted CSAT response", "csat_uuid", uuid, "error", err)
+	} else {
+		m.sendConversationWebhook(wmodels.EventCSATSubmitted, response.ConversationID, "" /** uuid **/, map[string]any{
+			"rating":       response.Rating,
+			"feedback":     response.Feedback,
+			"meta":         response.Meta,
+			"submitted_at": response.ResponseTimestamp,
+		})
+		if m.automation != nil {
 			m.automation.EvaluateConversationUpdateRulesByID(response.ConversationID, "" /** conversationUUID **/, amodels.EventConversationCSATSubmitted, umodels.User{} /** actor **/)
 		}
 	}
@@ -2101,9 +2155,13 @@ func (c *Manager) UpdateConversationCustomAttributes(uuid string, customAttribut
 		c.lo.Error("error marshalling custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if _, err := c.q.UpdateConversationCustomAttributes.Exec(uuid, jsonb); err != nil {
+	res, err := c.q.UpdateConversationCustomAttributes.Exec(uuid, jsonb)
+	if err != nil {
 		c.lo.Error("error updating conversation custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if rows, _ := res.RowsAffected(); rows > 0 {
+		c.sendAttributesChangedWebhook(uuid, customAttributes, actor.ID)
 	}
 	// Broadcast the custom attributes update.
 	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": customAttributes})
@@ -2120,12 +2178,15 @@ func (c *Manager) MergeConversationCustomAttributes(uuid string, customAttribute
 		c.lo.Error("error marshalling custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	var saved json.RawMessage
+	var saved savedAttributes
 	if err := c.q.MergeConversationCustomAttributes.Get(&saved, uuid, jsonb); err != nil {
 		c.lo.Error("error merging conversation custom attributes", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": saved})
+	if saved.Changed {
+		c.sendAttributesChangedWebhook(uuid, saved.CustomAttributes, actor.ID)
+	}
+	c.BroadcastConversationUpdate(uuid, map[string]any{"custom_attributes": saved.CustomAttributes})
 	if c.automation != nil {
 		c.automation.EvaluateConversationUpdateRulesByID(0 /** conversationID **/, uuid, amodels.EventConversationAttributesChange, actor)
 	}
@@ -2144,6 +2205,56 @@ func (c *Manager) UpdateConversationMeta(uuid string, patch map[string]any) erro
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil
+}
+
+func (m *Manager) SendSLABreachedWebhook(conversationID int, breach slaModels.Breach) {
+	m.sendConversationWebhook(wmodels.EventSLABreached, conversationID, "" /** uuid **/, map[string]any{
+		"sla_policy_id": breach.SLAPolicyID,
+		"metric":        breach.Metric,
+		"deadline_at":   breach.DeadlineAt,
+		"breached_at":   breach.BreachedAt,
+	})
+}
+
+func (m *Manager) SendAIHandedOffWebhook(conversationUUID string, assistantID int, assistantName, reason string, actorID int) {
+	m.sendConversationWebhook(wmodels.EventAIHandedOff, 0 /** id **/, conversationUUID, map[string]any{
+		"assistant_id":   assistantID,
+		"assistant_name": assistantName,
+		"reason":         reason,
+		"actor_id":       actorID,
+	})
+}
+
+func (m *Manager) sendAttributesChangedWebhook(uuid string, attributes any, actorID int) {
+	m.sendConversationWebhook(wmodels.EventConversationAttributesChanged, 0 /** id **/, uuid, map[string]any{
+		"custom_attributes": attributes,
+		"actor_id":          actorID,
+	})
+}
+
+// sendStatusReopenedWebhook covers conversations that return to Open without an agent setting the status.
+func (m *Manager) sendStatusReopenedWebhook(uuid, previousStatus string, actorID int) {
+	m.sendConversationWebhook(wmodels.EventConversationStatusChanged, 0 /** id **/, uuid, map[string]any{
+		"previous_status": previousStatus,
+		"new_status":      models.StatusOpen,
+		"snooze_until":    "",
+		"actor_id":        actorID,
+	})
+}
+
+// sendConversationWebhook adds the current conversation to the payload, and sends nothing if it no longer exists.
+func (m *Manager) sendConversationWebhook(event wmodels.WebhookEvent, id int, uuid string, payload map[string]any) {
+	if !m.webhookStore.HasSubscribers(event) {
+		return
+	}
+	conversation, err := m.GetConversation(id, uuid, "" /** refNum **/)
+	if err != nil {
+		m.lo.Error("error fetching conversation for webhook", "conversation_id", id, "conversation_uuid", uuid, "event", event, "error", err)
+		return
+	}
+	payload["conversation_uuid"] = conversation.UUID
+	payload["conversation"] = conversation
+	m.webhookStore.TriggerEvent(event, payload)
 }
 
 // addConversationParticipant adds a user as participant to a conversation.

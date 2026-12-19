@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,12 +21,14 @@ import (
 	custommodels "github.com/abhinavxd/libredesk/internal/custom_attribute/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	slaModels "github.com/abhinavxd/libredesk/internal/sla/models"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
+	"github.com/abhinavxd/libredesk/internal/whatsapp"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/jmoiron/sqlx/types"
@@ -46,6 +49,46 @@ type assigneeSettingsStore struct {
 	blockAwayReassigning string
 }
 
+type webhookTeamStore struct{ teamStore }
+
+type webhookSLAStore struct{ slaStore }
+
+type sentWebhook struct {
+	event   wmodels.WebhookEvent
+	data    map[string]any
+	message models.Message
+}
+
+type webhookRecorder struct {
+	webhookStore
+	sent []sentWebhook
+}
+
+func (*webhookRecorder) HasSubscribers(wmodels.WebhookEvent) bool { return true }
+
+func (w *webhookRecorder) TriggerEvent(event wmodels.WebhookEvent, data any) {
+	payload, _ := data.(map[string]any)
+	message, _ := data.(models.Message)
+	w.sent = append(w.sent, sentWebhook{event, payload, message})
+}
+
+func (webhookSLAStore) EvaluateConversationSLA(int) error { return nil }
+
+func (webhookSLAStore) ApplySLA(time.Time, int, int, int) (slaModels.SLAPolicy, error) {
+	return slaModels.SLAPolicy{Name: "Premium"}, nil
+}
+
+func (webhookTeamStore) Get(int) (tmodels.Team, error) { return tmodels.Team{}, nil }
+
+// take returns the webhooks sent since the last call.
+func (w *webhookRecorder) take() []sentWebhook {
+	sent := w.sent
+	w.sent = nil
+	return sent
+}
+
+func (*unassignWebhook) HasSubscribers(wmodels.WebhookEvent) bool { return true }
+
 func (w *unassignWebhook) TriggerEvent(event wmodels.WebhookEvent, _ any) {
 	w.events = append(w.events, event)
 }
@@ -58,6 +101,8 @@ type countingWebhook struct {
 	webhookStore
 	unassigned int
 }
+
+func (*countingWebhook) HasSubscribers(wmodels.WebhookEvent) bool { return true }
 
 func (w *countingWebhook) TriggerEvent(event wmodels.WebhookEvent, _ any) {
 	if event == wmodels.EventConversationUnassigned {
@@ -74,7 +119,8 @@ func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub := ws.NewHub(&lo, nil /** userStore **/)
-	m := &Manager{lo: &lo, i18n: lang, csatStore: csats, wsHub: hub}
+	webhooks := &webhookRecorder{}
+	m := &Manager{lo: &lo, i18n: lang, csatStore: csats, wsHub: hub, webhookStore: webhooks}
 	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +184,10 @@ func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
 			}
 			if len(client.Send) != 0 {
 				t.Fatal("rejected response broadcast an update")
+			}
+			sent := webhooks.take()
+			if len(sent) != 1 || sent[0].event != wmodels.EventCSATSubmitted || sent[0].data["rating"] != rating || sent[0].data["conversation_uuid"] != conv.UUID {
+				t.Fatalf("webhooks = %+v, want one csat.submitted", sent)
 			}
 		})
 	}
@@ -629,9 +679,15 @@ func TestDisabledAgentGetsNoConversations(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			uuid := newConversation("Resolved", tt.assignee)
-			var id int
-			if err := m.q.ReOpenConversation.QueryRow(uuid).Scan(&id); err != nil {
+			var (
+				id       int
+				previous string
+			)
+			if err := m.q.ReOpenConversation.QueryRow(uuid).Scan(&id, &previous); err != nil {
 				t.Fatal(err)
+			}
+			if previous != "Resolved" {
+				t.Fatalf("previous status = %q, want Resolved", previous)
 			}
 			if got := assignee(uuid); got != tt.want {
 				t.Fatalf("assignee after reopen = %d, want %d", got, tt.want)
@@ -1176,6 +1232,290 @@ func TestAutoassignmentQuerySkipsManualTeams(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("assignment candidates = %v, want %v", got, want)
+	}
+}
+
+func TestConversationWebhooks(t *testing.T) {
+	db := testutil.NewDB(t, "conversation_webhooks")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	lang := testutil.NewI18n(t)
+	webhooks := &webhookRecorder{}
+	users, err := user.New(lang, user.Opts{DB: db, Lo: &lo, Webhook: webhooks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := automation.New(automation.Opts{DB: db, Lo: &lo, I18n: lang})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxes, err := inbox.New(&lo, db, lang, "0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{
+		db: db, lo: &lo, i18n: lang, userStore: users, inboxStore: inboxes, teamStore: webhookTeamStore{}, slaStore: webhookSLAStore{},
+		automation: rules, mediaStore: whatsAppReplyMedia{}, webhookStore: webhooks, wsHub: ws.NewHub(&lo, nil /** userStore **/),
+	}
+	rules.SetConversationStore(m)
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var contact, agent, system, inboxID, team int
+	db.MustExec(`INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'System', 'System', '') ON CONFLICT DO NOTHING`)
+	for id, query := range map[*int]string{
+		&contact: `INSERT INTO users (type, email, first_name, last_name) VALUES ('contact', 'customer@example.com', 'Customer', '') RETURNING id`,
+		&agent:   `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'agent@example.com', 'Agent', '') RETURNING id`,
+		&system:  `SELECT id FROM users WHERE email = 'System'`,
+		&inboxID: `INSERT INTO inboxes (name, channel, config) VALUES ('WhatsApp', 'whatsapp', '{"waba_id": "waba", "phone_number_id": "phone"}') RETURNING id`,
+		&team:    `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Support', 'Manual') RETURNING id`,
+	} {
+		if err := db.Get(id, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	actor := umodels.User{ID: agent, FirstName: "Agent"}
+	newConversation := func(status string) models.Conversation {
+		t.Helper()
+		var conv models.Conversation
+		if err := db.Get(&conv, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+			VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = $3)) RETURNING id, uuid`, contact, inboxID, status); err != nil {
+			t.Fatal(err)
+		}
+		return conv
+	}
+	// expect checks that exactly one webhook of the event was sent, ignoring the activity messages each change adds.
+	expect := func(t *testing.T, event wmodels.WebhookEvent, uuid string, want map[string]any) {
+		t.Helper()
+		var found []sentWebhook
+		for _, sent := range webhooks.take() {
+			if sent.event == event {
+				found = append(found, sent)
+			}
+		}
+		if len(found) != 1 {
+			t.Fatalf("%s sent %d times, want 1", event, len(found))
+		}
+		data := found[0].data
+		if conv, ok := data["conversation"].(models.Conversation); !ok || conv.UUID != uuid || data["conversation_uuid"] != uuid {
+			t.Fatalf("%s has the wrong conversation: %+v", event, data)
+		}
+		for key, value := range want {
+			if fmt.Sprint(data[key]) != fmt.Sprint(value) {
+				t.Fatalf("%s %s = %v, want %v", event, key, data[key], value)
+			}
+		}
+	}
+	expectNone := func(t *testing.T, event wmodels.WebhookEvent) {
+		t.Helper()
+		for _, sent := range webhooks.take() {
+			if sent.event == event {
+				t.Fatalf("unexpected %s", event)
+			}
+		}
+	}
+
+	t.Run("reopen sends the status it left", func(t *testing.T) {
+		conv := newConversation("Resolved")
+		for _, wantReopened := range []bool{true, false} {
+			reopened, err := m.ReOpenConversation(conv.UUID, umodels.User{ID: system})
+			if err != nil || reopened != wantReopened {
+				t.Fatalf("reopened = %v, %v", reopened, err)
+			}
+			if wantReopened {
+				expect(t, wmodels.EventConversationStatusChanged, conv.UUID, map[string]any{"previous_status": "Resolved", "new_status": "Open", "actor_id": system})
+			} else {
+				expectNone(t, wmodels.EventConversationStatusChanged)
+			}
+		}
+	})
+
+	t.Run("only an expired snooze sends a status change", func(t *testing.T) {
+		expired, waiting := newConversation("Snoozed"), newConversation("Snoozed")
+		db.MustExec(`UPDATE conversations SET snoozed_until = NOW() - interval '1 minute' WHERE id = $1`, expired.ID)
+		db.MustExec(`UPDATE conversations SET snoozed_until = NOW() + interval '1 hour' WHERE id = $1`, waiting.ID)
+		m.unsnoozeAll(t.Context())
+		expect(t, wmodels.EventConversationStatusChanged, expired.UUID, map[string]any{"previous_status": "Snoozed", "new_status": "Open", "actor_id": system})
+		m.unsnoozeAll(t.Context())
+		expectNone(t, wmodels.EventConversationStatusChanged)
+	})
+
+	t.Run("team assignment has its own event", func(t *testing.T) {
+		conv := newConversation("Open")
+		if err := m.UpdateConversationTeamAssignee(conv.UUID, team, actor); err != nil {
+			t.Fatal(err)
+		}
+		for _, sent := range webhooks.sent {
+			if sent.event == wmodels.EventConversationAssigned {
+				t.Fatal("team assignment sent the agent assignment event")
+			}
+		}
+		expect(t, wmodels.EventConversationTeamAssigned, conv.UUID, map[string]any{"assigned_team_id": team, "actor_id": agent})
+		if err := m.UpdateConversationTeamAssignee(conv.UUID, team, actor); err != nil {
+			t.Fatal(err)
+		}
+		expectNone(t, wmodels.EventConversationTeamAssigned)
+		for _, wantSent := range []bool{true, false} {
+			if err := m.RemoveConversationAssignee(conv.UUID, models.AssigneeTypeTeam, actor); err != nil {
+				t.Fatal(err)
+			}
+			if wantSent {
+				expect(t, wmodels.EventConversationTeamUnassigned, conv.UUID, map[string]any{"actor_id": agent})
+			} else {
+				expectNone(t, wmodels.EventConversationTeamUnassigned)
+			}
+		}
+	})
+
+	t.Run("priority", func(t *testing.T) {
+		conv := newConversation("Open")
+		if err := m.UpdateConversationPriority(conv.UUID, 0 /** priorityID **/, "High", actor); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, wmodels.EventConversationPriorityChanged, conv.UUID, map[string]any{"new_priority": "High", "actor_id": agent})
+		if err := m.UpdateConversationPriority(conv.UUID, 0 /** priorityID **/, "High", actor); err != nil {
+			t.Fatal(err)
+		}
+		expectNone(t, wmodels.EventConversationPriorityChanged)
+	})
+
+	t.Run("custom attributes", func(t *testing.T) {
+		conv := newConversation("Open")
+		attributes := map[string]any{"plan": "pro", "seats": 3}
+		if err := m.UpdateConversationCustomAttributes(conv.UUID, attributes, actor); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, wmodels.EventConversationAttributesChanged, conv.UUID, map[string]any{"custom_attributes": attributes, "actor_id": agent})
+		if err := m.UpdateConversationCustomAttributes(conv.UUID, attributes, actor); err != nil {
+			t.Fatal(err)
+		}
+		expectNone(t, wmodels.EventConversationAttributesChanged)
+		for _, wantSent := range []bool{true, false} {
+			if err := m.MergeConversationCustomAttributes(conv.UUID, map[string]any{"plan": nil}, actor); err != nil {
+				t.Fatal(err)
+			}
+			if wantSent {
+				expect(t, wmodels.EventConversationAttributesChanged, conv.UUID, map[string]any{"custom_attributes": json.RawMessage(`{"seats": 3}`), "actor_id": agent})
+			} else {
+				expectNone(t, wmodels.EventConversationAttributesChanged)
+			}
+		}
+	})
+
+	t.Run("custom attributes changed by a rule", func(t *testing.T) {
+		attributes, err := customAttribute.New(customAttribute.Opts{DB: db, Lo: &lo, I18n: lang})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.customAttributeStore = attributes
+		conv := newConversation("Open")
+		conv.ContactID = contact
+		for _, tt := range []struct {
+			appliesTo, set, remove string
+			event                  wmodels.WebhookEvent
+		}{
+			{"conversation", amodels.ActionSetConversationAttribute, amodels.ActionRemoveConversationAttribute, wmodels.EventConversationAttributesChanged},
+			{"contact", amodels.ActionSetContactAttribute, amodels.ActionRemoveContactAttribute, wmodels.EventContactAttributesChanged},
+		} {
+			var id int
+			if err := db.Get(&id, `INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type, regex, regex_hint) VALUES ('Plan', '', $1, 'plan', 'text', '', '') RETURNING id`, tt.appliesTo); err != nil {
+				t.Fatal(err)
+			}
+			set := amodels.RuleAction{Type: tt.set, Value: []string{fmt.Sprint(id), "pro"}}
+			remove := amodels.RuleAction{Type: tt.remove, Value: []string{fmt.Sprint(id)}}
+			for i, action := range []amodels.RuleAction{set, set, remove, remove} {
+				if err := m.applyCustomAttributeAction(action, conv, actor); err != nil {
+					t.Fatal(err)
+				}
+				var count int
+				for _, sent := range webhooks.take() {
+					if sent.event == tt.event {
+						count++
+					}
+				}
+				if want := 1 - i%2; count != want {
+					t.Fatalf("%s number %d sent %d webhooks, want %d", action.Type, i+1, count, want)
+				}
+			}
+		}
+	})
+
+	t.Run("sla applied, sla breached and ai handoff", func(t *testing.T) {
+		conv := newConversation("Open")
+		if err := m.ApplySLA(conv, 4 /** policyID **/, actor); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, wmodels.EventSLAApplied, conv.UUID, map[string]any{"sla_policy_id": 4, "sla_policy_name": "Premium", "actor_id": agent})
+		m.SendSLABreachedWebhook(conv.ID, slaModels.Breach{SLAPolicyID: 4, Metric: "resolution"})
+		expect(t, wmodels.EventSLABreached, conv.UUID, map[string]any{"sla_policy_id": 4, "metric": "resolution"})
+		m.SendAIHandedOffWebhook(conv.UUID, 7 /** assistantID **/, "Nova", "Asked for a person", agent)
+		expect(t, wmodels.EventAIHandedOff, conv.UUID, map[string]any{"assistant_id": 7, "assistant_name": "Nova", "reason": "Asked for a person"})
+	})
+
+	t.Run("deleted private note", func(t *testing.T) {
+		conv := newConversation("Open")
+		var note string
+		if err := db.Get(&note, `INSERT INTO conversation_messages (type, status, conversation_id, sender_id, sender_type, content, text_content, content_type, private)
+			VALUES ('outgoing', 'sent', $1, $2, 'agent', 'Internal', 'Internal', 'text', true) RETURNING uuid`, conv.ID, agent); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.DeletePrivateMessage(conv.UUID, note, 0 /** senderID **/); err != nil {
+			t.Fatal(err)
+		}
+		sent := webhooks.take()
+		if len(sent) != 1 || sent[0].event != wmodels.EventMessageDeleted || sent[0].message.UUID != note || sent[0].message.ConversationUUID != conv.UUID {
+			t.Fatalf("webhooks = %+v, want one message.deleted", sent)
+		}
+		if sent[0].message.Content == "Internal" || sent[0].message.TextContent == "Internal" {
+			t.Fatal("message.deleted sent the deleted text")
+		}
+		if _, err := m.DeletePrivateMessage(conv.UUID, note, 0 /** senderID **/); err == nil {
+			t.Fatal("deleted the same note twice")
+		}
+		expectNone(t, wmodels.EventMessageDeleted)
+	})
+}
+
+func TestWhatsAppStatusWebhooks(t *testing.T) {
+	db := testutil.NewDB(t, "whatsapp_status_webhooks")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	webhooks := &webhookRecorder{}
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t), webhookStore: webhooks, wsHub: ws.NewHub(&lo, nil /** userStore **/)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`WITH contact AS (
+			INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id
+		), inb AS (
+			INSERT INTO inboxes (name, channel, config) VALUES ('WhatsApp', 'whatsapp', '{}') RETURNING id
+		), conv AS (
+			INSERT INTO conversations (contact_id, inbox_id, status_id)
+			SELECT contact.id, inb.id, (SELECT id FROM conversation_statuses LIMIT 1) FROM contact, inb RETURNING id, contact_id
+		)
+		INSERT INTO conversation_messages (type, status, conversation_id, sender_id, sender_type, content, text_content, content_type, source_id)
+		SELECT 'outgoing', 'sent', id, contact_id, 'agent', 'Hello', 'Hello', 'text', 'wamid.1' FROM conv`)
+	at := time.Now().Truncate(time.Second)
+	for _, tt := range []struct {
+		name   string
+		status string
+		want   int
+	}{
+		{"delivered", WhatsAppStatusDelivered, 1},
+		{"delivered repeated", WhatsAppStatusDelivered, 0},
+		{"read", WhatsAppStatusRead, 1},
+		{"delivered after read", WhatsAppStatusDelivered, 0},
+		{"failed", WhatsAppStatusFailed, 1},
+		{"read after failed", WhatsAppStatusRead, 0},
+	} {
+		if _, err := m.ApplyWhatsAppMessageStatus(whatsapp.ParsedStatus{MessageID: "wamid.1", Status: tt.status, Timestamp: at}); err != nil {
+			t.Fatal(err)
+		}
+		sent := webhooks.take()
+		if len(sent) != tt.want || (tt.want == 1 && sent[0].event != wmodels.EventMessageUpdated) {
+			t.Fatalf("%s sent %+v, want %d message.updated", tt.name, sent, tt.want)
+		}
+		if tt.want == 1 && !strings.Contains(string(sent[0].message.Meta), `"provider": "whatsapp"`) {
+			t.Fatalf("%s sent no provider: %s", tt.name, sent[0].message.Meta)
+		}
 	}
 }
 

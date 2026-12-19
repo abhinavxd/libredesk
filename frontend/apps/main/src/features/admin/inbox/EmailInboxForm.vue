@@ -74,6 +74,16 @@
       </div>
 
       <section class="space-y-4">
+        <FormField v-slot="{ componentField, handleChange, meta }" name="enabled">
+          <FormItem>
+            <SwitchField
+              :title="$t('globals.terms.enabled')"
+              :description="$t('admin.inbox.enabled.description')"
+              :checked="componentField.modelValue"
+              @update:checked="(v) => handleChange(v, meta.validated)"
+            />
+          </FormItem>
+        </FormField>
         <div class="grid gap-4 sm:grid-cols-2">
           <FormField v-slot="{ componentField, handleChange, meta }" name="name">
             <FormItem>
@@ -109,16 +119,6 @@
             </FormItem>
           </FormField>
         </div>
-        <FormField v-slot="{ componentField, handleChange, meta }" name="enabled">
-          <FormItem>
-            <SwitchField
-              :title="$t('globals.terms.enabled')"
-              :description="$t('admin.inbox.enabled.description')"
-              :checked="componentField.modelValue"
-              @update:checked="(v) => handleChange(v, meta.validated)"
-            />
-          </FormItem>
-        </FormField>
       </section>
 
       <section
@@ -771,7 +771,7 @@
             <div class="grid gap-4 sm:grid-cols-2">
               <FormField v-slot="{ componentField, handleChange, meta }" name="from_name_template">
                 <FormItem>
-                  <div class="flex items-center gap-1">
+                  <div class="flex h-5 items-center gap-1">
                     <FormLabel>{{ $t('admin.inbox.fromNameTemplate') }}</FormLabel>
                     <HelpPopover :text="fromNameVariablesHelp" />
                   </div>
@@ -809,59 +809,117 @@
                 </FormItem>
               </FormField>
             </div>
-            <FormField
-              v-slot="{ componentField, handleChange, meta }"
-              name="enable_plus_addressing"
-            >
-              <FormItem>
-                <SwitchField
-                  :title="$t('admin.inbox.enablePlusAddressing')"
-                  :description="$t('admin.inbox.enablePlusAddressing.description')"
-                  :checked="componentField.modelValue"
-                  :disabled="isMicrosoftInbox && componentField.modelValue"
-                  @update:checked="(v) => handleChange(v, meta.validated)"
-                />
-                <p
-                  v-show="isMicrosoftInbox"
-                  :class="AUTH_HINT_CLASS"
-                >
-                  <Lightbulb class="size-4 shrink-0" aria-hidden="true" />
-                  <span>{{ $t('admin.inbox.enablePlusAddressing.requiredForMicrosoft') }}</span>
-                </p>
-              </FormItem>
-            </FormField>
-            <FormField v-slot="{ componentField, handleChange, meta }" name="csat_enabled">
-              <FormItem>
-                <SwitchField
-                  :title="$t('admin.inbox.csatSurveys')"
-                  :description="$t('admin.inbox.csatSurveys.description_1')"
-                  :checked="componentField.modelValue"
-                  @update:checked="(v) => handleChange(v, meta.validated)"
-                />
-              </FormItem>
-              <p :class="AUTH_HINT_CLASS">
-                <Lightbulb class="size-4 shrink-0" aria-hidden="true" />
-                <span
-                  >{{ $t('admin.inbox.csatSurveys.description_2') }}
-                  {{ $t('admin.inbox.csatSurveys.description_3') }}</span
-                >
-              </p>
-            </FormField>
-            <FormField v-slot="{ componentField, handleChange, meta }" name="prompt_tags_on_reply">
-              <FormItem>
-                <SwitchField
-                  :title="$t('admin.inbox.promptTagsOnReply')"
-                  :description="$t('admin.inbox.promptTagsOnReply.description')"
-                  :checked="componentField.modelValue"
-                  @update:checked="(v) => handleChange(v, meta.validated)"
-                />
-              </FormItem>
-            </FormField>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <FormField
+                v-slot="{ componentField, handleChange, meta }"
+                name="original_sender_headers"
+              >
+                <FormItem>
+                  <FormLabel>{{ $t('admin.inbox.originalSenderHeader', 2) }}</FormLabel>
+                  <FormControl>
+                    <TagsInput
+                      :model-value="componentField.modelValue"
+                      add-on-blur
+                      add-on-paste
+                      @update:model-value="(v) => handleChange(v, meta.validated)"
+                    >
+                      <TagsInputItem
+                        v-for="header in componentField.modelValue"
+                        :key="header"
+                        :value="header"
+                      >
+                        <TagsInputItemText />
+                        <TagsInputItemDelete
+                          type="button"
+                          :aria-label="$t('globals.terms.remove')"
+                        />
+                      </TagsInputItem>
+                      <TagsInputInput
+                        :placeholder="componentField.modelValue?.length ? '' : 'Reply-To'"
+                        :aria-label="$t('admin.inbox.originalSenderHeader', 2)"
+                      />
+                    </TagsInput>
+                  </FormControl>
+                  <FormDescription>
+                    {{ $t('admin.inbox.originalSenderHeader.description') }}
+                  </FormDescription>
+                  <FormMessage />
+                  <div
+                    v-if="form.values.original_sender_headers?.length"
+                    class="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+                    role="note"
+                  >
+                    <TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+                    <p>{{ $t('admin.inbox.originalSenderHeader.warning') }}</p>
+                  </div>
+                </FormItem>
+              </FormField>
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <FormField
+                v-slot="{ componentField, handleChange, meta }"
+                name="enable_plus_addressing"
+              >
+                <FormItem>
+                  <SwitchField
+                    :title="$t('admin.inbox.enablePlusAddressing')"
+                    :description="$t('admin.inbox.enablePlusAddressing.description')"
+                    :checked="componentField.modelValue"
+                    :disabled="isMicrosoftInbox && componentField.modelValue"
+                    @update:checked="(v) => handleChange(v, meta.validated)"
+                  />
+                  <p
+                    v-show="isMicrosoftInbox"
+                    :class="AUTH_HINT_CLASS"
+                  >
+                    <Lightbulb class="size-4 shrink-0" aria-hidden="true" />
+                    <span>{{ $t('admin.inbox.enablePlusAddressing.requiredForMicrosoft') }}</span>
+                  </p>
+                </FormItem>
+              </FormField>
+              <FormField v-slot="{ componentField, handleChange, meta }" name="allow_auto_generated">
+                <FormItem>
+                  <SwitchField
+                    :title="$t('admin.inbox.allowAutoGenerated')"
+                    :checked="componentField.modelValue"
+                    @update:checked="(v) => handleChange(v, meta.validated)"
+                  />
+                </FormItem>
+              </FormField>
+              <FormField v-slot="{ componentField, handleChange, meta }" name="csat_enabled">
+                <FormItem>
+                  <InboxCSATSwitch
+                    :checked="componentField.modelValue"
+                    @update:checked="(v) => handleChange(v, meta.validated)"
+                  />
+                </FormItem>
+              </FormField>
+              <FormField v-slot="{ componentField, handleChange, meta }" name="prompt_tags_on_reply">
+                <FormItem>
+                  <SwitchField
+                    :title="$t('admin.inbox.promptTagsOnReply')"
+                    :description="$t('admin.inbox.promptTagsOnReply.description')"
+                    :checked="componentField.modelValue"
+                    @update:checked="(v) => handleChange(v, meta.validated)"
+                  />
+                </FormItem>
+              </FormField>
+              <FormField v-slot="{ componentField, handleChange, meta }" name="cc_on_automated_replies">
+                <FormItem>
+                  <SwitchField
+                    :title="$t('admin.inbox.ccOnAutomatedReplies')"
+                    :description="$t('admin.inbox.ccOnAutomatedReplies.description')"
+                    :checked="componentField.modelValue"
+                    @update:checked="(v) => handleChange(v, meta.validated)"
+                  />
+                </FormItem>
+              </FormField>
+            </div>
           </AccordionContent>
         </AccordionItem>
       </Accordion>
 
-      <div class="border-t border-border pt-4">
+      <div class="pt-4">
         <Button type="submit" :is-loading="isLoading" :disabled="isLoading">
           {{ submitLabel }}
         </Button>
@@ -1008,7 +1066,15 @@ import {
   FormDescription
 } from '@shared-ui/components/ui/form/index.js'
 import { Input } from '@shared-ui/components/ui/input/index.js'
+import {
+  TagsInput,
+  TagsInputInput,
+  TagsInputItem,
+  TagsInputItemDelete,
+  TagsInputItemText
+} from '@shared-ui/components/ui/tags-input/index.js'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
+import InboxCSATSwitch from './InboxCSATSwitch.vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import HelpPopover from '@main/components/HelpPopover.vue'
 import { formatTemplateVariables } from '@shared-ui/utils/string'
@@ -1180,10 +1246,13 @@ const form = useForm({
     aliases: [],
     from_name_template: '',
     reply_to: '',
+    original_sender_headers: [],
     enabled: true,
     csat_enabled: false,
     prompt_tags_on_reply: false,
     enable_plus_addressing: true,
+    allow_auto_generated: false,
+    cc_on_automated_replies: false,
     auth_type: AUTH_TYPE_PASSWORD,
     imap_enabled: true,
     imap: {
@@ -1263,7 +1332,10 @@ const getFieldSection = (key) => {
     [
       'from_name_template',
       'reply_to',
+      'original_sender_headers',
       'enable_plus_addressing',
+      'allow_auto_generated',
+      'cc_on_automated_replies',
       'csat_enabled',
       'prompt_tags_on_reply'
     ].includes(key)

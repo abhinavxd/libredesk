@@ -684,6 +684,7 @@ func agentToolContext(conv *cmodels.Conversation) ai.ToolContext {
 		ContactID:         conv.Contact.ID,
 		ContactExternalID: conv.Contact.ExternalUserID.String,
 		ContactType:       conv.Contact.Type,
+		ContactPhone:      conv.Contact.PhoneNumber.String,
 		ConversationUUID:  conv.UUID,
 		InboxID:           conv.InboxID,
 		ContactEmail:      func() string { return conv.Contact.Email.String },

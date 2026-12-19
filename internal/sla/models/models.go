@@ -98,6 +98,13 @@ type NotificationData struct {
 	NextResponseBreachedAt  null.Time `db:"next_response_breached_at"`
 }
 
+type Breach struct {
+	SLAPolicyID int
+	Metric      string
+	DeadlineAt  time.Time
+	BreachedAt  time.Time
+}
+
 type SLAEvent struct {
 	ID             int       `db:"id"`
 	CreatedAt      time.Time `db:"created_at"`

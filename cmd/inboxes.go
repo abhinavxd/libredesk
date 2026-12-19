@@ -32,6 +32,8 @@ const (
 
 var hexColorRegex = regexp.MustCompile(`^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$`)
 
+var emailHeaderNameRegex = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+
 // csatTemplateLocks serializes CSAT template reconciliation per inbox. EnsureReserved reads then creates.
 var csatTemplateLocks = &keyedLock{entries: make(map[string]*keyedLockEntry)}
 
@@ -580,6 +582,9 @@ func validateInbox(app *App, inbox imodels.Inbox, isUpdate bool) error {
 		if err := validateWidgetFeatures(app, config); err != nil {
 			return err
 		}
+		if err := validateCaptcha(app, config); err != nil {
+			return err
+		}
 		// ShowOfficeHoursAfterAssignment cannot be enabled if ShowOfficeHoursInChat is disabled
 		if config.ShowOfficeHoursAfterAssignment && !config.ShowOfficeHoursInChat {
 			return envelope.NewError(envelope.InputError, "`show_office_hours_after_assignment` cannot be enabled when `show_office_hours_in_chat` is disabled", nil)
@@ -763,6 +768,11 @@ func validateEmailConfig(app *App, configJSON json.RawMessage, isUpdate bool) er
 	if err := json.Unmarshal(configJSON, &cfg); err != nil {
 		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	for _, header := range cfg.OriginalSenderHeaders {
+		if !emailHeaderNameRegex.MatchString(header) {
+			return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.originalSenderHeader.invalid"), nil)
+		}
+	}
 
 	// Validate auth_type.
 	if cfg.AuthType != "" && cfg.AuthType != imodels.AuthTypePassword && cfg.AuthType != imodels.AuthTypeOAuth2 && cfg.AuthType != imodels.AuthTypeOAuth2App {
@@ -898,6 +908,9 @@ func trimInboxFields(inb *imodels.Inbox) error {
 // Passwords and secrets are intentionally NOT trimmed.
 func trimEmailConfig(cfg *imodels.Config) {
 	cfg.ReplyTo = strings.TrimSpace(cfg.ReplyTo)
+	for i := range cfg.OriginalSenderHeaders {
+		cfg.OriginalSenderHeaders[i] = strings.TrimSpace(cfg.OriginalSenderHeaders[i])
+	}
 
 	// Trim IMAP configs.
 	for i := range cfg.IMAP {

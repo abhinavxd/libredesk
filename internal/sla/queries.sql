@@ -160,7 +160,10 @@ UPDATE applied_slas SET
    first_response_breached_at = CASE WHEN $2 = 'first_response' THEN NOW() ELSE first_response_breached_at END,
    resolution_breached_at = CASE WHEN $2 = 'resolution' THEN NOW() ELSE resolution_breached_at END,
    updated_at = NOW()
-WHERE id = $1;
+-- The sweep and a status change can judge the same deadline together. Only the first one may stamp it.
+WHERE id = $1
+  AND ($2 != 'first_response' OR first_response_breached_at IS NULL)
+  AND ($2 != 'resolution' OR resolution_breached_at IS NULL);
 
 -- name: update-applied-sla-met-at
 UPDATE applied_slas SET
