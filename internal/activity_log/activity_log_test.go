@@ -98,7 +98,7 @@ func TestChangesTruncatesLongValues(t *testing.T) {
 func TestRecordStoresEveryNewActivityType(t *testing.T) {
 	db := testutil.NewDB(t, "activity_log_record")
 	// The migration must also run cleanly on a database that already has every value.
-	require.NoError(t, migrations.V2_11_0_RC3(db, nil, nil))
+	require.NoError(t, migrations.V2_11_0_RC2(db, nil /** fs **/, nil /** ko **/))
 
 	lo := logf.New(logf.Opts{})
 	m, err := New(Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
