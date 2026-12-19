@@ -1057,7 +1057,11 @@ func (m *Manager) ProcessIncomingMessage(in models.IncomingMessage) (models.Mess
 			Email:     in.Contact.Email,
 			Type:      umodels.UserTypeContact,
 		}
-		if err := m.userStore.ResolveContact(&user, umodels.ContactSync); err != nil {
+		policy := umodels.ContactSync
+		if in.ContactFromHeader {
+			policy = umodels.ContactReuse
+		}
+		if err := m.userStore.ResolveContact(&user, policy); err != nil {
 			m.lo.Error("error creating contact for incoming message", "message_source_id", in.SourceID.String, "error", err)
 			return models.Message{}, fmt.Errorf("creating contact: %w", err)
 		}
@@ -1169,8 +1173,12 @@ func (m *Manager) resolveByPlusAddress(in *models.IncomingMessage) (senderID, co
 
 	// Visitor upgrade requires email match - proves email ownership.
 	// If a different email replied, thread the message but don't upgrade.
-	if in.ContactFromHeader || !strings.EqualFold(conversation.Contact.Email.String, in.Contact.Email.String) {
+	if !strings.EqualFold(conversation.Contact.Email.String, in.Contact.Email.String) {
 		return 0, conversationID, conversationUUID, nil
+	}
+	// An address taken from a configured header does not prove ownership, so the visitor stays the sender without an upgrade.
+	if in.ContactFromHeader {
+		return senderID, conversationID, conversationUUID, nil
 	}
 
 	user, contactErr := m.userStore.Get(0, in.Contact.Email.String, []string{umodels.UserTypeContact})

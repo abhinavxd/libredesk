@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime"
 	"net"
+	"net/mail"
 	"slices"
 	"strconv"
 	"strings"
@@ -713,19 +714,14 @@ func (e *Email) processFullMessage(client *imapclient.Client, item imapclient.Fe
 
 // applyOriginalSender selects the first usable configured header while preserving the actual From in message metadata.
 func (e *Email) applyOriginalSender(envelope *enmime.Envelope, message *models.IncomingMessage) error {
-	headers := e.originalSenderHeaders
-	// Mail sent from the inbox's own address, such as a site contact form, names the customer only in Reply-To.
-	if e.ReceivesAddress(message.Contact.Email.String) && !slices.ContainsFunc(headers, func(h string) bool { return strings.EqualFold(h, "Reply-To") }) {
-		headers = append(slices.Clone(headers), "Reply-To")
-	}
-	for _, header := range headers {
-		addresses, err := enmime.ParseAddressList(envelope.GetHeader(header))
+	for _, header := range e.originalSenderHeaders {
+		addresses, err := rawHeaderAddresses(envelope, header)
 		if err != nil {
 			continue
 		}
 		for _, candidate := range addresses {
 			address, err := inbox.NormalizeEmailAddress(candidate.Address)
-			if err != nil || e.ReceivesAddress(address) {
+			if err != nil || e.ownsAddress(address) {
 				continue
 			}
 			if strings.EqualFold(address, message.Contact.Email.String) {
@@ -753,6 +749,16 @@ func (e *Email) applyOriginalSender(envelope *enmime.Envelope, message *models.I
 		}
 	}
 	return nil
+}
+
+// ownsAddress reports whether an address is one of the inbox's own, including its reply address and +conv-<uuid> reply addresses.
+func (e *Email) ownsAddress(address string) bool {
+	address = stringutil.RemoveConvPlusAddress(address)
+	if e.ReceivesAddress(address) {
+		return true
+	}
+	replyTo, err := inbox.NormalizeEmailAddress(e.replyTo)
+	return err == nil && strings.EqualFold(replyTo, address)
 }
 
 // collectAttachments builds the attachment list from an envelope's attachment, inline, and unclassified parts.
@@ -1032,4 +1038,15 @@ func identifyToIMAPServer(client *imapclient.Client, host string) error {
 		return fmt.Errorf("error sending IMAP ID: %w", err)
 	}
 	return nil
+}
+
+// rawHeaderAddresses parses a header's raw value so an encoded display name such as "Müller, Hans" cannot split the address list.
+func rawHeaderAddresses(envelope *enmime.Envelope, header string) ([]*mail.Address, error) {
+	if enmime.AddressHeaders[strings.ToLower(header)] {
+		return envelope.AddressList(header)
+	}
+	if envelope.Root == nil {
+		return nil, mail.ErrHeaderNotPresent
+	}
+	return enmime.ParseAddressList(envelope.Root.Header.Get(header))
 }

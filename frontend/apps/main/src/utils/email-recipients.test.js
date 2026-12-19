@@ -188,3 +188,17 @@ describe('computeRecipientsFromMessage', () => {
         .toEqual({ to: ['customer@example.com'], cc: ['colleague@example.com'], bcc: [] })
     expect(message.meta.from).toEqual(['forms@example.com'])
 })
+
+test('does not copy the selected original sender into CC', () => {
+    const message = {
+        type: 'incoming',
+        meta: {
+            from: ['forms@example.com'],
+            contact_address: 'customer@example.com',
+            to: ['support@example.com', 'customer@example.com'],
+            cc: ['customer@example.com', 'colleague@example.com']
+        }
+    }
+    expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']))
+        .toEqual({ to: ['customer@example.com'], cc: ['colleague@example.com'], bcc: [] })
+})

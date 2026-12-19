@@ -1422,12 +1422,17 @@ func TestOriginalSenderHeaderDoesNotUpgradeVisitor(t *testing.T) {
 		wantUpgrade int
 	}{
 		{name: "visitor's address in From", email: "Visitor@example.com", wantSender: visitorID, wantUpgrade: 1},
-		{name: "visitor's address in configured header", email: "visitor@example.com", fromHeader: true},
+		{name: "visitor's address in configured header", email: "visitor@example.com", fromHeader: true, wantSender: visitorID},
 		{name: "other address", email: "other@example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			users := &headerUpgradeUserStore{}
-			m := &Manager{lo: &lo, i18n: testutil.NewI18n(t), userStore: users, wsHub: ws.NewHub(&lo, nil /** userStore **/)}
+			lang := testutil.NewI18n(t)
+			inboxes, err := inbox.New(&lo, db, lang, "0123456789abcdef0123456789abcdef" /** encryptionKey **/)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := &Manager{lo: &lo, i18n: lang, userStore: users, inboxStore: inboxes, wsHub: ws.NewHub(&lo, nil /** userStore **/)}
 			if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 				t.Fatal(err)
 			}

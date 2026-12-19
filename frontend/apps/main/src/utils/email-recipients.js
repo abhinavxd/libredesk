@@ -51,9 +51,10 @@ export function computeRecipientsFromMessage (message, contactEmail, ownedAddres
             email && !inboxAddresses.includes(stripConvUUID(email).toLowerCase())
         )))
 
+    const to = clean(toList)
     return {
-        to: clean(toList),
-        cc: clean(ccList),
+        to,
+        cc: clean(ccList).filter(email => !to.includes(email)),
         // BCC stays empty user is supposed to add it manually.
         bcc: [],
     }
