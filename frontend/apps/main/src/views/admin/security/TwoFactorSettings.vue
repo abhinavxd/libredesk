@@ -9,7 +9,7 @@
             :checked="requireTwoFactor"
             @update:checked="requireTwoFactor = $event"
           />
-          <div class="flex border-t border-border pt-4">
+          <div class="flex pt-4">
             <Button type="submit" :isLoading="isSaving">{{ t('globals.messages.save') }}</Button>
           </div>
         </form>
