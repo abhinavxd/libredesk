@@ -115,6 +115,25 @@ func TestPortalReturnTo(t *testing.T) {
 	}
 }
 
+func TestPortalHTMLPolicyKeepsOnlyQuoteClasses(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{`<div class="gmail_quote gmail_quote_container">q</div>`, `<div class="gmail_quote gmail_quote_container">q</div>`},
+		{`<div class="OutlookMessageHeader">q</div>`, `<div class="OutlookMessageHeader">q</div>`},
+		{`<div class="yahoo_quoted">q</div>`, `<div class="yahoo_quoted">q</div>`},
+		{`<div id="divRplyFwdMsg">q</div>`, `<div id="divRplyFwdMsg">q</div>`},
+		// Portal and help center classes would restyle or reposition message content on the ticket page.
+		{`<a class="hcd-search-layer" href="https://evil.example.com">x</a>`, `<a href="https://evil.example.com" rel="nofollow">x</a>`},
+		{`<p class="pt-error">x</p>`, `<p>x</p>`},
+		{`<div class="gmail_quote pt-btn">q</div>`, `<div>q</div>`},
+		{`<div class="">q</div>`, `<div>q</div>`},
+	}
+	for _, tt := range tests {
+		if got := portalHTMLPolicy.Sanitize(tt.in); got != tt.want {
+			t.Errorf("Sanitize(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 func TestMatchAcceptLanguage(t *testing.T) {
 	allowed := []string{"en-US", "fr", "de"}
 	tests := []struct {

@@ -11,9 +11,9 @@ import (
 	"html/template"
 	"io"
 	"math"
-	"net/mail"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -83,10 +83,13 @@ const (
 	ctxPortalCSRF      = "portal_csrf"
 )
 
-// class/id survive sanitization because the quoted-text CSS matches on email clients' quote markers.
+// portalQuoteClassRe accepts a class attribute made up only of the email quote marker classes the portal CSS collapses.
+var portalQuoteClassRe = regexp.MustCompile(`^\s*(?:(?:gmail_quote_container|gmail_quote|OutlookMessageHeader|yahoo_quoted|protonmail_quote)\s*)+$`)
+
+// Any other class is dropped because message HTML shares the page with the portal's own CSS. The quote marker ids pass through the base policy.
 var portalHTMLPolicy = func() *bluemonday.Policy {
 	p := bluemonday.UGCPolicy()
-	p.AllowAttrs("class", "id").Globally()
+	p.AllowAttrs("class").Matching(portalQuoteClassRe).Globally()
 	return p
 }()
 
@@ -333,7 +336,7 @@ func handlePortalTicketView(r *fastglue.Request) error {
 	if err != nil {
 		return renderPortalError(r, fasthttp.StatusNotFound)
 	}
-	return renderPortalTicket(r, conversation, "", string(r.RequestCtx.QueryArgs().Peek("error")))
+	return renderPortalTicket(r, conversation, "" /** reply **/, "" /** errMsg **/)
 }
 
 func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, reply, errMsg string) error {
@@ -374,8 +377,9 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 		if msg.ContentType == cmodels.ContentTypeHTML {
 			resolveQuotedCIDs(app, &msg)
 			resolveAttachmentCIDs(&msg, app.consts.Load().(*constants).AppBaseURL)
-			view.HTML = template.HTML(portalHTMLPolicy.Sanitize(msg.Content))
-			view.HasQuoted = portalContainsQuoteMarkers(msg.Content)
+			sanitized := portalHTMLPolicy.Sanitize(msg.Content)
+			view.HTML = template.HTML(sanitized)
+			view.HasQuoted = portalContainsQuoteMarkers(sanitized)
 		} else {
 			view.Text = msg.Content
 		}
@@ -644,7 +648,7 @@ func handlePortalSendCode(r *fastglue.Request) error {
 			})
 		}
 	)
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !stringutil.ValidEmail(email) {
 		return loginPage("portal.invalidEmail")
 	}
 
@@ -697,7 +701,7 @@ func handlePortalVerifyCode(r *fastglue.Request) error {
 		returnTo = portalReturnPath(r, string(r.RequestCtx.FormValue("return")))
 		ctx      = context.Background()
 	)
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !stringutil.ValidEmail(email) {
 		return redirectPortalLogin(r)
 	}
 
@@ -882,7 +886,7 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	}
 
 	email := normalizePortalEmail(claims.Email)
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !stringutil.ValidEmail(email) {
 		app.lo.Warn("portal oidc claims carry no usable email", "provider_id", providerID)
 		return redirectPortalLoginError(r, "oidc")
 	}

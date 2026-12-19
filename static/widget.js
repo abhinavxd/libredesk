@@ -603,7 +603,7 @@
 
             var self = this;
             var generation = this.identityGeneration;
-            return this.resolveSessionToken(generation).then(function (sessionToken) {
+            return this.resolveSessionToken(generation, visitorToken).then(function (sessionToken) {
                 if (generation !== self.identityGeneration || (self.config.sessionPath && sessionToken === null)) return;
                 self.postToIframe({
                     type: 'SESSION_DATA',
@@ -615,8 +615,8 @@
             });
         }
 
-        // resolveSessionToken requires the portal identity when sessionPath is configured.
-        resolveSessionToken (generation) {
+        // With sessionPath set, resolveSessionToken returns the portal contact's token, the visitor's own token when nobody is signed in to the portal, or null when the lookup fails.
+        resolveSessionToken (generation, visitorToken) {
             var cookieToken = this.getCookie(this.getCookieName('session'));
             if (!this.config.sessionPath) {
                 return Promise.resolve(cookieToken);
@@ -634,9 +634,9 @@
             return fetch(new URL(this.config.sessionPath, window.location.origin).href, { credentials: 'same-origin', signal: signal })
                 .then(function (resp) { return resp.ok ? resp.json() : null; })
                 .then(function (body) {
-                    if (generation !== self.identityGeneration || signal.aborted) return null;
-                    var token = body && body.data && body.data.session_token;
-                    if (!token) return null;
+                    if (generation !== self.identityGeneration || signal.aborted || !body || !body.data) return null;
+                    var token = body.data.session_token;
+                    if (!token) return visitorToken || '';
                     self.setCookie(self.getCookieName('session'), token);
                     return token;
                 })
