@@ -650,6 +650,7 @@ func TestContactWebhooks(t *testing.T) {
 	resolve(t, u, reused, models.ContactReuse)
 	webhooks.events = nil
 
+	at := time.Now().Truncate(time.Second)
 	var whatsApp, visitor, merging int
 	for _, tt := range []struct {
 		name string
@@ -729,6 +730,18 @@ func TestContactWebhooks(t *testing.T) {
 		{"WhatsApp name same as the default", func() error {
 			return u.UpdateContactNameIfDefault(whatsApp, "Contact", "" /** lastName **/, "Contact")
 		}, nil},
+		{"first WhatsApp username without a phone", func() error {
+			return u.UpdateChannelUsername(whatsApp, "whatsapp", "wes", at)
+		}, []string{"contact.updated"}},
+		{"same username seen later", func() error {
+			return u.UpdateChannelUsername(whatsApp, "whatsapp", "wes", at.Add(2*time.Minute))
+		}, nil},
+		{"older username arrives late", func() error {
+			return u.UpdateChannelUsername(whatsApp, "whatsapp", "old", at.Add(time.Minute))
+		}, nil},
+		{"WhatsApp username changed", func() error {
+			return u.UpdateChannelUsername(whatsApp, "whatsapp", "wes_new", at.Add(3*time.Minute))
+		}, []string{"contact.updated"}},
 		{"phone filled in", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550001", "" /** countryCode **/) }, []string{"contact.updated"}},
 		{"phone already set", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550002", "" /** countryCode **/) }, nil},
 		{"chat visitor", func() error {

@@ -291,12 +291,21 @@ WHERE id = $1
   AND (phone_number IS NULL OR phone_number = '');
 
 -- name: update-channel-username
-UPDATE users
-SET meta = meta || jsonb_build_object(keys.username, $3::text, keys.seen_at, $4::timestamptz),
-    updated_at = CASE WHEN meta->>keys.username IS DISTINCT FROM $3 THEN now() ELSE updated_at END
-FROM (SELECT $2::channels::text || '_username' AS username, $2::channels::text || '_username_seen_at' AS seen_at) keys
-WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
-    AND (meta->>keys.seen_at IS NULL OR (meta->>keys.seen_at)::timestamptz < $4);
+WITH keys AS (
+    SELECT $2::channels::text || '_username' AS username, $2::channels::text || '_username_seen_at' AS seen_at
+), previous AS (
+    SELECT u.id, keys.username, keys.seen_at, u.meta->>keys.username IS DISTINCT FROM $3::text AS changed
+    FROM users u CROSS JOIN keys
+    WHERE u.id = $1 AND u.type = 'contact' AND u.deleted_at IS NULL
+        AND (u.meta->>keys.seen_at IS NULL OR (u.meta->>keys.seen_at)::timestamptz < $4::timestamptz)
+    FOR UPDATE OF u
+)
+UPDATE users u
+SET meta = u.meta || jsonb_build_object(previous.username, $3::text, previous.seen_at, $4::timestamptz),
+    updated_at = CASE WHEN previous.changed THEN now() ELSE u.updated_at END
+FROM previous
+WHERE u.id = previous.id
+RETURNING previous.changed;
 
 -- name: update-contact-name-if-default
 UPDATE users SET first_name = $2, last_name = $3, updated_at = now()
