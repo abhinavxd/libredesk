@@ -24,8 +24,8 @@
                     :fields="filterFields"
                     :showButtons="true"
                     v-model="filters"
-                    @apply="fetchActivityLogs"
-                    @clear="fetchActivityLogs"
+                    @apply="refetchFromFirstPage"
+                    @clear="refetchFromFirstPage"
                   />
                 </div>
               </PopoverContent>
@@ -75,7 +75,7 @@
       <div class="w-full overflow-x-auto">
         <SimpleTable
           :headers="[
-            t('globals.terms.name'),
+            t('globals.terms.description'),
             t('globals.terms.timestamp'),
             t('globals.terms.ipAddress')
           ]"
@@ -122,6 +122,9 @@ import { useI18n } from 'vue-i18n'
 import TableDate from '@main/components/table/TableDate.vue'
 import PaginationBar from '@main/components/pagination/PaginationBar.vue'
 import api from '@main/api'
+import { useEmitter } from '@main/composables/useEmitter'
+import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
+import { handleHTTPError } from '@shared-ui/utils/http.js'
 
 const activityLogs = ref([])
 const { t } = useI18n()
@@ -130,11 +133,12 @@ const page = ref(1)
 const perPage = ref(15)
 const orderByField = ref('activity_logs.created_at')
 const orderByDirection = ref('desc')
-const totalCount = ref(0)
 const totalPages = ref(0)
 const filters = useStorage('activity-log-filters', [])
 const filtersOpen = ref(false)
 const { activityLogListFilters } = useActivityLogFilters()
+const emitter = useEmitter()
+let fetchRequestId = 0
 
 const filterFields = computed(() =>
   Object.entries(activityLogListFilters.value).map(([field, value]) => ({
@@ -149,6 +153,7 @@ const filterFields = computed(() =>
 )
 
 async function fetchActivityLogs() {
+  const requestId = ++fetchRequestId
   filtersOpen.value = false
   loading.value = true
   try {
@@ -159,16 +164,29 @@ async function fetchActivityLogs() {
       order: orderByDirection.value,
       order_by: orderByField.value
     })
+    // A slower response from an earlier page or filter must not replace the newer one.
+    if (requestId !== fetchRequestId) return
     activityLogs.value = resp.data.data.results
-    totalCount.value = resp.data.data.count
     totalPages.value = resp.data.data.total_pages
-  } catch (err) {
-    console.error('Error fetching activity logs:', err)
+  } catch (error) {
+    if (requestId !== fetchRequestId) return
     activityLogs.value = []
-    totalCount.value = 0
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
   } finally {
-    loading.value = false
+    if (requestId === fetchRequestId) loading.value = false
   }
+}
+
+// New filters can have fewer pages than the current page number, so results restart at page 1.
+function refetchFromFirstPage() {
+  if (page.value === 1) {
+    fetchActivityLogs()
+    return
+  }
+  page.value = 1
 }
 
 watch([page, perPage, orderByField, orderByDirection], fetchActivityLogs)
