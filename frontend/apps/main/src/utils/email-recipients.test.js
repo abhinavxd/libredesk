@@ -171,34 +171,59 @@ describe('computeRecipientsFromMessage', () => {
             expect(result.to).toEqual(['recipient@example.com'])
         })
     })
-})
 
- test('replies to the selected original sender while preserving the actual From', () => {
-    const message = {
-        type: 'incoming',
-        meta: {
-            from: ['forms@example.com'],
-            contact_address: 'customer@example.com',
-            contact_header: 'Reply-To',
-            to: ['support@example.com'],
-            cc: ['colleague@example.com']
-        }
-    }
-    expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']))
-        .toEqual({ to: ['customer@example.com'], cc: ['colleague@example.com'], bcc: [] })
-    expect(message.meta.from).toEqual(['forms@example.com'])
-})
+    describe('original sender header', () => {
+        const formMessage = (meta = {}) => ({
+            type: 'incoming',
+            meta: {
+                from: ['forms@example.com'],
+                contact_address: 'customer@example.com',
+                contact_header: 'Reply-To',
+                to: ['support@example.com'],
+                ...meta
+            }
+        })
 
-test('does not copy the selected original sender into CC', () => {
-    const message = {
-        type: 'incoming',
-        meta: {
-            from: ['forms@example.com'],
-            contact_address: 'customer@example.com',
-            to: ['support@example.com', 'customer@example.com'],
-            cc: ['customer@example.com', 'colleague@example.com']
-        }
-    }
-    expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']))
-        .toEqual({ to: ['customer@example.com'], cc: ['colleague@example.com'], bcc: [] })
+        test('replies to the selected original sender while preserving the actual From', () => {
+            const message = formMessage({ cc: ['colleague@example.com'] })
+            expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']))
+                .toEqual({ to: ['customer@example.com'], cc: ['colleague@example.com'], bcc: [] })
+            expect(message.meta.from).toEqual(['forms@example.com'])
+        })
+
+        test('does not copy the selected original sender into CC', () => {
+            const message = formMessage({
+                to: ['support@example.com', 'customer@example.com'],
+                cc: ['customer@example.com', 'colleague@example.com']
+            })
+            expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']))
+                .toEqual({ to: ['customer@example.com'], cc: ['colleague@example.com'], bcc: [] })
+        })
+
+        test('uses the selected original sender when From is empty', () => {
+            const message = formMessage({ from: [] })
+            expect(computeRecipientsFromMessage(message, 'other@example.com', ['support@example.com']).to)
+                .toEqual(['customer@example.com'])
+        })
+
+        test('never puts the actual From in TO or CC', () => {
+            const result = computeRecipientsFromMessage(formMessage(), 'customer@example.com', ['support@example.com'])
+            expect(result.to).not.toContain('forms@example.com')
+            expect(result.cc).not.toContain('forms@example.com')
+        })
+
+        test('keeps the conversation contact in CC when the header names someone else', () => {
+            const result = computeRecipientsFromMessage(formMessage(), 'earlier@example.com', ['support@example.com'])
+            expect(result).toEqual({ to: ['customer@example.com'], cc: ['earlier@example.com'], bcc: [] })
+        })
+
+        test('ignores the selected original sender on outgoing messages', () => {
+            const message = {
+                type: 'outgoing',
+                meta: { to: ['recipient@example.com'], contact_address: 'customer@example.com' }
+            }
+            expect(computeRecipientsFromMessage(message, 'customer@example.com', ['support@example.com']).to)
+                .toEqual(['recipient@example.com'])
+        })
+    })
 })
