@@ -32,9 +32,10 @@ import (
 )
 
 const (
-	defaultSessionLifetime = 9 * time.Hour
-	sessionKeyPrefix       = "session:"
-	userSessionKeyPrefix   = "user_sessions:"
+	defaultSessionLifetime    = 9 * time.Hour
+	maxSessionRefreshInterval = 24 * time.Hour
+	sessionKeyPrefix          = "session:"
+	userSessionKeyPrefix      = "user_sessions:"
 )
 
 var (
@@ -87,6 +88,7 @@ type Auth struct {
 	logger       *logf.Logger
 	rd           *redis.Client
 	oidcClient   *http.Client
+	now          func() time.Time
 }
 
 // New creates an Auth service with configured OIDC providers.
@@ -118,7 +120,7 @@ func New(cfg Config, i18n *i18n.I18n, rd *redis.Client, logger *logf.Logger, dia
 
 	st := sessredisstore.New(context.TODO(), rd)
 	st.SetPrefix(sessionKeyPrefix)
-	st.SetTTL(lifetime, false)
+	st.SetTTL(lifetime, true)
 	sess.UseStore(st)
 	sess.SetCookieHooks(simpleSessGetCookieCB, simpleSessSetCookieCB)
 
@@ -132,6 +134,7 @@ func New(cfg Config, i18n *i18n.I18n, rd *redis.Client, logger *logf.Logger, dia
 		logger:       logger,
 		rd:           rd,
 		oidcClient:   oidcClient,
+		now:          time.Now,
 	}
 	// Login retries discovery for providers that were unavailable at startup.
 	for _, provider := range cfg.Providers {
@@ -397,11 +400,12 @@ func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
 	}
 
 	if err := sess.SetMulti(map[string]any{
-		"id":         user.ID,
-		"indexed":    true,
-		"email":      user.Email,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
+		"id":           user.ID,
+		"indexed":      true,
+		"email":        user.Email,
+		"first_name":   user.FirstName,
+		"last_name":    user.LastName,
+		"refreshed_at": a.currentTime().Unix(),
 	}); err != nil {
 		a.logger.Error("error setting login session", "user_id", user.ID, "error", err)
 		return err
@@ -458,21 +462,66 @@ func (a *Auth) SetCSRFCookie(r *fastglue.Request) error {
 	defer a.sessionMu.RUnlock()
 
 	cookie := r.RequestCtx.Request.Header.Cookie("csrf_token")
-	if cookie == nil {
+	if len(cookie) == 0 {
 		token, err := generateCSRFToken()
 		if err != nil {
 			return err
 		}
-		var csrfCookie fasthttp.Cookie
-		csrfCookie.SetKey("csrf_token")
-		csrfCookie.SetValue(token)
-		csrfCookie.SetPath("/")
-		csrfCookie.SetSecure(a.cfg.SecureCookies)
-		csrfCookie.SetHTTPOnly(false)
-		r.RequestCtx.Response.Header.SetCookie(&csrfCookie)
+		a.writeCSRFCookie(r, token)
 		return nil
 	}
 	return nil
+}
+
+func (a *Auth) writeCSRFCookie(r *fastglue.Request, token string) {
+	var csrfCookie fasthttp.Cookie
+	csrfCookie.SetKey("csrf_token")
+	csrfCookie.SetValue(token)
+	csrfCookie.SetPath("/")
+	csrfCookie.SetMaxAge(int(a.cfg.SessionLifetime.Seconds()))
+	csrfCookie.SetSecure(a.cfg.SecureCookies)
+	csrfCookie.SetHTTPOnly(false)
+	csrfCookie.SetSameSite(fasthttp.CookieSameSiteLaxMode)
+	r.RequestCtx.Response.Header.SetCookie(&csrfCookie)
+}
+
+func (a *Auth) currentTime() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+func (a *Auth) sessionRefreshInterval() time.Duration {
+	interval := a.cfg.SessionLifetime / 2
+	if interval > maxSessionRefreshInterval {
+		interval = maxSessionRefreshInterval
+	}
+	if interval < time.Second {
+		interval = time.Second
+	}
+	return interval
+}
+
+// refreshSession slides the Redis TTL and persistent cookies forward so active agents stay logged in until explicit logout.
+func (a *Auth) refreshSession(r *fastglue.Request, sess *simplesessions.Session, userID int, nowUnix int64) {
+	sessKey := sessionKeyPrefix + sess.ID()
+	indexKey := userSessionKeyPrefix + strconv.Itoa(userID)
+	p := a.rd.TxPipeline()
+	p.HSet(r.RequestCtx, sessKey, "refreshed_at", nowUnix)
+	p.Expire(r.RequestCtx, sessKey, a.cfg.SessionLifetime)
+	p.ExpireNX(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
+	p.ExpireGT(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
+	if _, err := p.Exec(r.RequestCtx); err != nil {
+		a.logger.Warn("error refreshing sliding session TTL", "user_id", userID, "error", err)
+		return
+	}
+	if err := sess.WriteCookie(sess.ID()); err != nil {
+		a.logger.Warn("error refreshing session cookie", "user_id", userID, "error", err)
+	}
+	if csrf := r.RequestCtx.Request.Header.Cookie("csrf_token"); len(csrf) > 0 {
+		a.writeCSRFCookie(r, string(csrf))
+	}
 }
 
 // ValidateSession validates the session and returns the user.
@@ -488,23 +537,28 @@ func (a *Auth) ValidateSession(r *fastglue.Request) (models.User, error) {
 		return models.User{}, err
 	}
 
-	sessVals, err := sess.GetMulti("id", "email", "first_name", "last_name", "indexed")
+	sessVals, err := sess.GetMulti("id", "email", "first_name", "last_name", "indexed", "refreshed_at")
 	if err != nil {
 		a.logger.Error("error fetching session variables", "error", err)
 		return models.User{}, err
 	}
 
 	var (
-		userID, _    = sess.Int(sessVals["id"], nil)
-		email, _     = sess.String(sessVals["email"], nil)
-		firstName, _ = sess.String(sessVals["first_name"], nil)
-		lastName, _  = sess.String(sessVals["last_name"], nil)
+		userID, _      = sess.Int(sessVals["id"], nil)
+		email, _       = sess.String(sessVals["email"], nil)
+		firstName, _   = sess.String(sessVals["first_name"], nil)
+		lastName, _    = sess.String(sessVals["last_name"], nil)
+		refreshedAt, _ = sess.Int64(sessVals["refreshed_at"], nil)
 	)
 
 	if userID > 0 {
 		indexed, err := sess.Bool(sessVals["indexed"], nil /** err **/)
 		if err != nil || !indexed {
 			return models.User{}, simplesessions.ErrInvalidSession
+		}
+		nowUnix := a.currentTime().Unix()
+		if refreshedAt <= 0 || nowUnix-refreshedAt >= int64(a.sessionRefreshInterval().Seconds()) {
+			a.refreshSession(r, sess, userID, nowUnix)
 		}
 	}
 
@@ -659,7 +713,11 @@ func simpleSessSetCookieCB(c *http.Cookie, w any) error {
 
 	fc.SetKey(c.Name)
 	fc.SetValue(c.Value)
-	fc.SetPath(c.Path)
+	path := c.Path
+	if path == "" {
+		path = "/"
+	}
+	fc.SetPath(path)
 	fc.SetDomain(c.Domain)
 	fc.SetExpire(c.Expires)
 	fc.SetMaxAge(int(c.MaxAge))

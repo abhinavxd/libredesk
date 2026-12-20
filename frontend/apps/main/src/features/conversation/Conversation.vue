@@ -93,8 +93,101 @@
             >
               {{ t('conversation.summarize') }}
             </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="canSilenceSender && !isSenderSilenced"
+              :disabled="isSilencing"
+              @click="silenceDialogOpen = true"
+            >
+              {{ t('conversation.silenceSender') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-else-if="canSilenceSender && isSenderSilenced"
+              :disabled="isSilencing"
+              @click="confirmUnsilence"
+            >
+              {{ t('conversation.unsilenceSender') }}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+      </div>
+    </div>
+
+    <AlertDialog :open="silenceDialogOpen" @update:open="silenceDialogOpen = $event">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {{ t('conversation.silenceConfirmationTitle', { email: senderEmail }) }}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {{ t('conversation.silenceConfirmation', { email: senderEmail }) }}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{{ t('globals.messages.cancel') }}</AlertDialogCancel>
+          <AlertDialogAction :disabled="isSilencing" @click="confirmSilence">
+            {{ t('conversation.silenceConfirmAction') }}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <!-- Silence approval / status banner (shown when arriving from an external ?action=silence link) -->
+    <div
+      v-if="showSilencePendingBanner"
+      data-testid="silence-approval-banner"
+      class="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-3"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-start gap-2.5 min-w-[240px] flex-1">
+          <BellOff class="w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <div class="min-w-0">
+            <div class="text-sm font-semibold text-foreground break-words">
+              {{ t('conversation.silenceConfirmationTitle', { email: senderEmail }) }}
+            </div>
+            <p class="mt-0.5 text-xs text-muted-foreground">
+              {{ t('conversation.silenceBannerDescription', { email: senderEmail }) }}
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <Button size="sm" :disabled="isSilencing" @click="confirmSilenceFromBanner">
+            {{ t('conversation.silenceBannerApprove') }}
+          </Button>
+          <Button size="sm" variant="outline" :disabled="isSilencing" @click="dismissSilenceBanner">
+            {{ t('globals.messages.cancel') }}
+          </Button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-else-if="showSilenceConfirmedBanner"
+      data-testid="silence-confirmed-banner"
+      class="shrink-0 border-b border-border bg-muted/60 px-4 py-3"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-start gap-2.5 min-w-[260px] flex-1">
+          <BellOff class="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div class="min-w-0">
+            <div class="text-sm font-semibold text-foreground break-words">
+              {{ t('conversation.silenceBannerDoneTitle', { email: senderEmail }) }}
+            </div>
+            <p class="mt-0.5 text-xs text-muted-foreground">
+              {{ t('conversation.silenceBannerDoneDescription') }}
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <Button size="sm" variant="outline" @click="goToSilencedEmails">
+            {{ t('conversation.silenceBannerViewList') }}
+          </Button>
+          <Button size="sm" variant="outline" :disabled="isSilencing" @click="confirmUnsilenceFromBanner">
+            {{ t('conversation.unsilenceShort') }}
+          </Button>
+          <Button size="sm" variant="ghost" @click="dismissSilenceBanner">
+            {{ t('conversation.silenceBannerDismiss') }}
+          </Button>
+        </div>
       </div>
     </div>
 
@@ -110,10 +203,10 @@
 <script setup>
 const MOBILE_ICON_BUTTON_CLASS = 'w-11 h-11 lg:w-8 lg:h-8 p-0'
 
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
-import { Clock, MoreHorizontal, ChevronLeft, PanelRight, PanelRightClose } from 'lucide-vue-next'
+import { BellOff, Clock, MoreHorizontal, ChevronLeft, PanelRight, PanelRightClose } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useIsMobile } from '@shared-ui/composables'
 import {
@@ -125,6 +218,16 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@shared-ui/components/ui/dropdown-menu'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '@shared-ui/components/ui/alert-dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { formatMessageTimestamp } from '@shared-ui/utils/datetime.js'
 import { Button } from '@shared-ui/components/ui/button'
@@ -220,6 +323,122 @@ const summarize = async () => {
   } finally {
     isSummarizing.value = false
   }
+}
+
+const silenceDialogOpen = ref(false)
+const isSilencing = ref(false)
+const silenceBannerState = ref('')
+const senderEmail = computed(() => conversationStore.current?.contact?.email || '')
+const isSenderSilenced = computed(() => Boolean(conversationStore.current?.contact?.is_silenced))
+const canSilenceSender = computed(
+  () => Boolean(senderEmail.value) && userStore.can(perms.CONVERSATIONS_UPDATE_STATUS)
+)
+
+const clearSilenceQueryParam = () => {
+  if (route.query.action !== 'silence') return
+  const nextQuery = { ...route.query }
+  delete nextQuery.action
+  router.replace({ query: nextQuery })
+}
+
+watch(
+  [() => route.query.action, () => conversationStore.current?.uuid, () => isSenderSilenced.value],
+  ([action, uuid, silenced], [, prevUuid] = []) => {
+    if (!uuid) {
+      silenceBannerState.value = ''
+      return
+    }
+    if (uuid !== prevUuid) {
+      silenceBannerState.value = ''
+    }
+    if (action === 'silence') {
+      silenceBannerState.value = silenced ? 'confirmed' : 'pending'
+    } else if (silenceBannerState.value === 'pending') {
+      silenceBannerState.value = ''
+    }
+  },
+  { immediate: true }
+)
+
+const showSilencePendingBanner = computed(
+  () => canSilenceSender.value && !isSenderSilenced.value && silenceBannerState.value === 'pending'
+)
+const showSilenceConfirmedBanner = computed(
+  () => canSilenceSender.value && isSenderSilenced.value && silenceBannerState.value === 'confirmed'
+)
+
+const dismissSilenceBanner = () => {
+  silenceBannerState.value = ''
+  clearSilenceQueryParam()
+}
+
+const goToSilencedEmails = () => {
+  router.push('/admin/conversations/silenced-emails')
+}
+
+const confirmSilence = async () => {
+  const conversation = conversationStore.current
+  if (!conversation?.uuid || isSilencing.value) return
+  try {
+    isSilencing.value = true
+    const result = await conversationStore.silenceSender(conversation.uuid)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('conversation.silencedSuccess', { email: result?.email || senderEmail.value })
+    })
+    silenceDialogOpen.value = false
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isSilencing.value = false
+  }
+}
+
+const confirmSilenceFromBanner = async () => {
+  const conversation = conversationStore.current
+  if (!conversation?.uuid || isSilencing.value) return
+  try {
+    isSilencing.value = true
+    const result = await conversationStore.silenceSender(conversation.uuid)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('conversation.silencedSuccess', { email: result?.email || senderEmail.value })
+    })
+    silenceBannerState.value = 'confirmed'
+    clearSilenceQueryParam()
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isSilencing.value = false
+  }
+}
+
+const confirmUnsilence = async () => {
+  const conversation = conversationStore.current
+  if (!conversation?.uuid || isSilencing.value) return
+  try {
+    isSilencing.value = true
+    const result = await conversationStore.unsilenceSender(conversation.uuid)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('conversation.unsilencedSuccess', { email: result?.email || senderEmail.value })
+    })
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isSilencing.value = false
+  }
+}
+
+const confirmUnsilenceFromBanner = async () => {
+  await confirmUnsilence()
+  dismissSilenceBanner()
 }
 
 const handleUpdateStatus = (status) => {

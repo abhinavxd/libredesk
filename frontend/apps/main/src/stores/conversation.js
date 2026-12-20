@@ -706,6 +706,29 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  async function silenceSender (uuid) {
+    const response = await api.silenceConversationSender(uuid)
+    const result = response.data.data
+    if (conversation.data?.uuid === uuid) {
+      if (conversation.data.contact) {
+        conversation.data.contact.is_silenced = true
+      }
+      conversation.data.status = 'Closed'
+    }
+    mergeConversationUpdate({ uuid, status: 'Closed' })
+    fetchSidebarCounts({ force: true })
+    return result
+  }
+
+  async function unsilenceSender (uuid) {
+    const response = await api.unsilenceConversationSender(uuid)
+    const result = response.data.data
+    if (conversation.data?.uuid === uuid && conversation.data.contact) {
+      conversation.data.contact.is_silenced = false
+    }
+    return result
+  }
+
   function fetchNextConversations () {
     if (conversations.fetching || !conversations.hasMore) return
     fetchConversationsList(false, conversations.listType, conversations.teamID, conversations.listFilters, conversations.viewID, conversations.page + 1)
@@ -1453,6 +1476,8 @@ export const useConversationStore = defineStore('conversation', () => {
     removeDraft,
     hasDraft,
     deleteMessage,
+    silenceSender,
+    unsilenceSender,
     conversationHasDraft,
     conversationDraftPreview,
     getMediaPreview,

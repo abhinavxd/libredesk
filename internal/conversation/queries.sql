@@ -292,6 +292,7 @@ SELECT
    ct.last_active_at as "contact.last_active_at",
    ct.last_login_at as "contact.last_login_at",
    ct.external_user_id as "contact.external_user_id",
+   EXISTS(SELECT 1 FROM silenced_emails se WHERE se.email = LOWER(TRIM(COALESCE(ct.email, '')))) as "contact.is_silenced",
    (SELECT json_agg(json_build_object('channel', cci.channel, 'identifier', cci.identifier))
       FROM contact_channel_identities cci WHERE cci.contact_id = ct.id AND cci.retired_at IS NULL) as "contact.channel_identities",
    as_latest.first_response_deadline_at,
@@ -897,6 +898,34 @@ WHERE m.id = $1;
 
 -- name: delete-conversation
 DELETE FROM conversations WHERE uuid = $1;
+
+-- name: is-email-silenced
+SELECT EXISTS(SELECT 1 FROM silenced_emails WHERE email = $1);
+
+-- name: insert-silenced-email
+INSERT INTO silenced_emails (email, created_by)
+VALUES ($1, NULLIF($2, 0))
+ON CONFLICT (email) DO NOTHING;
+
+-- name: delete-silenced-email
+DELETE FROM silenced_emails WHERE email = $1;
+
+-- name: list-silenced-emails
+SELECT email, created_by, created_at
+FROM silenced_emails
+ORDER BY created_at DESC;
+
+-- name: get-open-conversation-uuids-by-email
+SELECT c.uuid::text
+FROM conversations c
+JOIN users u ON c.contact_id = u.id
+LEFT JOIN conversation_statuses s ON c.status_id = s.id
+WHERE LOWER(TRIM(COALESCE(u.email, ''))) = $1
+  AND COALESCE(s.name, '') <> 'Closed'
+ORDER BY c.id;
+
+-- name: ensure-tag-exists
+INSERT INTO tags (name) VALUES ($1) ON CONFLICT (name) DO NOTHING;
 
 -- MESSAGE queries.
 -- name: delete-message

@@ -368,6 +368,21 @@ const sendMessage = (uuid, data) =>
     }
   })
 const getConversation = (uuid) => http.get(`/api/v1/conversations/${uuid}`, { abortOnRoute: true })
+const silenceConversationSender = (uuid) => http.post(`/api/v1/conversations/${uuid}/silence`)
+const unsilenceConversationSender = (uuid) => http.delete(`/api/v1/conversations/${uuid}/silence`)
+const getSilencedEmails = () => http.get('/api/v1/silenced-emails', { abortOnRoute: true })
+const silenceEmailAddress = (email) =>
+  http.post(
+    '/api/v1/silenced-emails',
+    { email },
+    {
+      headers: {
+        'Content-Type': 'application/json'
+      }
+    }
+  )
+const unsilenceEmailAddress = (email) =>
+  http.delete('/api/v1/silenced-emails', { params: { email } })
 const getConversationTranscript = (uuid) =>
   http.get(`/api/v1/conversations/${uuid}/transcript`, { responseType: 'blob' })
 const getTranscriptTemplate = () =>
@@ -778,6 +793,11 @@ export default {
   toggleAutomationRule,
   deleteAutomationRule,
   createConversation,
+  silenceConversationSender,
+  unsilenceConversationSender,
+  getSilencedEmails,
+  silenceEmailAddress,
+  unsilenceEmailAddress,
   sendMessage,
   retryMessage,
   deleteMessage,

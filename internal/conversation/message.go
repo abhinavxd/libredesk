@@ -1731,6 +1731,12 @@ func (m *Manager) ProcessIncomingMessageHooks(message models.Message, isNewConve
 
 		conversation, err := m.GetConversation(0, conversationUUID, "")
 		if err == nil {
+			if conversation.Contact.IsSilenced {
+				if closeErr := m.AutoCloseSilencedConversation(conversation); closeErr != nil {
+					m.lo.Error("error auto-closing silenced conversation", "conversation_uuid", conversationUUID, "error", closeErr)
+				}
+				return nil
+			}
 			conversation.IncomingTo = recipients.To
 			m.webhookStore.TriggerEvent(wmodels.EventConversationCreated, conversation)
 			m.automation.EvaluateNewConversationRules(conversation)
@@ -1741,6 +1747,12 @@ func (m *Manager) ProcessIncomingMessageHooks(message models.Message, isNewConve
 	// Snapshot before reopening so previous_* filters see the pre-reopen state.
 	var previousValues map[string]string
 	if preReopen, err := m.GetConversation(0, conversationUUID, ""); err == nil {
+		if preReopen.Contact.IsSilenced {
+			if closeErr := m.AutoCloseSilencedConversation(preReopen); closeErr != nil {
+				m.lo.Error("error keeping silenced conversation closed", "conversation_uuid", conversationUUID, "error", closeErr)
+			}
+			return nil
+		}
 		previousValues = amodels.PreviousValues(preReopen)
 	}
 

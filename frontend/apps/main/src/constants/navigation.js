@@ -148,6 +148,12 @@ export const adminNavItems = [
         permission: 'shared_views:manage',
         isTitleKeyPlural: true,
         icon: 'Eye'
+      },
+      {
+        titleKey: 'admin.silencedEmails.title',
+        href: '/admin/conversations/silenced-emails',
+        permission: 'conversations:update_status',
+        icon: 'BellOff'
       }
     ]
   },
