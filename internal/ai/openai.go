@@ -57,6 +57,9 @@ Read today, tomorrow and other relative dates in the workspace time zone unless 
 // Endpoints (baseURL+model) that rejected max_tokens and require max_completion_tokens.
 var wantsMaxCompletionTokens sync.Map
 
+// messageContent is a reply's text. Some providers (Mistral with reasoning on) send a list of typed parts in place of a string.
+type messageContent string
+
 // OpenAIClient talks to any OpenAI-compatible API (base URL selects the host).
 type OpenAIClient struct {
 	cfg    models.ProviderConfig
@@ -70,7 +73,7 @@ type embeddingBatch struct{ start, end int }
 type chatCompletionResponse struct {
 	Choices []struct {
 		Message struct {
-			Content   string            `json:"content"`
+			Content   messageContent    `json:"content"`
 			ToolCalls []models.ToolCall `json:"tool_calls"`
 		} `json:"message"`
 	} `json:"choices"`
@@ -179,7 +182,7 @@ func (o *OpenAIClient) SendChatCompletion(ctx context.Context, payload models.Ch
 	}
 	o.lo.Debug("chat completion response", "model", model, "prompt_tokens", usage.PromptTokens, "completion_tokens", usage.CompletionTokens, "total_tokens", usage.TotalTokens)
 	return models.ChatCompletionResult{
-		Content:   parsed.Choices[0].Message.Content,
+		Content:   string(parsed.Choices[0].Message.Content),
 		ToolCalls: parsed.Choices[0].Message.ToolCalls,
 		Usage:     usage,
 	}, nil
@@ -381,6 +384,32 @@ func (o *OpenAIClient) doRequest(ctx context.Context, path string, bodyBytes []b
 	default:
 		return respBytes, 0, false, fmt.Errorf("provider API error: status %d: %s", resp.StatusCode, string(respBytes))
 	}
+}
+
+// UnmarshalJSON accepts a string, null, or a list of parts, keeping only the "text" parts so reasoning ("thinking") parts never reach the reply.
+func (c *messageContent) UnmarshalJSON(data []byte) error {
+	var text *string
+	if err := json.Unmarshal(data, &text); err == nil {
+		if text != nil {
+			*c = messageContent(*text)
+		}
+		return nil
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return fmt.Errorf("message content is neither a string nor a list of parts: %w", err)
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		if p.Type == "text" {
+			b.WriteString(p.Text)
+		}
+	}
+	*c = messageContent(b.String())
+	return nil
 }
 
 func backoffDelay(attempt int) time.Duration {

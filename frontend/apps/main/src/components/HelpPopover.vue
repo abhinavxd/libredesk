@@ -6,13 +6,16 @@
         variant="ghost"
         size="icon"
         class="size-7 text-muted-foreground"
-        :aria-label="$t('globals.terms.help')"
+        :title="label"
+        :aria-label="label || $t('globals.terms.help')"
       >
         <CircleHelp aria-hidden="true" />
       </Button>
     </PopoverTrigger>
     <PopoverContent align="start" class="w-[28rem] max-w-[calc(100vw-2rem)]">
-      <p class="text-xs leading-relaxed">{{ text }}</p>
+      <slot>
+        <p class="text-xs leading-relaxed">{{ text }}</p>
+      </slot>
     </PopoverContent>
   </Popover>
 </template>
@@ -23,9 +26,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@shared-ui/components/u
 import { CircleHelp } from 'lucide-vue-next'
 
 defineProps({
-  text: {
-    type: String,
-    required: true
-  }
+  text: String,
+  label: String
 })
 </script>

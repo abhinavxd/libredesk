@@ -1,6 +1,7 @@
 package contextlink
 
 import (
+	"bytes"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -167,10 +168,10 @@ func (m *Manager) Toggle(id int) (models.ContextLink, error) {
 	return result, nil
 }
 
-// GenerateURL builds the final URL for a context link by substituting template
-// variables and optionally generating an AES-256-GCM encrypted token.
-func (m *Manager) GenerateURL(link models.ContextLink, contact convmodels.ConversationContact, conversationUUID string, agent authmodels.User) (string, error) {
+// GenerateURL fills in context link variables and generates an encrypted token when requested.
+func (m *Manager) GenerateURL(link models.ContextLink, conv *convmodels.Conversation, agent authmodels.User) (string, error) {
 	u := link.URLTemplate
+	contact := conv.Contact
 
 	// Substitute plain template variables with URL-encoded values.
 	replacements := map[string]string{
@@ -181,8 +182,11 @@ func (m *Manager) GenerateURL(link models.ContextLink, contact convmodels.Conver
 		"{{contact_id}}":         fmt.Sprintf("%d", contact.ID),
 		"{{first_name}}":         url.QueryEscape(contact.FirstName),
 		"{{last_name}}":          url.QueryEscape(contact.LastName),
-		"{{conversation_uuid}}":  conversationUUID,
+		"{{conversation_uuid}}":  conv.UUID,
 	}
+	addCustomAttributes(replacements, "contact", contact.CustomAttributes)
+	addCustomAttributes(replacements, "conversation", conv.CustomAttributes)
+
 	for placeholder, value := range replacements {
 		u = strings.ReplaceAll(u, placeholder, value)
 	}
@@ -204,7 +208,7 @@ func (m *Manager) GenerateURL(link models.ContextLink, contact convmodels.Conver
 			"contact_id":         contact.ID,
 			"first_name":         contact.FirstName,
 			"last_name":          contact.LastName,
-			"conversation_uuid":  conversationUUID,
+			"conversation_uuid":  conv.UUID,
 			"agent_id":           agent.ID,
 			"agent_email":        agent.Email,
 			"iat":                now.Unix(),
@@ -256,6 +260,23 @@ func (m *Manager) decryptLinks(links []models.ContextLink) {
 	for i := range links {
 		if err := m.decryptLink(&links[i]); err != nil {
 			continue
+		}
+	}
+}
+
+// addCustomAttributes keeps contact and conversation keys separate and preserves numeric IDs as written.
+func addCustomAttributes(replacements map[string]string, owner string, raw json.RawMessage) {
+	var attrs map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&attrs); err != nil {
+		return
+	}
+
+	for key, value := range attrs {
+		switch value.(type) {
+		case string, json.Number, bool:
+			replacements["{{"+owner+".custom_attributes."+key+"}}"] = url.QueryEscape(fmt.Sprint(value))
 		}
 	}
 }

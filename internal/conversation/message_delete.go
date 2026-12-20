@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 )
 
 // DeletePrivateMessage soft-deletes a private note, unlinks its media for GC, and returns the tombstone text. A senderID of 0 skips the author check.
@@ -30,5 +31,6 @@ func (m *Manager) DeletePrivateMessage(conversationUUID, messageUUID string, sen
 	if previewUpdated {
 		m.BroadcastConversationUpdate(conversationUUID, map[string]any{"last_message": deletedPreview})
 	}
+	m.sendMessageWebhook(wmodels.EventMessageDeleted, messageUUID)
 	return deletedPreview, nil
 }

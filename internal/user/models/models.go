@@ -99,8 +99,9 @@ type User struct {
 
 // ChannelIdentity is a per-channel identifier (e.g. a WhatsApp phone) linked to a contact.
 type ChannelIdentity struct {
-	Channel    string `db:"channel" json:"channel"`
-	Identifier string `db:"identifier" json:"identifier"`
+	Channel           string         `db:"channel" json:"channel"`
+	Identifier        string         `db:"identifier" json:"identifier"`
+	ChannelAccountIDs pq.StringArray `db:"channel_account_ids" json:"channel_account_ids,omitempty"`
 }
 
 type ChannelIdentities []ChannelIdentity

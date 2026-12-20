@@ -1,6 +1,7 @@
 /* eslint-env node */
 import { defineConfig } from 'cypress'
 import { start, control } from './cypress/support/metaMock.mjs'
+import { nextCode } from './cypress/support/totp.mjs'
 
 const metaMockPort = Number(process.env.META_MOCK_PORT) || 9099
 
@@ -21,7 +22,8 @@ export default defineConfig({
         'metaMock:putTemplate': control.putTemplate,
         'metaMock:setTemplateStatus': control.setTemplateStatus,
         'metaMock:putMedia': control.putMedia,
-        'metaMock:sign': control.sign
+        'metaMock:sign': control.sign,
+        totpCode: nextCode
       })
     }
   },

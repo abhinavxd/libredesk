@@ -12,7 +12,9 @@ export function computeRecipientsFromMessage (message, contactEmail, ownedAddres
 
     // Build TO field
     const toList = isIncoming
-        ? meta.from && meta.from.length
+        ? meta.contact_address
+            ? [meta.contact_address]
+            : meta.from && meta.from.length
             ? meta.from
             : contactEmail
                 ? [contactEmail]
@@ -44,14 +46,20 @@ export function computeRecipientsFromMessage (message, contactEmail, ownedAddres
     const inboxAddresses = (Array.isArray(ownedAddresses) ? ownedAddresses : [ownedAddresses])
         .filter(Boolean)
         .map(e => e.toLowerCase())
-    const clean = list =>
-        Array.from(new Set(list.filter(email =>
-            email && !inboxAddresses.includes(stripConvUUID(email).toLowerCase())
-        )))
+    // Drops inbox addresses and duplicates, comparing addresses without case. The first spelling wins.
+    const clean = (list, taken = new Set()) => list.filter(email => {
+        if (!email) return false
+        const key = email.toLowerCase()
+        if (taken.has(key) || inboxAddresses.includes(stripConvUUID(key))) return false
+        taken.add(key)
+        return true
+    })
 
+    const taken = new Set()
+    const to = clean(toList, taken)
     return {
-        to: clean(toList),
-        cc: clean(ccList),
+        to,
+        cc: clean(ccList, taken),
         // BCC stays empty user is supposed to add it manually.
         bcc: [],
     }

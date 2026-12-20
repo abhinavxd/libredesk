@@ -60,6 +60,7 @@ type Engine struct {
 	closedMu                sync.RWMutex
 	wg                      sync.WaitGroup
 	timeTriggerLookbackDays int
+	businessHoursChecker    func(int, time.Time) (bool, error)
 
 	suppressed   map[string]int
 	suppressedMu sync.Mutex
@@ -117,6 +118,10 @@ func (e *Engine) SetConversationStore(store conversationStore) {
 // SetSystemUserID sets the system user ID used to identify events raised by automation actions.
 func (e *Engine) SetSystemUserID(id int) {
 	e.systemUserID = id
+}
+
+func (e *Engine) SetBusinessHoursChecker(check func(int, time.Time) (bool, error)) {
+	e.businessHoursChecker = check
 }
 
 // ReloadRules reloads automation rules from DB.
@@ -253,15 +258,18 @@ func (e *Engine) CreateRule(rule models.RuleRecord) (models.RuleRecord, error) {
 	return result, nil
 }
 
-// DeleteRule deletes a rule by ID.
-func (e *Engine) DeleteRule(id int) error {
-	if _, err := e.q.DeleteRule.Exec(id); err != nil {
+// DeleteRule returns the name of the rule removed by this request.
+func (e *Engine) DeleteRule(id int) (string, error) {
+	var name string
+	if err := e.q.DeleteRule.Get(&name, id); err != nil {
+		if err == sql.ErrNoRows {
+			return "", envelope.NewError(envelope.InputError, e.i18n.T("validation.notFoundRule"), nil)
+		}
 		e.lo.Error("error deleting rule", "error", err)
-		return envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return "", envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	// Reload rules.
 	e.ReloadRules()
-	return nil
+	return name, nil
 }
 
 // UpdateRuleWeights updates the weights of the automation rules.
@@ -277,15 +285,19 @@ func (e *Engine) UpdateRuleWeights(weights map[int]int) error {
 	return nil
 }
 
-// UpdateRuleExecutionMode updates the execution mode for a type of rule.
-func (e *Engine) UpdateRuleExecutionMode(ruleType, mode string) error {
-	if _, err := e.q.UpdateRuleExecutionMode.Exec(ruleType, mode); err != nil {
+// UpdateRuleExecutionMode reports whether any rule switched to the requested mode.
+func (e *Engine) UpdateRuleExecutionMode(ruleType, mode string) (bool, error) {
+	res, err := e.q.UpdateRuleExecutionMode.Exec(ruleType, mode)
+	if err != nil {
 		e.lo.Error("error updating rule execution mode", "error", err)
-		return envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return false, envelope.NewError(envelope.GeneralError, e.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	// Reload rules.
+	rows, _ := res.RowsAffected()
+	if rows == 0 {
+		return false, nil
+	}
 	e.ReloadRules()
-	return nil
+	return true, nil
 }
 
 // EvaluateNewConversationRules enqueues a new conversation for rule evaluation.

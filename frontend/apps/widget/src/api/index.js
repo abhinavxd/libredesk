@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { getCaptchaToken, isCaptchaProvider } from '@widget/utils/captcha.js'
 
 let _sessionToken = ''
 let _visitorToken = ''
@@ -24,9 +25,10 @@ export function setVisitorToken(token) {
   postToParent({ type: 'STORE_VISITOR_TOKEN', token })
 }
 
-export function clearVisitorToken() {
+export function clearVisitorToken(token) {
+  if (!token || token !== _visitorToken) return
   _visitorToken = ''
-  postToParent({ type: 'CLEAR_VISITOR_TOKEN' })
+  postToParent({ type: 'CLEAR_VISITOR_TOKEN', token })
 }
 
 export function getVisitorToken() {
@@ -47,9 +49,10 @@ export function registerStores(stores) {
 function handleSessionExpired() {
   if (!_stores) return
   const { userStore, chatStore, widgetStore } = _stores
+  const token = _sessionToken
   userStore.clearSessionToken()
-  clearVisitorToken()
-  postToParent({ type: 'CLEAR_SESSION_TOKEN' })
+  clearVisitorToken(_visitorToken)
+  postToParent({ type: 'CLEAR_SESSION_TOKEN', token })
   chatStore.setCurrentConversation(null)
   chatStore.conversations = null
   widgetStore.closeWidget()
@@ -108,7 +111,7 @@ http.interceptors.request.use((request) => {
 http.interceptors.response.use(
   (response) => {
     if (response.headers['x-libredesk-clear-visitor']) {
-      clearVisitorToken()
+      clearVisitorToken(response.config.headers['X-Libredesk-Visitor-Token'])
     }
     return response
   },
@@ -132,7 +135,20 @@ const getLanguage = (lang) => http.get(`/api/v1/lang/${lang}`)
 const getAvailableLanguages = () => http.get('/api/v1/lang')
 const exchangeJWTForSession = (jwt) => http.post('/api/v1/widget/chat/auth/exchange', { jwt })
 const getAuthMe = () => http.get('/api/v1/widget/chat/auth/me')
-const initChatConversation = (data) => http.post('/api/v1/widget/chat/conversations/init', data)
+const initChatConversation = async (data) => {
+  const config = _stores?.widgetStore.config
+  if (isCaptchaProvider(config?.captcha_provider) && _stores.userStore.isVisitor) {
+    // A failed check sends an empty token, and the server replies with the translated error.
+    const token = await getCaptchaToken(config.captcha_provider, config.captcha_site_key).catch(
+      (error) => {
+        if (error.name === 'AbortError') throw error
+        return ''
+      }
+    )
+    data = { ...data, captcha_token: token }
+  }
+  return http.post('/api/v1/widget/chat/conversations/init', data)
+}
 const getChatConversations = () => http.get('/api/v1/widget/chat/conversations')
 const getChatConversation = (uuid) => http.get(`/api/v1/widget/chat/conversations/${uuid}`)
 const downloadTranscript = (uuid) =>

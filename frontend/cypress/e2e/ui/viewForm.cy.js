@@ -26,6 +26,8 @@ const condition = (groupIndex, rowIndex, field, operator, value) => {
 
 const awaitFocusedName = () => {
   dialog().should('be.visible')
+  // Radix measures the dropdown against the trigger, whose width changes during the dialog animation.
+  dialog().should(([el]) => expect(el.getAnimations()).to.be.empty)
   dialog().find('input[name="name"]').should('be.focused')
 }
 
@@ -287,6 +289,26 @@ describe('User view form', () => {
       expect(body.data.find((v) => v.id === viewId).name, 'stored name').to.eq(renamedView)
     })
     cy.contains('button', renamedView).should('exist')
+  })
+
+  it('keeps the duration when switching rolling operators and reopening a personal view', () => {
+    cy.intercept('PUT', `**/api/v1/views/me/${viewId}`).as('updateView')
+    openEditDialog(renamedView)
+    condition(0, 0, /^Last customer message at$/, /^within the last$/)
+    row(0, 0).find('[data-cy="filter-value"] input').type('1h30m')
+    condition(0, 1, /^Next SLA deadline$/, /^older than$/)
+    row(0, 1).find('[data-cy="filter-value"] input').type('30m')
+    pick(0, 1, 'operator', /^within the next$/)
+    row(0, 1).find('[data-cy="filter-value"] input').should('have.value', '30m')
+    save()
+
+    cy.wait('@updateView').its('response.statusCode').should('eq', 200)
+    openEditDialog(renamedView)
+    row(0, 0).find('[data-cy="filter-field"]').should('contain.text', 'Last customer message at')
+    row(0, 0).find('[data-cy="filter-operator"]').should('contain.text', 'within the last')
+    row(0, 0).find('[data-cy="filter-value"] input').should('have.value', '1h30m')
+    row(0, 1).find('[data-cy="filter-operator"]').should('contain.text', 'within the next')
+    row(0, 1).find('[data-cy="filter-value"] input').should('have.value', '30m')
   })
 
   it('deletes the view from the sidebar', () => {

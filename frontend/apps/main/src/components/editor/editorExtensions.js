@@ -80,6 +80,18 @@ const CustomLink = Link.extend({
         }
       }
     }
+  },
+
+  // Blank out {{ }} at equal length so names like Contact.Email are not linked and match positions stay correct.
+  addPasteRules() {
+    return this.parent().map((rule) => ({
+      ...rule,
+      find: (text, event) =>
+        rule.find(
+          text.replace(/\{\{.*?\}\}/gs, (expression) => ' '.repeat(expression.length)),
+          event
+        )
+    }))
   }
 })
 

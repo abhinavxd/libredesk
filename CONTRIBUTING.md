@@ -1,27 +1,43 @@
 # Contributing to libredesk
 
-Thanks for your interest in contributing to libredesk.
+> [!IMPORTANT]
+> **December 2026**: libredesk no longer accepts code contributions. Pull requests that change code are closed automatically.
 
-## Before you start
+## Bug reports
 
+* Use the bug report issue template and give clear steps to reproduce the bug.
+* Search the existing issues first to avoid duplicates.
+* Issues without enough information to reproduce a bug may be closed.
+
+## Feature requests
+
+* Open an issue that describes the feature in detail.
 * New features need clear user demand or a demonstrated practical need. An idea sounding useful or being easy to generate with AI isn't enough reason to add it.
-* All contributions should align with the project's scope, goals, and technical direction.
-* Bug fixes and documentation improvements can go straight to a PR without prior discussion.
-* New features and larger changes should start with an issue before implementation.
-* Keep changes focused on a single concern wherever possible.
-* For translations, please contribute through [Crowdin](https://crowdin.com/project/libredesk) instead of opening PRs for translation changes.
+* Every feature adds code that needs ongoing maintenance and support.
+* Whether a request fits the project's scope, goals, and technical direction is up to the maintainers.
+* A feature listed in [ROADMAP.md](./ROADMAP.md) has no delivery date, and the order of work can change.
 
-## Pull requests
+## Translations
 
-Every feature adds code that needs ongoing maintenance and support. Avoiding feature bloat helps keep libredesk usable and maintainable as it grows.
+Contribute translations through [Crowdin](https://crowdin.com/project/libredesk).
 
-Reviewing a PR can take more time than writing it. Maintainers need to understand the code and check its effects on existing behavior. Changes must follow existing conventions and account for their effects on performance, usability, and stability.
+## Documentation
 
-A working implementation alone doesn't guarantee that a change belongs in libredesk. Whether a PR is accepted, and on what timeline, is ultimately up to the maintainers. Discussing larger changes first helps avoid spending time on work the project cannot accept.
+Send documentation changes as pull requests to the [docs repo](https://github.com/abhinavxd/docs.libredesk.io).
 
-Before opening a pull request, please follow these guidelines:
+## Why code contributions are closed
 
-1. Open an issue before implementing a new feature or larger change. Explain the problem, who needs the change, and how you plan to implement it, including relevant technical details. The change may already be in progress or fall outside the project's direction.
-2. Keep PRs small and focused on a single concern. Smaller PRs are easier to review and test thoroughly. Bundling multiple features into one PR is strongly discouraged.
+With AI tools, writing code takes much less time than it used to. Reviewing it takes as long as before. A maintainer still has to read a PR line by line, understand it, and check its effects on existing behavior, performance, usability, and stability.
 
-Thanks for helping keep libredesk focused and maintainable.
+For most changes, a maintainer who knows the codebase can write the change in less time than it takes to understand someone else's version of it.
+
+A clear bug report or a well-explained feature request now helps the project more than a patch.
+
+## Code of conduct
+
+libredesk is free software. **Please remember, FOSS project maintainers owe you nothing**, including their time in responding to your messages or providing free customer support. If you want to be heard, please be respectful and establish goodwill.
+
+* Be polite. Rude, aggressive, or sarcastic messages may be removed.
+* Please do not demand. How badly you want a feature or fix has no effect on whether or when it gets built.
+* Read the [docs](https://docs.libredesk.io) and search the existing issues before asking a question. Questions already answered there may be closed.
+* If these are unacceptable to you, you don't have to use libredesk, or you can fork it and change it to your liking under the terms of the license.

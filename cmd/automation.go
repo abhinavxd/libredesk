@@ -1,8 +1,14 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	amodels "github.com/abhinavxd/libredesk/internal/automation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/valyala/fasthttp"
@@ -49,6 +55,14 @@ func handleToggleAutomationRule(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	toggleKey := "activityLog.automationRuleDisabled"
+	if toggledRule.Enabled {
+		toggleKey = "activityLog.automationRuleEnabled"
+	}
+	app.activityLog.Record(almodels.AutomationRuleUpdated, activityActor(r), almodels.TargetAutomationRule, id, toggleKey,
+		"name", toggledRule.Name,
+		"id", fmt.Sprintf("#%d", id))
 	return r.SendEnvelope(toggledRule)
 }
 
@@ -67,10 +81,18 @@ func handleUpdateAutomationRule(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 
+	before, err := app.automation.GetRule(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	updatedRule, err := app.automation.UpdateRule(id, rule)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	logAutomationRuleChanges(r, before, updatedRule)
+
 	return r.SendEnvelope(updatedRule)
 }
 
@@ -100,9 +122,15 @@ func handleDeleteAutomationRule(r *fastglue.Request) error {
 	if err != nil || id == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
-	if err = app.automation.DeleteRule(id); err != nil {
+	name, err := app.automation.DeleteRule(id)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	app.activityLog.Record(almodels.AutomationRuleDeleted, activityActor(r), almodels.TargetAutomationRule, id, "activityLog.automationRuleDeleted",
+		"name", name,
+		"id", fmt.Sprintf("#%d", id))
+
 	return r.SendEnvelope(true)
 }
 
@@ -137,9 +165,95 @@ func handleUpdateAutomationRuleExecutionMode(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("automation.invalidRuleExecutionMode"), nil, envelope.InputError)
 	}
 
-	// Only new conversation rules can be updated as they are the only ones that have execution mode.
-	if err := app.automation.UpdateRuleExecutionMode(amodels.RuleTypeNewConversation, req.Mode); err != nil {
+	changed, err := app.automation.UpdateRuleExecutionMode(amodels.RuleTypeNewConversation, req.Mode)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	if changed {
+		// Only rules using the opposite mode are updated.
+		oldMode := amodels.ExecutionModeAll
+		if req.Mode == amodels.ExecutionModeAll {
+			oldMode = amodels.ExecutionModeFirstMatch
+		}
+		app.activityLog.Record(almodels.AutomationRuleUpdated, activityActor(r), almodels.TargetAutomationRule, 0 /** target_model_id **/, "activityLog.automationExecutionModeChanged",
+			"old", executionModeLabel(app, oldMode),
+			"new", executionModeLabel(app, req.Mode))
+	}
+
 	return r.SendEnvelope(true)
+}
+
+// logAutomationRuleChanges records the name, events, conditions and actions that differ between two versions of a rule.
+func logAutomationRuleChanges(r *fastglue.Request, before, after amodels.RuleRecord) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	beforeConditions, beforeActions, beforeMatch := describeRules(before.Rules)
+	afterConditions, afterActions, afterMatch := describeRules(after.Rules)
+
+	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Value(app.i18n.T("globals.terms.type"), before.Type, after.Type)
+	changes.Secret(app.i18n.T("globals.terms.description"), before.Description, after.Description)
+	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	changes.List(app.i18n.Tc("globals.terms.event", 2), before.Events, after.Events)
+	conditions := app.i18n.Tc("globals.terms.condition", 2)
+	actions := app.i18n.Tc("globals.terms.action", 2)
+	// List compares membership, so grouping, case sensitivity and action order need separate checks.
+	n := changes.Len()
+	changes.List(conditions, beforeConditions, afterConditions)
+	if changes.Len() == n {
+		changes.SecretChanged(conditions, !reflect.DeepEqual(beforeMatch, afterMatch))
+	}
+	n = changes.Len()
+	changes.List(actions, beforeActions, afterActions)
+	if changes.Len() == n {
+		changes.SecretChanged(actions, !slices.Equal(beforeActions, afterActions))
+	}
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.AutomationRuleUpdated, activityActor(r), almodels.TargetAutomationRule, after.ID, "activityLog.automationRuleUpdated",
+		"name", after.Name,
+		"id", fmt.Sprintf("#%d", after.ID),
+		"changes", changes.String())
+}
+
+// executionModeLabel returns the label the automation settings page shows for an execution mode.
+func executionModeLabel(app *App, mode string) string {
+	switch mode {
+	case amodels.ExecutionModeAll:
+		return app.i18n.T("admin.automation.executeAllMatchingRules")
+	case amodels.ExecutionModeFirstMatch:
+		return app.i18n.T("admin.automation.executeFirstMatchingRule")
+	}
+	return mode
+}
+
+// describeRules separates the displayed values from grouping and case sensitivity that the lists omit.
+func describeRules(raw json.RawMessage) (conditions, actions []string, matching []amodels.Rule) {
+	if err := json.Unmarshal(raw, &matching); err != nil {
+		return nil, nil, nil
+	}
+	for i, rule := range matching {
+		matching[i].Actions = nil
+		for _, group := range rule.Groups {
+			for _, c := range group.Rules {
+				conditions = append(conditions, strings.TrimSpace(c.Field+" "+c.Operator+" "+c.Value))
+			}
+		}
+		for _, a := range rule.Actions {
+			parts := append([]string{a.Type}, a.Value...)
+			parts = append(parts, a.Recipients...)
+			if a.Subject != "" {
+				parts = append(parts, a.Subject)
+			}
+			if a.Message != "" {
+				parts = append(parts, a.Message)
+			}
+			actions = append(actions, strings.Join(parts, " "))
+		}
+	}
+	return conditions, actions, matching
 }

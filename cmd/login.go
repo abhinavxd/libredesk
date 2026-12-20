@@ -1,9 +1,11 @@
 package main
 
 import (
+	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
+	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -17,19 +19,11 @@ type loginRequest struct {
 func handleLogin(r *fastglue.Request) error {
 	var (
 		app      = r.Context.(*App)
-		ip       = httputil.ClientIP(r.RequestCtx, app.clientIPHeader)
 		loginReq loginRequest
 	)
 
-	if localLoginDisabledInConfig() {
-		oidcProviders, err := app.oidc.GetAll()
-		if err != nil {
-			return sendErrorEnvelope(r, err)
-		}
-		if !isLocalLoginEnabled(oidcProviders) {
-			return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("auth.localLoginDisabled"), nil, envelope.PermissionError)
-		}
-		app.lo.Warn("local login is disabled in config but no OIDC provider is enabled, allowing password login")
+	if err := checkLocalLogin(app); err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 
 	// Decode JSON request.
@@ -49,36 +43,50 @@ func handleLogin(r *fastglue.Request) error {
 
 	// Check if user is enabled.
 	if !user.Enabled {
+		app.lo.Warn("password login rejected: account disabled", "user_id", user.ID)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("user.accountDisabled"), nil))
 	}
 
-	if err := app.auth.SaveSession(amodels.User{
-		ID:        user.ID,
-		Email:     user.Email.String,
-		FirstName: user.FirstName,
-		LastName:  user.LastName,
-	}, r); err != nil {
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
-	// Set CSRF cookie if not already set.
-	if err := app.auth.SetCSRFCookie(r); err != nil {
-		app.lo.Error("error setting csrf cookie", "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
-
-	// Update last login time.
-	if err := app.user.UpdateLastLoginAt(user.ID); err != nil {
+	status, err := app.twoFactor.Status(user.ID)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	// The session starts only after the code check, or after authenticator setup when two-factor is required and the agent has none.
+	if status.Enabled || app.requireTwoFactor.Load() {
+		if err := app.auth.BeginPendingLogin(r, auth_.PendingLogin{UserID: user.ID, CredentialHash: credentialHash(user.Password.String)}); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
+		return r.SendEnvelope(map[string]bool{"two_factor_required": status.Enabled, "two_factor_setup_required": !status.Enabled})
+	}
+	return completeLogin(r, user)
+}
 
+func completeLogin(r *fastglue.Request, user models.User) error {
+	if err := startLoginSession(r, user); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
+	return r.SendEnvelope(user)
+}
+
+// startLoginSession creates the session and CSRF cookie and records the login.
+func startLoginSession(r *fastglue.Request, user models.User) error {
+	app := r.Context.(*App)
+	if err := app.auth.SaveSession(amodels.User{ID: user.ID, Email: user.Email.String, FirstName: user.FirstName, LastName: user.LastName}, r); err != nil {
+		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := app.auth.SetCSRFCookie(r); err != nil {
+		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := app.user.UpdateLastLoginAt(user.ID); err != nil {
+		return err
+	}
 	app.user.InvalidateAgentCache(user.ID)
-
-	// Insert activity log.
-	if err := app.activityLog.Login(user.ID, user.Email.String, ip); err != nil {
+	if err := app.activityLog.Login(user.ID, user.Email.String, httputil.ClientIP(r.RequestCtx, app.clientIPHeader)); err != nil {
 		app.lo.Error("error creating login activity log", "error", err)
 	}
-
-	return r.SendEnvelope(user)
+	return nil
 }
 
 // handleLogout logs out the user and redirects to the dashboard.
@@ -99,4 +107,20 @@ func handleLogout(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 	return r.SendEnvelope(true)
+}
+
+// checkLocalLogin allows password login when no enabled SSO provider can handle sign-in.
+func checkLocalLogin(app *App) error {
+	if !localLoginDisabledInConfig() {
+		return nil
+	}
+	providers, err := app.oidc.GetAll()
+	if err != nil {
+		return err
+	}
+	if !isLocalLoginEnabled(providers) {
+		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.localLoginDisabled"), nil)
+	}
+	app.lo.Warn("local login is disabled in config but no OIDC provider is enabled, allowing password login")
+	return nil
 }

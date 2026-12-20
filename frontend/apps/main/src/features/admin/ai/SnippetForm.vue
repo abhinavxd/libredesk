@@ -1,5 +1,15 @@
 <template>
   <form @submit="onSubmit" novalidate class="space-y-6 w-full">
+    <FormField v-slot="{ componentField, handleChange }" name="enabled">
+      <FormItem>
+        <SwitchField
+          :title="t('globals.terms.enabled')"
+          :checked="componentField.modelValue"
+          @update:checked="handleChange"
+        />
+      </FormItem>
+    </FormField>
+
     <FormField v-slot="{ componentField }" name="title">
       <FormItem>
         <FormLabel>{{ t('globals.terms.title') }}</FormLabel>
@@ -22,16 +32,6 @@
         </FormControl>
         <FormDescription>{{ t('admin.ai.snippet.contentHint') }}</FormDescription>
         <FormMessage />
-      </FormItem>
-    </FormField>
-
-    <FormField v-slot="{ componentField, handleChange }" name="enabled">
-      <FormItem>
-        <SwitchField
-          :title="t('globals.terms.enabled')"
-          :checked="componentField.modelValue"
-          @update:checked="handleChange"
-        />
       </FormItem>
     </FormField>
 

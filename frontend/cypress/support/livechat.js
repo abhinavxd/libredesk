@@ -383,6 +383,7 @@ const FORM_SECTION_TAB = {
 }
 
 const SECTION_ID = {
+  Options: 'options',
   General: 'basics',
   'Conversation continuity email inbox': 'continuity',
   Theme: 'appearance',
@@ -426,12 +427,14 @@ Cypress.Commands.add('editBrandingTheme', (label) =>
   cy.get('form').find('[role="tab"]').filter(':visible').contains(label).click()
 )
 
+// Match the switch by its accessible label even when the title includes a help button.
+const switchForLabel = ($label) => cy.get(`button[role="switch"][aria-labelledby="${$label.attr('id')}"]`)
+
 Cypress.Commands.add('switchField', (title) =>
   cy
     .get('form')
     .contains('p:visible', new RegExp(`^\\s*${title}\\s*$`))
-    .parent()
-    .find('button[role="switch"]')
+    .then(switchForLabel)
 )
 
 // Switch labels and audience tabs repeat across sections, so these scope by section.
@@ -440,16 +443,14 @@ Cypress.Commands.add('switchFieldIn', (section, title) =>
   cy
     .inboxSection(section)
     .contains('p', new RegExp(`^\\s*${title}\\s*$`))
-    .parent()
-    .find('button[role="switch"]')
+    .then(switchForLabel)
 )
 
 Cypress.Commands.add('audienceSwitch', (audience, title) =>
   cy
     .get(`[data-audience="${audience}"]`)
     .contains('p', new RegExp(`^\\s*${title}\\s*$`))
-    .parent()
-    .find('button[role="switch"]')
+    .then(switchForLabel)
 )
 
 Cypress.Commands.add('audienceTab', (section, label) =>

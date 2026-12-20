@@ -1,0 +1,19 @@
+[
+  {"field": "channel", "operator": "equals", "value": "whatsapp"},
+  {"field": "status_category", "operator": "equals", "value": "open"},
+  {"field": "contact_country", "operator": "equals", "value": "JP"},
+  {"field": "contact_external_id", "operator": "equals", "value": "customer-123"},
+  {"field": "contact_phone", "operator": "starts with", "value": "987"},
+  {"field": "contact_type", "operator": "equals", "value": "contact"},
+  {"field": "within_business_hours", "operator": "equals", "value": "false"},
+  {"field": "hours_waiting", "operator": "greater than", "value": "1h15m"},
+  {"field": "hours_since_last_message", "operator": "greater than", "value": "24h"},
+  {"field": "hours_since_last_incoming", "operator": "greater than", "value": "2h"},
+  {"field": "hours_since_last_activity", "operator": "less than", "value": "45m"},
+  {"field": "last_message_sender", "operator": "equals", "value": "contact"},
+  {"field": "sla_policy", "operator": "equals", "value": "7"},
+  {"field": "sla_breached", "operator": "equals", "value": "true"},
+  {"field": "hours_until_sla_deadline", "operator": "less than", "value": "1h"},
+  {"field": "csat_rating", "operator": "less than", "value": "3"},
+  {"field": "csat_feedback", "operator": "contains", "value": "HELP"}
+]

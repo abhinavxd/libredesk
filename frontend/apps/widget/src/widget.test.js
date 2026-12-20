@@ -24,6 +24,19 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+test.each(['session', 'visitor'])('late expiry only clears the matching %s cookie', (kind) => {
+  const source = {}
+  widget.iframe = { contentWindow: source }
+  const name = widget.getCookieName(kind)
+  const type = kind === 'visitor' ? 'CLEAR_VISITOR_TOKEN' : 'CLEAR_SESSION_TOKEN'
+  const expire = (token) => widget.handleMessage({ source, origin: window.location.origin, data: { type, token } })
+  widget.setCookie(name, 'new')
+  expire('old')
+  expect(widget.getCookie(name)).toBe('new')
+  expire('new')
+  expect(widget.getCookie(name)).toBeNull()
+})
+
 describe('campaign navigation', () => {
   const deliver = (url, pageGeneration = widget.campaignPageGeneration) => {
     const contentWindow = {}

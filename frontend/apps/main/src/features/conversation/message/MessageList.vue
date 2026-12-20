@@ -27,6 +27,7 @@
                 :direction="row.message.type"
                 :group-with-prev="row.groupWithPrev"
                 :group-with-next="row.groupWithNext"
+                :dark-mode="colorMode === 'dark'"
               />
             </div>
             <div v-else-if="row.message.type === 'outgoing' && row.message.private">
@@ -35,6 +36,7 @@
                 direction="outgoing"
                 :group-with-prev="row.groupWithPrev"
                 :group-with-next="row.groupWithNext"
+                :dark-mode="colorMode === 'dark'"
               />
             </div>
             <div v-else-if="row.message.type === 'activity'">
@@ -79,7 +81,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
-import { useElementSize } from '@vueuse/core'
+import { useColorMode, useElementSize } from '@vueuse/core'
 import { useConversationRead } from '@main/composables/useConversationRead'
 import MessageBubble from './MessageBubble.vue'
 import ActivityMessageBubble from './ActivityMessageBubble.vue'
@@ -105,6 +107,7 @@ const HIGHLIGHT_MS = 2500
 const OLDER_MESSAGES_SCROLL_DISTANCE = 48
 
 const route = useRoute()
+const colorMode = useColorMode()
 
 const conversationStore = useConversationStore()
 const userStore = useUserStore()

@@ -52,7 +52,7 @@ import CopyButton from '@/components/button/CopyButton.vue'
 import LoadingOverlay from '@main/components/layout/LoadingOverlay.vue'
 import AdminToolbar from '@main/layouts/admin/AdminToolbar.vue'
 import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
-import { AUTH_TYPE_PASSWORD, AUTH_TYPE_OAUTH2 } from '@/constants/auth.js'
+import { AUTH_TYPE_PASSWORD, AUTH_TYPE_OAUTH2, AUTH_TYPE_OAUTH2_APP } from '@/constants/auth.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { useI18n } from 'vue-i18n'
@@ -80,12 +80,16 @@ const submitForm = (values) => {
     const config = {
       auth_type: values.auth_type,
       reply_to: values.reply_to,
+      original_sender_headers: values.original_sender_headers || [],
       enable_plus_addressing: values.enable_plus_addressing,
+      allow_auto_generated: values.allow_auto_generated,
+      cc_on_automated_replies: values.cc_on_automated_replies,
       imap: values.imap_enabled === false ? [] : [{ ...values.imap }],
       smtp: [{ ...values.smtp }]
     }
 
-    if (values.auth_type === AUTH_TYPE_OAUTH2) {
+    const usesOAuth = [AUTH_TYPE_OAUTH2, AUTH_TYPE_OAUTH2_APP].includes(values.auth_type)
+    if (usesOAuth) {
       config.oauth = values.oauth
     }
 
@@ -99,7 +103,7 @@ const submitForm = (values) => {
       payload.config.imap[0].password = ''
     }
 
-    if (payload.config.auth_type === AUTH_TYPE_OAUTH2) {
+    if (usesOAuth) {
       if (payload.config.oauth.access_token?.includes('•')) {
         payload.config.oauth.access_token = ''
       }
@@ -238,7 +242,10 @@ const setInboxData = (inboxData) => {
   inboxData.auth_type = inboxData?.config?.auth_type || AUTH_TYPE_PASSWORD
   inboxData.oauth = inboxData?.config?.oauth || {}
   inboxData.enable_plus_addressing = inboxData?.config?.enable_plus_addressing || false
+  inboxData.allow_auto_generated = inboxData?.config?.allow_auto_generated ?? false
+  inboxData.cc_on_automated_replies = inboxData?.config?.cc_on_automated_replies ?? false
   inboxData.reply_to = inboxData?.config?.reply_to || ''
+  inboxData.original_sender_headers = inboxData?.config?.original_sender_headers || []
   inboxData.aliases = inboxData?.aliases || []
   inbox.value = inboxData
   setAliasVerificationState(inboxData.aliases)

@@ -9,6 +9,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/crypto"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/jmoiron/sqlx/types"
 	"github.com/knadh/go-i18n"
 	"github.com/zerodha/logf"
@@ -97,6 +98,46 @@ func TestValidateToolInput(t *testing.T) {
 				t.Fatalf("expected InputError (400), got %#v", err)
 			}
 		})
+	}
+}
+
+func TestUpdateToolReportsCredentialChangesBeforeMasking(t *testing.T) {
+	db := testutil.NewDB(t, "ai_tool_auth")
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{Ctx: t.Context(), DB: db, Lo: &lo, I18n: testutil.NewI18n(t), EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	tool, err := m.CreateTool(models.Tool{
+		Name: "get_order", Method: "GET", URL: "https://api.example.com/order",
+		Auth: types.JSONText(`{"headers":[{"key":"Authorization","value":"original"}]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	masked := tool.Auth
+	for _, tc := range []struct {
+		name    string
+		auth    types.JSONText
+		changed bool
+	}{
+		{"masked", masked, false},
+		{"blank", types.JSONText(`{"headers":[{"key":"Authorization","value":""}]}`), false},
+		{"replaced", types.JSONText(`{"headers":[{"key":"Authorization","value":"replacement"}]}`), true},
+		{"masked after replacement", masked, false},
+	} {
+		tool.Auth = tc.auth
+		saved, err := m.UpdateTool(tool.ID, tool, nil /** requiresApproval **/)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.AuthChanged != tc.changed {
+			t.Errorf("%s: changed = %v, want %v", tc.name, saved.AuthChanged, tc.changed)
+		}
+		if string(saved.Before.Auth) != string(masked) || string(saved.After.Auth) != string(masked) {
+			t.Errorf("%s: tool credentials were not masked", tc.name)
+		}
 	}
 }
 

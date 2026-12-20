@@ -117,8 +117,8 @@ SELECT id FROM ai_tools WHERE enabled = true AND generate_reply_enabled = true O
 -- name: get-tool
 SELECT id, created_at, updated_at, name, display_name, description, url, method, auth, parameters, enabled, requires_verification, copilot_enabled, generate_reply_enabled, requires_agent_approval FROM ai_tools WHERE id = $1;
 
--- name: get-tool-auth
-SELECT auth FROM ai_tools WHERE id = $1;
+-- name: get-tool-for-update
+SELECT * FROM ai_tools WHERE id = $1 FOR UPDATE;
 
 -- name: insert-tool
 INSERT INTO ai_tools (name, display_name, description, url, method, auth, parameters, enabled, requires_verification, copilot_enabled, generate_reply_enabled, requires_agent_approval)

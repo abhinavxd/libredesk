@@ -14,6 +14,10 @@ type General struct {
 	BlockAssignAwayReassigning  bool     `json:"app.block_assign_away_reassigning"`
 }
 
+type Security struct {
+	RequireTwoFactor bool `json:"security.require_two_factor"`
+}
+
 type EmailNotification struct {
 	Username      string `json:"notification.email.username" db:"notification.email.username"`
 	Host          string `json:"notification.email.host" db:"notification.email.host"`

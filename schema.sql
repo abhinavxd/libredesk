@@ -20,7 +20,7 @@ DROP TYPE IF EXISTS "applied_sla_status" CASCADE; CREATE TYPE "applied_sla_statu
 DROP TYPE IF EXISTS "sla_event_status" CASCADE; CREATE TYPE "sla_event_status" AS ENUM ('pending', 'breached', 'met');
 DROP TYPE IF EXISTS "sla_metric" CASCADE; CREATE TYPE "sla_metric" AS ENUM ('first_response', 'resolution', 'next_response');
 DROP TYPE IF EXISTS "sla_notification_type" CASCADE; CREATE TYPE "sla_notification_type" AS ENUM ('warning', 'breach');
-DROP TYPE IF EXISTS "activity_log_type" CASCADE; CREATE TYPE "activity_log_type" AS ENUM ('agent_login', 'agent_logout', 'agent_away', 'agent_away_reassigned', 'agent_online', 'agent_password_set', 'agent_role_permissions_changed', 'contact_deleted', 'contact_data_exported');
+DROP TYPE IF EXISTS "activity_log_type" CASCADE; CREATE TYPE "activity_log_type" AS ENUM ('agent_login', 'agent_logout', 'agent_away', 'agent_away_reassigned', 'agent_online', 'agent_password_set', 'agent_role_permissions_changed', 'contact_deleted', 'contact_data_exported', 'agent_created', 'agents_imported', 'agent_updated', 'agent_deleted', 'agent_api_key_generated', 'agent_api_key_revoked', 'role_deleted', 'oidc_updated', 'inbox_updated', 'inbox_deleted', 'automation_rule_updated', 'automation_rule_deleted', 'sla_updated', 'sla_deleted', 'business_hours_updated', 'settings_updated', 'webhook_created', 'webhook_updated', 'ai_settings_updated', 'ai_tool_created', 'ai_tool_updated', 'private_note_deleted', 'contact_blocked');
 DROP TYPE IF EXISTS "macro_visible_when" CASCADE; CREATE TYPE "macro_visible_when" AS ENUM ('replying', 'starting_conversation', 'adding_private_note');
 DROP TYPE IF EXISTS "user_notification_type" CASCADE; CREATE TYPE "user_notification_type" AS ENUM ('mention', 'assignment', 'sla_warning', 'sla_breach', 'new_reply', 'new_reply_participating', 'sla_first_response_warning', 'sla_first_response_breach', 'sla_next_response_warning', 'sla_next_response_breach', 'sla_resolution_warning', 'sla_resolution_breach', 'conversation_reopened', 'automation');
 DROP TYPE IF EXISTS "notification_channel" CASCADE; CREATE TYPE "notification_channel" AS ENUM ('in_app', 'email', 'push');
@@ -33,7 +33,21 @@ DROP TYPE IF EXISTS "webhook_event" CASCADE; CREATE TYPE webhook_event AS ENUM (
 	'conversation.assigned',
 	'conversation.unassigned',
 	'message.created',
-	'message.updated'
+	'message.updated',
+	'conversation.priority_changed',
+	'conversation.attributes_changed',
+	'conversation.team_assigned',
+	'conversation.team_unassigned',
+	'message.deleted',
+	'contact.created',
+	'contact.updated',
+	'contact.attributes_changed',
+	'contact.deleted',
+	'contact.blocked',
+	'sla.applied',
+	'sla.breached',
+	'csat.submitted',
+	'ai.handed_off'
 );
 
 -- Sequence to generate reference number for conversations.
@@ -204,6 +218,7 @@ CREATE TABLE users (
 	api_key TEXT NULL,
 	api_secret TEXT NULL,
 	api_key_last_used_at TIMESTAMPTZ NULL,
+	meta JSONB DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT constraint_users_on_country CHECK (LENGTH(country) <= 140),
     CONSTRAINT constraint_users_on_phone_number CHECK (LENGTH(phone_number) <= 20),
 	CONSTRAINT constraint_users_on_phone_number_country_code CHECK (LENGTH(phone_number_country_code) <= 10),
@@ -960,9 +975,14 @@ CREATE TABLE contact_channel_identities (
 	contact_id BIGINT REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE NOT NULL,
 	channel channels NOT NULL,
 	identifier TEXT NOT NULL,
+	valid_from TIMESTAMPTZ,
+	confirmed_at TIMESTAMPTZ,
+	retired_at TIMESTAMPTZ,
+	channel_account_ids TEXT[] NOT NULL DEFAULT '{}',
 	CONSTRAINT constraint_contact_channel_identities_on_identifier CHECK (length(identifier) <= 1000)
 );
-CREATE UNIQUE INDEX index_unique_contact_channel_identities_on_channel_identifier ON contact_channel_identities (channel, identifier);
+CREATE UNIQUE INDEX index_unique_active_contact_channel_identity ON contact_channel_identities (channel, identifier) WHERE retired_at IS NULL;
+CREATE INDEX index_retired_contact_channel_identity ON contact_channel_identities (channel, identifier, retired_at) WHERE retired_at IS NOT NULL;
 CREATE INDEX index_contact_channel_identities_on_contact_id ON contact_channel_identities (contact_id);
 
 DROP TABLE IF EXISTS activity_logs CASCADE;
@@ -977,8 +997,10 @@ CREATE TABLE activity_logs (
 	target_model_id BIGINT NOT NULL,
 	ip INET
 );
-CREATE INDEX IF NOT EXISTS index_activity_logs_on_actor_id ON activity_logs (actor_id);
-CREATE INDEX IF NOT EXISTS index_activity_logs_on_activity_type ON activity_logs (activity_type);
+-- The list sorts by created_at DESC NULLS LAST, so these indexes match that order and a page reads only its own rows.
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_actor_id_created_at ON activity_logs (actor_id, created_at DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_activity_type_created_at ON activity_logs (activity_type, created_at DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS index_activity_logs_on_created_at_desc ON activity_logs (created_at DESC NULLS LAST);
 CREATE INDEX IF NOT EXISTS index_activity_logs_on_created_at ON activity_logs (created_at);
 
 DROP TABLE IF EXISTS webhooks CASCADE;
@@ -1128,6 +1150,7 @@ VALUES
 	('app.business_hours_id', '""'::jsonb),
 	('app.show_conversation_subject', 'true'::jsonb),
 	('app.block_assign_away_reassigning', 'false'::jsonb),
+	('security.require_two_factor', 'false'::jsonb),
 	('ai_agent.faq_learning_enabled', 'false'::jsonb),
     ('notification.email.username', '"admin@yourcompany.com"'::jsonb),
     ('notification.email.host', '""'::jsonb),
@@ -1439,3 +1462,14 @@ INSERT INTO business_hours ("name", description, is_always_open, hours, holidays
 -- Default SLA policy
 INSERT INTO sla_policies ("name", description, first_response_time, resolution_time, next_response_time, notifications) VALUES
 ('Default', 'Default SLA policy, first response within 1 hour and resolution within 24 hours.', '1h', '24h', NULL, '[]'::jsonb);
+
+DROP TABLE IF EXISTS user_two_factor CASCADE;
+CREATE TABLE user_two_factor (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    secret TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    last_step BIGINT NOT NULL DEFAULT -1,
+    recovery_hashes TEXT[] NOT NULL DEFAULT '{}',
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ
+);

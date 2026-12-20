@@ -13,7 +13,11 @@
             {{ componentField.modelValue }}
           </Button>
           <div v-if="isEmojiPickerVisible" class="absolute z-10 mt-2">
-            <EmojiPicker :native="true" @select="onSelectEmoji" class="w-[300px]" />
+            <EmojiPicker
+              @close="isEmojiPickerVisible = false"
+              @select="onSelectEmoji"
+              class="w-[300px]"
+            />
           </div>
         </FormControl>
         <FormMessage />
@@ -183,7 +187,7 @@ import api from '@main/api/index.js'
 import { useI18n } from 'vue-i18n'
 
 const EmojiPicker = defineAsyncComponent(async () => {
-  const [mod] = await Promise.all([import('vue3-emoji-picker'), import('vue3-emoji-picker/css')])
+  const [mod] = await Promise.all([import('vue-emoji-lite'), import('vue-emoji-lite/style.css')])
   return mod.default
 })
 
@@ -271,7 +275,7 @@ function toggleEmojiPicker() {
 }
 
 function onSelectEmoji(emoji) {
-  form.setFieldValue('emoji', emoji.i || emoji)
+  form.setFieldValue('emoji', emoji)
   isEmojiPickerVisible.value = false
 }
 </script>

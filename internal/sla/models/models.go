@@ -84,18 +84,25 @@ type AppliedSLA struct {
 	ResolutionMetAt         null.Time `db:"resolution_met_at"`
 
 	// Conversation fields.
-	ConversationFirstResponseAt null.Time                   `db:"conversation_first_response_at"`
-	ConversationResolvedAt      null.Time                   `db:"conversation_resolved_at"`
-	ConversationUUID            string                      `db:"conversation_uuid"`
-	ConversationReferenceNumber string                      `db:"conversation_reference_number"`
-	ConversationSubject         string                      `db:"conversation_subject"`
-	ConversationPriority        null.String                 `db:"conversation_priority"`
-	ConversationInboxName       string                      `db:"conversation_inbox_name"`
-	ConversationInboxChannel    string                      `db:"conversation_inbox_channel"`
-	ConversationContact         cmodels.ConversationContact `db:"conversation_contact"`
-	ConversationAssignedUserID  null.Int                    `db:"conversation_assigned_user_id"`
-	ConversationStatus          string                      `db:"conversation_status"`
-	ConversationStatusCategory  string                      `db:"conversation_status_category"`
+	ConversationFirstResponseAt null.Time `db:"conversation_first_response_at"`
+	ConversationResolvedAt      null.Time `db:"conversation_resolved_at"`
+}
+
+// NotificationData pairs the current recipient and conversation with the SLA that scheduled the alert.
+type NotificationData struct {
+	cmodels.Conversation
+	FirstResponseMetAt      null.Time `db:"first_response_met_at"`
+	ResolutionMetAt         null.Time `db:"resolution_met_at"`
+	FirstResponseBreachedAt null.Time `db:"first_response_breached_at"`
+	ResolutionBreachedAt    null.Time `db:"resolution_breached_at"`
+	NextResponseBreachedAt  null.Time `db:"next_response_breached_at"`
+}
+
+type Breach struct {
+	SLAPolicyID int
+	Metric      string
+	DeadlineAt  time.Time
+	BreachedAt  time.Time
 }
 
 type SLAEvent struct {

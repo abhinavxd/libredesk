@@ -14,7 +14,14 @@ SELECT id, created_at, updated_at, name, emoji, conversation_assignment_type, ma
 SELECT id, created_at, updated_at, name, emoji, conversation_assignment_type, max_auto_assigned_conversations, skip_offline_agents, business_hours_id, sla_policy_id, timezone from teams where id = $1;
 
 -- name: get-team-members
-SELECT u.id, t.id as team_id, u.availability_status
+SELECT u.id, t.id as team_id, u.availability_status,
+    ARRAY(
+        SELECT DISTINCT p
+        FROM user_roles ur
+        JOIN roles r ON r.id = ur.role_id
+        CROSS JOIN LATERAL unnest(r.permissions) AS p
+        WHERE ur.user_id = u.id
+    ) AS permissions
 FROM users u
 JOIN team_members tm ON tm.user_id = u.id
 JOIN teams t ON t.id = tm.team_id
@@ -27,19 +34,19 @@ INSERT INTO teams (name, timezone, conversation_assignment_type, business_hours_
 UPDATE teams set name = $2, timezone = $3, conversation_assignment_type = $4, business_hours_id = $5, sla_policy_id = $6, emoji = $7, max_auto_assigned_conversations = $8, skip_offline_agents = $9, updated_at = now() where id = $1 RETURNING *;
 
 -- name: upsert-user-teams
-WITH delete_old_teams AS (
-    DELETE FROM team_members 
-    WHERE user_id = $1 
-    AND team_id NOT IN (SELECT t.id FROM teams t WHERE t.name = ANY($2))
+WITH selected_teams AS (
+    SELECT id, name, emoji FROM teams WHERE name = ANY($2)
+),
+delete_old_teams AS (
+    DELETE FROM team_members
+    WHERE user_id = $1 AND team_id NOT IN (SELECT id FROM selected_teams)
 ),
 insert_new_teams AS (
     INSERT INTO team_members (user_id, team_id)
-    SELECT $1, t.id 
-    FROM teams t 
-    WHERE t.name = ANY($2)
+    SELECT $1, id FROM selected_teams
     ON CONFLICT DO NOTHING
 )
-SELECT 1;
+SELECT id, name, emoji FROM selected_teams;
 
 -- name: delete-team
 DELETE FROM teams where id = $1;

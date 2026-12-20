@@ -1,6 +1,7 @@
 package main
 
 import (
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/zerodha/fastglue"
 )
@@ -19,7 +20,8 @@ func handleDeleteMessage(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	if _, err = enforceConversationAccess(app, cuuid, user); err != nil {
+	conversation, err := enforceConversationAccess(app, cuuid, user)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
@@ -33,5 +35,8 @@ func handleDeleteMessage(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	app.activityLog.Record(almodels.PrivateNoteDeleted, activityActor(r), almodels.TargetConversation, conversation.ID, "activityLog.privateNoteDeleted",
+		"conversationRef", "#"+conversation.ReferenceNumber)
 	return r.SendEnvelope(map[string]any{"content": content})
 }

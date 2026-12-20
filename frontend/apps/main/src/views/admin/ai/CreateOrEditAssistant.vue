@@ -20,14 +20,47 @@
                   t('admin.ai.assistant.tabs.settings')
                 }}</TabsTrigger>
                 <TabsTrigger value="test">{{ t('admin.ai.assistant.tabs.test') }}</TabsTrigger>
-                <TabsTrigger value="performance">{{
-                  t('admin.ai.assistant.tabs.performance')
-                }}</TabsTrigger>
               </TabsList>
             </template>
           </AdminToolbar>
 
           <TabsContent value="settings">
+            <Card class="mb-6">
+              <CardHeader
+                class="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0"
+              >
+                <CardTitle>{{ t('admin.ai.assistant.stats.title') }}</CardTitle>
+                <div class="flex flex-wrap gap-1">
+                  <Button
+                    v-for="option in rangeOptions"
+                    :key="option"
+                    type="button"
+                    :aria-pressed="range === option"
+                    size="sm"
+                    :variant="range === option ? 'default' : 'outline'"
+                    :disabled="statsLoading"
+                    @click="selectRange(option)"
+                  >
+                    {{ t('globals.messages.nDays', { days: option }) }}
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div
+                  class="grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-5 transition-opacity"
+                  :class="{ 'opacity-50 pointer-events-none': statsLoading }"
+                >
+                  <div v-for="tile in tiles" :key="tile.label">
+                    <div class="text-sm text-muted-foreground">{{ tile.label }}</div>
+                    <div class="text-2xl font-semibold text-foreground">{{ tile.value }}</div>
+                    <div v-if="tile.delta !== null" class="text-xs" :class="tile.deltaClass">
+                      {{ tile.deltaText }}
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
             <AssistantForm
               :initial-values="assistant"
               :is-editing="true"
@@ -115,40 +148,6 @@
                       <span class="text-xs text-muted-foreground">
                         {{ Math.round(source.score * 100) }}%
                       </span>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="performance">
-            <Card>
-              <CardHeader class="flex flex-row items-center justify-between space-y-0">
-                <CardTitle>{{ t('admin.ai.assistant.stats.title') }}</CardTitle>
-                <div class="flex gap-1">
-                  <Button
-                    v-for="option in rangeOptions"
-                    :key="option"
-                    size="sm"
-                    :variant="range === option ? 'default' : 'outline'"
-                    :disabled="statsLoading"
-                    @click="selectRange(option)"
-                  >
-                    {{ t('globals.messages.nDays', { days: option }) }}
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div
-                  class="grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-5 transition-opacity"
-                  :class="{ 'opacity-50 pointer-events-none': statsLoading }"
-                >
-                  <div v-for="tile in tiles" :key="tile.label">
-                    <div class="text-sm text-muted-foreground">{{ tile.label }}</div>
-                    <div class="text-2xl font-semibold text-foreground">{{ tile.value }}</div>
-                    <div v-if="tile.delta !== null" class="text-xs" :class="tile.deltaClass">
-                      {{ tile.deltaText }}
                     </div>
                   </div>
                 </div>

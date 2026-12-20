@@ -175,6 +175,12 @@ const routes = [
             component: () =>
               import('@main/views/account/notifications/NotificationPreferences.vue'),
             meta: { titleKey: 'globals.terms.notification', titleCount: 2 }
+          },
+          {
+            path: 'security',
+            name: 'account-security',
+            component: () => import('@main/views/account/security/SecurityView.vue'),
+            meta: { titleKey: 'globals.terms.security' }
           }
         ]
       },
@@ -532,6 +538,12 @@ const routes = [
                 meta: { titleKey: 'globals.messages.newTemplate' }
               }
             ]
+          },
+          {
+            path: 'two-factor',
+            name: 'admin-two-factor',
+            component: () => import('@main/views/admin/security/TwoFactorSettings.vue'),
+            meta: { titleKey: 'globals.terms.twoFactorAuthentication' }
           },
           {
             path: 'sso',

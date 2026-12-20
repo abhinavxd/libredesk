@@ -61,8 +61,10 @@ describe('Admin setup and outgoing conversation', () => {
     cy.visit('/admin/teams/teams/new')
 
     cy.contains('label', 'Emoji').click()
-    cy.get('.v3-emoji-picker .v3-emojis button').first().click()
-    cy.get('.v3-emoji-picker').should('not.exist')
+    cy.get('input[aria-label="Search emoji"]').type('space')
+    cy.contains('[role="option"]', /^🚀$/).click()
+    cy.get('input[aria-label="Search emoji"]').should('not.exist')
+    cy.contains('button', '🚀').should('be.visible')
 
     cy.get('input[name="name"]').type(teamName)
     cy.selectOption('Select an assignment type', 'Round robin')
@@ -70,7 +72,10 @@ describe('Admin setup and outgoing conversation', () => {
     cy.get('[role="option"]').first().click()
 
     cy.contains('button', 'Create').click()
-    cy.wait('@createTeam').its('response.statusCode').should('eq', 200)
+    cy.wait('@createTeam').then(({ response }) => {
+      expect(response.statusCode).to.eq(200)
+      expect(response.body.data.emoji).to.eq('🚀')
+    })
     cy.location('pathname').should('eq', '/admin/teams/teams')
   })
 

@@ -1,5 +1,6 @@
 // Widget WebSocket message types (matching backend constants)
 import { useChatStore } from './store/chat.js'
+import { useUserStore } from './store/user.js'
 import { useWidgetStore } from './store/widget.js'
 import { playNotificationSound } from '@shared-ui/composables/useNotificationSound.js'
 
@@ -100,6 +101,8 @@ export class WidgetWebSocketClient {
       const data = JSON.parse(event.data)
       const handlers = {
         [WS_EVENT.JOINED]: () => {
+          // A disconnected tab can miss the contact upgrade event.
+          if (useUserStore().isVisitor) useUserStore().refreshUserMeta()
           if (window.parent && window.parent !== window) {
             window.parent.postMessage({ type: 'REQUEST_PAGE_INFO' }, '*')
           }
@@ -135,6 +138,9 @@ export class WidgetWebSocketClient {
         [WS_EVENT.CONVERSATION_UPDATE]: () => {
           if (data.data) {
             chatStore.updateCurrentConversation(data.data)
+            if (data.data.contact_type === 'contact' && useUserStore().isVisitor) {
+              useUserStore().refreshUserMeta()
+            }
           }
         }
       }

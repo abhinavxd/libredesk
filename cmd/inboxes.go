@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/mail"
 	"net/url"
+	"reflect"
 	"regexp"
 	"runtime/debug"
 	"strconv"
@@ -12,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -31,6 +35,8 @@ const (
 )
 
 var hexColorRegex = regexp.MustCompile(`^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$`)
+
+var emailHeaderNameRegex = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 // csatTemplateLocks serializes CSAT template reconciliation per inbox. EnsureReserved reads then creates.
 var csatTemplateLocks = &keyedLock{entries: make(map[string]*keyedLockEntry)}
@@ -169,6 +175,47 @@ func validateWhatsAppCredentials(r *fastglue.Request, app *App, inb imodels.Inbo
 	return nil
 }
 
+// requestAppOnlyToken requests a Microsoft client credentials token. Tests replace it.
+var requestAppOnlyToken = oauth.ClientCredentialsToken
+
+// checkAppOnlyCredentials requests a client credentials token so wrong Entra credentials fail on save rather than on
+// the first poll. On update it runs only when the credentials changed, and an empty secret means the stored one.
+// Exchange mailbox permissions are not checked here; they surface on the first IMAP poll.
+func checkAppOnlyCredentials(app *App, configJSON, previousJSON json.RawMessage) error {
+	var cfg imodels.Config
+	if err := json.Unmarshal(configJSON, &cfg); err != nil {
+		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if !cfg.IsAppOnly() || cfg.OAuth == nil {
+		return nil
+	}
+	creds := *cfg.OAuth
+	if len(previousJSON) > 0 {
+		var previous imodels.Config
+		if err := json.Unmarshal(previousJSON, &previous); err == nil && previous.OAuth != nil {
+			if creds.ClientSecret == "" {
+				creds.ClientSecret = previous.OAuth.ClientSecret
+			}
+			if previous.IsAppOnly() && creds.TenantID == previous.OAuth.TenantID &&
+				creds.ClientID == previous.OAuth.ClientID && creds.ClientSecret == previous.OAuth.ClientSecret {
+				return nil
+			}
+		}
+	}
+	if creds.ClientSecret == "" {
+		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "oauth.client_secret"), nil)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := requestAppOnlyToken(ctx, creds.ClientID, creds.ClientSecret, creds.TenantID); err != nil {
+		safeErr := oauth.SafeTokenError(err)
+		app.lo.Error("app-only credential check failed", "error", safeErr)
+		return envelope.NewError(envelope.InputError, app.i18n.Ts("admin.inbox.oauth.appOnly.credentialCheckFailed", "error", safeErr.Error()), nil)
+	}
+	return nil
+}
+
 // ensureWhatsAppCSATTemplate reconciles the inbox's reserved CSAT template on Meta. A language change creates a fresh one. Approval arrives via webhook/sync.
 func ensureWhatsAppCSATTemplate(app *App, inboxID int) {
 	defer func() {
@@ -200,6 +247,12 @@ func handleCreateInbox(r *fastglue.Request) error {
 
 	if err := validateWhatsAppCredentials(r, app, inbox); err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+
+	if inbox.Channel == "email" {
+		if err := checkAppOnlyCredentials(app, inbox.Config, nil); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
 	}
 
 	createdInbox, err := app.inbox.Create(inbox)
@@ -251,12 +304,13 @@ func handleUpdateInbox(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	previous, err := app.inbox.GetDBRecord(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	// Credentials arrive masked. The check must run on the merged config, before anything is persisted.
 	if inbox.Channel == whatsappChannel.ChannelWhatsApp {
-		previous, err := app.inbox.GetDBRecord(id)
-		if err != nil {
-			return sendErrorEnvelope(r, err)
-		}
 		merged, err := app.inbox.MergeWhatsAppSecrets(previous.Config, inbox.Config)
 		if err != nil {
 			return sendErrorEnvelope(r, err)
@@ -267,11 +321,19 @@ func handleUpdateInbox(r *fastglue.Request) error {
 		}
 	}
 
-	updatedInbox, err := app.inbox.Update(id, inbox)
+	if inbox.Channel == "email" {
+		if err := checkAppOnlyCredentials(app, inbox.Config, previous.Config); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
+
+	saved, err := app.inbox.Update(id, inbox)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
+	logInboxChanges(r, saved.Before, saved.After)
+	updatedInbox := saved.After
 	if err := reloadInbox(app, id); err != nil {
 		app.lo.Error("error reloading inbox", "id", id, "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
@@ -307,6 +369,14 @@ func handleToggleInbox(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
+	toggleKey := "activityLog.inboxDisabled"
+	if toggledInbox.Enabled {
+		toggleKey = "activityLog.inboxEnabled"
+	}
+	app.activityLog.Record(almodels.InboxUpdated, activityActor(r), almodels.TargetInbox, id, toggleKey,
+		"name", toggledInbox.Name,
+		"id", fmt.Sprintf("#%d", id))
+
 	if err := reloadInbox(app, id); err != nil {
 		app.lo.Error("error reloading inbox", "id", id, "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
@@ -329,15 +399,20 @@ func handleDeleteInbox(r *fastglue.Request) error {
 		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
 	)
 	deleted, recErr := app.inbox.GetDBRecord(id)
-	err := app.inbox.SoftDelete(id)
+	changed, err := app.inbox.SoftDelete(id)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+	if changed && recErr == nil {
+		app.activityLog.Record(almodels.InboxDeleted, activityActor(r), almodels.TargetInbox, id, "activityLog.inboxDeleted",
+			"name", deleted.Name,
+			"id", fmt.Sprintf("#%d", id))
 	}
 	if err := reloadInbox(app, id); err != nil {
 		app.lo.Error("error reloading inbox", "id", id, "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
 	}
-	if recErr == nil && deleted.Channel == whatsappChannel.ChannelWhatsApp {
+	if changed && recErr == nil && deleted.Channel == whatsappChannel.ChannelWhatsApp {
 		go repointWhatsAppWebhookAfterDelete(app, deleted)
 	}
 	return r.SendEnvelope(true)
@@ -523,6 +598,9 @@ func validateInbox(app *App, inbox imodels.Inbox, isUpdate bool) error {
 		if err := validateWidgetFeatures(app, config); err != nil {
 			return err
 		}
+		if err := validateCaptcha(app, config); err != nil {
+			return err
+		}
 		// ShowOfficeHoursAfterAssignment cannot be enabled if ShowOfficeHoursInChat is disabled
 		if config.ShowOfficeHoursAfterAssignment && !config.ShowOfficeHoursInChat {
 			return envelope.NewError(envelope.InputError, "`show_office_hours_after_assignment` cannot be enabled when `show_office_hours_in_chat` is disabled", nil)
@@ -664,7 +742,7 @@ func validateInbox(app *App, inbox imodels.Inbox, isUpdate bool) error {
 
 	// Validate email channel config.
 	if inbox.Channel == "email" {
-		if err := validateEmailConfig(app, inbox.Config); err != nil {
+		if err := validateEmailConfig(app, inbox.Config, isUpdate); err != nil {
 			return err
 		}
 	}
@@ -701,19 +779,24 @@ func validateLiveChatSessionDuration(app *App, value string) error {
 }
 
 // validateEmailConfig validates the email inbox configuration.
-func validateEmailConfig(app *App, configJSON json.RawMessage) error {
+func validateEmailConfig(app *App, configJSON json.RawMessage, isUpdate bool) error {
 	var cfg imodels.Config
 	if err := json.Unmarshal(configJSON, &cfg); err != nil {
 		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	for _, header := range cfg.OriginalSenderHeaders {
+		if !emailHeaderNameRegex.MatchString(header) {
+			return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.originalSenderHeader.invalid"), nil)
+		}
+	}
 
 	// Validate auth_type.
-	if cfg.AuthType != "" && cfg.AuthType != imodels.AuthTypePassword && cfg.AuthType != imodels.AuthTypeOAuth2 {
+	if cfg.AuthType != "" && cfg.AuthType != imodels.AuthTypePassword && cfg.AuthType != imodels.AuthTypeOAuth2 && cfg.AuthType != imodels.AuthTypeOAuth2App {
 		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
-	// Validate OAuth config if auth_type is oauth2.
-	if cfg.AuthType == imodels.AuthTypeOAuth2 {
+	// Validate OAuth config if auth_type is oauth2 or oauth2_app.
+	if cfg.AuthType == imodels.AuthTypeOAuth2 || cfg.AuthType == imodels.AuthTypeOAuth2App {
 		if cfg.OAuth == nil {
 			return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "oauth"), nil)
 		}
@@ -722,6 +805,12 @@ func validateEmailConfig(app *App, configJSON json.RawMessage) error {
 		}
 		if cfg.OAuth.ClientID == "" {
 			return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "oauth.client_id"), nil)
+		}
+	}
+
+	if cfg.IsAppOnly() {
+		if err := validateAppOnlyConfig(app, cfg, isUpdate); err != nil {
+			return err
 		}
 	}
 
@@ -734,7 +823,7 @@ func validateEmailConfig(app *App, configJSON json.RawMessage) error {
 			return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidPortValue"), nil)
 		}
 		// Validate auth_protocol for password auth.
-		if cfg.AuthType != imodels.AuthTypeOAuth2 {
+		if !cfg.UsesXOAUTH2() {
 			validAuthProtocols := map[string]bool{"": true, "none": true, "plain": true, "login": true, "cram": true}
 			if !validAuthProtocols[cfg.SMTP[i].AuthProtocol] {
 				return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
@@ -760,6 +849,34 @@ func validateEmailConfig(app *App, configJSON json.RawMessage) error {
 		}
 	}
 
+	return nil
+}
+
+// validateAppOnlyConfig validates a Microsoft client credentials (app-only) email config.
+// The client secret may be empty on update, which keeps the stored one.
+func validateAppOnlyConfig(app *App, cfg imodels.Config, isUpdate bool) error {
+	if cfg.OAuth.Provider != string(oauth.ProviderMicrosoft) {
+		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	switch strings.ToLower(cfg.OAuth.TenantID) {
+	case "":
+		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "oauth.tenant_id"), nil)
+	case "common", "organizations", "consumers":
+		return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.oauth.appOnly.tenantRequired"), nil)
+	}
+	if !isUpdate && cfg.OAuth.ClientSecret == "" {
+		return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "oauth.client_secret"), nil)
+	}
+	for _, imap := range cfg.IMAP {
+		if imap.Username == "" {
+			return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "imap.username"), nil)
+		}
+	}
+	for _, smtp := range cfg.SMTP {
+		if smtp.Username == "" {
+			return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "smtp.username"), nil)
+		}
+	}
 	return nil
 }
 
@@ -807,6 +924,9 @@ func trimInboxFields(inb *imodels.Inbox) error {
 // Passwords and secrets are intentionally NOT trimmed.
 func trimEmailConfig(cfg *imodels.Config) {
 	cfg.ReplyTo = strings.TrimSpace(cfg.ReplyTo)
+	for i := range cfg.OriginalSenderHeaders {
+		cfg.OriginalSenderHeaders[i] = strings.TrimSpace(cfg.OriginalSenderHeaders[i])
+	}
 
 	// Trim IMAP configs.
 	for i := range cfg.IMAP {
@@ -828,4 +948,139 @@ func trimEmailConfig(cfg *imodels.Config) {
 		cfg.OAuth.ClientID = strings.TrimSpace(cfg.OAuth.ClientID)
 		cfg.OAuth.TenantID = strings.TrimSpace(cfg.OAuth.TenantID)
 	}
+}
+
+// logInboxChanges records the inbox fields and credentials that differ between two decrypted loads of an inbox.
+func logInboxChanges(r *fastglue.Request, before, after imodels.Inbox) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.name"), before.Name, after.Name)
+	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	changes.Value(app.i18n.T("globals.terms.fromEmailAddress"), before.From, after.From)
+	changes.List(app.i18n.Tc("globals.terms.emailAlias", 2), aliasEmails(before.Aliases), aliasEmails(after.Aliases))
+	changes.Value(app.i18n.T("admin.inbox.fromNameTemplate"), before.FromNameTemplate, after.FromNameTemplate)
+	changes.Bool(app.i18n.T("admin.inbox.promptTagsOnReply"), before.PromptTagsOnReply, after.PromptTagsOnReply)
+	changes.Value(app.i18n.T("admin.inbox.livechat.conversationContinuity"), linkedEmailInboxID(before), linkedEmailInboxID(after))
+	changes.Bool(app.i18n.T("admin.inbox.csatSurveys"), before.CSATEnabled, after.CSATEnabled)
+	changes.Int(app.i18n.T("admin.inbox.whatsapp.reopenWindow"), before.ReopenWindowHours, after.ReopenWindowHours)
+	changes.Secret(app.i18n.T("globals.terms.secret"), before.Secret.String, after.Secret.String)
+
+	switch after.Channel {
+	case "email":
+		addEmailConfigChanges(app, changes, before.Config, after.Config)
+	case whatsappChannel.ChannelWhatsApp:
+		addWhatsAppConfigChanges(app, changes, before.Config, after.Config)
+	default:
+		changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), !jsonEqual(before.Config, after.Config))
+	}
+
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.InboxUpdated, activityActor(r), almodels.TargetInbox, after.ID, "activityLog.inboxUpdated",
+		"name", after.Name,
+		"id", fmt.Sprintf("#%d", after.ID),
+		"changes", changes.String())
+}
+
+func aliasEmails(aliases imodels.EmailAliases) []string {
+	emails := make([]string, len(aliases))
+	for i, alias := range aliases {
+		emails[i] = alias.Email
+	}
+	return emails
+}
+
+func linkedEmailInboxID(inbox imodels.Inbox) string {
+	if !inbox.LinkedEmailInboxID.Valid {
+		return ""
+	}
+	return fmt.Sprintf("#%d", inbox.LinkedEmailInboxID.Int)
+}
+
+// addEmailConfigChanges adds IMAP, SMTP and OAuth app changes of an email inbox, comparing servers by position.
+func addEmailConfigChanges(app *App, changes *activitylog.Changes, beforeRaw, afterRaw json.RawMessage) {
+	var before, after imodels.Config
+	if json.Unmarshal(beforeRaw, &before) != nil || json.Unmarshal(afterRaw, &after) != nil {
+		changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), !jsonEqual(beforeRaw, afterRaw))
+		return
+	}
+
+	changes.Value(app.i18n.T("admin.inbox.replyToAddress"), before.ReplyTo, after.ReplyTo)
+	changes.Bool(app.i18n.T("admin.inbox.enablePlusAddressing"), before.EnablePlusAddressing, after.EnablePlusAddressing)
+	changes.Bool(app.i18n.T("admin.inbox.allowAutoGenerated"), before.AllowAutoGenerated, after.AllowAutoGenerated)
+	changes.Bool(app.i18n.T("admin.inbox.ccOnAutomatedReplies"), before.CCOnAutomatedReplies, after.CCOnAutomatedReplies)
+	otherChanged := before.AuthType != after.AuthType
+	for i := range max(len(before.IMAP), len(after.IMAP)) {
+		var b, a imodels.IMAPConfig
+		if i < len(before.IMAP) {
+			b = before.IMAP[i]
+		}
+		if i < len(after.IMAP) {
+			a = after.IMAP[i]
+		}
+		changes.Value(app.i18n.T("activityLog.field.imapHost"), b.Host, a.Host)
+		changes.Int(app.i18n.T("activityLog.field.imapPort"), b.Port, a.Port)
+		changes.Value(app.i18n.T("activityLog.field.imapUsername"), b.Username, a.Username)
+		changes.Secret(app.i18n.T("activityLog.field.imapPassword"), b.Password, a.Password)
+		changes.Value(app.i18n.T("activityLog.field.imapMailbox"), b.Mailbox, a.Mailbox)
+
+		b.Host, b.Port, b.Username, b.Password, b.Mailbox = a.Host, a.Port, a.Username, a.Password, a.Mailbox
+		if b != a {
+			otherChanged = true
+		}
+	}
+
+	for i := range max(len(before.SMTP), len(after.SMTP)) {
+		var b, a imodels.SMTPConfig
+		if i < len(before.SMTP) {
+			b = before.SMTP[i]
+		}
+		if i < len(after.SMTP) {
+			a = after.SMTP[i]
+		}
+		changes.Value(app.i18n.T("activityLog.field.smtpHost"), b.Host, a.Host)
+		changes.Int(app.i18n.T("activityLog.field.smtpPort"), b.Port, a.Port)
+		changes.Value(app.i18n.T("activityLog.field.smtpUsername"), b.Username, a.Username)
+		changes.Secret(app.i18n.T("activityLog.field.smtpPassword"), b.Password, a.Password)
+
+		b.Host, b.Port, b.Username, b.Password = a.Host, a.Port, a.Username, a.Password
+		if b != a {
+			otherChanged = true
+		}
+	}
+
+	var beforeOAuth, afterOAuth imodels.OAuthConfig
+	if before.OAuth != nil {
+		beforeOAuth = *before.OAuth
+	}
+	if after.OAuth != nil {
+		afterOAuth = *after.OAuth
+	}
+	changes.Secret(app.i18n.T("globals.terms.clientID"), beforeOAuth.ClientID, afterOAuth.ClientID)
+	changes.Secret(app.i18n.T("globals.terms.clientSecret"), beforeOAuth.ClientSecret, afterOAuth.ClientSecret)
+	beforeOAuth.ClientID, beforeOAuth.ClientSecret = afterOAuth.ClientID, afterOAuth.ClientSecret
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), otherChanged || beforeOAuth != afterOAuth)
+}
+
+// addWhatsAppConfigChanges adds changes to the access token and app secret of a WhatsApp inbox.
+func addWhatsAppConfigChanges(app *App, changes *activitylog.Changes, beforeRaw, afterRaw json.RawMessage) {
+	var before, after map[string]any
+	if json.Unmarshal(beforeRaw, &before) != nil || json.Unmarshal(afterRaw, &after) != nil {
+		changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), !jsonEqual(beforeRaw, afterRaw))
+		return
+	}
+	beforeToken, _ := before["access_token"].(string)
+	afterToken, _ := after["access_token"].(string)
+	changes.Secret(app.i18n.T("globals.terms.accessToken"), beforeToken, afterToken)
+	beforeSecret, _ := before["app_secret"].(string)
+	afterSecret, _ := after["app_secret"].(string)
+	changes.Secret(app.i18n.T("globals.terms.appSecret"), beforeSecret, afterSecret)
+	for _, key := range []string{"access_token", "app_secret"} {
+		delete(before, key)
+		delete(after, key)
+	}
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), !reflect.DeepEqual(before, after))
 }

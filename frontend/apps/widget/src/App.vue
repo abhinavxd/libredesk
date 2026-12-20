@@ -68,6 +68,17 @@ watch(
   { immediate: true }
 )
 
+// An email upgrade changes the Help audience without starting a new session.
+watch(
+  [() => userStore.userID, () => userStore.isVisitor],
+  ([id, visitor], [previousID, wasVisitor]) => {
+    if (!id || id !== previousID || !wasVisitor || visitor || !widgetStore.config.help?.help_center_id) return
+    if (widgetStore.currentView === 'help') widgetStore.navigateToHome()
+    help.reset()
+    help.load()
+  }
+)
+
 onMounted(() => {
   setupParentMessageListeners()
   window.parent.postMessage({ type: 'VUE_APP_READY' }, '*')
@@ -143,6 +154,7 @@ const setupParentMessageListeners = () => {
       widgetStore.setOpen(false)
     } else if (event.data.type === 'WIDGET_OPENED') {
       widgetStore.setOpen(true)
+      if (userStore.isVisitor) await userStore.refreshUserMeta()
     } else if (event.data.type === 'SET_MOBILE_STATE') {
       widgetStore.setMobileFullScreen(event.data.isMobile)
     } else if (event.data.type === 'WIDGET_EXPANDED') {
@@ -158,16 +170,7 @@ const setupParentMessageListeners = () => {
           setApiSessionToken(sessionToken)
           // Session exists, fetchInitialConversations will load data. Skip WS sync.
           skipInitialWsSync()
-          // Fetch user metadata for returning visitors.
-          // Guard against stale response if SET_JWT_TOKEN exchange replaced the token.
-          try {
-            const meResp = await api.getAuthMe()
-            if (userStore.userSessionToken === sessionToken) {
-              userStore.setUserMeta(meResp.data.data)
-            }
-          } catch {
-            // 401 is handled by the global response interceptor.
-          }
+          await userStore.refreshUserMeta()
         }
         await fetchInitialConversations()
       } finally {

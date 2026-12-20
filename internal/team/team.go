@@ -169,13 +169,14 @@ func (u *Manager) GetUserTeams(userID int) ([]models.Team, error) {
 	return teams, nil
 }
 
-// UpsertUserTeams updates/inserts exists user teams
-func (u *Manager) UpsertUserTeams(id int, teamNames []string) error {
-	if _, err := u.q.UpsertUserTeams.Exec(id, pq.Array(teamNames)); err != nil {
+// UpsertUserTeams replaces memberships and returns the teams matched by the saved names.
+func (u *Manager) UpsertUserTeams(id int, teamNames []string) (models.TeamsCompact, error) {
+	teams := make(models.TeamsCompact, 0)
+	if err := u.q.UpsertUserTeams.Select(&teams, id, pq.Array(teamNames)); err != nil {
 		u.lo.Error("error updating user teams", "error", err)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return nil
+	return teams, nil
 }
 
 // UserBelongsToTeam returns true if the user belongs to the team.

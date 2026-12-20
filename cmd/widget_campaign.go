@@ -36,11 +36,9 @@ func handleWidgetCampaign(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, campaignInputError(app))
 	}
 	ctx.Now = time.Now()
-	ctx.Visitor = getWidgetIsVisitor(r)
-	contact, err := widgetContact(r)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
+	// An email reply can turn a visitor into a contact without signing them in.
+	contact := widgetContact(r)
+	ctx.Visitor = contact.ExternalUserID.String == ""
 	ctx.ContactID = contact.ID
 	inbox, err := getWidgetInbox(r)
 	if err != nil {
@@ -54,7 +52,7 @@ func handleWidgetCampaign(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, campaignInputError(app))
 	}
-	if err := checkConversationPermissions(app, config, ctx.Visitor, contact.ID, inbox.ID); err != nil {
+	if err := checkConversationPermissions(app, config, getWidgetIsVisitor(r), contact.ID, inbox.ID); err != nil {
 		return r.SendEnvelope(nil)
 	}
 	loc, err := time.LoadLocation(app.setting.GetAppTimezone())

@@ -1,7 +1,7 @@
 import * as z from 'zod'
 import { phoneNumberSchema } from '@shared-ui/utils/phone.js'
 
-export const createFormSchema = (t) => z.object({
+export const createFormSchema = (t, identities = []) => z.object({
     first_name: z
         .string({
             required_error: t('globals.messages.required'),
@@ -33,7 +33,7 @@ export const createFormSchema = (t) => z.object({
         .optional()
         .nullable(),
 }).superRefine((data, ctx) => {
-    if (!data.email && !data.phone_number) {
+    if (!data.email && !data.phone_number && !identities.some((id) => id.channel === 'whatsapp')) {
         ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: t('contact.emailOrPhoneRequired'),

@@ -93,7 +93,7 @@ func TestAutomationNotifyUsesSystemLayout(t *testing.T) {
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Funcs(funcs).Parse(string(body)))
 	templates := &template.Manager{}
-	if err := templates.Reload(nil /** webTpls **/, layout, funcs); err != nil {
+	if err := templates.Reload(nil /** webTpls **/, layout, funcs, "UTC"); err != nil {
 		t.Fatal(err)
 	}
 	agent := umodels.User{ID: 42, FirstName: "Agent", Email: null.StringFrom("agent@example.com"), Enabled: true}
@@ -330,7 +330,7 @@ func TestReplyNotificationsAlertForEveryMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	templates, err := template.New(&lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, i18n)
+	templates, err := template.New(&lo, db, nil /** webTpls **/, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, i18n, "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,5 @@
 -- name: get-all-activities
 SELECT
-    COUNT(*) OVER() as total,
     id, 
     created_at, 
     updated_at, 
@@ -12,6 +11,9 @@ SELECT
     ip
 FROM 
     activity_logs WHERE 1=1 
+
+-- name: count-activities
+SELECT COUNT(*) FROM activity_logs WHERE 1=1
 
 -- name: insert-activity
 INSERT INTO activity_logs (

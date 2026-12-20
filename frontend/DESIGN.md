@@ -49,7 +49,7 @@ Use `sidebar-*` tokens for navigation surfaces and states.
 Charts inherit `primary`, `success`, and `muted-foreground` through the shared Unovis variables.
 
 Keep customer branding within customer surfaces and their previews.
-Preserve authored colors in rendered email content. Use `.email-light-canvas` for a light email surface.
+Preserve authored colors in rendered email content. In dark mode, `fixUnreadableText` recolors only the email text that is unreadable on its background.
 
 ## Typography
 
@@ -77,6 +77,8 @@ Use [FormGrid](shared-ui/components/FormGrid.vue) for responsive form fields.
 Pass `compact` for narrower fields. Use container queries when columns need stable widths.
 Keep short fields compact and preserve room for names, URLs, and translated labels.
 Group conditional controls with their related fields.
+Put the `Enabled` switch first in any form that has one, above the name field.
+Put the submit button directly below the last field, with no divider line above it.
 
 Use [AdminSplitLayout](apps/main/src/layouts/admin/AdminSplitLayout.vue) for forms with help or a preview.
 Put the form in `#content` and supporting content in `#help`.

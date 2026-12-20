@@ -8,16 +8,6 @@
       <span>{{ $t('admin.inbox.whatsapp.tokenInvalid') }}</span>
     </div>
 
-    <FormField v-slot="{ componentField }" name="name">
-      <FormItem>
-        <FormLabel>{{ $t('globals.terms.name') }}</FormLabel>
-        <FormControl>
-          <Input type="text" placeholder="" v-bind="componentField" />
-        </FormControl>
-        <FormMessage />
-      </FormItem>
-    </FormField>
-
     <FormField v-slot="{ componentField, handleChange }" name="enabled">
       <FormItem>
         <SwitchField
@@ -25,6 +15,16 @@
           :checked="componentField.modelValue"
           @update:checked="handleChange"
         />
+      </FormItem>
+    </FormField>
+
+    <FormField v-slot="{ componentField }" name="name">
+      <FormItem>
+        <FormLabel>{{ $t('globals.terms.name') }}</FormLabel>
+        <FormControl>
+          <Input type="text" placeholder="" v-bind="componentField" />
+        </FormControl>
+        <FormMessage />
       </FormItem>
     </FormField>
 
@@ -41,17 +41,11 @@
 
     <FormField v-slot="{ componentField, handleChange }" name="csat_enabled">
       <FormItem>
-        <SwitchField
-          :title="$t('admin.inbox.csatSurveys')"
-          :description="$t('admin.inbox.csatSurveys.description_1')"
+        <InboxCSATSwitch
           :checked="componentField.modelValue"
           @update:checked="handleChange"
         />
       </FormItem>
-      <p class="!mt-2 text-muted-foreground text-sm flex items-start gap-1.5">
-        <Lightbulb class="size-4 mt-0.5 shrink-0" />
-        <span>{{ $t('admin.inbox.csatSurveys.description_3') }}</span>
-      </p>
     </FormField>
 
     <div class="max-w-xl">
@@ -208,11 +202,14 @@
         </FormField>
 
         <div v-if="webhookURL" class="space-y-2">
-          <Label class="text-muted-foreground">{{ $t('globals.terms.callbackURL') }}</Label>
-          <div class="flex items-center gap-2">
-            <Input :model-value="webhookURL" readonly class="font-mono text-xs" />
-            <CopyButton :text="webhookURL" />
-          </div>
+          <Label for="whatsapp-callback-url" class="text-muted-foreground">{{
+            $t('globals.terms.callbackURL')
+          }}</Label>
+          <CopyInput
+            id="whatsapp-callback-url"
+            :model-value="webhookURL"
+            class="font-mono text-xs"
+          />
         </div>
       </div>
     </div>
@@ -248,8 +245,9 @@ import ComboBox from '@shared-ui/components/ui/combobox/ComboBox.vue'
 import { WHATSAPP_TEMPLATE_LANGUAGES } from '@main/features/admin/whatsapp/whatsappLanguages.js'
 import { Textarea } from '@shared-ui/components/ui/textarea/index.js'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
+import InboxCSATSwitch from './InboxCSATSwitch.vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
-import CopyButton from '@/components/button/CopyButton.vue'
+import CopyInput from '@/components/CopyInput.vue'
 import { Lightbulb, TriangleAlert } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 

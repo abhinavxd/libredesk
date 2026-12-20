@@ -42,7 +42,7 @@
           <SelectContent>
             <SelectGroup>
               <SelectItem v-for="op in fieldOperators" :key="op" :value="op">
-                {{ opLabel(op) }}
+                {{ operatorLabel(op, t, { multiple: fieldType === FIELD_TYPE.MULTI_SELECT }) }}
               </SelectItem>
             </SelectGroup>
           </SelectContent>
@@ -95,6 +95,14 @@
               :placeholder="t('placeholders.selectValue')"
             />
 
+            <Input
+              v-else-if="DURATION_OPERATORS.includes(modelValue.operator)"
+              v-model="leafValue"
+              type="text"
+              :aria-label="t('sla.enterDuration')"
+              :placeholder="t('placeholders.snoozeDuration')"
+            />
+
             <DateFilterValue
               v-else-if="fieldType === FIELD_TYPE.DATE"
               v-model="leafValue"
@@ -122,7 +130,7 @@ import {
 } from '@shared-ui/components/ui/select'
 import { Input } from '@shared-ui/components/ui/input'
 import { useI18n } from 'vue-i18n'
-import { FIELD_TYPE, OPERATOR, operatorLabel } from '@/constants/filterConfig'
+import { DURATION_OPERATORS, FIELD_TYPE, OPERATOR, operatorLabel } from '@/constants/filterConfig'
 import CloseButton from '@/components/button/CloseButton.vue'
 import SelectComboBox from '@/components/combobox/SelectCombobox.vue'
 import SelectAgentCombobox from '@/components/combobox/SelectAgentCombobox.vue'
@@ -146,9 +154,6 @@ const fieldOptions = computed(() => fieldConfig.value?.options || [])
 const fieldOperators = computed(() => fieldConfig.value?.operators || [])
 const fieldEntity = computed(() => fieldConfig.value?.entity || '')
 const fieldType = computed(() => fieldConfig.value?.type || '')
-
-// "contains any of" only applies to multi-value fields; single-value text stays "contains"
-const opLabel = (op) => (fieldType.value === FIELD_TYPE.MULTI_SELECT ? operatorLabel(op, t) : op)
 
 const isEmptyValue = (v) =>
   v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)
@@ -200,8 +205,10 @@ const onFieldChange = (field) => {
 }
 
 const onOperatorChange = (operator) => {
-  if (modelValue.value.operator === operator) return
-  if (modelValue.value.operator === OPERATOR.BETWEEN || operator === OPERATOR.BETWEEN) {
+  const previous = modelValue.value.operator
+  if (previous === operator) return
+  const changesDurationInput = DURATION_OPERATORS.includes(previous) !== DURATION_OPERATORS.includes(operator)
+  if (changesDurationInput || previous === OPERATOR.BETWEEN || operator === OPERATOR.BETWEEN) {
     patch({ operator, value: '' })
     return
   }
