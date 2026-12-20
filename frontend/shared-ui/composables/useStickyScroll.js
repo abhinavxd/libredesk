@@ -9,6 +9,7 @@ export function useStickyScroll (scrollEl, contentEl, options = {}) {
 
   const hasUserScrolled = ref(false)
   let lastScrollTop = 0
+  let lastScrollHeight = 0
   let isProgrammaticScroll = false
   let resizeObserver = null
 
@@ -18,6 +19,7 @@ export function useStickyScroll (scrollEl, contentEl, options = {}) {
     isProgrammaticScroll = true
     el.scrollTop = el.scrollHeight
     lastScrollTop = el.scrollTop
+    lastScrollHeight = el.scrollHeight
     requestAnimationFrame(() => { isProgrammaticScroll = false })
   }
 
@@ -27,14 +29,17 @@ export function useStickyScroll (scrollEl, contentEl, options = {}) {
     isProgrammaticScroll = true
     el.scrollTop = top
     lastScrollTop = el.scrollTop
+    lastScrollHeight = el.scrollHeight
     requestAnimationFrame(() => { isProgrammaticScroll = false })
   }
 
   const handleScroll = () => {
     const el = scrollEl.value
     if (!el) return
-    const scrolledUp = el.scrollTop < lastScrollTop
+    // A drop in scrollTop while the content height changed is the browser clamping after content shrank
+    const scrolledUp = el.scrollTop < lastScrollTop && el.scrollHeight === lastScrollHeight
     lastScrollTop = el.scrollTop
+    lastScrollHeight = el.scrollHeight
     if (isProgrammaticScroll) return
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= tolerance
     if (atBottom) {
@@ -46,6 +51,7 @@ export function useStickyScroll (scrollEl, contentEl, options = {}) {
   }
 
   const onContentResize = () => {
+    if (scrollEl.value) lastScrollHeight = scrollEl.value.scrollHeight
     if (skipAutoScroll() || hasUserScrolled.value) return
     scrollToBottom()
   }
