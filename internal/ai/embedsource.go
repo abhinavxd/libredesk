@@ -115,7 +115,7 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, provider
 
 	reindexed := 0
 	for _, item := range items {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || provider.generation != m.embeddingGen.Load() {
 			return
 		}
 		var expected string

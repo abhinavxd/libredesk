@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/ai/models"
+	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/zerodha/logf"
 )
@@ -15,13 +16,13 @@ type listedSnippets struct {
 }
 
 type changingSnippet struct {
-	snippetSource
+	listedSnippets
 	read func(int) (embedItem, error)
 }
 
 func TestReadReconcileItem(t *testing.T) {
 	m := &Manager{gen: make(map[genKey]uint64)}
-	src := changingSnippet{snippetSource: snippetSource{m}}
+	src := changingSnippet{}
 	const id = 42
 	src.read = func(id int) (embedItem, error) {
 		return embedItem{ID: id}, nil
@@ -59,7 +60,7 @@ func TestReadReconcileItem(t *testing.T) {
 
 func TestProviderChangeDuringRebuild(t *testing.T) {
 	m := &Manager{gen: make(map[genKey]uint64)}
-	src := changingSnippet{snippetSource: snippetSource{m}}
+	src := changingSnippet{}
 	item := embedItem{ID: 42, Eligible: true}
 	gen := m.nextGen(src.sourceType(), item.ID)
 	old := embeddingProvider{generation: m.embeddingGen.Load()}
@@ -73,6 +74,32 @@ func TestProviderChangeDuringRebuild(t *testing.T) {
 	item.Eligible = false
 	if !m.canCommit(src, item, gen, old) {
 		t.Fatal("provider change cancelled a pending removal")
+	}
+}
+
+func TestProviderChangeStopsCurrentPass(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	m := &Manager{
+		lo:           &lo,
+		gen:          make(map[genKey]uint64),
+		reconcileNow: make(chan struct{}, 1),
+		chunkCfg:     stringutil.DefaultChunkConfig(),
+	}
+	src := changingSnippet{}
+	src.items = []embedItem{{ID: 1, Eligible: true}, {ID: 2, Eligible: true}}
+	src.read = func(id int) (embedItem, error) {
+		if id != 1 {
+			t.Fatalf("obsolete pass read snippet %d", id)
+		}
+		for range 2 {
+			m.embeddingGen.Add(1)
+			m.ReindexAll()
+		}
+		return embedItem{ID: id, Eligible: true, Content: "Answer"}, nil
+	}
+	m.reconcileSource(t.Context(), src, embeddingProvider{})
+	if len(m.reconcileNow) != 1 {
+		t.Fatal("expected one pending rebuild for the latest provider")
 	}
 }
 

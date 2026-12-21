@@ -308,24 +308,19 @@ func (m *Manager) reconcileLoop(ctx context.Context) {
 	defer m.wg.Done()
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()
-	m.reconcile(ctx)
-	for {
+	for ctx.Err() == nil {
+		m.reconcile(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			m.reconcile(ctx)
+		case <-m.reconcileNow:
 		}
 	}
 }
 
 // reconcile brings every embedded source back in line with the active embedding provider.
 func (m *Manager) reconcile(ctx context.Context) {
-	if !m.reconcileMu.TryLock() {
-		return
-	}
-	defer m.reconcileMu.Unlock()
-
 	provider, err := m.embeddingProvider()
 	if err != nil {
 		return
@@ -336,10 +331,10 @@ func (m *Manager) reconcile(ctx context.Context) {
 	}
 
 	for _, src := range m.embedSources() {
-		if ctx.Err() != nil {
+		m.reconcileSource(ctx, src, provider)
+		if ctx.Err() != nil || provider.generation != m.embeddingGen.Load() {
 			return
 		}
-		m.reconcileSource(ctx, src, provider)
 	}
 	m.reconcileTags(ctx)
 }

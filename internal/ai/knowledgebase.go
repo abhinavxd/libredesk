@@ -151,13 +151,12 @@ func (m *Manager) DeleteKnowledgeBaseItem(id int) error {
 	return nil
 }
 
-// ReindexAll triggers a reconcile so snippets are re-embedded against the current model, e.g. after the embedding model changed.
+// ReindexAll keeps one rebuild pending because each pass reads the latest provider settings.
 func (m *Manager) ReindexAll() {
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		m.reconcile(m.ctx)
-	}()
+	select {
+	case m.reconcileNow <- struct{}{}:
+	default:
+	}
 }
 
 func snippetItem(row models.KnowledgeBaseItem) embedItem {

@@ -847,16 +847,10 @@ func (m *Manager) messageText(msg cmodels.Message) string {
 func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome) (string, string, []int) {
 	partial := strings.Contains(answer, partialMarker)
 	answer = strings.ReplaceAll(answer, partialMarker, "")
-	main, confirm := splitConfirmation(strings.TrimSpace(answer))
-	main, articleIDs := splitArticleSources(main, search.hits, search.citationsEnabled)
-	// Legacy source lists describe the whole answer, even when they follow the question.
-	confirm = inlineCitationRegexp.ReplaceAllString(confirm, "")
-	confirm, legacyIDs := splitArticleSources(confirm, search.hits, search.citationsEnabled)
-	for _, id := range legacyIDs {
-		if !slices.Contains(articleIDs, id) {
-			articleIDs = append(articleIDs, id)
-		}
-	}
+	answer, legacyIDs := splitLegacySources(answer)
+	main, confirm := splitConfirmation(answer)
+	main, articleIDs := filterArticleCitations(main, legacyIDs, search.hits, search.citationsEnabled)
+	confirm = withoutInlineCitations(confirm)
 	if partial || main == "" || outcome.handedOff || outcome.resolved {
 		return main, "", articleIDs
 	}
@@ -873,14 +867,14 @@ func splitConfirmation(answer string) (string, string) {
 	if idx := strings.LastIndex(answer, confirmMarker); idx >= 0 {
 		main := strings.TrimSpace(strings.ReplaceAll(answer[:idx], confirmMarker, ""))
 		answer = strings.TrimSpace(answer[idx+len(confirmMarker):])
-		if main != "" {
+		if withoutInlineCitations(main) != "" {
 			return main, answer
 		}
 	}
 	body, _, _ := strings.Cut(answer, suggestionsMarker)
 	body = strings.TrimRight(body, " \t\r\n")
 	start := strings.LastIndexByte(body, '\n') + 1
-	question := strings.TrimSpace(inlineCitationRegexp.ReplaceAllString(body[start:], ""))
+	question := withoutInlineCitations(body[start:])
 	if strings.EqualFold(question, confirmationExample) ||
 		strings.EqualFold(question, "Did that help?") ||
 		strings.EqualFold(question, "Did that resolve your question?") ||

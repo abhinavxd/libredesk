@@ -49,6 +49,9 @@ func TestSplitReply(t *testing.T) {
 		{"discarded citation", "[[partial]] Unsure." + confirm + "[[cite:12]]", match, runOutcome{}, "Unsure.", "", nil},
 		{"question citation", "Yes.\n[[confirm]] Did that help?[[cite:12]]", match, runOutcome{}, "Yes.", "Did that help?", nil},
 		{"legacy citation", "Yes.\n[[sources]] [12]" + confirm, match, runOutcome{}, "Yes.", question, []int{12}},
+		{"sources before clarification", "[[sources]] [12]\n[[confirm]]\nWhich plan are you using?", match, runOutcome{}, "Which plan are you using?", "", []int{12}},
+		{"inline citation before clarification", "[[cite:12]]\n[[confirm]]\nWhich plan?", match, runOutcome{}, "Which plan?", "", nil},
+		{"sources before bare confirmation", "[[sources]] [12]" + confirm, miss, runOutcome{}, "", "", nil},
 		{"no search needed", "Done." + confirm, noSearch, runOutcome{}, "Done.", question, nil},
 		{"handoff", "Transferring." + confirm, match, runOutcome{handedOff: true}, "Transferring.", "", nil},
 		{"resolved", "Thanks." + confirm, match, runOutcome{resolved: true}, "Thanks.", "", nil},
@@ -158,7 +161,8 @@ func TestSplitArticleSources(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			body, ids := splitArticleSources(tt.answer, hits, tt.enabled)
+			answer, legacyIDs := splitLegacySources(tt.answer)
+			body, ids := filterArticleCitations(answer, legacyIDs, hits, tt.enabled)
 			if body != tt.body || !reflect.DeepEqual(ids, tt.ids) {
 				t.Fatalf("got %q, %v, want %q, %v", body, ids, tt.body, tt.ids)
 			}

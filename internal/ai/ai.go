@@ -67,7 +67,7 @@ type Manager struct {
 	// indexReady is closed once the boot-time index load finishes; Search blocks on it.
 	indexReady   chan struct{}
 	reindexMu    sync.Mutex
-	reconcileMu  sync.Mutex
+	reconcileNow chan struct{}
 	genMu        sync.Mutex
 	gen          map[genKey]uint64
 	pendingRunMu sync.Mutex
@@ -160,6 +160,7 @@ func New(opts Opts) (*Manager, error) {
 		chunkCfg:      stringutil.DefaultChunkConfig(),
 		index:         newEmbeddingIndex(),
 		indexReady:    make(chan struct{}),
+		reconcileNow:  make(chan struct{}, 1),
 		gen:           make(map[genKey]uint64),
 		pendingRuns:   make(map[string]*pendingAgentRun),
 		embedSem:      make(chan struct{}, maxConcurrentEmbeds),
