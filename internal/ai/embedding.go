@@ -191,6 +191,9 @@ func (m *Manager) chunkSource(sourceType string, sourceID int, title, htmlConten
 
 func (m *Manager) embedChunks(ctx context.Context, sourceType string, sourceID int, chunks []string) ([]indexedChunk, error) {
 	vecs, err := m.GetEmbeddingsBatch(ctx, chunks)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		m.lo.Error("error generating embeddings", "error", err)
 		return nil, err

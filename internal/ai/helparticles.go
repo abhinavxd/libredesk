@@ -39,14 +39,6 @@ func (s helpArticleSource) get(id int) (embedItem, error) {
 	return helpArticleItem(row), nil
 }
 
-func (s helpArticleSource) exists(id int) (bool, error) {
-	var exists bool
-	if err := s.m.q.HelpArticleExists.Get(&exists, id); err != nil {
-		return false, err
-	}
-	return exists, nil
-}
-
 func (s helpArticleSource) setFingerprint(id int, fingerprint string) {
 	if _, err := s.m.q.SetHelpArticleFingerprint.Exec(id, fingerprint); err != nil {
 		s.m.lo.Error("error setting help article embedded fingerprint", "error", err, "id", id)

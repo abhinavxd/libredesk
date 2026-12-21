@@ -62,10 +62,8 @@ func (m *Manager) reconcileTags(ctx context.Context) {
 	m.lo.Info("reconciled tag embeddings", "embedded", len(chunks), "removed", len(removed), "total", len(tags))
 }
 
-// embeddingProviderChanged invalidates outstanding embeddings and drops tags, which have no provider fingerprint.
+// embeddingProviderChanged invalidates pending writes and drops tags while the caller holds reindexMu.
 func (m *Manager) embeddingProviderChanged() {
-	m.reindexMu.Lock()
-	defer m.reindexMu.Unlock()
 	m.embeddingGen.Add(1)
 	// Clearing the index even on a failed delete keeps this self-healing: the next reconcile re-embeds every tag and overwrites the rows left behind.
 	m.index.removeSourceType(models.SourceTag)

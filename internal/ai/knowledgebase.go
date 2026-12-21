@@ -38,14 +38,6 @@ func (s snippetSource) get(id int) (embedItem, error) {
 	return snippetItem(row), nil
 }
 
-func (s snippetSource) exists(id int) (bool, error) {
-	var exists bool
-	if err := s.m.q.KnowledgeBaseItemExists.Get(&exists, id); err != nil {
-		return false, err
-	}
-	return exists, nil
-}
-
 func (s snippetSource) setFingerprint(id int, fingerprint string) {
 	if _, err := s.m.q.SetKnowledgeBaseFingerprint.Exec(id, fingerprint); err != nil {
 		s.m.lo.Error("error setting snippet embedded fingerprint", "error", err, "id", id)
@@ -94,7 +86,9 @@ func (m *Manager) CreateKnowledgeBaseItem(title, content, source, sourceURL stri
 		m.lo.Error("error creating knowledge base item", "error", err)
 		return item, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	m.reindexItemByID(snippetSource{m}, item.ID)
+	if item.Enabled {
+		m.reindexItemByID(snippetSource{m}, item.ID)
+	}
 	return item, nil
 }
 
@@ -105,6 +99,9 @@ func (m *Manager) UpdateKnowledgeBaseItem(id int, title, content string, enabled
 	if strings.TrimSpace(content) == "" {
 		return models.KnowledgeBaseItem{}, envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", m.i18n.T("globals.terms.content")), nil)
 	}
+	// Keep the saved state and the search index in order with concurrent embedding commits.
+	m.reindexMu.Lock()
+	defer m.reindexMu.Unlock()
 	var item models.KnowledgeBaseItem
 	if err := m.q.UpdateKnowledgeBaseItem.Get(&item, id, title, content, enabled); err != nil {
 		if err == sql.ErrNoRows {
@@ -112,6 +109,11 @@ func (m *Manager) UpdateKnowledgeBaseItem(id int, title, content string, enabled
 		}
 		m.lo.Error("error updating knowledge base item", "error", err)
 		return item, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if !item.Enabled {
+		m.dropGen(models.SourceSnippet, id)
+		m.index.removeSource(models.SourceSnippet, id)
+		return item, nil
 	}
 	m.reindexItemByID(snippetSource{m}, item.ID)
 	return item, nil

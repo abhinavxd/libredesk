@@ -21,18 +21,18 @@ type changingSnippet struct {
 }
 
 func TestReadReconcileItem(t *testing.T) {
-	m := &Manager{gen: make(map[genKey]uint64)}
+	m := &Manager{ctx: t.Context(), gen: make(map[genKey]*embedGeneration)}
 	src := changingSnippet{}
 	const id = 42
 	src.read = func(id int) (embedItem, error) {
-		return embedItem{ID: id}, nil
+		return embedItem{ID: id, Eligible: true}, nil
 	}
 	_, initial, ok := m.readReconcileItem(src, id)
-	if !ok || initial == 0 {
+	if !ok || initial == nil {
 		t.Fatal("initial read must have a live generation")
 	}
 	m.dropGen(src.sourceType(), id)
-	if m.isLatestGen(src.sourceType(), id, initial) {
+	if initial.ctx.Err() == nil || m.isLatestGen(src.sourceType(), id, initial) {
 		t.Fatal("deleted row still eligible for embedding")
 	}
 
@@ -48,10 +48,13 @@ func TestReadReconcileItem(t *testing.T) {
 		t.Fatal("failed read superseded pending work")
 	}
 
-	var edit uint64
+	var edit *embedGeneration
 	src.read = func(id int) (embedItem, error) {
 		edit = m.nextGen(src.sourceType(), id)
-		return embedItem{ID: id}, nil
+		if pending.ctx.Err() == nil {
+			t.Fatal("editing a row left its previous provider requests active")
+		}
+		return embedItem{ID: id, Eligible: true}, nil
 	}
 	if _, _, ok := m.readReconcileItem(src, id); ok || !m.isLatestGen(src.sourceType(), id, edit) {
 		t.Fatal("reconciliation superseded an edit made during the read")
@@ -59,9 +62,10 @@ func TestReadReconcileItem(t *testing.T) {
 }
 
 func TestProviderChangeDuringRebuild(t *testing.T) {
-	m := &Manager{gen: make(map[genKey]uint64)}
+	m := &Manager{ctx: t.Context(), gen: make(map[genKey]*embedGeneration)}
 	src := changingSnippet{}
 	item := embedItem{ID: 42, Eligible: true}
+	src.read = func(int) (embedItem, error) { return item, nil }
 	gen := m.nextGen(src.sourceType(), item.ID)
 	old := embeddingProvider{generation: m.embeddingGen.Load()}
 
@@ -71,17 +75,23 @@ func TestProviderChangeDuringRebuild(t *testing.T) {
 	if !m.canCommit(src, item, gen, current) || m.canCommit(src, item, gen, old) {
 		t.Fatal("only the current provider can replace vectors")
 	}
+	stale := item
+	stale.Content = "old"
+	if m.canCommit(src, stale, gen, current) {
+		t.Fatal("pending job can replace a newer revision")
+	}
 	item.Eligible = false
-	if !m.canCommit(src, item, gen, old) {
-		t.Fatal("provider change cancelled a pending removal")
+	if m.canCommit(src, stale, gen, current) {
+		t.Fatal("pending job can restore a disabled row")
 	}
 }
 
 func TestProviderChangeStopsCurrentPass(t *testing.T) {
 	lo := logf.New(logf.Opts{})
 	m := &Manager{
+		ctx:          t.Context(),
 		lo:           &lo,
-		gen:          make(map[genKey]uint64),
+		gen:          make(map[genKey]*embedGeneration),
 		reconcileNow: make(chan struct{}, 1),
 		chunkCfg:     stringutil.DefaultChunkConfig(),
 	}
@@ -162,11 +172,53 @@ func TestReconcileUsesCurrentEligibility(t *testing.T) {
 	if _, ok := chunks[disabledID]; ok {
 		t.Fatal("disabled snippet is still searchable")
 	}
-	if m.isLatestGen(src.sourceType(), disabledID, pending) {
+	if pending.ctx.Err() == nil || m.isLatestGen(src.sourceType(), disabledID, pending) {
 		t.Fatal("pending embed can restore a disabled snippet after removal")
 	}
 	if _, ok := chunks[src.items[1].ID]; !ok {
 		t.Fatal("reconciliation removed the enabled snippet")
+	}
+}
+
+func TestDisableSnippetRemovesEmbeddings(t *testing.T) {
+	db := testutil.NewDB(t, "ai_disable_snippet")
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{Ctx: t.Context(), DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	<-m.indexReady
+
+	var row models.KnowledgeBaseItem
+	if err := m.q.InsertKnowledgeBaseItem.Get(&row, models.KnowledgeTypeSnippet, "Title", "Answer", true /** enabled **/, models.KnowledgeSourceManual, "" /** sourceURL **/); err != nil {
+		t.Fatal(err)
+	}
+	src := snippetSource{m}
+	src.setFingerprint(row.ID, "old")
+	pending := m.nextGen(src.sourceType(), row.ID)
+	chunk := indexedChunk{sourceType: src.sourceType(), sourceID: row.ID, chunkText: row.Content, vec: []float32{1}, norm: 1}
+	m.reindexMu.Lock()
+	err = m.commitEmbeddings(src.sourceType(), []int{row.ID}, []indexedChunk{chunk})
+	m.reindexMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled, err := m.UpdateKnowledgeBaseItem(row.ID, row.Title, row.Content, false /** enabled **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disabled.Enabled || disabled.EmbeddedFingerprint != "" || pending.ctx.Err() == nil {
+		t.Fatal("disabling the snippet left its fingerprint or pending request active")
+	}
+	if _, ok := m.index.chunksBySourceID(src.sourceType())[row.ID]; ok {
+		t.Fatal("disabled snippet is still in memory")
+	}
+	if err := m.loadIndex(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.index.chunksBySourceID(src.sourceType())[row.ID]; ok {
+		t.Fatal("disabled snippet was restored from storage")
 	}
 }
 
@@ -176,8 +228,4 @@ func (s listedSnippets) list() ([]embedItem, error) {
 
 func (s changingSnippet) get(id int) (embedItem, error) {
 	return s.read(id)
-}
-
-func (s changingSnippet) exists(int) (bool, error) {
-	return true, nil
 }

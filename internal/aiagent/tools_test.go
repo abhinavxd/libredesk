@@ -96,9 +96,12 @@ func TestSendEmailVerificationUsesCurrentEmail(t *testing.T) {
 	if err := m.user.UpdateVisitorEmail(conv.ContactID, "other@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	set := setContactEmailTool{m: m, conv: &conv}
+	set := setContactEmailTool{m: m, conv: &conv, outcome: &runOutcome{}}
 	if _, err := set.Execute(t.Context(), `{"email":"new@example.com"}`); err != nil {
 		t.Fatal(err)
+	}
+	if !set.outcome.hasToolResult {
+		t.Fatal("successful email correction was ignored")
 	}
 	if _, err := tool.Execute(t.Context(), "{}"); err != nil {
 		t.Fatal(err)
@@ -113,8 +116,12 @@ func TestSendEmailVerificationUsesCurrentEmail(t *testing.T) {
 	if upgraded, err := m.user.UpgradeVisitorToContact(conv.ContactID, current); err != nil || !upgraded {
 		t.Fatalf("expected visitor upgrade, got %v, %v", upgraded, err)
 	}
+	set.outcome = &runOutcome{}
 	if _, err := set.Execute(t.Context(), `{"email":"other@example.com"}`); err != nil {
 		t.Fatal(err)
+	}
+	if set.outcome.hasToolResult {
+		t.Fatal("rejected email correction reported success")
 	}
 	check := checkEmailVerificationTool{m: m, conv: &conv}
 	if _, err := check.Execute(t.Context(), `{"code":"123456"}`); err != nil || !m.isConversationVerified(conv.UUID, current) {

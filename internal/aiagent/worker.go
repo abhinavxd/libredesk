@@ -316,7 +316,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		tools = append(tools, &sendEmailVerificationTool{m: m, conv: &conv})
 		tools = append(tools, &checkEmailVerificationTool{m: m, conv: &conv})
 		if offerSetEmail {
-			tools = append(tools, &setContactEmailTool{m: m, conv: &conv})
+			tools = append(tools, &setContactEmailTool{m: m, conv: &conv, outcome: outcome})
 		}
 		m.lo.Debug("ai agent offering verification tools", "conversation_uuid", conv.UUID, "set_contact_email_offered", offerSetEmail)
 	}
@@ -857,7 +857,7 @@ func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome)
 	if partial || outcome.handedOff || outcome.resolved {
 		return main, "", articleIDs
 	}
-	// A previous conversation or a successful custom tool can answer even when search misses.
+	// A previous conversation or a completed action can answer even when search misses.
 	if search.searched && len(search.hits) == 0 && !outcome.hasToolResult {
 		return main, "", articleIDs
 	}

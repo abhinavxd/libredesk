@@ -361,8 +361,9 @@ func (t *checkEmailVerificationTool) Execute(ctx context.Context, args string) (
 // setContactEmailTool sets or corrects a visitor's self-claimed email so a code can be sent. Offered
 // for visitors only; a known contact's email is never swapped for one supplied in chat.
 type setContactEmailTool struct {
-	m    *Manager
-	conv *cmodels.Conversation
+	m       *Manager
+	conv    *cmodels.Conversation
+	outcome *runOutcome
 }
 
 func (t *setContactEmailTool) Name() string { return "set_contact_email" }
@@ -406,6 +407,7 @@ func (t *setContactEmailTool) Execute(ctx context.Context, args string) (string,
 		t.m.lo.Error("error clearing verification after email change", "conversation_uuid", t.conv.UUID, "error", err)
 		return "", err
 	}
+	t.outcome.hasToolResult = true
 	t.m.lo.Debug("ai agent set contact email", "conversation_uuid", t.conv.UUID, "email", email)
 	return "The customer's email has been saved. Now call send_email_verification to email them a code.", nil
 }

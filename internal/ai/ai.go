@@ -69,7 +69,7 @@ type Manager struct {
 	reindexMu    sync.Mutex
 	reconcileNow chan struct{}
 	genMu        sync.Mutex
-	gen          map[genKey]uint64
+	gen          map[genKey]*embedGeneration
 	pendingRunMu sync.Mutex
 	pendingRuns  map[string]*pendingAgentRun
 	// embeddingGen invalidates outstanding vector writes when the embedding provider changes.
@@ -112,14 +112,12 @@ type queries struct {
 	DeletePrompt                 *sqlx.Stmt `query:"delete-prompt"`
 	GetKnowledgeBaseItems        *sqlx.Stmt `query:"get-knowledge-base-items"`
 	GetKnowledgeBaseItem         *sqlx.Stmt `query:"get-knowledge-base-item"`
-	KnowledgeBaseItemExists      *sqlx.Stmt `query:"knowledge-base-item-exists"`
 	InsertKnowledgeBaseItem      *sqlx.Stmt `query:"insert-knowledge-base-item"`
 	UpdateKnowledgeBaseItem      *sqlx.Stmt `query:"update-knowledge-base-item"`
 	DeleteKnowledgeBaseItem      *sqlx.Stmt `query:"delete-knowledge-base-item"`
 	SetKnowledgeBaseFingerprint  *sqlx.Stmt `query:"set-knowledge-base-embedded-fingerprint"`
 	GetEmbeddableHelpArticles    *sqlx.Stmt `query:"get-embeddable-help-articles"`
 	GetEmbeddableHelpArticle     *sqlx.Stmt `query:"get-embeddable-help-article"`
-	HelpArticleExists            *sqlx.Stmt `query:"help-article-exists"`
 	SetHelpArticleFingerprint    *sqlx.Stmt `query:"set-help-article-embedded-fingerprint"`
 	DeleteOrphanArticleVectors   *sqlx.Stmt `query:"delete-orphan-help-article-embeddings"`
 	InsertEmbedding              *sqlx.Stmt `query:"insert-embedding"`
@@ -161,7 +159,7 @@ func New(opts Opts) (*Manager, error) {
 		index:         newEmbeddingIndex(),
 		indexReady:    make(chan struct{}),
 		reconcileNow:  make(chan struct{}, 1),
-		gen:           make(map[genKey]uint64),
+		gen:           make(map[genKey]*embedGeneration),
 		pendingRuns:   make(map[string]*pendingAgentRun),
 		embedSem:      make(chan struct{}, maxConcurrentEmbeds),
 		httpClient: &http.Client{
@@ -341,6 +339,11 @@ func (m *Manager) UpdateProviderConfig(providerType string, in models.ProviderCo
 		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
+	// Serialize the read and write with vector commits so each save compares against the model it replaces.
+	if providerType == models.ProviderTypeEmbedding {
+		m.reindexMu.Lock()
+		defer m.reindexMu.Unlock()
+	}
 	existing, err := m.getRawProviderConfig(providerType)
 	if err != nil {
 		return err
