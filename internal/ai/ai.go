@@ -72,8 +72,8 @@ type Manager struct {
 	gen          map[genKey]uint64
 	pendingRunMu sync.Mutex
 	pendingRuns  map[string]*pendingAgentRun
-	// tagGen is bumped on every tag vector purge; an in-flight tag reindex only commits if its gen is still current.
-	tagGen atomic.Uint64
+	// embeddingGen invalidates outstanding vector writes when the embedding provider changes.
+	embeddingGen atomic.Uint64
 	// embedSem caps concurrent background embed jobs.
 	embedSem           chan struct{}
 	httpClient         *http.Client
@@ -378,7 +378,7 @@ func (m *Manager) UpdateProviderConfig(providerType string, in models.ProviderCo
 	// A changed embedding model, dimension count, or backend URL produces vectors incomparable to the stored ones.
 	if providerType == models.ProviderTypeEmbedding && (existing.Model != cfg.Model || existing.Dimensions != cfg.Dimensions || existing.BaseURL != cfg.BaseURL) {
 		m.lo.Info("embedding provider changed, reindexing knowledge base", "old_model", existing.Model, "new_model", cfg.Model, "old_base_url", existing.BaseURL, "new_base_url", cfg.BaseURL)
-		m.purgeTagEmbeddings()
+		m.embeddingProviderChanged()
 		m.ReindexAll()
 	}
 	return nil

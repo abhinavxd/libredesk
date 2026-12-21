@@ -28,7 +28,7 @@ func TestSplitReply(t *testing.T) {
 	}
 	miss := &searchKnowledgeTool{searched: true}
 	noSearch := &searchKnowledgeTool{}
-	action := runOutcome{calledTools: []calledTool{{name: "cancel_order"}}}
+	action := runOutcome{calledTools: []calledTool{{name: "cancel_order"}}, hasToolResult: true}
 	tests := []struct {
 		name    string
 		answer  string
@@ -43,6 +43,8 @@ func TestSplitReply(t *testing.T) {
 		{"partial without question", "[[partial]]\nUnsure.", miss, runOutcome{}, "Unsure.", "", nil},
 		{"no matches", "Unsure." + confirm, miss, runOutcome{}, "Unsure.", "", nil},
 		{"action after miss", "Cancelled." + confirm, miss, action, "Cancelled.", question, nil},
+		{"transcript after miss", "You asked about billing." + confirm, miss, runOutcome{hasToolResult: true}, "You asked about billing.", question, nil},
+		{"request failed after miss", "Could not cancel." + confirm, miss, runOutcome{calledTools: action.calledTools}, "Could not cancel.", "", nil},
 		{"failed action", "[[partial]] Could not cancel." + confirm, miss, action, "Could not cancel.", "", nil},
 		{"discarded citation", "[[partial]] Unsure." + confirm + "[[cite:12]]", match, runOutcome{}, "Unsure.", "", nil},
 		{"question citation", "Yes.\n[[confirm]] Did that help?[[cite:12]]", match, runOutcome{}, "Yes.", "Did that help?", nil},
@@ -50,7 +52,18 @@ func TestSplitReply(t *testing.T) {
 		{"no search needed", "Done." + confirm, noSearch, runOutcome{}, "Done.", question, nil},
 		{"handoff", "Transferring." + confirm, match, runOutcome{handedOff: true}, "Transferring.", "", nil},
 		{"resolved", "Thanks." + confirm, match, runOutcome{resolved: true}, "Thanks.", "", nil},
+		{"partial trailing sources", "[[partial]] Unsure." + confirm + "\n[[sources]] [12]", match, runOutcome{}, "Unsure.", "", []int{12}},
+		{"trailing sources", "Yes." + confirm + "\n[[sources]] [12]", match, runOutcome{}, "Yes.", question, []int{12}},
+		{"repeated sources", "Yes.[[cite:12]]" + confirm + "\n[[sources]] [12]", match, runOutcome{}, "Yes.[[cite:12]]", question, []int{12}},
+		{"leading clarification", "[[confirm]] Which plan?\n[[suggestions]] [\"A\",\"B\"]", miss, runOutcome{}, "Which plan?\n[[suggestions]] [\"A\",\"B\"]", "", nil},
+		{"repeated marker", "[[partial]] A. [[confirm]]B." + confirm, match, runOutcome{}, "A. B.", "", nil},
+		{"trailing marker", "A." + confirm + "\n[[confirm]]", match, runOutcome{}, "A.", question, nil},
 		{"missing answer", confirm, match, runOutcome{}, "", "", nil},
+		{"leading marker", "[[confirm]]\nYou can export.[[cite:12]]", match, runOutcome{}, "You can export.[[cite:12]]", "", []int{12}},
+		{"leading marker and question", "[[confirm]]\nYou can export.\n" + confirmationExample, match, runOutcome{}, "You can export.", confirmationExample, nil},
+		{"bare question with citation", "[[confirm]]\nDid that help?[[cite:12]]", match, runOutcome{}, "", "", nil},
+		{"unmarked cited question", "Done.\nDid that answer your question?[[cite:12]]", match, runOutcome{}, "Done.", confirmationExample, nil},
+		{"partial cited question", "[[partial]] Unsure.\nDid that answer your question?[[cite:12]]", match, runOutcome{}, "Unsure.", "", nil},
 		{"clarification", "[[partial]]\nWhich?\n[[suggestions]] [\"A\",\"B\"]" + confirm, match, runOutcome{}, "Which?\n[[suggestions]] [\"A\",\"B\"]", "", nil},
 	}
 	for _, tt := range tests {

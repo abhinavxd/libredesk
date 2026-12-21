@@ -19,6 +19,11 @@ type embedItem struct {
 	Eligible    bool
 }
 
+type embeddingProvider struct {
+	models.ProviderConfig
+	generation uint64
+}
+
 // genKey identifies a reindex generation counter for one row of one source type.
 type genKey struct {
 	sourceType string
@@ -36,35 +41,25 @@ type embedSource interface {
 	deleteOrphans() ([]int, error)
 }
 
-// reindexItem embeds an item in the background. The generation is taken now so a later
-// update always supersedes this job, however long the provider takes.
-func (m *Manager) reindexItem(src embedSource, item embedItem) {
-	gen := m.nextGen(src.sourceType(), item.ID)
-	m.runEmbedJob(func(baseURL, model string, dimensions int) {
-		m.reindexItemWith(m.ctx, src, item, baseURL, model, dimensions, gen)
-	})
-}
-
-// reindexItemByID fetches the item, then embeds it in the background. The generation is
-// taken at enqueue time so jobs commit in the order the edits were made.
+// reindexItemByID reads the current row after taking its generation so delayed writes cannot enqueue stale content.
 func (m *Manager) reindexItemByID(src embedSource, id int) {
 	gen := m.nextGen(src.sourceType(), id)
-	m.runEmbedJob(func(baseURL, model string, dimensions int) {
+	m.runEmbedJob(func(provider embeddingProvider) {
 		item, err := src.get(id)
 		if err != nil {
 			return
 		}
-		m.reindexItemWith(m.ctx, src, item, baseURL, model, dimensions, gen)
+		m.reindexItemWith(m.ctx, src, item, provider, gen)
 	})
 }
 
 // reindexItemWith embeds an eligible item (or drops its vectors when ineligible), gated by gen so an older job can't overwrite a newer one.
-func (m *Manager) reindexItemWith(ctx context.Context, src embedSource, item embedItem, baseURL, model string, dimensions int, gen uint64) {
-	m.lo.Debug("reindex item", "source_type", src.sourceType(), "id", item.ID, "eligible", item.Eligible, "model", model, "dimensions", dimensions)
+func (m *Manager) reindexItemWith(ctx context.Context, src embedSource, item embedItem, provider embeddingProvider, gen uint64) {
+	m.lo.Debug("reindex item", "source_type", src.sourceType(), "id", item.ID, "eligible", item.Eligible, "model", provider.Model, "dimensions", provider.Dimensions)
 	if !item.Eligible {
 		m.reindexMu.Lock()
 		defer m.reindexMu.Unlock()
-		if !m.canCommit(src, item.ID, gen) {
+		if !m.canCommit(src, item, gen, provider) {
 			return
 		}
 		if err := m.removeEmbeddings(src.sourceType(), item.ID); err != nil {
@@ -77,7 +72,7 @@ func (m *Manager) reindexItemWith(ctx context.Context, src embedSource, item emb
 	}
 
 	// Unchanged content on the same model is already embedded; don't pay the provider again.
-	fingerprint := itemFingerprint(item, baseURL, model, dimensions)
+	fingerprint := itemFingerprint(item, provider.BaseURL, provider.Model, provider.Dimensions)
 	if item.Fingerprint == fingerprint {
 		m.lo.Debug("reindex skipped, fingerprint unchanged", "source_type", src.sourceType(), "id", item.ID)
 		return
@@ -88,7 +83,7 @@ func (m *Manager) reindexItemWith(ctx context.Context, src embedSource, item emb
 		return
 	}
 	// Skip the provider call if an edit superseded the source during chunking.
-	if !m.isLatestGen(src.sourceType(), item.ID, gen) {
+	if provider.generation != m.embeddingGen.Load() || !m.isLatestGen(src.sourceType(), item.ID, gen) {
 		return
 	}
 	indexed, err := m.embedChunks(ctx, src.sourceType(), item.ID, chunks)
@@ -99,7 +94,7 @@ func (m *Manager) reindexItemWith(ctx context.Context, src embedSource, item emb
 
 	m.reindexMu.Lock()
 	defer m.reindexMu.Unlock()
-	if !m.canCommit(src, item.ID, gen) {
+	if !m.canCommit(src, item, gen, provider) {
 		return
 	}
 	if err := m.commitEmbeddings(src.sourceType(), []int{item.ID}, indexed); err != nil {
@@ -111,7 +106,7 @@ func (m *Manager) reindexItemWith(ctx context.Context, src embedSource, item emb
 }
 
 // reconcileSource re-embeds every row whose stored fingerprint no longer matches its content and the active model.
-func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL, model string, dimensions int) {
+func (m *Manager) reconcileSource(ctx context.Context, src embedSource, provider embeddingProvider) {
 	items, err := src.list()
 	if err != nil {
 		return
@@ -124,7 +119,7 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL,
 		}
 		var expected string
 		if item.Eligible {
-			expected = itemFingerprint(item, baseURL, model, dimensions)
+			expected = itemFingerprint(item, provider.BaseURL, provider.Model, provider.Dimensions)
 		}
 		if item.Fingerprint == expected {
 			continue
@@ -134,7 +129,7 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL,
 		if !ok {
 			continue
 		}
-		m.reindexItemWith(ctx, src, current, baseURL, model, dimensions, gen)
+		m.reindexItemWith(ctx, src, current, provider, gen)
 		if current.Eligible {
 			reindexed++
 		}
@@ -148,9 +143,26 @@ func (m *Manager) reconcileSource(ctx context.Context, src embedSource, baseURL,
 
 // readReconcileItem keeps pending edits active and skips rows changed during the read.
 func (m *Manager) readReconcileItem(src embedSource, id int) (embedItem, uint64, bool) {
-	gen := m.currentGen(src.sourceType(), id)
+	key := genKey{src.sourceType(), id}
+	m.genMu.Lock()
+	gen, pending := m.gen[key]
+	if !pending {
+		// Reserve zero for deleted rows, including during the first rebuild after startup.
+		gen = 1
+		m.gen[key] = gen
+	}
+	m.genMu.Unlock()
+
 	item, err := src.get(id)
-	if err != nil || !m.isLatestGen(src.sourceType(), id, gen) {
+	m.genMu.Lock()
+	defer m.genMu.Unlock()
+	if m.gen[key] != gen {
+		return embedItem{}, 0, false
+	}
+	if err != nil {
+		if !pending {
+			delete(m.gen, key)
+		}
 		return embedItem{}, 0, false
 	}
 	return item, gen, true
@@ -183,9 +195,16 @@ func (m *Manager) sweepOrphans(src embedSource) {
 	}
 }
 
+// embeddingProvider snapshots the generation before reading settings so a concurrent change invalidates the job.
+func (m *Manager) embeddingProvider() (embeddingProvider, error) {
+	gen := m.embeddingGen.Load()
+	cfg, err := m.getRawProviderConfig(models.ProviderTypeEmbedding)
+	return embeddingProvider{ProviderConfig: cfg, generation: gen}, err
+}
+
 // runEmbedJob runs an embed job in the background, bounded by the concurrency cap and tracked
 // by the wait group so shutdown drains in-flight work.
-func (m *Manager) runEmbedJob(fn func(baseURL, model string, dimensions int)) {
+func (m *Manager) runEmbedJob(fn func(provider embeddingProvider)) {
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -196,11 +215,11 @@ func (m *Manager) runEmbedJob(fn func(baseURL, model string, dimensions int)) {
 		}
 		defer func() { <-m.embedSem }()
 
-		cfg, err := m.getRawProviderConfig(models.ProviderTypeEmbedding)
+		provider, err := m.embeddingProvider()
 		if err != nil {
 			return
 		}
-		fn(cfg.BaseURL, cfg.Model, cfg.Dimensions)
+		fn(provider)
 	}()
 }
 
@@ -213,14 +232,10 @@ func (m *Manager) nextGen(sourceType string, id int) uint64 {
 	return m.gen[k]
 }
 
-func (m *Manager) currentGen(sourceType string, id int) uint64 {
+func (m *Manager) isLatestGen(sourceType string, id int, gen uint64) bool {
 	m.genMu.Lock()
 	defer m.genMu.Unlock()
-	return m.gen[genKey{sourceType, id}]
-}
-
-func (m *Manager) isLatestGen(sourceType string, id int, gen uint64) bool {
-	return m.currentGen(sourceType, id) == gen
+	return m.gen[genKey{sourceType, id}] == gen
 }
 
 func (m *Manager) dropGen(sourceType string, id int) {
@@ -229,19 +244,21 @@ func (m *Manager) dropGen(sourceType string, id int) {
 	delete(m.gen, genKey{sourceType, id})
 }
 
-// canCommit reports whether a reindex commit may proceed: gen is still the latest and the row still
-// exists (a delete between snapshot and commit would otherwise be resurrected). Caller must hold reindexMu.
-func (m *Manager) canCommit(src embedSource, id int, gen uint64) bool {
-	if !m.isLatestGen(src.sourceType(), id, gen) {
+// canCommit checks the row and provider under reindexMu. Removals apply across provider changes.
+func (m *Manager) canCommit(src embedSource, item embedItem, gen uint64, provider embeddingProvider) bool {
+	if item.Eligible && provider.generation != m.embeddingGen.Load() {
 		return false
 	}
-	exists, err := src.exists(id)
+	if !m.isLatestGen(src.sourceType(), item.ID, gen) {
+		return false
+	}
+	exists, err := src.exists(item.ID)
 	if err != nil {
-		m.lo.Error("error checking row existence", "error", err, "source_type", src.sourceType(), "id", id)
+		m.lo.Error("error checking row existence", "error", err, "source_type", src.sourceType(), "id", item.ID)
 		return false
 	}
 	if !exists {
-		m.dropGen(src.sourceType(), id)
+		m.dropGen(src.sourceType(), item.ID)
 		return false
 	}
 	return true

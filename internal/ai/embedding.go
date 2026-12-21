@@ -326,12 +326,12 @@ func (m *Manager) reconcile(ctx context.Context) {
 	}
 	defer m.reconcileMu.Unlock()
 
-	cfg, err := m.getRawProviderConfig(models.ProviderTypeEmbedding)
+	provider, err := m.embeddingProvider()
 	if err != nil {
 		return
 	}
 	// The API key is stored encrypted, so a non-empty value is enough to know a provider is configured.
-	if cfg.APIKey == "" {
+	if provider.APIKey == "" {
 		return
 	}
 
@@ -339,7 +339,7 @@ func (m *Manager) reconcile(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		m.reconcileSource(ctx, src, cfg.BaseURL, cfg.Model, cfg.Dimensions)
+		m.reconcileSource(ctx, src, provider)
 	}
 	m.reconcileTags(ctx)
 }

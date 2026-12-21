@@ -75,6 +75,7 @@ type runOutcome struct {
 	handedOff     bool
 	handoffReason string
 	resolved      bool
+	hasToolResult bool
 	// calledTools holds each custom tool whose HTTP request was sent, once per tool name.
 	calledTools []calledTool
 }
@@ -197,6 +198,7 @@ func (t *resolveTool) Execute(ctx context.Context, args string) (string, error) 
 type previousConversationsTool struct {
 	m             *Manager
 	conversations []models.RecentConversation
+	outcome       *runOutcome
 }
 
 func (t *previousConversationsTool) Name() string { return "get_previous_conversations" }
@@ -234,6 +236,7 @@ func (t *previousConversationsTool) Execute(ctx context.Context, args string) (s
 	if rendered == 0 {
 		return "No previous conversations could be retrieved.", nil
 	}
+	t.outcome.hasToolResult = true
 	return b.String(), nil
 }
 

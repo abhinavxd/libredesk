@@ -94,7 +94,7 @@ func (m *Manager) CreateKnowledgeBaseItem(title, content, source, sourceURL stri
 		m.lo.Error("error creating knowledge base item", "error", err)
 		return item, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	m.reindexItem(snippetSource{m}, snippetItem(item))
+	m.reindexItemByID(snippetSource{m}, item.ID)
 	return item, nil
 }
 
@@ -113,7 +113,7 @@ func (m *Manager) UpdateKnowledgeBaseItem(id int, title, content string, enabled
 		m.lo.Error("error updating knowledge base item", "error", err)
 		return item, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	m.reindexItem(snippetSource{m}, snippetItem(item))
+	m.reindexItemByID(snippetSource{m}, item.ID)
 	return item, nil
 }
 

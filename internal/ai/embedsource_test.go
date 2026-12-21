@@ -23,10 +23,19 @@ func TestReadReconcileItem(t *testing.T) {
 	m := &Manager{gen: make(map[genKey]uint64)}
 	src := changingSnippet{snippetSource: snippetSource{m}}
 	const id = 42
-	pending := m.nextGen(src.sourceType(), id)
 	src.read = func(id int) (embedItem, error) {
 		return embedItem{ID: id}, nil
 	}
+	_, initial, ok := m.readReconcileItem(src, id)
+	if !ok || initial == 0 {
+		t.Fatal("initial read must have a live generation")
+	}
+	m.dropGen(src.sourceType(), id)
+	if m.isLatestGen(src.sourceType(), id, initial) {
+		t.Fatal("deleted row still eligible for embedding")
+	}
+
+	pending := m.nextGen(src.sourceType(), id)
 	if _, gen, ok := m.readReconcileItem(src, id); !ok || gen != pending || !m.isLatestGen(src.sourceType(), id, pending) {
 		t.Fatal("successful read superseded pending work")
 	}
@@ -45,6 +54,25 @@ func TestReadReconcileItem(t *testing.T) {
 	}
 	if _, _, ok := m.readReconcileItem(src, id); ok || !m.isLatestGen(src.sourceType(), id, edit) {
 		t.Fatal("reconciliation superseded an edit made during the read")
+	}
+}
+
+func TestProviderChangeDuringRebuild(t *testing.T) {
+	m := &Manager{gen: make(map[genKey]uint64)}
+	src := changingSnippet{snippetSource: snippetSource{m}}
+	item := embedItem{ID: 42, Eligible: true}
+	gen := m.nextGen(src.sourceType(), item.ID)
+	old := embeddingProvider{generation: m.embeddingGen.Load()}
+
+	m.reindexMu.Lock()
+	defer m.reindexMu.Unlock()
+	current := embeddingProvider{generation: m.embeddingGen.Add(1)}
+	if !m.canCommit(src, item, gen, current) || m.canCommit(src, item, gen, old) {
+		t.Fatal("only the current provider can replace vectors")
+	}
+	item.Eligible = false
+	if !m.canCommit(src, item, gen, old) {
+		t.Fatal("provider change cancelled a pending removal")
 	}
 }
 
@@ -99,7 +127,8 @@ func TestReconcileUsesCurrentEligibility(t *testing.T) {
 		src.items = append(src.items, embedItem{ID: row.ID, Eligible: !enabled, Fingerprint: "old"})
 	}
 
-	m.reconcileSource(t.Context(), src, "base", "model", 3)
+	provider := embeddingProvider{ProviderConfig: models.ProviderConfig{BaseURL: "base", Model: "model", Dimensions: 3}}
+	m.reconcileSource(t.Context(), src, provider)
 	chunks := m.index.chunksBySourceID(src.sourceType())
 	if _, ok := chunks[src.items[0].ID]; ok {
 		t.Fatal("disabled snippet is still searchable")
@@ -115,4 +144,8 @@ func (s listedSnippets) list() ([]embedItem, error) {
 
 func (s changingSnippet) get(id int) (embedItem, error) {
 	return s.read(id)
+}
+
+func (s changingSnippet) exists(int) (bool, error) {
+	return true, nil
 }

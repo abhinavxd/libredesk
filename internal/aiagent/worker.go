@@ -303,7 +303,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 	}
 	if recent := m.recentContactConversations(conv, runVerified); len(recent) > 0 {
 		systemPrompt += fmt.Sprintf("\n\nThis customer has %d other conversation(s) from the last %d days. Call get_previous_conversations if the current issue might be a follow-up or related to them.", len(recent), recentConversationDays)
-		tools = append(tools, &previousConversationsTool{m: m, conversations: recent})
+		tools = append(tools, &previousConversationsTool{m: m, conversations: recent, outcome: outcome})
 	}
 
 	// Register the verification tools whenever verification is OTP-based, even if the run starts
@@ -334,6 +334,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		ContactEmail:      func() string { return conv.Contact.Email.String },
 		Verified:          verified,
 		OnToolRequest:     outcome.toolCalled,
+		OnToolSuccess:     func() { outcome.hasToolResult = true },
 	}
 	timeout := emailRunTimeout
 	if conv.InboxChannel != channelEmail {
@@ -848,28 +849,40 @@ func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome)
 	answer = strings.ReplaceAll(answer, partialMarker, "")
 	main, confirm := splitConfirmation(strings.TrimSpace(answer))
 	main, articleIDs := splitArticleSources(main, search.hits, search.citationsEnabled)
+	// Legacy source lists describe the whole answer, even when they follow the question.
+	confirm = inlineCitationRegexp.ReplaceAllString(confirm, "")
+	confirm, legacyIDs := splitArticleSources(confirm, search.hits, search.citationsEnabled)
+	for _, id := range legacyIDs {
+		if !slices.Contains(articleIDs, id) {
+			articleIDs = append(articleIDs, id)
+		}
+	}
 	if partial || main == "" || outcome.handedOff || outcome.resolved {
 		return main, "", articleIDs
 	}
-	// A custom tool can answer the request independently of an empty search.
-	if search.searched && len(search.hits) == 0 && len(outcome.calledTools) == 0 {
+	// A previous conversation or a successful custom tool can answer even when search misses.
+	if search.searched && len(search.hits) == 0 && !outcome.hasToolResult {
 		return main, "", articleIDs
 	}
-	// Citations belong to the answer, never to the confirmation question.
-	confirm, _ = splitArticleSources(strings.ReplaceAll(confirm, confirmMarker, ""), nil, false /** enabled **/)
 	return main, confirm, articleIDs
 }
 
-// splitConfirmation recovers a missing marker only for a known question on the last line before reply buttons.
+// splitConfirmation preserves text before the last question and recovers known questions without a marker.
 func splitConfirmation(answer string) (string, string) {
-	if main, confirm, found := strings.Cut(answer, confirmMarker); found {
-		return main, confirm
+	answer = strings.TrimSpace(strings.TrimSuffix(answer, confirmMarker))
+	if idx := strings.LastIndex(answer, confirmMarker); idx >= 0 {
+		main := strings.TrimSpace(strings.ReplaceAll(answer[:idx], confirmMarker, ""))
+		answer = strings.TrimSpace(answer[idx+len(confirmMarker):])
+		if main != "" {
+			return main, answer
+		}
 	}
 	body, _, _ := strings.Cut(answer, suggestionsMarker)
 	body = strings.TrimRight(body, " \t\r\n")
 	start := strings.LastIndexByte(body, '\n') + 1
-	question := strings.TrimSpace(body[start:])
+	question := strings.TrimSpace(inlineCitationRegexp.ReplaceAllString(body[start:], ""))
 	if strings.EqualFold(question, confirmationExample) ||
+		strings.EqualFold(question, "Did that help?") ||
 		strings.EqualFold(question, "Did that resolve your question?") ||
 		strings.EqualFold(question, "Did that answer your questions?") {
 		return answer[:start], answer[start:]
