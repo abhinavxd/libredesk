@@ -180,7 +180,7 @@ func TestReconcileUsesCurrentEligibility(t *testing.T) {
 	}
 }
 
-func TestDisableSnippetRemovesEmbeddings(t *testing.T) {
+func TestSnippetUpdateRemovesObsoleteEmbeddings(t *testing.T) {
 	db := testutil.NewDB(t, "ai_disable_snippet")
 	lo := logf.New(logf.Opts{})
 	m, err := New(Opts{Ctx: t.Context(), DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
@@ -190,35 +190,46 @@ func TestDisableSnippetRemovesEmbeddings(t *testing.T) {
 	t.Cleanup(m.Close)
 	<-m.indexReady
 
-	var row models.KnowledgeBaseItem
-	if err := m.q.InsertKnowledgeBaseItem.Get(&row, models.KnowledgeTypeSnippet, "Title", "Answer", true /** enabled **/, models.KnowledgeSourceManual, "" /** sourceURL **/); err != nil {
-		t.Fatal(err)
-	}
 	src := snippetSource{m}
-	src.setFingerprint(row.ID, "old")
-	pending := m.nextGen(src.sourceType(), row.ID)
-	chunk := indexedChunk{sourceType: src.sourceType(), sourceID: row.ID, chunkText: row.Content, vec: []float32{1}, norm: 1}
-	m.reindexMu.Lock()
-	err = m.commitEmbeddings(src.sourceType(), []int{row.ID}, []indexedChunk{chunk})
-	m.reindexMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	disabled, err := m.UpdateKnowledgeBaseItem(row.ID, row.Title, row.Content, false /** enabled **/)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if disabled.Enabled || disabled.EmbeddedFingerprint != "" || pending.ctx.Err() == nil {
-		t.Fatal("disabling the snippet left its fingerprint or pending request active")
-	}
-	if _, ok := m.index.chunksBySourceID(src.sourceType())[row.ID]; ok {
-		t.Fatal("disabled snippet is still in memory")
-	}
-	if err := m.loadIndex(); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := m.index.chunksBySourceID(src.sourceType())[row.ID]; ok {
-		t.Fatal("disabled snippet was restored from storage")
+	for _, tt := range []struct {
+		content string
+		enabled bool
+		keep    bool
+	}{
+		{"Answer", true, true},
+		{"Answer", false, false},
+		{"Correction", true, false},
+	} {
+		var row models.KnowledgeBaseItem
+		if err := m.q.InsertKnowledgeBaseItem.Get(&row, models.KnowledgeTypeSnippet, "Title", "Answer", true /** enabled **/, models.KnowledgeSourceManual, "" /** sourceURL **/); err != nil {
+			t.Fatal(err)
+		}
+		src.setFingerprint(row.ID, "old")
+		pending := m.nextGen(src.sourceType(), row.ID)
+		chunk := indexedChunk{sourceType: src.sourceType(), sourceID: row.ID, chunkText: row.Content, vec: []float32{1}, norm: 1}
+		m.reindexMu.Lock()
+		err = m.commitEmbeddings(src.sourceType(), []int{row.ID}, []indexedChunk{chunk})
+		m.reindexMu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		updated, err := m.UpdateKnowledgeBaseItem(row.ID, row.Title, tt.content, tt.enabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updated.Enabled != tt.enabled || (updated.EmbeddedFingerprint == "old") != tt.keep || pending.ctx.Err() == nil {
+			t.Fatalf("unexpected state after update: %+v", tt)
+		}
+		if _, ok := m.index.chunksBySourceID(src.sourceType())[row.ID]; ok != tt.keep {
+			t.Fatalf("unexpected in-memory result after update: %+v", tt)
+		}
+		if err := m.loadIndex(); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := m.index.chunksBySourceID(src.sourceType())[row.ID]; ok != tt.keep {
+			t.Fatalf("unexpected stored result after update: %+v", tt)
+		}
 	}
 }
 

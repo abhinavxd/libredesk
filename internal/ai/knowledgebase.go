@@ -110,9 +110,11 @@ func (m *Manager) UpdateKnowledgeBaseItem(id int, title, content string, enabled
 		m.lo.Error("error updating knowledge base item", "error", err)
 		return item, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	if item.EmbeddedFingerprint == "" {
+		m.index.removeSource(models.SourceSnippet, id)
+	}
 	if !item.Enabled {
 		m.dropGen(models.SourceSnippet, id)
-		m.index.removeSource(models.SourceSnippet, id)
 		return item, nil
 	}
 	m.reindexItemByID(snippetSource{m}, item.ID)

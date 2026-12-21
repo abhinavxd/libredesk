@@ -37,12 +37,12 @@ INSERT INTO ai_knowledge_base (type, title, content, enabled, source, source_url
 WITH updated AS (
     UPDATE ai_knowledge_base
     SET title = $2, content = $3, enabled = $4, updated_at = now(),
-        embedded_fingerprint = CASE WHEN $4 THEN embedded_fingerprint ELSE '' END
+        embedded_fingerprint = CASE WHEN $4 AND title = $2 AND content = $3 THEN embedded_fingerprint ELSE '' END
     WHERE id = $1
     RETURNING id, created_at, updated_at, type, title, content, enabled, source, source_url, embedded_fingerprint
 ), removed AS (
     DELETE FROM embeddings e USING updated u
-    WHERE NOT u.enabled AND e.source_type = 'snippet' AND e.source_id = u.id
+    WHERE u.embedded_fingerprint = '' AND e.source_type = 'snippet' AND e.source_id = u.id
 )
 SELECT id, created_at, updated_at, type, title, content, enabled, source, source_url, embedded_fingerprint FROM updated;
 

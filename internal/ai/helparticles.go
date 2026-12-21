@@ -16,6 +16,9 @@ func (s helpArticleSource) sourceType() string {
 }
 
 func (s helpArticleSource) list() ([]embedItem, error) {
+	// Serialize the listing and withdrawals with publication notifications and index writes.
+	s.m.reindexMu.Lock()
+	defer s.m.reindexMu.Unlock()
 	rows := make([]models.HelpArticleItem, 0)
 	if err := s.m.q.GetEmbeddableHelpArticles.Select(&rows); err != nil {
 		s.m.lo.Error("error fetching help articles for reconcile", "error", err)
@@ -23,7 +26,17 @@ func (s helpArticleSource) list() ([]embedItem, error) {
 	}
 	items := make([]embedItem, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, helpArticleItem(row))
+		item := helpArticleItem(row)
+		if item.Eligible {
+			items = append(items, item)
+			continue
+		}
+		if item.Fingerprint != "" {
+			s.m.dropGen(s.sourceType(), row.ID)
+			if err := s.m.removeEmbeddings(s.sourceType(), row.ID); err == nil {
+				s.setFingerprint(row.ID, "")
+			}
+		}
 	}
 	return items, nil
 }
@@ -65,6 +78,8 @@ func (m *Manager) GetHelpArticleTitle(id int) (string, error) {
 // ReindexHelpArticle re-syncs a help article's embeddings in the background, indexing or removing
 // based on its current status and AI flag.
 func (m *Manager) ReindexHelpArticle(id int) {
+	m.reindexMu.Lock()
+	defer m.reindexMu.Unlock()
 	m.reindexItemByID(helpArticleSource{m}, id)
 }
 
