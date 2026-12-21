@@ -849,9 +849,12 @@ func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome)
 	answer = strings.ReplaceAll(answer, partialMarker, "")
 	answer, legacyIDs := splitLegacySources(answer)
 	main, confirm := splitConfirmation(answer)
+	if !hasReplyText(main) {
+		return "", "", nil
+	}
 	main, articleIDs := filterArticleCitations(main, legacyIDs, search.hits, search.citationsEnabled)
 	confirm = withoutInlineCitations(confirm)
-	if partial || main == "" || outcome.handedOff || outcome.resolved {
+	if partial || outcome.handedOff || outcome.resolved {
 		return main, "", articleIDs
 	}
 	// A previous conversation or a successful custom tool can answer even when search misses.
@@ -861,13 +864,19 @@ func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome)
 	return main, confirm, articleIDs
 }
 
+// hasReplyText excludes citations and reply buttons when checking for a visible answer.
+func hasReplyText(answer string) bool {
+	body, _, _ := strings.Cut(answer, suggestionsMarker)
+	return withoutInlineCitations(body) != ""
+}
+
 // splitConfirmation preserves text before the last question and recovers known questions without a marker.
 func splitConfirmation(answer string) (string, string) {
 	answer = strings.TrimSpace(strings.TrimSuffix(answer, confirmMarker))
 	if idx := strings.LastIndex(answer, confirmMarker); idx >= 0 {
 		main := strings.TrimSpace(strings.ReplaceAll(answer[:idx], confirmMarker, ""))
 		answer = strings.TrimSpace(answer[idx+len(confirmMarker):])
-		if withoutInlineCitations(main) != "" {
+		if hasReplyText(main) {
 			return main, answer
 		}
 	}

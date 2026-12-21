@@ -94,6 +94,23 @@ window.<span>Widget</span>.<span>show</span>();
 			},
 		},
 		{
+			name: "Separate layout items keep separate values",
+			html: `<p><span style="display:block">10</span><span style="color:blue; display: block !important;">20</span></p>
+<div style="display:grid !important; display:block"><span>30</span><span>40</span></div>
+<div style="display:-webkit-flex; display:flex"><span>50</span><span>60</span></div>
+<div><span style="display:table-cell">70</span><span style="display:table-cell">80</span></div>
+<p><span style="display:inline">9</span><span>0</span></p>`,
+			config:         DefaultChunkConfig(),
+			expectedChunks: 1,
+			validate: func(t *testing.T, chunks []string) {
+				assert.Contains(t, chunks[0], "10 20")
+				assert.Contains(t, chunks[0], "30 40")
+				assert.Contains(t, chunks[0], "50 60")
+				assert.Contains(t, chunks[0], "70 80")
+				assert.Contains(t, chunks[0], "90")
+			},
+		},
+		{
 			name:           "Multiple Chunks Scenario",
 			title:          "Multiple Chunks",
 			html:           generateHTML("h3", "This is a heading.", 10), // 10 headings * 4 words = 40 tokens
