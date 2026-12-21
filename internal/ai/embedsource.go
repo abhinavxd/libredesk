@@ -66,6 +66,7 @@ func (m *Manager) reindexItemWith(ctx context.Context, src embedSource, item emb
 			m.lo.Error("error removing embeddings", "error", err, "source_type", src.sourceType(), "id", item.ID)
 			return
 		}
+		m.invalidateRemovedGen(src.sourceType(), item.ID, gen)
 		src.setFingerprint(item.ID, "")
 		m.lo.Debug("reindex removed embeddings", "source_type", src.sourceType(), "id", item.ID)
 		return
@@ -236,6 +237,16 @@ func (m *Manager) isLatestGen(sourceType string, id int, gen uint64) bool {
 	m.genMu.Lock()
 	defer m.genMu.Unlock()
 	return m.gen[genKey{sourceType, id}] == gen
+}
+
+// invalidateRemovedGen blocks writes from the removed generation while keeping edits queued during removal.
+func (m *Manager) invalidateRemovedGen(sourceType string, id int, gen uint64) {
+	k := genKey{sourceType, id}
+	m.genMu.Lock()
+	defer m.genMu.Unlock()
+	if m.gen[k] == gen {
+		m.gen[k]++
+	}
 }
 
 func (m *Manager) dropGen(sourceType string, id int) {

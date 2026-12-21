@@ -127,11 +127,16 @@ func TestReconcileUsesCurrentEligibility(t *testing.T) {
 		src.items = append(src.items, embedItem{ID: row.ID, Eligible: !enabled, Fingerprint: "old"})
 	}
 
+	disabledID := src.items[0].ID
+	pending := m.nextGen(src.sourceType(), disabledID)
 	provider := embeddingProvider{ProviderConfig: models.ProviderConfig{BaseURL: "base", Model: "model", Dimensions: 3}}
 	m.reconcileSource(t.Context(), src, provider)
 	chunks := m.index.chunksBySourceID(src.sourceType())
-	if _, ok := chunks[src.items[0].ID]; ok {
+	if _, ok := chunks[disabledID]; ok {
 		t.Fatal("disabled snippet is still searchable")
+	}
+	if m.isLatestGen(src.sourceType(), disabledID, pending) {
+		t.Fatal("pending embed can restore a disabled snippet after removal")
 	}
 	if _, ok := chunks[src.items[1].ID]; !ok {
 		t.Fatal("reconciliation removed the enabled snippet")
