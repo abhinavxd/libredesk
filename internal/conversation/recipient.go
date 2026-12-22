@@ -12,7 +12,7 @@ import (
 )
 
 // A sender controls the To and Cc of their own email, so automated replies carry at most this many addresses.
-const maxAutomatedRecipients = 10
+const maxAutomatedRecipients = 25
 
 // automatedEmailRecipients restores the latest public email's reply recipients when the inbox opts in.
 func (m *Manager) automatedEmailRecipients(conv models.Conversation, inb imodels.Inbox) (to, cc []string, err error) {
