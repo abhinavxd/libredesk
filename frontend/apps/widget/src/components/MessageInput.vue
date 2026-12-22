@@ -126,9 +126,13 @@ const { startTyping, stopTyping } = useTypingIndicator((isTyping) => {
 })
 
 const initChatConversation = async (messageText, tempMessageID) => {
+  const session = userStore.userSessionToken
   const resp = await api.initChatConversation({ message: messageText, ...proactive.replyPayload() })
-  // Changing sessions clears the pending message, but navigating between chats keeps it.
   if (chatStore.pendingFirstMessage?.uuid !== tempMessageID) return
+  if (session !== userStore.userSessionToken) {
+    chatStore.pendingFirstMessage = null
+    return
+  }
   const {
     conversation,
     session_token,
@@ -191,7 +195,9 @@ const sendMessage = async () => {
   } catch (error) {
     chatStore.removeMessage(conversationUUID, tempMessageID)
     if (drafts !== chatStore.drafts) return
-    if (!drafts[key]) drafts[key] = text
+    // After leaving an invitation, the next chat uses the ordinary draft.
+    const restoreKey = conversationUUID || (proactive.pending?.id === key ? key : 'new')
+    if (!drafts[restoreKey]) drafts[restoreKey] = text
     if (error.name !== 'AbortError') emit('error', handleHTTPError(error).message)
   } finally {
     isSendingReply.value = false

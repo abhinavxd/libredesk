@@ -183,15 +183,15 @@ const setupParentMessageListeners = () => {
         initVisitorToken(event.data.visitorToken)
       }
       if (event.data.jwt) {
-        proactive.reset()
-        help.reset()
-        if (widgetStore.currentView === 'help') widgetStore.navigateToHome()
-        chatStore.resetDrafts()
-        chatStore.conversations = null
-        chatStore.setCurrentConversation(null)
         try {
           const resp = await api.exchangeJWTForSession(event.data.jwt)
           const { session_token, user } = resp.data.data
+          // Keep the current chat if sign in fails. Discard pending sends when the session changes.
+          proactive.reset()
+          help.reset()
+          if (widgetStore.currentView === 'help') widgetStore.navigateToHome()
+          chatStore.resetDrafts()
+          chatStore.setCurrentConversation(null)
           saveSession(session_token, user, userStore)
           // Session exists, fetchInitialConversations will load data. Skip WS sync.
           skipInitialWsSync()

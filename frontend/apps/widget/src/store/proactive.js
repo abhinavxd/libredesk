@@ -29,8 +29,6 @@ export const useProactiveStore = defineStore('proactive', () => {
   }
   // The user opened the invitation and then left the chat view without answering it.
   const abandon = () => {
-    // Keep the invitation with its reply if leaving the chat cancels verification.
-    if (chat.pendingFirstMessage) return
     pending.value = null
   }
   const next = async (context, pageGeneration) => {
