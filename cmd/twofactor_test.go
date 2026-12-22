@@ -485,6 +485,38 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 	}
 }
 
+func TestEnableTwoFactorEndsOtherSessions(t *testing.T) {
+	app, _, id := newTwoFactorTestApp(t, "twofactor_enable_sessions")
+	current := sessionCookieForTest(t, app, id)
+	other := sessionCookieForTest(t, app, id)
+	setup, err := app.twoFactor.BeginSetup(id, "agent@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := totp.GenerateCode(setup.Secret, time.Now())
+	enable := twoFactorRequestForTest(app, map[string]string{"password": "TestPassword123!", "code": code})
+	enable.RequestCtx.Request.Header.SetCookie("libredesk_session", current)
+	enable.RequestCtx.Request.Header.SetCookie("csrf_token", "test")
+	enable.RequestCtx.Request.Header.Set("X-CSRFTOKEN", "test")
+	if err := auth(handleEnableTwoFactor)(enable); err != nil {
+		t.Fatal(err)
+	}
+	if enable.RequestCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("enable failed: %d %s", enable.RequestCtx.Response.StatusCode(), enable.RequestCtx.Response.Body())
+	}
+	// The browser that turned two-factor on stays signed in. A session opened before it is ended.
+	for _, tc := range []struct {
+		cookie string
+		want   int
+	}{{current, id}, {other, 0}} {
+		check := twoFactorRequestForTest(app, nil)
+		check.RequestCtx.Request.Header.SetCookie("libredesk_session", tc.cookie)
+		if sessionUser, _ := app.auth.ValidateSession(check); sessionUser.ID != tc.want {
+			t.Fatalf("session user = %d, want %d", sessionUser.ID, tc.want)
+		}
+	}
+}
+
 func TestSignOutAgentsWithoutTwoFactor(t *testing.T) {
 	app, db, enrolled := newTwoFactorTestApp(t, "twofactor_signout")
 	setup, err := app.twoFactor.BeginSetup(enrolled, "agent@example.com")

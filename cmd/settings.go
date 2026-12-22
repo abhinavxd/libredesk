@@ -152,6 +152,12 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 	// Only a security save can change the running policy. A general settings reload may hold an older value.
 	app.requireTwoFactor.Store(req.RequireTwoFactor)
 
+	changes := app.activityLog.NewChanges()
+	changes.Bool(app.i18n.T("admin.security.requireTwoFactor"), wasRequired, req.RequireTwoFactor)
+	if !changes.Empty() {
+		app.activityLog.Record(almodels.SettingsUpdated, activityActor(r), almodels.TargetSetting, 0 /** target_model_id **/, "activityLog.securitySettingsUpdated",
+			"changes", changes.String())
+	}
 	if turningOn {
 		app.lo.Info("two-factor authentication required for agents", "admin_id", auser.ID)
 	}

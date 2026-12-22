@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +32,7 @@ import (
 const (
 	maxAttempts       = 5
 	lockDuration      = 5 * time.Minute
+	maxLockDuration   = time.Hour
 	recoveryCodeCount = 10
 )
 
@@ -181,11 +184,10 @@ func (m *Manager) verifyAndUpdate(userID int, code string, op operation) ([]stri
 
 	now := time.Now()
 	if state.LockedUntil.Valid && now.Before(state.LockedUntil.Time) {
-		return nil, m.tooManyAttempts()
+		return nil, m.tooManyAttempts(state.LockedUntil.Time.Sub(now))
 	}
-	// An expired lock starts a fresh attempt count.
+	// An expired lock keeps the attempt count, so the next wrong code locks again for longer. Only a valid code clears it.
 	if state.LockedUntil.Valid {
-		state.FailedAttempts = 0
 		state.LockedUntil = sql.NullTime{}
 	}
 
@@ -203,15 +205,16 @@ func (m *Manager) verifyAndUpdate(userID int, code string, op operation) ([]stri
 	if !valid {
 		state.FailedAttempts++
 		locked := state.FailedAttempts >= maxAttempts
+		wait := lockFor(state.FailedAttempts)
 		if locked {
-			state.LockedUntil = sql.NullTime{Time: now.Add(lockDuration), Valid: true}
+			state.LockedUntil = sql.NullTime{Time: now.Add(wait), Valid: true}
 		}
 		// A rejected code commits too, otherwise the attempt count would roll back.
 		if err := m.saveAndCommit(tx, userID, state); err != nil {
 			return nil, err
 		}
 		if locked {
-			return nil, m.tooManyAttempts()
+			return nil, m.tooManyAttempts(wait)
 		}
 		return nil, m.inputError("twoFactor.invalidCode")
 	}
@@ -275,13 +278,27 @@ func (m *Manager) inputError(key string) error {
 	return envelope.NewError(envelope.InputError, m.i18n.T(key), nil)
 }
 
-func (m *Manager) tooManyAttempts() error {
-	return envelope.NewError(envelope.RateLimitError, m.i18n.T("twoFactor.tooManyAttempts"), nil)
+// tooManyAttempts tells the agent how many minutes are left, rounded up.
+func (m *Manager) tooManyAttempts(wait time.Duration) error {
+	minutes := int(math.Ceil(wait.Minutes()))
+	return envelope.NewError(envelope.RateLimitError, m.i18n.Ts("twoFactor.tooManyAttempts", "minutes", strconv.Itoa(minutes)), nil)
 }
 
 func (m *Manager) dbError(err error) error {
 	m.lo.Error("two-factor operation failed", "error", err)
 	return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+}
+
+// lockFor returns 5 minutes at the limit and doubles for every wrong code after it, up to 1 hour.
+func lockFor(failedAttempts int) time.Duration {
+	wait := lockDuration
+	for range failedAttempts - maxAttempts {
+		wait *= 2
+		if wait >= maxLockDuration {
+			return maxLockDuration
+		}
+	}
+	return wait
 }
 
 // matchStep returns the 30-second step the code belongs to, trying the current step and one on each side, and rejects steps at or before lastStep so a code works once.

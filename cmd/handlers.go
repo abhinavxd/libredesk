@@ -19,6 +19,9 @@ import (
 const (
 	maxPageSize = 500
 	maxIDsParam = 200
+
+	// serveStaticFiles serves embedded files under this path only.
+	staticPublicPrefix = "/static/public/"
 )
 
 // initHandlers initializes the HTTP routes and handlers for the application.
@@ -530,6 +533,10 @@ func serveStaticFiles(r *fastglue.Request) error {
 	app := r.Context.(*App)
 
 	filePath := string(r.RequestCtx.Path())
+	// The route matches the path as the client sent it. Path() has ".." segments resolved and can point outside the public folder.
+	if !strings.HasPrefix(filePath, staticPublicPrefix) {
+		return r.SendErrorEnvelope(http.StatusNotFound, app.i18n.T("validation.notFoundFile"), nil, envelope.NotFoundError)
+	}
 
 	file, err := app.fs.Get(filePath)
 	if err != nil {

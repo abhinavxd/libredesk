@@ -15,6 +15,12 @@ import (
 	"github.com/volatiletech/null/v9"
 )
 
+// Auto-Submitted header values for outgoing mail that no agent wrote.
+const (
+	AutoSubmittedReplied   = "auto-replied"
+	AutoSubmittedGenerated = "auto-generated"
+)
+
 var (
 	StatusOpen     = "Open"
 	StatusReplied  = "Replied"
@@ -413,12 +419,25 @@ func (m *Message) ShouldEvaluateAutomation(systemUserID int) bool {
 
 // IsAutomated returns true if the message was produced by an automation rule action.
 func (m *Message) IsAutomated() bool {
+	return isAutomatedMeta(m.Meta)
+}
+
+// AutoSubmitted returns the Auto-Submitted header value for mail from an automation rule, CSAT, the AI assistant or a continuity email, and an empty string for mail an agent wrote.
+func (m OutboundMessage) AutoSubmitted() string {
 	var meta map[string]any
-	if err := json.Unmarshal([]byte(m.Meta), &meta); err != nil {
-		return false
+	if err := json.Unmarshal(m.Meta, &meta); err != nil {
+		return ""
 	}
-	isAutomated, _ := meta["is_automated"].(bool)
-	return isAutomated
+	// A continuity email is a digest of unread chat messages and answers no single message.
+	if continuity, _ := meta["continuity_email"].(bool); continuity {
+		return AutoSubmittedGenerated
+	}
+	automated, _ := meta["is_automated"].(bool)
+	_, fromAssistant := meta["ai_assistant_id"]
+	if automated || fromAssistant {
+		return AutoSubmittedReplied
+	}
+	return ""
 }
 
 // csatMeta unmarshals the message meta and returns the map and whether is_csat is true.
@@ -706,4 +725,14 @@ func metaString(meta json.RawMessage, key string) string {
 	}
 	value, _ := values[key].(string)
 	return value
+}
+
+// isAutomatedMeta reads the is_automated flag an automation rule action sets on message meta.
+func isAutomatedMeta(meta json.RawMessage) bool {
+	var values map[string]any
+	if err := json.Unmarshal(meta, &values); err != nil {
+		return false
+	}
+	automated, _ := values["is_automated"].(bool)
+	return automated
 }

@@ -123,6 +123,9 @@ SET first_name = COALESCE($2, first_name),
  email = COALESCE($4, email),
  avatar_url = COALESCE($6, avatar_url), 
  password = COALESCE($7, password),
+ -- A reset or welcome link sent earlier stops working once an admin sets the password or changes the email.
+ reset_password_token = CASE WHEN $7::text IS NOT NULL OR LOWER($4) != LOWER(email) THEN NULL ELSE reset_password_token END,
+ reset_password_token_expiry = CASE WHEN $7::text IS NOT NULL OR LOWER($4) != LOWER(email) THEN NULL ELSE reset_password_token_expiry END,
  enabled = COALESCE($8, enabled),
  availability_status = COALESCE($9, availability_status),
  updated_at = now()

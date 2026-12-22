@@ -11,6 +11,9 @@ import (
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 )
 
+// A sender controls the To and Cc of their own email, so automated replies carry at most this many addresses.
+const maxAutomatedRecipients = 10
+
 // automatedEmailRecipients restores the latest public email's reply recipients when the inbox opts in.
 func (m *Manager) automatedEmailRecipients(conv models.Conversation, inb imodels.Inbox) (to, cc []string, err error) {
 	contact := conv.Contact.Email.String
@@ -50,6 +53,10 @@ func (m *Manager) automatedEmailRecipients(conv models.Conversation, inb imodels
 	if incoming && meta.ContactAddress != "" {
 		meta.From = []string{meta.ContactAddress}
 	}
-	to, cc = stringutil.ComputeRecipients(meta.From, meta.To, meta.CC, contact, incoming, inboxAddresses...)
-	return to, cc, nil
+	allTo, allCC := stringutil.ComputeRecipients(meta.From, meta.To, meta.CC, contact, incoming, inboxAddresses...)
+	// A longer list falls back to the contact alone.
+	if len(allTo)+len(allCC) > maxAutomatedRecipients {
+		return to, nil, nil
+	}
+	return allTo, allCC, nil
 }

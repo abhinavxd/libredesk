@@ -3,6 +3,7 @@ package email
 import (
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -314,6 +315,28 @@ func TestSMTPSubjectWhitespace(t *testing.T) {
 			})
 			require.Equal(t, tt.want, message.GetHeader("Subject"))
 			require.Equal(t, "Hello\n\nthere\n", message.Text)
+		})
+	}
+}
+
+func TestSMTPAutoSubmittedHeader(t *testing.T) {
+	for _, tt := range []struct {
+		name, meta, want string
+	}{
+		{"automation reply", `{"is_automated":true}`, "auto-replied"},
+		{"assistant reply", `{"ai_assistant_id":3}`, "auto-replied"},
+		{"continuity email", `{"continuity_email":true}`, "auto-generated"},
+		{"agent reply", `{}`, ""},
+		{"no meta", ``, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			message := captureSMTPMessage(t, func(e *Email) error {
+				return e.Send(models.OutboundMessage{
+					From: "support@example.com", To: []string{"customer@example.net"},
+					Subject: "Hello", ContentType: "plain", Content: "Hello\n", Meta: json.RawMessage(tt.meta),
+				})
+			})
+			require.Equal(t, tt.want, message.GetHeader("Auto-Submitted"))
 		})
 	}
 }

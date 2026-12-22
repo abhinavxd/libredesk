@@ -324,15 +324,15 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 	}
 
 	tctx := ai.ToolContext{
-		ContactID:         conv.Contact.ID,
-		ContactExternalID: conv.Contact.ExternalUserID.String,
-		ContactType:       conv.Contact.Type,
-		ContactPhone:      conv.Contact.PhoneNumber.String,
-		ConversationUUID:  conv.UUID,
-		InboxID:           conv.InboxID,
-		ContactEmail:      func() string { return conv.Contact.Email.String },
-		Verified:          verified,
-		OnToolRequest:     outcome.toolCalled,
+		ContactID:             conv.Contact.ID,
+		ContactExternalID:     conv.Contact.ExternalUserID.String,
+		ContactType:           conv.Contact.Type,
+		ContactWhatsAppNumber: m.convo.WhatsAppReplyNumber(conv),
+		ConversationUUID:      conv.UUID,
+		InboxID:               conv.InboxID,
+		ContactEmail:          func() string { return conv.Contact.Email.String },
+		Verified:              verified,
+		OnToolRequest:         outcome.toolCalled,
 	}
 	timeout := emailRunTimeout
 	if conv.InboxChannel != channelEmail {

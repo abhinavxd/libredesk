@@ -154,6 +154,10 @@ func handleGetContextLinkURL(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	// A link an admin turned off gives agents no URL.
+	if !contextLink.IsActive {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.T("globals.messages.notFound"), nil, envelope.NotFoundError)
+	}
 
 	url, err := app.contextLink.GenerateURL(contextLink, conv, auser)
 	if err != nil {

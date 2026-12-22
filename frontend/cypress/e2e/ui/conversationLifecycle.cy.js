@@ -181,7 +181,7 @@ describe('Conversation lifecycle', () => {
     cy.contains(contactName).click()
 
     cy.location('pathname').should('include', conversationUuid)
-    cy.contains('Customer opened this conversation.').should('be.visible')
+    cy.incomingEmail('Customer opened this conversation.').find('iframe').should('be.visible')
     statusBadge().should('contain.text', 'Open')
   })
 
