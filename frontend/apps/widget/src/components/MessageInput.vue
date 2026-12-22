@@ -86,9 +86,9 @@ const draftKey = computed(
   () => chatStore.currentConversation?.uuid || proactive.pending?.id || 'new'
 )
 const newMessage = computed({
-  get: () => chatStore.drafts[draftKey.value] || '',
-  set: (value) => {
-    chatStore.drafts[draftKey.value] = value
+  get: () => chatStore.drafts[draftKey.value]?.text || '',
+  set: (text) => {
+    chatStore.drafts[draftKey.value] = { text }
   }
 })
 const isUploading = ref(false)
@@ -122,8 +122,13 @@ const { startTyping, stopTyping } = useTypingIndicator((isTyping) => {
   }
 })
 
-const initChatConversation = async (messageText) => {
+const initChatConversation = async (messageText, tempMessageID) => {
+  const session = userStore.userSessionToken
   const resp = await api.initChatConversation({ message: messageText, ...proactive.replyPayload() })
+  if (userStore.userSessionToken !== session) return
+  const isCurrent = chatStore.pendingFirstMessage?.uuid === tempMessageID
+  // Concurrent anonymous starts create separate sessions. Only the active one can sign in.
+  if (!session && !isCurrent) return
   const {
     conversation,
     session_token,
@@ -142,7 +147,8 @@ const initChatConversation = async (messageText) => {
   // Add the new conversation to the list
   chatStore.addConversationToList(conversation)
 
-  // Update chat store with new conversation and messages.
+  // A late response must not replace a newer chat or its pending message.
+  if (!isCurrent) return
   chatStore.setCurrentConversation(conversation)
   chatStore.replaceMessages(messages)
   proactive.replied()
@@ -159,17 +165,18 @@ const sendMessageToConversation = async (conversationUUID, messageText, tempMess
 }
 
 const sendMessage = async () => {
-  const draft = newMessage.value
-  const messageText = draft.trim()
+  const text = newMessage.value
+  const messageText = text.trim()
   if (!messageText || isSending.value) return
 
   stopTyping()
   emit('error', '')
   const conversationUUID = chatStore.currentConversation.uuid
-  // Leaving a chat during verification can change which draft the input displays.
-  const key = draftKey.value
+  const invitationID = proactive.pending?.id
   const drafts = chatStore.drafts
-  newMessage.value = ''
+  // Each edit replaces the draft, so a failed send can only restore its own text.
+  const draft = drafts[draftKey.value]
+  draft.text = ''
   isSending.value = true
 
   const tempMessageID = chatStore.addPendingMessage(
@@ -180,13 +187,19 @@ const sendMessage = async () => {
   )
   try {
     if (!conversationUUID) {
-      await initChatConversation(messageText)
+      await initChatConversation(messageText, tempMessageID)
     } else {
       await sendMessageToConversation(conversationUUID, messageText, tempMessageID)
     }
   } catch (error) {
     chatStore.removeMessage(conversationUUID, tempMessageID)
-    if (!drafts[key]) drafts[key] = draft
+    draft.text = text
+    // An abandoned invitation cannot be reopened. Keep its reply in an empty new chat.
+    const abandoned = invitationID && !proactive.pending && drafts[invitationID] === draft
+    if (abandoned && !drafts.new?.text && !chatStore.pendingFirstMessage) {
+      drafts.new = draft
+      delete drafts[invitationID]
+    }
     if (error.name !== 'AbortError') emit('error', handleHTTPError(error).message)
   } finally {
     isSending.value = false
