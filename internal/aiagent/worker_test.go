@@ -45,6 +45,8 @@ func TestSplitReply(t *testing.T) {
 		{"action after miss", "Cancelled." + confirm, miss, action, "Cancelled.", question, nil},
 		{"transcript after miss", "You asked about billing." + confirm, miss, runOutcome{hasToolResult: true}, "You asked about billing.", question, nil},
 		{"request failed after miss", "Could not cancel." + confirm, miss, runOutcome{calledTools: action.calledTools}, "Could not cancel.", "", nil},
+		{"request failed without search", "Could not cancel." + confirm, noSearch, runOutcome{calledTools: action.calledTools}, "Could not cancel.", "", nil},
+		{"request succeeded without search", "Cancelled." + confirm, noSearch, action, "Cancelled.", question, nil},
 		{"failed action", "[[partial]] Could not cancel." + confirm, miss, action, "Could not cancel.", "", nil},
 		{"discarded citation", "[[partial]] Unsure." + confirm + "[[cite:12]]", match, runOutcome{}, "Unsure.", "", nil},
 		{"question citation", "Yes.\n[[confirm]] Did that help?[[cite:12]]", match, runOutcome{}, "Yes.", "Did that help?", nil},

@@ -857,8 +857,9 @@ func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome)
 	if partial || outcome.handedOff || outcome.resolved {
 		return main, "", articleIDs
 	}
-	// A previous conversation or a completed action can answer even when search misses.
-	if search.searched && len(search.hits) == 0 && !outcome.hasToolResult {
+	// Skip confirmation when the assistant tried to get an answer but nothing succeeded.
+	attempted := search.searched || len(outcome.calledTools) > 0
+	if attempted && len(search.hits) == 0 && !outcome.hasToolResult {
 		return main, "", articleIDs
 	}
 	return main, confirm, articleIDs
