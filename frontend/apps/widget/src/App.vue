@@ -186,9 +186,7 @@ const setupParentMessageListeners = () => {
         proactive.reset()
         help.reset()
         if (widgetStore.currentView === 'help') widgetStore.navigateToHome()
-        chatStore.drafts = {}
-        chatStore.preChatDraft = {}
-        chatStore.handoffDraft = {}
+        chatStore.resetDrafts()
         chatStore.conversations = null
         chatStore.setCurrentConversation(null)
         try {
@@ -207,9 +205,7 @@ const setupParentMessageListeners = () => {
       }
     } else if (event.data.type === 'CLEAR_SESSION') {
       proactive.reset()
-      chatStore.drafts = {}
-      chatStore.preChatDraft = {}
-      chatStore.handoffDraft = {}
+      chatStore.resetDrafts()
       userStore.clearSessionToken()
       chatStore.conversations = null
       chatStore.setCurrentConversation(null)

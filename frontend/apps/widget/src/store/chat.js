@@ -7,6 +7,7 @@ import MessageCache from '@main/utils/conversation-message-cache.js'
 import { useUserStore } from './user.js'
 import { useWidgetStore } from './widget.js'
 import { resolvePreChatForm } from '@widget/utils/preChatForm.js'
+import { cancelCaptcha } from '@widget/utils/captcha.js'
 
 export const useChatStore = defineStore('chat', () => {
   const userStore = useUserStore()
@@ -234,8 +235,15 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  const setCurrentConversation = (conversation) => {
+  const resetDrafts = () => {
+    cancelCaptcha()
+    drafts.value = {}
+    preChatDraft.value = {}
+    handoffDraft.value = {}
     pendingFirstMessage.value = null
+  }
+
+  const setCurrentConversation = (conversation) => {
     if (conversation === null) {
       conversation = {}
     }
@@ -343,6 +351,7 @@ export const useChatStore = defineStore('chat', () => {
     removeMessage,
     replaceMessages,
     clearMessages,
+    resetDrafts,
     setTypingStatus,
     setCurrentConversation,
     fetchConversations,
