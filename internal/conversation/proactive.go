@@ -85,11 +85,3 @@ func (m *Manager) proactiveError(err error) error {
 	m.lo.Error("error creating proactive conversation", "error", err)
 	return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorSendingMessage"), nil)
 }
-
-func proactiveSender(meta json.RawMessage) string {
-	var snapshot struct {
-		Sender string `json:"proactive_sender"`
-	}
-	_ = json.Unmarshal(meta, &snapshot)
-	return snapshot.Sender
-}

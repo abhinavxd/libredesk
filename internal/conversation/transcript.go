@@ -65,7 +65,7 @@ func (m *Manager) senderTypeLabel(senderType string) string {
 }
 
 func transcriptAuthor(message models.Message) string {
-	if sender := proactiveSender(message.Meta); sender != "" {
+	if sender := message.ProactiveSender(); sender != "" {
 		return sender
 	}
 	return message.Author.FullName()

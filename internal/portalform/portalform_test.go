@@ -1,6 +1,7 @@
 package portalform
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,6 +45,32 @@ func TestGetForCustomerEnforcesAttributePermission(t *testing.T) {
 	admin, err := m.Get(form.ID)
 	if err != nil || len(admin.Fields) != 3 {
 		t.Fatalf("customer permission changed the saved admin form: %+v, %v", admin.Fields, err)
+	}
+}
+
+func TestGetForCustomerUsesCurrentListChoices(t *testing.T) {
+	db := testutil.NewDB(t, "portal_form_choices")
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type, values, customer_writable) VALUES
+		('Plan', 'Customer plan', 'conversation', 'plan', 'list', '{Free,Pro}', true)`)
+	form, err := m.Create(models.Form{Name: "Support", Fields: []models.Field{
+		{Key: "plan", Label: "Plan", Type: models.FieldTypeSelect, Target: models.TargetAttribute, AttributeKey: "plan", Options: []string{"Free", "Pro"}},
+		{Key: "area", Label: "Area", Type: models.FieldTypeSelect, Target: models.TargetMessage, Options: []string{"Billing"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`UPDATE custom_attribute_definitions SET values = '{Pro," Enterprise "}' WHERE key = 'plan'`)
+	customer, err := m.GetForCustomer(form.ID)
+	if err != nil || len(customer.Fields) != 2 {
+		t.Fatalf("customer form = %+v, %v", customer.Fields, err)
+	}
+	if !slices.Equal(customer.Fields[0].Options, []string{"Pro", "Enterprise"}) || !slices.Equal(customer.Fields[1].Options, []string{"Billing"}) {
+		t.Fatalf("customer form offers stale choices: %+v", customer.Fields)
 	}
 }
 

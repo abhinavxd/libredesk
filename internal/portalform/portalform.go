@@ -110,7 +110,7 @@ func (m *Manager) Get(id int) (models.Form, error) {
 	return form, nil
 }
 
-// GetForCustomer filters attribute fields against current customer permissions.
+// GetForCustomer filters attribute fields against current customer permissions and trims choices the way submitted answers are trimmed.
 func (m *Manager) GetForCustomer(id int) (models.Form, error) {
 	var form models.Form
 	if err := m.q.GetForCustomer.Get(&form, id); err != nil {
@@ -121,6 +121,11 @@ func (m *Manager) GetForCustomer(id int) (models.Form, error) {
 		return form, envelope.NewError(envelope.GeneralError, m.i18n.Load().T("globals.messages.somethingWentWrong"), nil)
 	}
 	m.decodeFields(&form)
+	for i, f := range form.Fields {
+		if options, ok := normalizeOptions(f.Options); ok {
+			form.Fields[i].Options = options
+		}
+	}
 	return form, nil
 }
 

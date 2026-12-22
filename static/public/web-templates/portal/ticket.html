@@ -59,6 +59,9 @@
         </li>
         {{ end }}
     </ol>
+    {{ if .Data.ReplyBlocked }}
+    <p class="pt-muted">{{ .L.T "widget.conversationClosed" }}</p>
+    {{ else }}
     <form class="pt-reply" action="/portal/tickets/{{ .Data.ReferenceNumber }}/reply" method="POST" enctype="multipart/form-data">
         <input type="hidden" name="csrf" value="{{ .Data.CSRF }}" />
         <h2><label for="pt-reply-message">{{ .L.Tc "globals.terms.reply" 1 }}</label></h2>
@@ -77,6 +80,7 @@
             <p id="pt-upload-limits" class="pt-upload-hint">{{ .Data.AttachmentLimitLabel }}</p>
         </div>
     </form>
+    {{ end }}
 </div>
 <script>
     document.querySelectorAll('[data-pt-copy]').forEach(function (btn) {
@@ -105,7 +109,7 @@
     });
 
     var replyFiles = document.getElementById('pt-reply-files');
-    replyFiles.addEventListener('change', function () {
+    if (replyFiles) replyFiles.addEventListener('change', function () {
         document.getElementById('pt-reply-file-names').textContent = Array.from(replyFiles.files, function (file) {
             return file.name;
         }).join(', ');
@@ -124,6 +128,7 @@
         if ({{ .Data.Page }} !== 1) return;
 
         var editor = document.getElementById('pt-reply-message');
+        if (!editor) return;
         editor.form.scrollIntoView({ block: 'end', behavior: 'instant' });
         if (!window.matchMedia('(pointer: coarse)').matches) {
             editor.focus({ preventScroll: true });

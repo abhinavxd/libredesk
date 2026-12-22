@@ -137,7 +137,7 @@ end
 return n
 `)
 
-// releasePortalOTPSendScript restores a failed send's budget only while it owns the resend reservation.
+// releasePortalOTPSendScript restores the budget of a send that did not happen, only while it owns the resend reservation.
 var releasePortalOTPSendScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 redis.call('DEL', KEYS[1])
@@ -220,6 +220,9 @@ func portalPage(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler
 		}
 
 		u, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+		if e, ok := errors.AsType[envelope.Error](err); ok && e.ErrorType != envelope.NotFoundError {
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
 		if err != nil || !u.Enabled {
 			deletePortalSession(app, token)
 			clearPortalSessionCookie(r)
@@ -230,6 +233,9 @@ func portalPage(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler
 			if string(r.RequestCtx.FormValue("csrf")) != csrf {
 				return redirectPortalLogin(r)
 			}
+		} else {
+			// The stored session renews on every visit, so the browser's cookie has to renew with it.
+			setPortalCookie(r, portalSessionCookie, token, "/", portalSessionTTL)
 		}
 
 		r.RequestCtx.SetUserValue(ctxPortalContactID, contactID)
@@ -302,7 +308,7 @@ func handlePortalTickets(r *fastglue.Request) error {
 		if c.LastInteractionAt.Valid {
 			lastActivity = c.LastInteractionAt.Time
 		}
-		label, class := portalStatusLabel(lcl, app.consts.Load().(*constants), c.StatusCategory, c.LastInteractionSender.String)
+		label, class := portalStatusLabel(lcl, app.consts.Load().(*constants), c.StatusCategory, c.LastInteractionSender.String, c.WaitingSince.Valid)
 		rows = append(rows, portalTicketRow{
 			ReferenceNumber:   c.ReferenceNumber,
 			Subject:           portalSubject(lcl, c.Subject.String),
@@ -360,19 +366,20 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 		totalPages = (messages[0].Total + portalMessagesPageSize - 1) / portalMessagesPageSize
 	}
 	slices.SortFunc(messages, func(a, b cmodels.Message) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	app.conversation.RenderMessagesArticleReferences(messages)
 
 	loc := portalTimezone(app)
 	views := make([]portalMessageView, 0, len(messages))
 	for i, msg := range messages {
 		app.conversation.SignAttachmentURLs(msg.Attachments)
 		view := portalMessageView{
-			AuthorName:    portalAuthorName(lcl, msg),
+			AuthorName:    portalAuthorName(lcl, msg, conversation.ContactID),
 			IsAgent:       msg.SenderType == cmodels.SenderTypeAgent,
 			CreatedAt:     msg.CreatedAt.In(loc).Format("Jan 2, 2006 15:04"),
 			CreatedAtISO:  msg.CreatedAt.In(loc).Format(time.RFC3339),
 			GroupWithPrev: i > 0 && portalCanGroup(messages[i-1], msg),
 			GroupWithNext: i < len(messages)-1 && portalCanGroup(msg, messages[i+1]),
-			Attachments:   msg.Attachments,
+			Attachments:   portalFileAttachments(msg),
 		}
 		if msg.ContentType == cmodels.ContentTypeHTML {
 			resolveQuotedCIDs(app, &msg)
@@ -386,7 +393,7 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 		views = append(views, view)
 	}
 
-	label, class := portalStatusLabel(lcl, app.consts.Load().(*constants), conversation.StatusCategory.String, conversation.LastInteractionSender.String)
+	label, class := portalStatusLabel(lcl, app.consts.Load().(*constants), conversation.StatusCategory.String, conversation.LastInteractionSender.String, conversation.WaitingSince.Valid)
 	subject := portalSubject(lcl, conversation.Subject.String)
 	if err := renderPortalPage(r, "portal-ticket", subject, map[string]interface{}{
 		"ReferenceNumber": conversation.ReferenceNumber,
@@ -403,6 +410,7 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 		"NextPage":        page + 1,
 		"Error":           errMsg,
 		"Message":         reply,
+		"ReplyBlocked":    portalReplyBlocked(app, conversation),
 	}); err != nil {
 		return err
 	}
@@ -419,11 +427,14 @@ func handlePortalTicketReply(r *fastglue.Request) error {
 		app       = r.Context.(*App)
 		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
 		lcl       = portalI18n(app, r)
-		message   = strings.TrimSpace(string(r.RequestCtx.FormValue("message")))
+		message   = portalFormText(r, "message")
 	)
 	conversation, err := getPortalConversation(r)
 	if err != nil {
 		return renderPortalError(r, fasthttp.StatusNotFound)
+	}
+	if portalReplyBlocked(app, conversation) {
+		return renderPortalTicket(r, conversation, "" /** reply **/, "" /** errMsg **/)
 	}
 
 	attachments, errKey := portalFormAttachments(r)
@@ -503,7 +514,7 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 		contactID     = r.RequestCtx.UserValue(ctxPortalContactID).(int)
 		lcl           = portalI18n(app, r)
 		subject       = strings.TrimSpace(string(r.RequestCtx.FormValue("subject")))
-		message       = strings.TrimSpace(string(r.RequestCtx.FormValue("message")))
+		message       = portalFormText(r, "message")
 		articleSlug   = strings.TrimSpace(string(r.RequestCtx.FormValue("article")))
 		articleLocale = strings.TrimSpace(string(r.RequestCtx.FormValue("article_locale")))
 		article       = portalArticle(app, articleSlug, articleLocale)
@@ -663,18 +674,23 @@ func handlePortalSendCode(r *fastglue.Request) error {
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
 	if ok {
+		release := func() {
+			if err := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); err != nil {
+				app.lo.Error("error releasing portal code reservation", "error", err)
+			}
+		}
 		sends, err := incrPortalOTPSendsScript.Run(ctx, app.redis, []string{portalOTPSendsPrefix + email}, int(portalOTPSendsTTL.Seconds())).Int()
 		if err != nil {
 			app.lo.Error("error counting portal otp sends", "error", err)
 			return renderPortalError(r, fasthttp.StatusInternalServerError)
 		}
 		if sends > portalOTPMaxSends {
+			// A kept reservation would make the next attempt claim that a code was sent.
+			release()
 			return loginPage("portal.tooManyCodeRequests")
 		}
 		if err := sendPortalLoginCode(app, email); err != nil {
-			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-				app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
-			}
+			release()
 			app.lo.Error("error sending portal login code", "error", err)
 			return renderPortalError(r, fasthttp.StatusInternalServerError)
 		}
@@ -785,7 +801,8 @@ func handlePortalOIDCLogin(r *fastglue.Request) error {
 	if err != nil || callback.Host == "" || (callback.Scheme != "http" && callback.Scheme != "https") {
 		return redirectPortalLoginError(r, "oidc")
 	}
-	if !strings.EqualFold(string(r.RequestCtx.Host()), callback.Host) {
+	// Compared without ports because cookies ignore them and a proxy may drop the port from the Host header.
+	if !strings.EqualFold(hostWithoutPort(string(r.RequestCtx.Host())), callback.Hostname()) {
 		target := callback.Scheme + "://" + callback.Host + "/portal/oidc/" + strconv.Itoa(providerID) + "/login"
 		return r.Redirect(target, fasthttp.StatusSeeOther, map[string]any{
 			"return": portalReturnPath(r, string(r.RequestCtx.QueryArgs().Peek("return"))),
@@ -1238,7 +1255,7 @@ func portalLocale(app *App, r *fastglue.Request) string {
 }
 
 func portalDefaultLocale(app *App) string {
-	return ko.String("app.lang")
+	return app.consts.Load().(*constants).Lang
 }
 
 func portalLocales(app *App) []string {
@@ -1279,7 +1296,7 @@ func portalLocaleLinks(app *App, r *fastglue.Request) []localeLink {
 	if len(packs) < 2 {
 		return nil
 	}
-	returnTo := string(r.RequestCtx.URI().RequestURI())
+	returnTo := portalLocaleReturn(r)
 	links := make([]localeLink, 0, len(packs))
 	for _, p := range packs {
 		links = append(links, localeLink{
@@ -1288,6 +1305,25 @@ func portalLocaleLinks(app *App, r *fastglue.Request) []localeLink {
 		})
 	}
 	return links
+}
+
+// portalLocaleReturn maps a rejected form post to the page showing that form, since the post URLs have no GET route.
+func portalLocaleReturn(r *fastglue.Request) string {
+	if !r.RequestCtx.IsPost() {
+		return string(r.RequestCtx.URI().RequestURI())
+	}
+	switch path := string(r.RequestCtx.Path()); path {
+	case "/portal/logout":
+		return "/portal"
+	case "/portal/tickets":
+		article := string(r.RequestCtx.FormValue("article"))
+		if article == "" {
+			return "/portal/tickets/new"
+		}
+		return "/portal/tickets/new?" + url.Values{"article": {article}, "article_locale": {string(r.RequestCtx.FormValue("article_locale"))}}.Encode()
+	default:
+		return strings.TrimSuffix(path, "/reply")
+	}
 }
 
 // matchAcceptLanguage falls back to a base-language match when no allowed tag matches the region.
@@ -1342,12 +1378,12 @@ func portalTimezone(app *App) *time.Location {
 	return time.UTC
 }
 
-// portalStatusLabel maps internal status categories onto the three customer-facing labels and a CSS class.
-func portalStatusLabel(lcl *i18n.I18n, consts *constants, category, lastInteractionSender string) (string, string) {
+// portalStatusLabel maps internal status categories onto the three customer-facing labels and a CSS class. An automated reply leaves the contact still waiting on the team.
+func portalStatusLabel(lcl *i18n.I18n, consts *constants, category, lastInteractionSender string, waitingOnTeam bool) (string, string) {
 	if category == smodels.CategoryResolved {
 		return cmp.Or(consts.PortalStatusResolved, lcl.T("globals.terms.resolved")), "resolved"
 	}
-	if lastInteractionSender == cmodels.SenderTypeAgent {
+	if lastInteractionSender == cmodels.SenderTypeAgent && !waitingOnTeam {
 		return cmp.Or(consts.PortalStatusAwaitingReply, lcl.T("globals.messages.awaitingYourReply")), "waiting"
 	}
 	return cmp.Or(consts.PortalStatusInProgress, lcl.T("globals.terms.inProgress")), "open"
@@ -1375,13 +1411,18 @@ func portalTicketForm(app *App, article hcmodels.Article) (pfmodels.Form, error)
 	return form, nil
 }
 
+// portalFormText counts a line break as one character, the way the browser's maxlength does before it submits CRLF.
+func portalFormText(r *fastglue.Request, name string) string {
+	return strings.TrimSpace(strings.ReplaceAll(string(r.RequestCtx.FormValue(name)), "\r\n", "\n"))
+}
+
 // portalFieldViews carries the submitted answers back into a re-rendered form.
 func portalFieldViews(r *fastglue.Request, form pfmodels.Form, submitted bool) []portalFieldView {
 	views := make([]portalFieldView, 0, len(form.Fields))
 	for _, f := range form.Fields {
 		view := portalFieldView{Field: f}
 		if submitted {
-			raw := strings.TrimSpace(string(r.RequestCtx.FormValue("field_" + f.Key)))
+			raw := portalFormText(r, "field_"+f.Key)
 			if f.Type == pfmodels.FieldTypeCheckbox {
 				view.Checked = raw != ""
 			} else {
@@ -1400,7 +1441,7 @@ func portalFormAnswers(r *fastglue.Request, form pfmodels.Form) (map[string]any,
 		lines = [][2]string{}
 	)
 	for _, f := range form.Fields {
-		raw := strings.TrimSpace(string(r.RequestCtx.FormValue("field_" + f.Key)))
+		raw := portalFormText(r, "field_"+f.Key)
 		if f.Type == pfmodels.FieldTypeCheckbox {
 			if raw == "" {
 				continue
@@ -1526,16 +1567,44 @@ func portalContainsQuoteMarkers(html string) bool {
 	return false
 }
 
-// portalAuthorName hides agent identity down to their name and labels the contact's own messages.
-func portalAuthorName(lcl *i18n.I18n, msg cmodels.Message) string {
-	if msg.SenderType == cmodels.SenderTypeContact {
-		return lcl.T("globals.terms.you")
-	}
+// portalAuthorName hides agent identity down to their name and labels only the ticket contact's messages as their own.
+func portalAuthorName(lcl *i18n.I18n, msg cmodels.Message, contactID int) string {
 	name := strings.TrimSpace(msg.Author.FirstName + " " + msg.Author.LastName)
-	if name == "" {
-		return lcl.T("globals.terms.support")
+	if msg.SenderType == cmodels.SenderTypeContact {
+		if msg.SenderID == contactID {
+			return lcl.T("globals.terms.you")
+		}
+		return cmp.Or(name, msg.Author.Email.String)
 	}
-	return name
+	return cmp.Or(msg.ProactiveSender(), name, lcl.T("globals.terms.support"))
+}
+
+// portalFileAttachments leaves out files the message body already shows through a cid reference.
+func portalFileAttachments(msg cmodels.Message) attachment.Attachments {
+	files := make(attachment.Attachments, 0, len(msg.Attachments))
+	for _, a := range msg.Attachments {
+		if a.ContentID == "" || !strings.Contains(msg.Content, "cid:"+a.ContentID) {
+			files = append(files, a)
+		}
+	}
+	return files
+}
+
+// portalReplyBlocked applies the live chat inbox's rule against replying to closed conversations.
+func portalReplyBlocked(app *App, conversation cmodels.Conversation) bool {
+	if conversation.InboxChannel != inbox.ChannelLiveChat || conversation.Status.String != cmodels.StatusClosed {
+		return false
+	}
+	inboxRecord, err := app.inbox.GetDBRecord(conversation.InboxID)
+	if err != nil {
+		return false
+	}
+	var config livechat.Config
+	if err := json.Unmarshal(inboxRecord.Config, &config); err != nil {
+		app.lo.Error("error parsing livechat inbox config", "inbox_id", inboxRecord.ID, "error", err)
+		return false
+	}
+	return config.Users.PreventReplyToClosedConversation
 }
 
 func portalContactFirstName(email string) string {
@@ -1746,7 +1815,7 @@ func setPortalCookie(r *fastglue.Request, name, value, path string, maxAge time.
 	c.SetValue(value)
 	c.SetPath(path)
 	c.SetHTTPOnly(true)
-	c.SetSecure(!ko.Bool("app.server.disable_secure_cookies"))
+	c.SetSecure(!r.Context.(*App).consts.Load().(*constants).DisableSecureCookies)
 	c.SetSameSite(fasthttp.CookieSameSiteLaxMode)
 	c.SetMaxAge(int(maxAge.Seconds()))
 	r.RequestCtx.Response.Header.Add("Set-Cookie", c.String())

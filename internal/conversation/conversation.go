@@ -621,7 +621,7 @@ func (c *Manager) GetContactChatConversations(contactID, inboxID int) ([]models.
 	return conversations, nil
 }
 
-// GetPortalReplyCC preserves the latest human email CC list, skipping portal replies without recipient metadata.
+// GetPortalReplyCC returns everyone else on the latest human email so a portal reply keeps them on the thread.
 func (c *Manager) GetPortalReplyCC(conversationID int) ([]string, error) {
 	cc := pq.StringArray{}
 	if err := c.q.GetPortalReplyCC.Get(&cc, conversationID); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -675,7 +675,7 @@ func (c *Manager) GetContactUnreadPreviewMessages(contactID, inboxID, limit int)
 		c.SignAvatarURL(&message.Author.AvatarURL)
 		c.SignAttachmentURLs(message.Attachments)
 		author := message.Author
-		if sender := proactiveSender(message.Meta); sender != "" {
+		if sender := message.ProactiveSender(); sender != "" {
 			author.FirstName = sender
 			author.LastName = ""
 		}
@@ -2372,7 +2372,7 @@ func (m *Manager) BuildWidgetConversationResponse(conversation models.Conversati
 
 			// Strip agent email from widget responses.
 			author := msg.Author
-			if sender := proactiveSender(msg.Meta); sender != "" {
+			if sender := msg.ProactiveSender(); sender != "" {
 				author.FirstName = sender
 				author.LastName = ""
 			}

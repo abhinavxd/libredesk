@@ -234,7 +234,8 @@ func handleUpdatePortalSettings(r *fastglue.Request) error {
 	req.StatusAwaitingReply = strings.TrimSpace(req.StatusAwaitingReply)
 	req.StatusResolved = strings.TrimSpace(req.StatusResolved)
 
-	if req.InboxID != 0 {
+	// A disabled inbox or deleted help center must not stop an admin from turning the portal off.
+	if req.Enabled && req.InboxID != 0 {
 		inboxRecord, err := app.inbox.GetDBRecord(req.InboxID)
 		if err != nil || !inboxRecord.Enabled || inboxRecord.Channel != inbox.ChannelEmail {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("portal.invalidInbox"), nil, envelope.InputError)
@@ -244,7 +245,7 @@ func handleUpdatePortalSettings(r *fastglue.Request) error {
 	if req.HelpCenterID == 0 && needsArticleHelpCenter {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.portal.activeHelpCenterRequired"), nil, envelope.InputError)
 	}
-	if req.HelpCenterID != 0 {
+	if req.Enabled && req.HelpCenterID != 0 {
 		hc, err := app.helpcenter.GetHelpCenterByID(req.HelpCenterID)
 		if err != nil {
 			return sendErrorEnvelope(r, err)

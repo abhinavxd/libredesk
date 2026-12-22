@@ -88,6 +88,13 @@ func TestPortalReplyCCPreservesRecipientChanges(t *testing.T) {
 	check(nil)
 	insert("incoming", `{"from":["customer@example.test"],"cc":null}`)
 	check(nil)
+
+	m.db.MustExec(`INSERT INTO inbox_email_addresses (inbox_id, email, kind) VALUES ($1, 'support@example.test', 'primary')`, inboxID)
+	insert("incoming", `{"from":["customer@example.test"],"to":["support+conv-13216cf7-6626-4b0d-a938-46ce65a20701@example.test","partner@example.test"],"cc":[]}`)
+	check([]string{"partner@example.test"})
+	insert("incoming", `{"from":["colleague@example.test"],"to":["support@example.test"],"cc":["Customer@example.test","partner@example.test"]}`)
+	insert("incoming", `{}`)
+	check([]string{"partner@example.test", "colleague@example.test"})
 }
 
 func TestGetContactPortalConversations(t *testing.T) {

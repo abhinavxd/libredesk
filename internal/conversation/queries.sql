@@ -572,6 +572,7 @@ SELECT
     c.last_interaction,
     c.last_interaction_at,
     c.last_interaction_sender,
+    c.waiting_since,
     cs.name AS status,
     COALESCE(cs.category::TEXT, '') AS status_category,
     (
@@ -995,19 +996,48 @@ ORDER BY (m.type = 'outgoing') DESC, m.id DESC
 LIMIT 1;
 
 -- name: get-portal-reply-cc
-SELECT ARRAY(
-    SELECT jsonb_array_elements_text(COALESCE(NULLIF(m.meta->'cc', 'null'::jsonb), '[]'::jsonb))
+-- Everyone on the latest human email except the contact and the inbox's own addresses.
+WITH latest AS (
+    SELECT m.meta
+    FROM conversation_messages m
+    WHERE m.conversation_id = $1
+        AND m.private = false
+        AND m.type IN ('incoming', 'outgoing')
+        AND NOT COALESCE((m.meta->>'is_automated')::boolean, false)
+        AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
+        AND NOT COALESCE((m.meta->>'is_csat')::boolean, false)
+        AND m.meta ?| ARRAY['from', 'to', 'cc']
+    ORDER BY m.created_at DESC, m.id DESC
+    LIMIT 1
+),
+excluded AS (
+    SELECT LOWER(ct.email) AS email
+    FROM conversations c
+    JOIN users ct ON ct.id = c.contact_id
+    WHERE c.id = $1 AND ct.email IS NOT NULL
+    UNION
+    SELECT LOWER(owned.email)
+    FROM conversations c
+    JOIN inbox_email_addresses owned ON owned.inbox_id = c.inbox_id
+    WHERE c.id = $1
+    UNION
+    SELECT LOWER(inb.config->>'reply_to')
+    FROM conversations c
+    JOIN inboxes inb ON inb.id = c.inbox_id
+    WHERE c.id = $1 AND inb.config->>'reply_to' IS NOT NULL
 )
-FROM conversation_messages m
-WHERE m.conversation_id = $1
-    AND m.private = false
-    AND m.type IN ('incoming', 'outgoing')
-    AND NOT COALESCE((m.meta->>'is_automated')::boolean, false)
-    AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
-    AND NOT COALESCE((m.meta->>'is_csat')::boolean, false)
-    AND m.meta ?| ARRAY['from', 'to', 'cc']
-ORDER BY m.created_at DESC, m.id DESC
-LIMIT 1;
+SELECT ARRAY(
+    SELECT participant.email
+    FROM latest
+    CROSS JOIN LATERAL jsonb_array_elements_text(
+        COALESCE(NULLIF(latest.meta->'cc', 'null'::jsonb), '[]'::jsonb)
+        || COALESCE(NULLIF(latest.meta->'from', 'null'::jsonb), '[]'::jsonb)
+        || COALESCE(NULLIF(latest.meta->'to', 'null'::jsonb), '[]'::jsonb)
+    ) WITH ORDINALITY AS participant(email, ord)
+    WHERE REGEXP_REPLACE(LOWER(participant.email), '\+conv-[0-9a-f-]{36}@', '@') NOT IN (SELECT email FROM excluded)
+    GROUP BY participant.email
+    ORDER BY MIN(participant.ord)
+) AS cc;
 
 -- name: get-outgoing-pending-messages
 WITH pending AS MATERIALIZED (

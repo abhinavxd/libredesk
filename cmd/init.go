@@ -84,6 +84,8 @@ import (
 // constants holds the app constants.
 type constants struct {
 	AppBaseURL                   string
+	Lang                         string
+	DisableSecureCookies         bool
 	FaviconURL                   string
 	LogoURL                      string
 	SiteName                     string
@@ -180,6 +182,8 @@ func initFlags() {
 func initConstants() *constants {
 	return &constants{
 		AppBaseURL:                   ko.String("app.root_url"),
+		Lang:                         ko.String("app.lang"),
+		DisableSecureCookies:         ko.Bool("app.server.disable_secure_cookies"),
 		FaviconURL:                   ko.String("app.favicon_url"),
 		LogoURL:                      ko.String("app.logo_url"),
 		SiteName:                     ko.String("app.site_name"),

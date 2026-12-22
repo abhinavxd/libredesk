@@ -23,6 +23,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/abhinavxd/libredesk/internal/attachment"
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -62,24 +64,82 @@ func (h *portalCredentialRedisHook) ProcessHook(next redis.ProcessHook) redis.Pr
 func TestPortalStatusLabel(t *testing.T) {
 	lcl := testutil.NewI18n(t)
 	tests := []struct {
-		category   string
-		lastSender string
-		wantLabel  string
-		wantClass  string
+		category      string
+		lastSender    string
+		waitingOnTeam bool
+		wantLabel     string
+		wantClass     string
 	}{
-		{"open", "contact", "In progress", "open"},
-		{"open", "", "In progress", "open"},
-		{"open", "agent", "Awaiting your reply", "waiting"},
-		{"waiting", "agent", "Awaiting your reply", "waiting"},
-		{"waiting", "contact", "In progress", "open"},
-		{"resolved", "agent", "Resolved", "resolved"},
-		{"resolved", "contact", "Resolved", "resolved"},
+		{"open", "contact", true, "In progress", "open"},
+		{"open", "", false, "In progress", "open"},
+		{"open", "agent", false, "Awaiting your reply", "waiting"},
+		// An auto-acknowledgement is an agent message that leaves the contact waiting.
+		{"open", "agent", true, "In progress", "open"},
+		{"waiting", "agent", false, "Awaiting your reply", "waiting"},
+		{"waiting", "contact", true, "In progress", "open"},
+		{"resolved", "agent", false, "Resolved", "resolved"},
+		{"resolved", "contact", true, "Resolved", "resolved"},
 	}
 	for _, tt := range tests {
-		label, class := portalStatusLabel(lcl, &constants{}, tt.category, tt.lastSender)
+		label, class := portalStatusLabel(lcl, &constants{}, tt.category, tt.lastSender, tt.waitingOnTeam)
 		if label != tt.wantLabel || class != tt.wantClass {
-			t.Errorf("portalStatusLabel(%q, %q) = (%q, %q), want (%q, %q)",
-				tt.category, tt.lastSender, label, class, tt.wantLabel, tt.wantClass)
+			t.Errorf("portalStatusLabel(%q, %q, %v) = (%q, %q), want (%q, %q)",
+				tt.category, tt.lastSender, tt.waitingOnTeam, label, class, tt.wantLabel, tt.wantClass)
+		}
+	}
+}
+
+func TestPortalAuthorName(t *testing.T) {
+	lcl := testutil.NewI18n(t)
+	const contactID = 7
+	author := func(first string) cmodels.MessageAuthor { return cmodels.MessageAuthor{FirstName: first} }
+	for _, tc := range []struct {
+		name string
+		msg  cmodels.Message
+		want string
+	}{
+		{"ticket contact", cmodels.Message{SenderType: cmodels.SenderTypeContact, SenderID: contactID, Author: author("Jane")}, "You"},
+		{"colleague on the thread", cmodels.Message{SenderType: cmodels.SenderTypeContact, SenderID: 8, Author: author("Ravi")}, "Ravi"},
+		{"agent", cmodels.Message{SenderType: cmodels.SenderTypeAgent, SenderID: contactID, Author: author("Asha")}, "Asha"},
+		{"unnamed agent", cmodels.Message{SenderType: cmodels.SenderTypeAgent, SenderID: 1}, "Support"},
+		{"campaign sender", cmodels.Message{SenderType: cmodels.SenderTypeAgent, SenderID: 1, Author: author("System"), Meta: json.RawMessage(`{"proactive_sender":"Acme"}`)}, "Acme"},
+	} {
+		if got := portalAuthorName(lcl, tc.msg, contactID); got != tc.want {
+			t.Errorf("%s: author = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPortalFileAttachmentsSkipsEmbeddedImages(t *testing.T) {
+	msg := cmodels.Message{
+		Content: `<p>See <img src="cid:logo@mail"></p>`,
+		Attachments: attachment.Attachments{
+			{Name: "logo.png", ContentID: "logo@mail", Disposition: attachment.DispositionInline},
+			{Name: "invoice.pdf", ContentID: "pdf@mail", Disposition: attachment.DispositionInline},
+			{Name: "notes.txt", Disposition: attachment.DispositionAttachment},
+		},
+	}
+	files := portalFileAttachments(msg)
+	if len(files) != 2 || files[0].Name != "invoice.pdf" || files[1].Name != "notes.txt" {
+		t.Fatalf("listed files = %+v", files)
+	}
+}
+
+func TestPortalLocaleReturn(t *testing.T) {
+	for _, tc := range []struct{ method, uri, body, want string }{
+		{"GET", "/portal?status=open&page=2", "", "/portal?status=open&page=2"},
+		{"POST", "/portal/tickets", "", "/portal/tickets/new"},
+		{"POST", "/portal/tickets", "article=refunds&article_locale=fr", "/portal/tickets/new?article=refunds&article_locale=fr"},
+		{"POST", "/portal/tickets/42/reply", "", "/portal/tickets/42"},
+		{"POST", "/portal/login", "", "/portal/login"},
+		{"POST", "/portal/logout", "", "/portal"},
+	} {
+		r := request("https://support.example.com"+tc.uri, "" /** ifNoneMatch **/)
+		r.RequestCtx.Request.Header.SetMethod(tc.method)
+		r.RequestCtx.Request.Header.SetContentType("application/x-www-form-urlencoded")
+		r.RequestCtx.Request.SetBodyString(tc.body)
+		if got := portalLocaleReturn(r); got != tc.want {
+			t.Errorf("%s %s returns to %q, want %q", tc.method, tc.uri, got, tc.want)
 		}
 	}
 }
@@ -178,6 +238,7 @@ func TestPortalFormAnswersOptions(t *testing.T) {
 		{"optional empty", "select", "", []string{"yes"}, false, false},
 		{"required empty", "select", "", []string{"yes"}, true, true},
 		{"oversized text", "text", strings.Repeat("x", 501), nil, false, true},
+		{"line break at the limit", "textarea", strings.Repeat("x", 249) + "\r\n" + strings.Repeat("x", 250), nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := request("/portal/tickets", "")
@@ -616,8 +677,12 @@ func TestPortalPageAuth(t *testing.T) {
 	wrong := "wrong"
 
 	t.Run("valid session", func(t *testing.T) {
-		if _, called := serve(t, "GET", "/portal", token, nil); !called {
+		r, called := serve(t, "GET", "/portal", token, nil)
+		if !called {
 			t.Fatal("GET with a valid session was refused")
+		}
+		if cookie := string(r.RequestCtx.Response.Header.PeekCookie(portalSessionCookie)); !strings.Contains(cookie, "="+token+";") || !strings.Contains(cookie, "max-age=2592000") {
+			t.Fatalf("visit did not renew the session cookie: %q", cookie)
 		}
 		if _, called := serve(t, "POST", "/portal/tickets", token, &csrf); !called {
 			t.Fatal("POST with the session csrf was refused")
