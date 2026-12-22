@@ -893,13 +893,13 @@ func checkConversationPermissions(app *App, config livechat.Config, isVisitor bo
 	}
 
 	if preventMultipleConversations {
-		conversations, err := app.conversation.GetContactChatConversations(contactID, inboxID)
+		exists, err := app.conversation.HasNonClosedConversation(contactID, inboxID)
 		if err != nil {
 			app.lo.Error("error fetching "+userTypeLabel(isVisitor)+" conversations", "contact_id", contactID, "error", err)
 			return envelope.NewError(envelope.GeneralError, "Error checking existing conversations", nil)
 		}
-		if len(conversations) > 0 {
-			app.lo.Info(userTypeLabel(isVisitor)+" attempted to start new conversation but already has one", "contact_id", contactID, "conversations_count", len(conversations))
+		if exists {
+			app.lo.Info(userTypeLabel(isVisitor)+" attempted to start new conversation but already has one", "contact_id", contactID, "inbox_id", inboxID)
 			return envelope.NewError(envelope.PermissionError, "Multiple conversations are not allowed", nil)
 		}
 	}
