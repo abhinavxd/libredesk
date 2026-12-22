@@ -7,13 +7,15 @@
     @touchstart.once="initAudioContext"
   >
     <div class="widget-container">
-      <MainLayout />
+      <Spinner v-if="switchingContact" size="md" :text="$t('globals.terms.loading')" absolute />
+      <MainLayout v-else />
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, watch, getCurrentInstance } from 'vue'
+import { computed, onMounted, ref, watch, getCurrentInstance } from 'vue'
+import { Spinner } from '@shared-ui/components/ui/spinner'
 import { useWidgetStore } from './store/widget.js'
 import { useChatStore } from '@widget/store/chat.js'
 import { useUserStore } from './store/user.js'
@@ -32,6 +34,7 @@ import { resolveLanguage } from '@widget/utils/language.js'
 const widgetStore = useWidgetStore()
 const chatStore = useChatStore()
 const userStore = useUserStore()
+const switchingContact = ref(false)
 const help = useHelpStore()
 const proactive = useProactiveStore()
 const { locale, setLocaleMessage } = useI18n()
@@ -162,6 +165,7 @@ const setupParentMessageListeners = () => {
       widgetStore.setExpanded(event.data.isExpanded)
     } else if (event.data.type === 'SESSION_DATA') {
       sessionRequest++
+      switchingContact.value = false
       if (event.data.visitorToken) {
         initVisitorToken(event.data.visitorToken)
       }
@@ -186,11 +190,15 @@ const setupParentMessageListeners = () => {
       }
       if (event.data.jwt) {
         const request = ++sessionRequest
+        switchingContact.value = !!userStore.userSessionToken && !userStore.isVisitor
         try {
           const resp = await api.exchangeJWTForSession(event.data.jwt)
           if (request !== sessionRequest) return
           const { session_token, user } = resp.data.data
-          // Keep the current chat if sign in fails. Discard pending sends when the session changes.
+          if (session_token === userStore.userSessionToken) {
+            userStore.setUserMeta(user)
+            return
+          }
           proactive.reset()
           help.reset()
           if (widgetStore.currentView === 'help') widgetStore.navigateToHome()
@@ -204,11 +212,15 @@ const setupParentMessageListeners = () => {
         } catch (err) {
           console.error('Failed to exchange JWT for session:', err)
         } finally {
-          if (request === sessionRequest) signalWidgetLoaded()
+          if (request === sessionRequest) {
+            switchingContact.value = false
+            signalWidgetLoaded()
+          }
         }
       }
     } else if (event.data.type === 'CLEAR_SESSION') {
       sessionRequest++
+      switchingContact.value = false
       proactive.reset()
       chatStore.resetDrafts()
       userStore.clearSessionToken()
