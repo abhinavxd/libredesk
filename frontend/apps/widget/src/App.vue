@@ -144,6 +144,7 @@ const setLanguage = async (requested) => {
 
 // Listen for messages from parent window (widget.js)
 const setupParentMessageListeners = () => {
+  let sessionRequest = 0
   window.addEventListener('message', async (event) => {
     if (event.source !== window.parent || !event.data || typeof event.data !== 'object') return
     const parentOrigin = new URLSearchParams(window.location.search).get('parent_origin')
@@ -160,6 +161,7 @@ const setupParentMessageListeners = () => {
     } else if (event.data.type === 'WIDGET_EXPANDED') {
       widgetStore.setExpanded(event.data.isExpanded)
     } else if (event.data.type === 'SESSION_DATA') {
+      sessionRequest++
       if (event.data.visitorToken) {
         initVisitorToken(event.data.visitorToken)
       }
@@ -183,8 +185,10 @@ const setupParentMessageListeners = () => {
         initVisitorToken(event.data.visitorToken)
       }
       if (event.data.jwt) {
+        const request = ++sessionRequest
         try {
           const resp = await api.exchangeJWTForSession(event.data.jwt)
+          if (request !== sessionRequest) return
           const { session_token, user } = resp.data.data
           // Keep the current chat if sign in fails. Discard pending sends when the session changes.
           proactive.reset()
@@ -200,10 +204,11 @@ const setupParentMessageListeners = () => {
         } catch (err) {
           console.error('Failed to exchange JWT for session:', err)
         } finally {
-          signalWidgetLoaded()
+          if (request === sessionRequest) signalWidgetLoaded()
         }
       }
     } else if (event.data.type === 'CLEAR_SESSION') {
+      sessionRequest++
       proactive.reset()
       chatStore.resetDrafts()
       userStore.clearSessionToken()

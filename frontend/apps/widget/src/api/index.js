@@ -53,7 +53,6 @@ function handleSessionExpired() {
   userStore.clearSessionToken()
   clearVisitorToken(_visitorToken)
   postToParent({ type: 'CLEAR_SESSION_TOKEN', token })
-  chatStore.resetDrafts()
   chatStore.setCurrentConversation(null)
   chatStore.conversations = null
   widgetStore.closeWidget()
