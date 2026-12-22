@@ -337,6 +337,8 @@ watch(
   () => [conversationStore.conversationMessages.length, conversationStore.messages.loading],
   ([len, loading], previous) => {
     if (loadingOlder.value && len > previous[0]) hideRowsAbove(len - previous[0], EMAILS_PER_FRAME)
+    // A reconnect replaces the messages with a shorter list, which may end before the first shown row.
+    if (hiddenRows.value > len) hiddenRows.value = len
     if (openScrollDone || loading || !len) return
     openScrollDone = true
     hasUserScrolled.value = !!route.query.scrollTo
