@@ -16,9 +16,6 @@ func (s helpArticleSource) sourceType() string {
 }
 
 func (s helpArticleSource) list() ([]embedItem, error) {
-	// Serialize the listing and withdrawals with publication notifications and index writes.
-	s.m.reindexMu.Lock()
-	defer s.m.reindexMu.Unlock()
 	rows := make([]models.HelpArticleItem, 0)
 	if err := s.m.q.GetEmbeddableHelpArticles.Select(&rows); err != nil {
 		s.m.lo.Error("error fetching help articles for reconcile", "error", err)
@@ -26,17 +23,7 @@ func (s helpArticleSource) list() ([]embedItem, error) {
 	}
 	items := make([]embedItem, 0, len(rows))
 	for _, row := range rows {
-		item := helpArticleItem(row)
-		if item.Eligible {
-			items = append(items, item)
-			continue
-		}
-		if item.Fingerprint != "" {
-			s.m.dropGen(s.sourceType(), row.ID)
-			if err := s.m.removeEmbeddings(s.sourceType(), row.ID); err == nil {
-				s.setFingerprint(row.ID, "")
-			}
-		}
+		items = append(items, helpArticleItem(row))
 	}
 	return items, nil
 }

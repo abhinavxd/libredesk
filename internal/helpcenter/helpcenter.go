@@ -603,6 +603,9 @@ func (m *Manager) ToggleCollectionPublished(id int) (models.Collection, error) {
 		return collection, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	defer tx.Rollback()
+	if err := m.lockHelpCenterByCollection(tx, id); err != nil {
+		return collection, err
+	}
 	if err := tx.Stmtx(m.q.ToggleCollectionPublished).Get(&collection, id); err != nil {
 		m.lo.Error("error toggling collection published status", "error", err, "id", id)
 		return collection, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
