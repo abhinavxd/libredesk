@@ -478,9 +478,6 @@ func (m *Manager) CreateCollection(helpCenterID int, req CollectionRequest) (mod
 	if req.Locale == "" {
 		req.Locale = defaultLocale
 	}
-	if err := m.validateHelpCenterServesLocale(helpCenterID, req.Locale); err != nil {
-		return collection, err
-	}
 	req.Icon = sanitizeIconName(req.Icon)
 
 	tx, err := m.db.Beginx()
@@ -490,6 +487,9 @@ func (m *Manager) CreateCollection(helpCenterID int, req CollectionRequest) (mod
 	}
 	defer tx.Rollback()
 	if err := m.lockHelpCenter(tx, helpCenterID); err != nil {
+		return collection, err
+	}
+	if err := m.validateHelpCenterServesLocale(tx, helpCenterID, req.Locale); err != nil {
 		return collection, err
 	}
 	if req.ParentID != nil {
@@ -542,7 +542,7 @@ func (m *Manager) UpdateCollection(id int, req CollectionRequest) (models.Collec
 	if err != nil {
 		return collection, err
 	}
-	if err := m.validateHelpCenterServesLocale(existing.HelpCenterID, req.Locale); err != nil {
+	if err := m.validateHelpCenterServesLocale(tx, existing.HelpCenterID, req.Locale); err != nil {
 		return collection, err
 	}
 	if req.Locale != existing.Locale {
@@ -1597,11 +1597,12 @@ func (m *Manager) validateCustomDomain(domain string, excludeID int) error {
 	return nil
 }
 
-// validateHelpCenterServesLocale rejects a locale the help center doesn't list.
-func (m *Manager) validateHelpCenterServesLocale(helpCenterID int, locale string) error {
-	hc, err := m.GetHelpCenterByID(helpCenterID)
-	if err != nil {
-		return err
+// validateHelpCenterServesLocale checks allowed locales on the connection holding the help center lock.
+func (m *Manager) validateHelpCenterServesLocale(tx *sqlx.Tx, helpCenterID int, locale string) error {
+	var hc models.HelpCenter
+	if err := tx.Stmtx(m.q.GetHelpCenterByID).Get(&hc, helpCenterID); err != nil {
+		m.lo.Error("error fetching help center locales", "error", err, "help_center_id", helpCenterID)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	if !slices.Contains(parseLocales(hc.AllowedLocales), locale) {
 		return envelope.NewError(envelope.InputError, m.i18n.T("helpCenter.localeNotSupported"), nil)
