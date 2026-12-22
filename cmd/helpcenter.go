@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"html/template"
-	"io"
 	"log"
 	"math"
 	"net"
@@ -28,9 +27,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/knadh/stuffbin"
 	"github.com/valyala/fasthttp"
-	"github.com/zerodha/fastcache/v4"
 	"github.com/zerodha/fastglue"
-	"github.com/zerodha/logf"
 	"golang.org/x/text/language"
 )
 
@@ -52,15 +49,6 @@ const (
 
 	helpCenterCacheControl = "public, no-cache"
 
-	fastCachePrefix = "libredesk:cache:"
-
-	helpCenterCacheTTL = 30 * time.Minute
-
-	helpCenterCacheGroup = "helpcenter"
-
-	helpCenterCacheNamespaceKey = "hc_cache_ns"
-	helpCenterCacheNamespace    = "hc"
-
 	hcAppDomainCustomCodeKey = "help_center.dangerously_allow_custom_code_on_app_domain"
 
 	helpCenterXMLCacheControl = "public, max-age=300, stale-while-revalidate=3600"
@@ -80,15 +68,6 @@ const (
 )
 
 var (
-	// Logger is set because fastcache writes to the field when it finds it nil, racing across requests.
-	helpCenterCacheOpts = &fastcache.Options{
-		NamespaceKey:       helpCenterCacheNamespaceKey,
-		ETag:               true,
-		IncludeQueryString: true,
-		TTL:                helpCenterCacheTTL,
-		Logger:             log.New(io.Discard, "", 0),
-	}
-
 	// crawlerUARe matches search and preview bots, whose hits must not count as reader views.
 	crawlerUARe = regexp.MustCompile(`(?i)bot\b|bot/|crawler|spider|crawling|slurp|facebookexternalhit|preview|headlesschrome|lighthouse|feedfetcher|python-requests|curl/|wget/`)
 
@@ -110,11 +89,6 @@ var (
 		"/hc/*/*/search",
 	}
 )
-
-// helpCenterCacheLogWriter routes fastcache's log lines into the app logger.
-type helpCenterCacheLogWriter struct {
-	lo *logf.Logger
-}
 
 type sitemapURL struct {
 	Loc     string `xml:"loc"`
@@ -157,20 +131,6 @@ type colorSchemeResult struct {
 	dark         bool
 	showToggle   bool
 	followSystem bool
-}
-
-func (w helpCenterCacheLogWriter) Write(p []byte) (int, error) {
-	message := strings.TrimSpace(string(p))
-	switch {
-	case strings.Contains(message, "error running middleware:"):
-		w.lo.Error("help center page cache: " + message)
-	case strings.HasSuffix(message, "goredis-store: nil received"):
-		// The Redis store reports a cache miss as a read error.
-		w.lo.Debug("help center page cache: " + message)
-	default:
-		w.lo.Warn("help center page cache: " + message)
-	}
-	return len(p), nil
 }
 
 // handleGetHelpCenterLocales returns the locales a help center can be authored in.
@@ -822,7 +782,12 @@ func handleShowHelpCenterArticle(r *fastglue.Request) error {
 	// The JSON-LD embeds the author too, not just the byline.
 	hideArticleAuthor(helpCenterTheme(helpCenter), &article)
 
+	if !isCrawler(r) {
+		app.helpcenter.IncrementArticleViewCount(article.ID)
+	}
 	if markdown {
+		setHelpCenterPageHeaders(r)
+		r.RequestCtx.Response.Header.Set("X-Robots-Tag", noIndexHeader)
 		r.RequestCtx.SetContentType("text/markdown; charset=utf-8")
 		fmt.Fprintf(r.RequestCtx, "# %s\n\n%s\n", article.Title, stringutil.HTML2Text(article.Content))
 		return nil
@@ -927,6 +892,7 @@ func handleHelpCenterSearch(r *fastglue.Request) error {
 		lcl     = localeI18n(app, locale)
 		pathFor = func(l string) string { return searchPath(helpCenter, l) }
 	)
+	r.RequestCtx.Response.Header.Set("X-Robots-Tag", noIndexHeader)
 	return renderHelpCenterPage(r, hcPageName(helpCenter, "help-search"), map[string]interface{}{
 		"L": lcl,
 		"Data": map[string]interface{}{
@@ -1200,17 +1166,28 @@ func handleUpdateArticle(r *fastglue.Request) error {
 	return r.SendEnvelope(article)
 }
 
-// renderHelpCenterPage renders a public help center page as cacheable, overriding the
-// no-store default that RenderWebPage applies for the app's authenticated pages.
 func renderHelpCenterPage(r *fastglue.Request, name string, data map[string]interface{}) error {
 	app := r.Context.(*App)
 	if err := app.tmpl.RenderWebPage(r.RequestCtx, name, data); err != nil {
 		return err
 	}
-	r.RequestCtx.Response.Header.Set("Cache-Control", helpCenterCacheControl)
-	r.RequestCtx.Response.Header.Del("Pragma")
-	r.RequestCtx.Response.Header.Del("Expires")
+	setHelpCenterPageHeaders(r)
 	return nil
+}
+
+// Public pages can be framed by the widget, but embedded copies must stay out of search results.
+func setHelpCenterPageHeaders(r *fastglue.Request) {
+	header := &r.RequestCtx.Response.Header
+	header.Set("Cache-Control", helpCenterCacheControl)
+	header.Del("Pragma")
+	header.Del("Expires")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	if isEmbedRequest(r) {
+		header.Set("X-Robots-Tag", noIndexHeader)
+	} else {
+		header.Set("X-Frame-Options", "SAMEORIGIN")
+	}
 }
 
 // sendXML writes v as an XML document.
@@ -1226,87 +1203,9 @@ func sendXML(r *fastglue.Request, v any) error {
 	return nil
 }
 
-// countArticleView records a view after the page is served, counting cache hits too.
-func countArticleView(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return func(r *fastglue.Request) error {
-		err := h(r)
-		switch r.RequestCtx.Response.StatusCode() {
-		case fasthttp.StatusOK, fasthttp.StatusNotModified:
-			if !isCrawler(r) {
-				app := r.Context.(*App)
-				slug, _ := r.RequestCtx.UserValue("slug").(string)
-				articleSlug, _ := r.RequestCtx.UserValue("article_slug").(string)
-				locale, _ := r.RequestCtx.UserValue("locale").(string)
-				app.helpcenter.IncrementPublishedArticleView(slug, strings.TrimSuffix(articleSlug, markdownSlugExtension), locale)
-			}
-		}
-		return err
-	}
-}
-
-func cachedHCPage(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return cacheHCPage(h, false)
-}
-
-func cachedHCNoIndexPage(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return cacheHCPage(h, true)
-}
-
-// cacheHCPage owns every response header: the cache restores only body and content type.
-func cacheHCPage(h fastglue.FastRequestHandler, noIndex bool) fastglue.FastRequestHandler {
-	return func(r *fastglue.Request) error {
-		app := r.Context.(*App)
-		r.RequestCtx.SetUserValue(helpCenterCacheNamespaceKey, helpCenterCacheNamespace)
-		miss := false
-		rendered := func(r *fastglue.Request) error {
-			miss = true
-			return h(r)
-		}
-		err := app.fc.Cached(rendered, helpCenterCacheOpts, helpCenterCacheGroup)(r)
-		switch r.RequestCtx.Response.StatusCode() {
-		case fasthttp.StatusOK, fasthttp.StatusNotModified:
-			r.RequestCtx.Response.Header.Set("Cache-Control", helpCenterCacheControl)
-			r.RequestCtx.Response.Header.Del("Pragma")
-			r.RequestCtx.Response.Header.Del("Expires")
-			status := "HIT"
-			if miss {
-				status = "MISS"
-			}
-			r.RequestCtx.Response.Header.Set("X-Cache", status)
-			r.RequestCtx.Response.Header.Set("X-Content-Type-Options", "nosniff")
-			if !isEmbedRequest(r) {
-				r.RequestCtx.Response.Header.Set("X-Frame-Options", "SAMEORIGIN")
-			}
-			r.RequestCtx.Response.Header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-			if noIndex || isEmbedRequest(r) || isMarkdownRequest(r) {
-				r.RequestCtx.Response.Header.Set("X-Robots-Tag", noIndexHeader)
-			}
-		}
-		return err
-	}
-}
-
 // isEmbedRequest reports whether the page is framed by the chat widget.
 func isEmbedRequest(r *fastglue.Request) bool {
 	return r.RequestCtx.QueryArgs().GetBool("embed")
-}
-
-func isMarkdownRequest(r *fastglue.Request) bool {
-	slug, _ := r.RequestCtx.UserValue("article_slug").(string)
-	return strings.HasSuffix(slug, markdownSlugExtension)
-}
-
-func clearsHCCache(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return func(r *fastglue.Request) error {
-		err := h(r)
-		if r.RequestCtx.Response.StatusCode() < fasthttp.StatusMultipleChoices {
-			app := r.Context.(*App)
-			if err := app.fc.DelGroup(helpCenterCacheNamespace, helpCenterCacheGroup); err != nil {
-				app.lo.Error("error clearing help center cache", "error", err)
-			}
-		}
-		return err
-	}
 }
 
 // isCrawler reports whether the request came from a bot rather than a reader; HEAD probes never count as readers.

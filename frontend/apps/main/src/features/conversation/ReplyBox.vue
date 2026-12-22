@@ -649,8 +649,8 @@ const processSend = async (
           send_from: isPrivate ? '' : sendFrom.value
         })
 
-        if (isPrivate && response?.data?.data) {
-          conversationStore.replacePendingMessage(convUUID, tempUUIDs[i], response.data.data)
+        if (response?.data?.data) {
+          conversationStore.confirmSentMessage(convUUID, tempUUIDs[i], response.data.data)
         }
       } catch (error) {
         hasMessageSendingErrored = true

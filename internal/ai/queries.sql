@@ -30,14 +30,21 @@ SELECT id, created_at, updated_at, type, title, content, enabled, source, source
 -- name: get-knowledge-base-item
 SELECT id, created_at, updated_at, type, title, content, enabled, source, source_url, embedded_fingerprint FROM ai_knowledge_base WHERE id = $1;
 
--- name: knowledge-base-item-exists
-SELECT EXISTS(SELECT 1 FROM ai_knowledge_base WHERE id = $1);
-
 -- name: insert-knowledge-base-item
 INSERT INTO ai_knowledge_base (type, title, content, enabled, source, source_url) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
 
 -- name: update-knowledge-base-item
-UPDATE ai_knowledge_base SET title = $2, content = $3, enabled = $4, updated_at = now() WHERE id = $1 RETURNING *;
+WITH updated AS (
+    UPDATE ai_knowledge_base
+    SET title = $2, content = $3, enabled = $4, updated_at = now(),
+        embedded_fingerprint = CASE WHEN $4 AND title = $2 AND content = $3 THEN embedded_fingerprint ELSE '' END
+    WHERE id = $1
+    RETURNING id, created_at, updated_at, type, title, content, enabled, source, source_url, embedded_fingerprint
+), removed AS (
+    DELETE FROM embeddings e USING updated u
+    WHERE u.embedded_fingerprint = '' AND e.source_type = 'snippet' AND e.source_id = u.id
+)
+SELECT id, created_at, updated_at, type, title, content, enabled, source, source_url, embedded_fingerprint FROM updated;
 
 -- name: delete-knowledge-base-item
 DELETE FROM ai_knowledge_base WHERE id = $1;
@@ -72,9 +79,6 @@ SELECT a.id, a.title, a.content, a.status, a.ai_enabled, a.embedded_fingerprint,
     a.collection_id IN (SELECT id FROM published_collections) AS is_reachable
 FROM help_articles a
 WHERE a.id = $1;
-
--- name: help-article-exists
-SELECT EXISTS(SELECT 1 FROM help_articles WHERE id = $1);
 
 -- name: set-help-article-embedded-fingerprint
 UPDATE help_articles SET embedded_fingerprint = $2 WHERE id = $1;
@@ -117,8 +121,8 @@ SELECT id FROM ai_tools WHERE enabled = true AND generate_reply_enabled = true O
 -- name: get-tool
 SELECT id, created_at, updated_at, name, display_name, description, url, method, auth, parameters, enabled, requires_verification, copilot_enabled, generate_reply_enabled, requires_agent_approval FROM ai_tools WHERE id = $1;
 
--- name: get-tool-auth
-SELECT auth FROM ai_tools WHERE id = $1;
+-- name: get-tool-for-update
+SELECT * FROM ai_tools WHERE id = $1 FOR UPDATE;
 
 -- name: insert-tool
 INSERT INTO ai_tools (name, display_name, description, url, method, auth, parameters, enabled, requires_verification, copilot_enabled, generate_reply_enabled, requires_agent_approval)

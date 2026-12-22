@@ -218,7 +218,6 @@ type queries struct {
 	GetPublishedArticlesByCollection *sqlx.Stmt `query:"get-published-articles-by-collection"`
 	SearchPublishedArticles          *sqlx.Stmt `query:"search-published-articles"`
 	IncrementArticleViewCount        *sqlx.Stmt `query:"increment-article-view-count"`
-	IncrementPublishedArticleView    *sqlx.Stmt `query:"increment-published-article-view-count"`
 
 	InsertArticleFeedback    *sqlx.Stmt `query:"insert-article-feedback"`
 	InsertSearchQuery        *sqlx.Stmt `query:"insert-search-query"`
@@ -384,28 +383,40 @@ func (m *Manager) UpdateHelpCenter(id int, req HelpCenterRequest) (models.HelpCe
 // ToggleHelpCenterActive flips a help center between live and paused.
 func (m *Manager) ToggleHelpCenterActive(id int) (models.HelpCenter, error) {
 	var hc models.HelpCenter
-	if err := m.q.ToggleHelpCenter.Get(&hc, id); err != nil {
+	tx, err := m.db.Beginx()
+	if err != nil {
+		m.lo.Error("error starting transaction", "error", err)
+		return hc, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+	if err := tx.Stmtx(m.q.ToggleHelpCenter).Get(&hc, id); err != nil {
 		m.lo.Error("error toggling help center active status", "error", err, "id", id)
 		return hc, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	// A paused help center 404s publicly, so its articles must leave the AI index too.
-	m.reindexHelpCenterArticles(id)
+	if err := m.commitArticleVisibility(tx, m.q.GetHelpCenterArticleIDs, id); err != nil {
+		return models.HelpCenter{}, err
+	}
 	fillThemeDefaults(&hc)
 	return hc, nil
 }
 
-func (m *Manager) reindexHelpCenterArticles(helpCenterID int) {
-	if m.indexer == nil {
-		return
-	}
+// commitArticleVisibility collects affected articles before committing so a failed lookup rolls back the visibility change.
+func (m *Manager) commitArticleVisibility(tx *sqlx.Tx, stmt *sqlx.Stmt, id int) error {
 	var ids []int
-	if err := m.q.GetHelpCenterArticleIDs.Select(&ids, helpCenterID); err != nil {
-		m.lo.Error("error fetching help center articles", "error", err, "help_center_id", helpCenterID)
-		return
+	if m.indexer != nil {
+		if err := tx.Stmtx(stmt).Select(&ids, id); err != nil {
+			m.lo.Error("error fetching affected help articles", "error", err, "id", id)
+			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
 	}
-	for _, id := range ids {
-		m.indexer.ReindexHelpArticle(id)
+	if err := tx.Commit(); err != nil {
+		m.lo.Error("error committing article visibility change", "error", err, "id", id)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	for _, articleID := range ids {
+		m.indexer.ReindexHelpArticle(articleID)
+	}
+	return nil
 }
 
 // DeleteHelpCenter deletes a help center by ID.
@@ -468,9 +479,6 @@ func (m *Manager) CreateCollection(helpCenterID int, req CollectionRequest) (mod
 	if req.Locale == "" {
 		req.Locale = defaultLocale
 	}
-	if err := m.validateHelpCenterServesLocale(helpCenterID, req.Locale); err != nil {
-		return collection, err
-	}
 	req.Icon = sanitizeIconName(req.Icon)
 
 	tx, err := m.db.Beginx()
@@ -480,6 +488,9 @@ func (m *Manager) CreateCollection(helpCenterID int, req CollectionRequest) (mod
 	}
 	defer tx.Rollback()
 	if err := m.lockHelpCenter(tx, helpCenterID); err != nil {
+		return collection, err
+	}
+	if err := m.validateHelpCenterServesLocale(tx, helpCenterID, req.Locale); err != nil {
 		return collection, err
 	}
 	if req.ParentID != nil {
@@ -532,7 +543,7 @@ func (m *Manager) UpdateCollection(id int, req CollectionRequest) (models.Collec
 	if err != nil {
 		return collection, err
 	}
-	if err := m.validateHelpCenterServesLocale(existing.HelpCenterID, req.Locale); err != nil {
+	if err := m.validateHelpCenterServesLocale(tx, existing.HelpCenterID, req.Locale); err != nil {
 		return collection, err
 	}
 	if req.Locale != existing.Locale {
@@ -557,13 +568,9 @@ func (m *Manager) UpdateCollection(id int, req CollectionRequest) (models.Collec
 		m.lo.Error("error updating collection", "error", err, "id", id)
 		return collection, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if err := tx.Commit(); err != nil {
-		m.lo.Error("error committing collection update", "error", err, "id", id)
-		return collection, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	if err := m.commitArticleVisibility(tx, m.q.GetSubtreeArticleIDs, id); err != nil {
+		return models.Collection{}, err
 	}
-	// A hidden or re-parented collection can take its articles out of reach, and the AI only
-	// cites reachable ones.
-	m.reindexSubtreeArticles(id)
 	return collection, nil
 }
 
@@ -591,28 +598,23 @@ func (m *Manager) UpdateCollectionSortOrders(helpCenterID int, orders map[int]in
 // ToggleCollectionPublished toggles the published status of a collection.
 func (m *Manager) ToggleCollectionPublished(id int) (models.Collection, error) {
 	var collection models.Collection
-	if err := m.q.ToggleCollectionPublished.Get(&collection, id); err != nil {
+	tx, err := m.db.Beginx()
+	if err != nil {
+		m.lo.Error("error starting transaction", "error", err)
+		return collection, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+	if err := m.lockHelpCenterByCollection(tx, id); err != nil {
+		return collection, err
+	}
+	if err := tx.Stmtx(m.q.ToggleCollectionPublished).Get(&collection, id); err != nil {
 		m.lo.Error("error toggling collection published status", "error", err, "id", id)
 		return collection, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	// Publishing state decides whether the articles below are reachable, and only reachable
-	// articles may be indexed for the AI agent.
-	m.reindexSubtreeArticles(id)
+	if err := m.commitArticleVisibility(tx, m.q.GetSubtreeArticleIDs, id); err != nil {
+		return models.Collection{}, err
+	}
 	return collection, nil
-}
-
-func (m *Manager) reindexSubtreeArticles(collectionID int) {
-	if m.indexer == nil {
-		return
-	}
-	var ids []int
-	if err := m.q.GetSubtreeArticleIDs.Select(&ids, collectionID); err != nil {
-		m.lo.Error("error fetching collection subtree articles", "error", err, "collection_id", collectionID)
-		return
-	}
-	for _, id := range ids {
-		m.indexer.ReindexHelpArticle(id)
-	}
 }
 
 // DeleteCollection deletes a collection by ID.
@@ -1122,12 +1124,6 @@ func (m *Manager) IncrementArticleViewCount(id int) {
 	}
 }
 
-func (m *Manager) IncrementPublishedArticleView(helpCenterSlug, articleSlug, locale string) {
-	if _, err := m.q.IncrementPublishedArticleView.Exec(helpCenterSlug, articleSlug, locale); err != nil {
-		m.lo.Error("error incrementing article view count", "error", err, "slug", articleSlug)
-	}
-}
-
 // RecordArticleFeedback stores a reader's helpful/not-helpful vote for a published article.
 func (m *Manager) RecordArticleFeedback(articleID int, isHelpful bool) error {
 	if _, err := m.q.InsertArticleFeedback.Exec(articleID, isHelpful); err != nil {
@@ -1602,11 +1598,12 @@ func (m *Manager) validateCustomDomain(domain string, excludeID int) error {
 	return nil
 }
 
-// validateHelpCenterServesLocale rejects a locale the help center doesn't list.
-func (m *Manager) validateHelpCenterServesLocale(helpCenterID int, locale string) error {
-	hc, err := m.GetHelpCenterByID(helpCenterID)
-	if err != nil {
-		return err
+// validateHelpCenterServesLocale checks allowed locales on the connection holding the help center lock.
+func (m *Manager) validateHelpCenterServesLocale(tx *sqlx.Tx, helpCenterID int, locale string) error {
+	var hc models.HelpCenter
+	if err := tx.Stmtx(m.q.GetHelpCenterByID).Get(&hc, helpCenterID); err != nil {
+		m.lo.Error("error fetching help center locales", "error", err, "help_center_id", helpCenterID)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	if !slices.Contains(parseLocales(hc.AllowedLocales), locale) {
 		return envelope.NewError(envelope.InputError, m.i18n.T("helpCenter.localeNotSupported"), nil)

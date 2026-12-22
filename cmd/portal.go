@@ -1685,18 +1685,23 @@ func portalWidgetSessionToken(app *App, portalToken string) string {
 		return ""
 	}
 	if existing != "" {
-		if _, err := loadSession(app, existing, config); err == nil {
+		if _, err := loadSession(app, existing, inboxRecord.ID, config); err == nil {
 			return existing
-		} else if !errors.Is(err, errWidgetSessionNotFound) {
+		} else if !errors.Is(err, errWidgetSessionInvalid) {
 			return ""
 		}
+		deleteSessionToken(app, existing)
 	}
-	token, err := generateSessionToken(app, contactID, inboxRecord.ID, false /** is_visitor **/, u.ExternalUserID.String, getSessionDuration(config))
+	token, err := generateSessionToken(app, contactID, inboxRecord.ID, u.ExternalUserID.String, getSessionDuration(config))
 	if err != nil {
 		app.lo.Error("error creating portal widget session", "contact_id", contactID, "error", err)
 		return ""
 	}
-	if err := app.redis.HSet(ctx, key, field, token).Err(); err != nil {
+	pipe := app.redis.Pipeline()
+	// Portal contacts without an external ID also follow the inbox's session duration.
+	pipe.HSet(ctx, widgetSessionPrefix+token, widgetSessionPortalField, "1")
+	pipe.HSet(ctx, key, field, token)
+	if _, err := pipe.Exec(ctx); err != nil {
 		deleteSessionToken(app, token)
 		app.lo.Error("error indexing portal widget session", "error", err)
 		return ""

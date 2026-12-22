@@ -51,7 +51,7 @@ func TestWidgetAuthMergesVerifiedContactVisitorHistory(t *testing.T) {
 			if tc.bearerIsVisitor {
 				contactType = "visitor"
 			}
-			if err := db.Get(&contactID, `INSERT INTO users (type, first_name, last_name) VALUES ($1, 'Signed in', '') RETURNING id`, contactType); err != nil {
+			if err := db.Get(&contactID, `INSERT INTO users (type, first_name, last_name, external_user_id) VALUES ($1, 'Signed in', '', NULLIF($2, '')) RETURNING id`, contactType, tc.externalID); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Get(&visitorID, `INSERT INTO users (type, first_name, last_name) VALUES ('visitor', 'Anonymous', '') RETURNING id`); err != nil {
@@ -60,16 +60,16 @@ func TestWidgetAuthMergesVerifiedContactVisitorHistory(t *testing.T) {
 			if err := db.Get(&conversationID, `INSERT INTO conversations (contact_id, inbox_id, status_id) VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Open')) RETURNING id`, visitorID, inboxID); err != nil {
 				t.Fatal(err)
 			}
-			bearer, err := generateSessionToken(app, contactID, inboxID, tc.bearerIsVisitor, tc.externalID, time.Hour)
+			bearer, err := generateSessionToken(app, contactID, inboxID, tc.externalID, time.Hour)
 			if err != nil {
 				t.Fatal(err)
 			}
-			visitorToken, err := generateSessionToken(app, visitorID, inboxID, true /** isVisitor **/, "" /** externalUserID **/, time.Hour)
+			visitorToken, err := generateSessionToken(app, visitorID, inboxID, "" /** externalUserID **/, time.Hour)
 			if err != nil {
 				t.Fatal(err)
 			}
 			check := func() *fastglue.Request {
-				r := request("http://localhost/api/v1/widget/chat/conversations", "" /** ifNoneMatch **/)
+				r := request("http://localhost/api/v1/widget/chat/conversations")
 				r.Context = app
 				r.RequestCtx.Request.Header.Set(hdrWidgetInboxID, inboxUUID)
 				r.RequestCtx.Request.Header.Set("Authorization", "Bearer "+bearer)

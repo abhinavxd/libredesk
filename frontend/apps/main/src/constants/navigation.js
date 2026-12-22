@@ -37,7 +37,6 @@ export const adminNavItems = [
   },
   {
     titleKey: 'globals.terms.helpCenter',
-    badge: 'BETA',
     children: [
       {
         titleKey: 'globals.terms.helpCenter',
@@ -245,6 +244,12 @@ export const adminNavItems = [
         createRouteName: 'new-sso',
         permission: 'oidc:manage',
         icon: 'KeyRound'
+      },
+      {
+        titleKey: 'globals.terms.twoFactorShort',
+        href: '/admin/two-factor',
+        permission: 'general_settings:manage',
+        icon: 'ShieldCheck'
       }
     ]
   },
@@ -283,6 +288,11 @@ export const accountNavItems = [
     href: '/account/notifications',
     isTitleKeyPlural: true,
     icon: 'Bell'
+  },
+  {
+    titleKey: 'globals.terms.security',
+    href: '/account/security',
+    icon: 'Shield'
   }
 ]
 

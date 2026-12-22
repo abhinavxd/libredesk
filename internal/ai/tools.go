@@ -129,6 +129,7 @@ type ToolContext struct {
 	ContactID         int
 	ContactExternalID string
 	ContactType       string
+	ContactPhone      string
 	ConversationUUID  string
 	InboxID           int
 	// ContactEmail is evaluated live per tool call (never snapshotted) so a contact whose email is
@@ -139,6 +140,8 @@ type ToolContext struct {
 	Verified func() bool
 	// OnToolRequest receives a custom tool's name and display name just before its HTTP request is sent.
 	OnToolRequest func(name, displayName string)
+	// OnToolSuccess reports a successful HTTP response after reading its body.
+	OnToolSuccess func()
 }
 
 func (c ToolContext) verified() bool { return c.Verified != nil && c.Verified() }
@@ -266,6 +269,9 @@ func (t *httpTool) Execute(ctx context.Context, args string) (string, error) {
 	if email := t.tctx.contactEmail(); email != "" {
 		req.Header.Set("X-Libredesk-Contact-Email", email)
 	}
+	if t.tctx.ContactPhone != "" {
+		req.Header.Set("X-Libredesk-Contact-Phone", t.tctx.ContactPhone)
+	}
 	req.Header.Set("X-Libredesk-Contact-Verified", strconv.FormatBool(t.tctx.verified()))
 	if t.tctx.ConversationUUID != "" {
 		req.Header.Set("X-Libredesk-Conversation-UUID", t.tctx.ConversationUUID)
@@ -294,6 +300,9 @@ func (t *httpTool) Execute(ctx context.Context, args string) (string, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		t.lo.Warn("custom tool returned unsuccessful HTTP status", "tool_id", t.tool.ID, "conversation_uuid", t.tctx.ConversationUUID, "status", resp.StatusCode)
 		return fmt.Sprintf("tool returned status %d: %s", resp.StatusCode, body), nil
+	}
+	if err == nil && t.tctx.OnToolSuccess != nil {
+		t.tctx.OnToolSuccess()
 	}
 	return body, nil
 }

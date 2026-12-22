@@ -2,9 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -189,10 +192,13 @@ func handleOIDCCallback(r *fastglue.Request) error {
 
 	app.user.InvalidateAgentCache(user.ID)
 
-	// Insert activity log.
-	if err := app.activityLog.Login(user.ID, user.Email.String, ip); err != nil {
-		app.lo.Error("error creating login activity log", "error", err)
+	providerName := ""
+	if provider, err := app.oidc.Get(providerID); err == nil {
+		providerName = provider.Name
 	}
+	app.activityLog.Record(almodels.AgentLogin, activitylog.Actor{ID: user.ID, Email: user.Email.String, IP: ip}, models.UserModel, user.ID, "activityLog.agentLoginOidc",
+		"providerName", providerName,
+		"providerId", fmt.Sprintf("#%d", providerID))
 
 	app.lo.Info("oidc login successful", "provider_id", providerID, "user_id", user.ID, "email", user.Email.String)
 

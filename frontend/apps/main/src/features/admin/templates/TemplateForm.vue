@@ -13,7 +13,10 @@
 
       <FormField v-slot="{ componentField }" name="subject" v-if="!hideSubject">
         <FormItem>
-          <FormLabel>{{ $t('globals.terms.subject') }}</FormLabel>
+          <div class="flex items-center gap-1">
+            <FormLabel>{{ $t('globals.terms.subject') }}</FormLabel>
+            <MessageVariablesHelp :template-name="initialValues?.name" />
+          </div>
           <FormControl>
             <Input type="text" placeholder="" v-bind="componentField" />
           </FormControl>
@@ -24,7 +27,10 @@
 
     <FormField v-slot="{ componentField, handleChange }" name="body">
       <FormItem>
-        <FormLabel>{{ $t('globals.terms.body') }}</FormLabel>
+        <div class="flex items-center gap-1">
+          <FormLabel>{{ $t('globals.terms.body') }}</FormLabel>
+          <MessageVariablesHelp :template-name="initialValues?.name" :outgoing="isOutgoingTemplate" />
+        </div>
         <FormControl>
           <CodeEditor v-model="componentField.modelValue" @update:modelValue="handleChange" />
         </FormControl>
@@ -68,6 +74,7 @@
 </template>
 
 <script setup>
+import MessageVariablesHelp from '@main/components/editor/MessageVariablesHelp.vue'
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { watch, computed } from 'vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'

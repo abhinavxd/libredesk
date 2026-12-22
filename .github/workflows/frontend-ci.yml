@@ -49,7 +49,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v3
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.5"
 
       - name: Set up Node.js
         uses: actions/setup-node@v3
@@ -96,9 +96,13 @@ jobs:
           # The livechat widget suite makes far more than 100 widget requests a minute.
           LIBREDESK_RATE_LIMIT__WIDGET__REQUESTS_PER_MINUTE: "100000"
           LIBREDESK_RATE_LIMIT__PUBLIC__REQUESTS_PER_MINUTE: "100000"
+          # The two-factor suite signs in more than 30 times a minute.
+          LIBREDESK_RATE_LIMIT__AUTH__REQUESTS_PER_MINUTE: "100000"
           # The WhatsApp suite drives the channel against the stand-in Graph API cypress starts.
           LIBREDESK_WHATSAPP__API_URL: "http://127.0.0.1:9099"
           CYPRESS_SYSTEM_PASSWORD: "StrongPass!123"
+          CYPRESS_AUTOMATION_SHARD: ${{ matrix.shard }}
+          CYPRESS_AUTOMATION_SHARDS: ${{ strategy.job-total }}
           CYPRESS_MAILHOG_URL: "http://localhost:8025"
         run: |
           ./libredesk --install --idempotent-install --yes --config ./config.toml
@@ -123,6 +127,10 @@ jobs:
             sleep 1
           done
           cd frontend
-          specs=$(find cypress/e2e -type f -regextype posix-extended -regex '.*\.(cy|spec)\.(js|jsx|ts|tsx)$' | sort | awk -v s=${{ matrix.shard }} -v n=5 'NR % n == s % n' | paste -sd,)
+          # The automation form distributes its cases across runners. Keep every other spec on its original runner.
+          specs=$(find cypress/e2e -type f -regextype posix-extended -regex '.*\.(cy|spec)\.(js|jsx|ts|tsx)$' |
+            sort | awk -v s="$CYPRESS_AUTOMATION_SHARD" -v n="$CYPRESS_AUTOMATION_SHARDS" '
+              $0 == "cypress/e2e/ui/automationForm.cy.js" || NR % n == s % n
+            ' | paste -sd,)
           echo "shard ${{ matrix.shard }} runs: $specs"
           pnpm exec cypress run --e2e --headless --spec "$specs"

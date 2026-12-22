@@ -13,7 +13,13 @@ import (
 
 var inlineCitationRegexp = regexp.MustCompile(`\[\[cite:([^\]]*)\]\]`)
 
-func splitArticleSources(answer string, hits []aimodels.SearchResult, enabled bool) (string, []int) {
+// withoutInlineCitations returns the visible text after removing inline citation markers.
+func withoutInlineCitations(text string) string {
+	return strings.TrimSpace(inlineCitationRegexp.ReplaceAllString(text, ""))
+}
+
+// filterArticleCitations keeps articles from this search in citation order, followed by any legacy sources.
+func filterArticleCitations(answer string, legacyIDs []int, hits []aimodels.SearchResult, enabled bool) (string, []int) {
 	allowed := map[int]bool{}
 	if enabled {
 		for _, hit := range hits {
@@ -35,6 +41,18 @@ func splitArticleSources(answer string, hits []aimodels.SearchResult, enabled bo
 		}
 		return marker
 	})
+	for _, id := range legacyIDs {
+		if allowed[id] && !cited[id] {
+			articleIDs = append(articleIDs, id)
+			cited[id] = true
+		}
+	}
+	return strings.TrimSpace(answer), articleIDs
+}
+
+// splitLegacySources removes source lists from the entire reply before checking for a confirmation question.
+func splitLegacySources(answer string) (string, []int) {
+	var articleIDs []int
 	var body strings.Builder
 	for {
 		before, payload, found := strings.Cut(answer, sourcesMarker)
@@ -64,12 +82,7 @@ func splitArticleSources(answer string, hits []aimodels.SearchResult, enabled bo
 			}
 		}
 		if err == nil {
-			for _, id := range ids {
-				if allowed[id] && !cited[id] {
-					articleIDs = append(articleIDs, id)
-					cited[id] = true
-				}
-			}
+			articleIDs = append(articleIDs, ids...)
 		}
 		answer = strings.TrimLeft(payload[end:], " \t\r")
 		if strings.HasSuffix(strings.TrimRight(before, " \t\r"), "\n") {

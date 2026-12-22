@@ -1,0 +1,23 @@
+name: "close-code-prs"
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  check-paths:
+    runs-on: ubuntu-latest
+    # Dependabot opens its PRs from this repo, and the action only exempts the repo owner.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    steps:
+      - uses: knadh/approve-pr-creation-from-issue@cefdd6a6457da8036bfc63e2ac40c19d3e2b3549 # v1.1.1
+        with:
+          # A PR is closed when any changed file falls outside these paths.
+          allowed_paths: |
+            README.md
+            i18n/**
+          require_approval: 'false'
+          pr_autoclose_message: 'Thank you, but libredesk no longer accepts code contributions. Please refer to [CONTRIBUTING.md](https://github.com/abhinavxd/libredesk/blob/main/CONTRIBUTING.md).'

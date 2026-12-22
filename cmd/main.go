@@ -53,6 +53,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/tag"
 	"github.com/abhinavxd/libredesk/internal/team"
 	"github.com/abhinavxd/libredesk/internal/template"
+	"github.com/abhinavxd/libredesk/internal/twofactor"
 	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/abhinavxd/libredesk/internal/webhook"
 	whatsappapi "github.com/abhinavxd/libredesk/internal/whatsapp"
@@ -63,7 +64,6 @@ import (
 	"github.com/knadh/koanf/v2"
 	"github.com/knadh/stuffbin"
 	"github.com/valyala/fasthttp"
-	"github.com/zerodha/fastcache/v4"
 	"github.com/zerodha/fastglue"
 	"github.com/zerodha/logf"
 )
@@ -100,6 +100,8 @@ const (
 // App is the global app context which is passed and injected in the http handlers.
 type App struct {
 	proactive          *proactive.Manager
+	twoFactor          *twofactor.Manager
+	requireTwoFactor   atomic.Bool
 	ctx                context.Context
 	fs                 stuffbin.FileSystem
 	consts             atomic.Value
@@ -146,7 +148,6 @@ type App struct {
 	clientIPHeader     string
 	redis              *redis.Client
 	db                 *sqlx.DB
-	fc                 *fastcache.FastCache
 	importer           *importer.Importer
 	whatsappTemplate   *whatsappTemplate.Manager
 	whatsappClient     *whatsappapi.Client
@@ -265,8 +266,9 @@ func main() {
 		team                        = initTeam(db, i18n)
 		businessHours               = initBusinessHours(db, i18n)
 		webhook                     = initWebhook(db, i18n, ssrfControl)
-		user                        = initUser(i18n, db)
+		user                        = initUser(i18n, db, webhook)
 		auth                        = initAuth(oidc, rdb, i18n, ssrfControl)
+		twoFactor                   = initTwoFactor(db, i18n)
 		wsHub                       = initWS(user)
 		notifier                    = initNotifier()
 		userNotification            = initUserNotification(db, i18n)
@@ -279,7 +281,8 @@ func main() {
 		ai                          = initAI(ctx, db, i18n, ssrfControl, settings)
 		sla                         = initSLA(db, team, settings, businessHours, template, user, i18n, notifDispatcher)
 		conversation                = initConversations(i18n, sla, status, priority, wsHub, db, inbox, user, team, media, settings, csat, automation, template, webhook, notifDispatcher)
-		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, notifier, rdb)
+		attributes                  = initCustomAttribute(db, i18n)
+		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, attributes, notifier, rdb)
 		helpCenter                  = initHelpCenter(db, i18n, ai)
 		autoassigner                = initAutoAssigner(team, user, conversation)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
@@ -287,23 +290,20 @@ func main() {
 
 	wsHub.SetConversationStore(conversation)
 	automation.SetConversationStore(conversation)
+	sla.SetConversationStore(conversation)
+	automation.SetBusinessHoursChecker(sla.IsWithinBusinessHours)
 	systemUser, err := user.GetSystemUser()
 	if err != nil {
 		log.Fatalf("error fetching system user: %v", err)
 	}
 	automation.SetSystemUserID(systemUser.ID)
 	conversation.SetAIAgent(aiAgent)
+	conversation.SetCustomAttributeStore(attributes)
 
 	waClient := initWhatsAppClient()
 	waTemplates := initWhatsAppTemplates(db, i18n, waClient, inbox)
 	conversation.SetWhatsAppTemplateStore(waTemplates)
 	conversation.SetArticleReferenceStore(helpCenter)
-
-	fc := initFastCache(rdb)
-	// Help center pages cached in Redis outlive restarts and can predate the current config.
-	if err := fc.DelGroup(helpCenterCacheNamespace, helpCenterCacheGroup); err != nil {
-		log.Fatalf("error clearing help center cache: %v", err)
-	}
 
 	go automation.Run(ctx, automationWorkers)
 	go autoassigner.Run(ctx, autoAssignInterval)
@@ -350,8 +350,9 @@ func main() {
 		automation:       automation,
 		businessHours:    businessHours,
 		activityLog:      initActivityLog(db, i18n),
-		customAttribute:  initCustomAttribute(db, i18n),
+		customAttribute:  attributes,
 		authz:            initAuthz(i18n),
+		twoFactor:        twoFactor,
 		view:             initView(db, i18n),
 		report:           initReport(db, i18n),
 		search:           initSearch(db, i18n, conversation),
@@ -368,7 +369,6 @@ func main() {
 		rateLimit:        rateLimiter,
 		redis:            rdb,
 		db:               db,
-		fc:               fc,
 		userNotification: userNotification,
 		whatsappClient:   waClient,
 		whatsappTemplate: waTemplates,
@@ -377,7 +377,7 @@ func main() {
 		wsHub:            wsHub,
 	}
 	app.consts.Store(constants)
-	helpCenterCacheOpts.Logger = log.New(helpCenterCacheLogWriter{lo: app.lo}, "", 0)
+	app.requireTwoFactor.Store(ko.Bool("security.require_two_factor"))
 
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
 	if err := ensureWhatsAppIngester(app); err != nil {

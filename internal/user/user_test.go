@@ -2,15 +2,88 @@ package user
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/zerodha/logf"
 	"golang.org/x/crypto/bcrypt"
 )
+
+func TestWidgetPingAfterLogin(t *testing.T) {
+	m, db := newTestManager(t)
+	id := insertVisitor(t, db, "visitor@example.com")
+	if wasOffline, err := m.UpdateWidgetLastActive(id, "" /** externalUserID **/); err != nil || !wasOffline {
+		t.Fatalf("expected visitor to come online, got %v, %v", wasOffline, err)
+	}
+
+	db.MustExec(`UPDATE users SET type = 'contact', external_user_id = 'alice', availability_status = 'offline' WHERE id = $1`, id)
+	if _, err := m.UpdateWidgetLastActive(id, "" /** externalUserID **/); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected the old visitor ping to be rejected, got %v", err)
+	}
+	if wasOffline, err := m.UpdateWidgetLastActive(id, "alice"); err != nil || !wasOffline {
+		t.Fatalf("expected only the signed in tab to bring the contact online, got %v, %v", wasOffline, err)
+	}
+	if wasOffline, err := m.UpdateWidgetLastActive(id, "alice"); err != nil || wasOffline {
+		t.Fatalf("expected the contact to stay online, got %v, %v", wasOffline, err)
+	}
+}
+
+func TestVisitorUpdatesAfterUpgrade(t *testing.T) {
+	m, db := newTestManager(t)
+	source := insertVisitor(t, db, "sam@example.com")
+	target := insertVisitor(t, db, "other@example.com")
+	if upgraded, err := m.UpgradeVisitorToContact(target, "other@example.com"); err != nil || !upgraded {
+		t.Fatalf("expected target upgrade, got %v, %v", upgraded, err)
+	}
+	var id int
+	if err := db.Get(&id, `WITH inbox AS (INSERT INTO inboxes (name, channel) VALUES ('Chat', 'livechat') RETURNING id)
+		INSERT INTO conversations (inbox_id, contact_id, status_id)
+		SELECT id, $1, (SELECT id FROM conversation_statuses LIMIT 1) FROM inbox RETURNING id`, source); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpdateVisitorEmail(source, "corrected@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if upgraded, err := m.UpgradeVisitorToContact(source, "sam@example.com"); err != nil || upgraded {
+		t.Fatalf("expected to skip the old reply address, got %v, %v", upgraded, err)
+	}
+	if upgraded, err := m.UpgradeVisitorToContact(source, "Corrected@example.com"); err != nil || !upgraded {
+		t.Fatalf("expected upgrade with the current address, got %v, %v", upgraded, err)
+	}
+	if err := m.UpdateVisitorEmail(source, "changed@example.com"); err == nil {
+		t.Fatal("visitor update changed a contact's email")
+	}
+	if merged, err := m.MergeVisitorToContact(source, target); err != nil || merged {
+		t.Fatalf("expected to skip upgraded visitor, got %v, %v", merged, err)
+	}
+	var owner int
+	if err := db.Get(&owner, `SELECT contact_id FROM conversations WHERE id = $1`, id); err != nil || owner != source {
+		t.Fatalf("expected the original contact to keep the conversation, got %d, %v", owner, err)
+	}
+
+	visitor := insertVisitor(t, db, "visitor@example.com")
+	db.MustExec(`INSERT INTO conversation_participants (conversation_id, user_id) VALUES ($1, $2)`, id, target)
+	var chatID int
+	if err := db.Get(&chatID, `INSERT INTO conversations (inbox_id, contact_id, status_id)
+		SELECT inbox_id, $1, status_id FROM conversations WHERE id = $2 RETURNING id`, visitor, id); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO conversation_participants (conversation_id, user_id) VALUES ($1, $3), ($2, $3)`, id, chatID, visitor)
+	if merged, err := m.MergeVisitorToContact(visitor, target); err != nil || !merged {
+		t.Fatalf("expected to merge active visitor, got %v, %v", merged, err)
+	}
+	var chats []int
+	if err := db.Select(&chats, `SELECT conversation_id FROM conversation_participants WHERE user_id = $1 ORDER BY conversation_id`, target); err != nil || !slices.Equal(chats, []int{id, chatID}) {
+		t.Fatalf("expected the contact in both conversations, got %v, %v", chats, err)
+	}
+}
 
 func TestPasswordMismatchDoesNotLogApplicationError(t *testing.T) {
 	var logs bytes.Buffer
@@ -31,6 +104,17 @@ func TestPasswordMismatchDoesNotLogApplicationError(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "level=error") {
 		t.Fatal("corrupt stored hash has no application error log")
+	}
+}
+
+func TestVisitorStartsWithEmptyMetadata(t *testing.T) {
+	u, _ := newTestManager(t)
+	visitor := &models.User{FirstName: "Visitor", CustomAttributes: []byte("{}")}
+	if err := u.CreateVisitor(visitor); err != nil {
+		t.Fatal(err)
+	}
+	if string(visitor.Meta) != "{}" {
+		t.Fatalf("unexpected visitor metadata %s", visitor.Meta)
 	}
 }
 
@@ -125,7 +209,13 @@ func TestMergeVisitorPreservesReplyCommittedWhileMergeWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	merged := make(chan error, 1)
-	go func() { merged <- u.MergeVisitorToContact(visitor, contact) }()
+	go func() {
+		ok, err := u.MergeVisitorToContact(visitor, contact)
+		if err == nil && !ok {
+			err = errors.New("visitor was not merged")
+		}
+		merged <- err
+	}()
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
@@ -166,5 +256,63 @@ func TestMergeVisitorPreservesReplyCommittedWhileMergeWaits(t *testing.T) {
 	}
 	if sender != contact || owner != contact {
 		t.Fatalf("reply sender %d, conversation owner %d, want %d", sender, owner, contact)
+	}
+}
+
+func TestMergeCustomAttributesRemovesNulls(t *testing.T) {
+	m, db := newTestManager(t)
+	id := insertVisitor(t, db, "visitor@example.com")
+	if err := m.SaveCustomAttributes(id, map[string]any{"plan": "basic", "website": "https://example.com"}, false /** replace **/); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.MergeCustomAttributes(id, map[string]any{"website": nil, "paid": false}); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := db.Get(&got, `SELECT custom_attributes::text FROM users WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if got != `{"paid": false, "plan": "basic"}` {
+		t.Fatalf("expected only website to be removed, got %s", got)
+	}
+}
+
+func TestSystemPasswordResetRemovesTwoFactor(t *testing.T) {
+	m, db := newTestManager(t)
+	if err := CreateSystemUser(context.Background(), "Old-System-Pass-1!", db); err != nil {
+		t.Fatal(err)
+	}
+	var systemID, agentID int
+	if err := db.Get(&systemID, `SELECT id FROM users WHERE email = $1`, models.SystemUserEmail); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&agentID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'twofactor@example.com', 'Agent', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	// Both accounts have an authenticator the operator no longer has.
+	for _, id := range []int{systemID, agentID} {
+		db.MustExec(`INSERT INTO user_two_factor (user_id, secret, enabled) VALUES ($1, 'lost', true)`, id)
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("New-System-Pass-2!"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := updateSystemUserPassword(db, hash)
+	if err != nil || id != systemID {
+		t.Fatalf("reset id = %d, err = %v", id, err)
+	}
+
+	if _, err := m.VerifyPassword(models.SystemUserEmail, []byte("New-System-Pass-2!")); err != nil {
+		t.Fatalf("new System password rejected: %v", err)
+	}
+	var systemRows, agentRows int
+	db.Get(&systemRows, `SELECT COUNT(*) FROM user_two_factor WHERE user_id = $1`, systemID)
+	db.Get(&agentRows, `SELECT COUNT(*) FROM user_two_factor WHERE user_id = $1`, agentID)
+	if systemRows != 0 {
+		t.Fatalf("System user still has an authenticator after the reset")
+	}
+	if agentRows != 1 {
+		t.Fatalf("reset removed another agent's authenticator")
 	}
 }

@@ -546,11 +546,12 @@
                     this.setCookie(this.getCookieName('visitor'), event.data.token);
                     break;
                 case 'CLEAR_VISITOR_TOKEN':
-                    this.deleteCookie(this.getCookieName('visitor'));
+                case 'CLEAR_SESSION_TOKEN': {
+                    // Another tab may have signed in since this request started.
+                    const name = this.getCookieName(event.data.type === 'CLEAR_VISITOR_TOKEN' ? 'visitor' : 'session');
+                    if (event.data.token && this.getCookie(name) === event.data.token) this.deleteCookie(name);
                     break;
-                case 'CLEAR_SESSION_TOKEN':
-                    this.deleteCookie(this.getCookieName('session'));
-                    break;
+                }
             }
         }
 
