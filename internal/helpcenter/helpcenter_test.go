@@ -106,6 +106,32 @@ func TestSearchSnippet(t *testing.T) {
 	}
 }
 
+func TestCollectionLocaleUsesTransaction(t *testing.T) {
+	db := testutil.NewDB(t, "help_collection_locale")
+	lo := logf.New(logf.Opts{})
+	mgr, err := New(Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Beginx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	// Only the transaction's connection can see the uncommitted help center.
+	var id int
+	if err := tx.Get(&id, `INSERT INTO help_centers (name, slug, allowed_locales) VALUES ('Docs', 'docs', '["en", "fr"]') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.validateHelpCenterServesLocale(tx, id, "fr"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.validateHelpCenterServesLocale(tx, id, "de"); err == nil {
+		t.Fatal("accepted an unsupported locale")
+	}
+}
+
 func TestGetCollectionPath(t *testing.T) {
 	db := testutil.NewDB(t, "help_collection_path")
 	db.MustExec(`
