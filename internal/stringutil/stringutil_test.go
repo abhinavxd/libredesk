@@ -61,6 +61,26 @@ func TestTruncateRunes(t *testing.T) {
 	}
 }
 
+func TestTruncateRunesInvalidUTF8(t *testing.T) {
+	tests := []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"\xff\xfeabc", 2, "��"},
+		{"a\xffb", 2, "a�"},
+		{"a\xff", 2, "a\xff"},
+		{"a\xff", 3, "a\xff"},
+		{"aé\xff", 2, "aé"},
+		{"�x", 1, "�"},
+	}
+	for _, tt := range tests {
+		if got := TruncateRunes(tt.in, tt.limit); got != tt.want {
+			t.Errorf("TruncateRunes(%q, %d) = %q, want %q", tt.in, tt.limit, got, tt.want)
+		}
+	}
+}
+
 func TestWhatsAppPhoneForDialCode(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -305,6 +325,91 @@ func TestRemoveConvPlusAddress(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if result := RemoveConvPlusAddress(tt.email); result != tt.expected {
 				t.Errorf("RemoveConvPlusAddress(%q) = %q, want %q", tt.email, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestDedupAndExcludePlusVariants(t *testing.T) {
+	tests := []struct {
+		name      string
+		list      []string
+		baseEmail string
+		expected  []string
+	}{
+		{
+			name:      "removes exact match",
+			list:      []string{"other@domain.com", "support@domain.com"},
+			baseEmail: "support@domain.com",
+			expected:  []string{"other@domain.com"},
+		},
+		{
+			name:      "removes valid UUID v4 plus-addressed variant",
+			list:      []string{"other@domain.com", "support+conv-13216cf7-6626-4b0d-a938-46ce65a20701@domain.com"},
+			baseEmail: "support@domain.com",
+			expected:  []string{"other@domain.com"},
+		},
+		{
+			name:      "removes both exact and UUID v4 plus variant",
+			list:      []string{"support@domain.com", "other@domain.com", "support+conv-a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d@domain.com"},
+			baseEmail: "support@domain.com",
+			expected:  []string{"other@domain.com"},
+		},
+		{
+			name:      "keeps non-conv plus addresses",
+			list:      []string{"support+other@domain.com", "other@domain.com"},
+			baseEmail: "support@domain.com",
+			expected:  []string{"support+other@domain.com", "other@domain.com"},
+		},
+		{
+			name:      "keeps non-UUID conv addresses (user email)",
+			list:      []string{"support+conv-21321@domain.com", "other@domain.com"},
+			baseEmail: "support@domain.com",
+			expected:  []string{"support+conv-21321@domain.com", "other@domain.com"},
+		},
+		{
+			name:      "deduplicates",
+			list:      []string{"other@domain.com", "other@domain.com", "another@domain.com"},
+			baseEmail: "support@domain.com",
+			expected:  []string{"other@domain.com", "another@domain.com"},
+		},
+		{
+			name:      "removes empty strings",
+			list:      []string{"", "other@domain.com", ""},
+			baseEmail: "support@domain.com",
+			expected:  []string{"other@domain.com"},
+		},
+		{
+			name:      "case insensitive base email match",
+			list:      []string{"SUPPORT@domain.com", "other@domain.com"},
+			baseEmail: "support@domain.com",
+			expected:  []string{"other@domain.com"},
+		},
+		{
+			name:      "empty list",
+			list:      []string{},
+			baseEmail: "support@domain.com",
+			expected:  []string{},
+		},
+		{
+			name:      "empty inboxEmail preserves all non-empty emails",
+			list:      []string{"user@example.com", "other@domain.com"},
+			baseEmail: "",
+			expected:  []string{"user@example.com", "other@domain.com"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := DedupAndExcludePlusVariants(tt.list, tt.baseEmail)
+			if len(result) != len(tt.expected) {
+				t.Errorf("got len %d, want %d", len(result), len(tt.expected))
+				return
+			}
+			for i := range result {
+				if result[i] != tt.expected[i] {
+					t.Errorf("at index %d got %s, want %s", i, result[i], tt.expected[i])
+				}
 			}
 		})
 	}

@@ -298,15 +298,6 @@
   }
 }
 
-// Sender colours are only legible against white, so incoming email HTML is not themed.
-.dark .email-light-canvas {
-  @apply p-2 rounded border border-border;
-
-  color-scheme: light;
-  background: #fff;
-  color: #1a1a1a;
-}
-
 .overlay {
   background: hsl(var(--foreground) / 0.5);
 }
@@ -438,8 +429,8 @@
   z-index: 9999 !important;
 }
 
-// Emoji picker theme
-.ep {
+// The picker resets border radii to zero when its stylesheet loads on first use.
+body .ep {
   --ep-background: hsl(var(--popover));
   --ep-color: hsl(var(--popover-foreground));
   --ep-border: hsl(var(--border));
@@ -447,7 +438,15 @@
   --ep-accent: hsl(var(--ring));
 
   --ep-width: min(20rem, calc(100vw - 2rem));
-  @apply shadow-md;
+  @apply rounded-md shadow-md;
+
+  .ep-search {
+    @apply rounded-md;
+  }
+
+  button {
+    @apply rounded-sm;
+  }
 }
 
 // Hide number input spinners.

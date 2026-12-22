@@ -1,12 +1,16 @@
 package conversation
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
+	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -35,17 +39,31 @@ func TestSubmitHandoffForm(t *testing.T) {
 	}
 
 	lo := logf.New(logf.Opts{})
-	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t)}
+	lang := testutil.NewI18n(t)
+	webhooks := &webhookRecorder{}
+	users, err := user.New(lang, user.Opts{DB: db, Lo: &lo, Webhook: webhooks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{lo: &lo, i18n: lang, userStore: users, webhookStore: webhooks, wsHub: ws.NewHub(&lo, nil /** userStore **/)}
 	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 		t.Fatal(err)
 	}
 
 	conv := models.Conversation{ID: conversationID, ContactID: contactID, AssignedUserID: null.IntFrom(assistantID)}
 	conv.Contact.Type = "visitor"
-	form := models.ChatForm{Email: "sam@example.com"}
-	pending := insertMessage(`{"handoff_form_pending": true, "ai_assistant_id": 7}`)
+	pending := insertMessage(`{"handoff_form_pending": true, "ai_assistant_id": 7, "handoff_form_fields": ["email"]}`)
+	prompt, err := m.GetPendingHandoffPrompt(conv)
+	if err != nil || !slices.Equal(prompt.Fields, []string{"email"}) {
+		t.Fatalf("pending prompt = %+v, %v", prompt, err)
+	}
+	form := models.ChatForm{HandoffPromptID: prompt.ID, Email: "sam@example.com", ContactAttributes: map[string]any{"plan": "pro"}, ConversationAttributes: map[string]any{"topic": "billing"}}
 	if err := m.SubmitHandoffForm(conv, form); err != nil {
 		t.Fatal(err)
+	}
+	sent := webhooks.take()
+	if len(sent) != 3 || sent[0].event != wmodels.EventContactUpdated || sent[1].event != wmodels.EventContactAttributesChanged || sent[2].event != wmodels.EventConversationAttributesChanged {
+		t.Fatalf("webhooks = %+v, want contact.updated, contact.attributes_changed and conversation.attributes_changed", sent)
 	}
 	var flag, savedAssistant string
 	if err := db.QueryRow(`SELECT meta->>'handoff_form_pending', meta->>'ai_assistant_id' FROM conversation_messages WHERE uuid = $1`, pending).Scan(&flag, &savedAssistant); err != nil {
@@ -67,12 +85,21 @@ func TestSubmitHandoffForm(t *testing.T) {
 	insertMessage(`{}`)
 	reject()
 	insertMessage(`{"handoff_form_pending": true}`)
+	reject()
+	legacy, err := m.GetPendingHandoffPrompt(conv)
+	if err != nil || legacy.Fields != nil {
+		t.Fatalf("legacy prompt = %+v, %v", legacy, err)
+	}
+	form.HandoffPromptID = legacy.ID
 	db.MustExec(`UPDATE users SET type = 'contact' WHERE id = $1`, contactID)
 	reject()
 
 	conv.Contact.Type = "contact"
 	if err := m.SubmitHandoffForm(conv, form); err != nil {
 		t.Fatal(err)
+	}
+	if sent := webhooks.take(); len(sent) != 0 {
+		t.Fatalf("a form that changed nothing sent %+v", sent)
 	}
 	var email string
 	if err := db.Get(&email, `SELECT email FROM users WHERE id = $1`, contactID); err != nil {

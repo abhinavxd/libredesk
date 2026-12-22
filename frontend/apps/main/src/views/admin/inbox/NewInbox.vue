@@ -67,6 +67,7 @@ import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { useI18n } from 'vue-i18n'
+import { AUTH_TYPE_OAUTH2_APP } from '@/constants/auth.js'
 
 const { t } = useI18n()
 const emitter = useEmitter()
@@ -146,10 +147,17 @@ const submitForm = (values) => {
     prompt_tags_on_reply: values.prompt_tags_on_reply ?? false,
     config: {
       reply_to: values.reply_to,
+      original_sender_headers: values.original_sender_headers || [],
       enable_plus_addressing: values.enable_plus_addressing,
+      allow_auto_generated: values.allow_auto_generated,
+      cc_on_automated_replies: values.cc_on_automated_replies,
       imap: values.imap_enabled === false ? [] : [values.imap],
       smtp: [values.smtp]
     }
+  }
+  if (values.auth_type === AUTH_TYPE_OAUTH2_APP) {
+    payload.config.auth_type = values.auth_type
+    payload.config.oauth = values.oauth
   }
   createInbox(payload)
 }

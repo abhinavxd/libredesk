@@ -254,3 +254,25 @@ func TestCompletionRequestsIncludeCurrentTime(t *testing.T) {
 		}
 	}
 }
+
+func TestCompletionContentParts(t *testing.T) {
+	for _, tc := range []struct{ name, content, want string }{
+		{"string", `"plain answer"`, "plain answer"},
+		{"null", `null`, ""},
+		{"reasoning parts", `[{"type":"thinking","thinking":[{"type":"text","text":"internal plan"}]},{"type":"text","text":"Hello, "},{"type":"text","text":"Sam."}]`, "Hello, Sam."},
+		{"empty list", `[]`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(`{"choices":[{"message":{"content":` + tc.content + `}}]}`))
+			}))
+			defer srv.Close()
+			lo := logf.New(logf.Opts{})
+			client := NewOpenAIClient(models.ProviderConfig{BaseURL: srv.URL, APIKey: "test"}, &lo, srv.Client(), time.UTC)
+			res, err := client.SendChatCompletion(t.Context(), models.ChatCompletionPayload{Messages: []models.ChatMessage{{Role: models.RoleUser, Content: "hi"}}})
+			if err != nil || res.Content != tc.want {
+				t.Fatalf("content = %q, err = %v, want %q", res.Content, err, tc.want)
+			}
+		})
+	}
+}

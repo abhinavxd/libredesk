@@ -216,7 +216,7 @@ func (t *previousConversationsTool) Execute(ctx context.Context, args string) (s
 			continue
 		}
 		slices.Reverse(msgs)
-		transcript := cmodels.Transcript(msgs, maxPrevConversationMessages, loc)
+		transcript := cmodels.TranscriptWithoutTimestamps(msgs, maxPrevConversationMessages)
 		if transcript == "" {
 			continue
 		}

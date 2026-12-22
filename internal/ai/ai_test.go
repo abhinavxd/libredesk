@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -249,5 +250,24 @@ func TestCustomToolReportsRequestOnlyWhenSent(t *testing.T) {
 	}
 	if requests != 1 || len(reported) != 1 || reported[0] != "issue_refund|Issue refund" {
 		t.Fatalf("requests=%d reported=%v, want one issue_refund|Issue refund", requests, reported)
+	}
+}
+
+func TestCustomToolSendsContactPhone(t *testing.T) {
+	var got []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("X-Libredesk-Contact-Phone"))
+		w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+	lo := logf.New(logf.Opts{})
+	for _, phone := range []string{"+919876543210", ""} {
+		tool := newHTTPTool(models.Tool{Name: "lookup", URL: server.URL, Method: http.MethodGet}, "" /** encryptionKey **/, &lo, server.Client(), ToolContext{ContactPhone: phone})
+		if _, err := tool.Execute(t.Context(), `{}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(got, []string{"+919876543210", ""}) {
+		t.Fatalf("phone headers = %q", got)
 	}
 }

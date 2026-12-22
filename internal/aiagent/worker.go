@@ -276,7 +276,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		systemPrompt += "\n\n" + noContactIdentityNote
 	}
 	loc := m.ai.WorkspaceLocation()
-	history := m.buildHistory(msgs, conv.ContactID, loc)
+	history := m.buildHistory(msgs, conv.ContactID)
 	// Keep customer-controlled data (contact fields, subject, attributes) out of the system prompt; it
 	// stays in a user-role block so it ranks below the assistant's instructions, not beside them.
 	if block := customerContextBlock(conv, contactLines, loc); block != "" {
@@ -327,6 +327,7 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		ContactID:         conv.Contact.ID,
 		ContactExternalID: conv.Contact.ExternalUserID.String,
 		ContactType:       conv.Contact.Type,
+		ContactPhone:      conv.Contact.PhoneNumber.String,
 		ConversationUUID:  conv.UUID,
 		InboxID:           conv.InboxID,
 		ContactEmail:      func() string { return conv.Contact.Email.String },
@@ -484,6 +485,7 @@ func (m *Manager) CompleteHandoff(conv cmodels.Conversation, form cmodels.ChatFo
 		return err
 	}
 	m.handoff(conv, assistant, "")
+	m.convo.EvaluateHandoffFormRules(conv, form)
 	return nil
 }
 
@@ -538,7 +540,7 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 		// re-check who is assigned instead of trusting the pre-run snapshot.
 		fresh, err := m.convo.GetConversation(conv.ID, "", "")
 		if err == nil && (!fresh.AssignedUserID.Valid || int(fresh.AssignedUserID.Int) != assistant.UserID) {
-			m.recordEvent(assistant.ID, conv.ID, "handoff")
+			m.recordHandoff(conv, assistant, note)
 			return
 		}
 	}
@@ -548,7 +550,13 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 			return
 		}
 	}
+	m.recordHandoff(conv, assistant, note)
+}
+
+// recordHandoff runs once the assistant no longer holds the conversation.
+func (m *Manager) recordHandoff(conv cmodels.Conversation, assistant models.Assistant, reason string) {
 	m.recordEvent(assistant.ID, conv.ID, "handoff")
+	m.convo.SendAIHandedOffWebhook(conv.UUID, assistant.ID, assistant.Name, reason, assistant.UserID)
 }
 
 func (m *Manager) actorUser(a models.Assistant) umodels.User {
@@ -659,7 +667,8 @@ func latestInboundContact(msgs []cmodels.Message) *cmodels.Message {
 	return nil
 }
 
-func (m *Manager) buildHistory(msgs []cmodels.Message, contactID int, loc *time.Location) []aimodels.ChatMessage {
+// buildHistory keeps public messages from the primary contact and agents without adding timestamps the assistant could copy.
+func (m *Manager) buildHistory(msgs []cmodels.Message, contactID int) []aimodels.ChatMessage {
 	// Tools act as the primary contact, so a CC'd participant's message must never enter the prompt
 	// as a trusted user turn - it could inject instructions that drive those tools under the
 	// contact's identity. Keep the contact's own messages and the agent's replies; drop other contacts.
@@ -743,9 +752,6 @@ func (m *Manager) buildHistory(msgs []cmodels.Message, contactID int, loc *time.
 				text += "\n"
 			}
 			text += strings.Join(markers, "\n")
-		}
-		if !msg.CreatedAt.IsZero() {
-			text = "[" + msg.CreatedAt.In(loc).Format(time.RFC3339) + "]\n" + text
 		}
 		history = append(history, aimodels.ChatMessage{Role: role, Content: text, Images: images})
 	}

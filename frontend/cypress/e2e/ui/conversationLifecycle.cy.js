@@ -201,7 +201,7 @@ describe('Conversation lifecycle', () => {
         description: 'Customer website', values: [], regex: '', regex_hint: ''
       }).then(({ body }) => attributeIds.push(body.data.id))
       cy.api('PUT', endpoint, { [key]: unsafeUrl })
-      cy.intercept('PUT', `**${endpoint}`).as('saveAttribute')
+      cy.intercept('PUT', `**${endpoint}?merge=true`).as('saveAttribute')
 
       openConversation()
       cy.contains('button', new RegExp(`^${section}$`)).then(($trigger) => {

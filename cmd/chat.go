@@ -73,11 +73,12 @@ type customAttributeWidget struct {
 }
 
 type chatInitReq struct {
-	DeliveryID string         `json:"delivery_id"`
-	BrowserKey string         `json:"browser_key"`
-	Message    string         `json:"message"`
-	Subject    string         `json:"subject"`
-	FormData   map[string]any `json:"form_data"`
+	DeliveryID   string         `json:"delivery_id"`
+	BrowserKey   string         `json:"browser_key"`
+	Message      string         `json:"message"`
+	Subject      string         `json:"subject"`
+	FormData     map[string]any `json:"form_data"`
+	CaptchaToken string         `json:"captcha_token"`
 }
 
 type handoffFormReq struct {
@@ -94,6 +95,7 @@ type chatSettingsResponse struct {
 	BlockedIPs             *struct{}                     `json:"blocked_ips,omitempty"`
 	Continuity             *struct{}                     `json:"continuity,omitempty"`
 	SessionDuration        *struct{}                     `json:"session_duration,omitempty"`
+	CaptchaSecretKey       *struct{}                     `json:"captcha_secret_key,omitempty"`
 	BusinessHours          []bhmodels.BusinessHours      `json:"business_hours,omitempty"`
 	DefaultBusinessHoursID int                           `json:"default_business_hours_id,omitempty"`
 	WorkingHoursUTCOffset  *int                          `json:"working_hours_utc_offset,omitempty"`
@@ -207,6 +209,11 @@ func handleChatInit(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
 	}
 	isVisitor := getWidgetIsVisitor(r)
+	if isVisitor {
+		if err := verifyCaptcha(app, config, req.CaptchaToken, clientIP); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
 	initialConfig := resolveInitialChatConfig(config, isVisitor)
 
 	if req.DeliveryID != "" {
@@ -587,7 +594,11 @@ func handleChatSubmitHandoffForm(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
-	config = config.ResolveHandoffForm(conversation, app.customAttribute.Get)
+	prompt, err := app.conversation.GetPendingHandoffPrompt(conversation)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	config = resolvePendingHandoffForm(app, config, conversation, prompt.Fields)
 	if !config.PreChatForm.Enabled || !config.PreChatForm.HandoffOnly {
 		return r.SendErrorEnvelope(fasthttp.StatusConflict, app.i18n.T("ai.agent.handoffFormUnavailable"), nil, envelope.ConflictError)
 	}
@@ -598,6 +609,7 @@ func handleChatSubmitHandoffForm(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	form.HandoffPromptID = prompt.ID
 	if err := app.aiAgent.CompleteHandoff(conversation, form); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -1231,6 +1243,17 @@ func isFormFieldValuePresent(field livechat.PreChatFormField, value any) bool {
 		text, ok := value.(string)
 		return ok && strings.TrimSpace(text) != ""
 	}
+}
+
+// Keep only unanswered fields that the widget can display for this prompt.
+func resolvePendingHandoffForm(app *App, config livechat.Config, conversation cmodels.Conversation, requested []string) livechat.Config {
+	config = config.ResolveHandoffForm(conversation, app.customAttribute.Get)
+	if requested != nil {
+		config.PreChatForm.Fields = slices.DeleteFunc(config.PreChatForm.Fields, func(field livechat.PreChatFormField) bool {
+			return !slices.Contains(requested, field.Key)
+		})
+	}
+	return config
 }
 
 func resolveInitialChatConfig(config livechat.Config, isVisitor bool) livechat.Config {

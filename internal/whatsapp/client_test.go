@@ -124,6 +124,12 @@ func TestSendText(t *testing.T) {
 	if id != "wamid.1" {
 		t.Fatalf("unexpected message id %q", id)
 	}
+	if body["to"] != "919876543210" {
+		t.Fatalf("expected the phone number in to: %v", body)
+	}
+	if _, ok := body["recipient"]; ok {
+		t.Fatalf("recipient must be omitted for a phone number: %v", body)
+	}
 	text := body["text"].(map[string]any)
 	if body["type"] != "text" || text["body"] != "hello" || text["preview_url"] != false {
 		t.Fatalf("unexpected payload: %v", body)
@@ -197,11 +203,11 @@ func TestSendMediaAsReply(t *testing.T) {
 		decode(t, r, &body)
 		writeJSON(w, 200, sendResponse("wamid.4"))
 	})
-	if _, err := c.SendMedia(context.Background(), testAccount(), "919876543210", "image", "MEDIA1", "", "", "wamid.orig"); err != nil {
+	if _, err := c.SendMedia(context.Background(), testAccount(), "CO.100", "image", "MEDIA1", "" /** caption **/, "" /** filename **/, "wamid.orig"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if body["context"] == nil {
-		t.Fatal("expected a reply context")
+	if _, ok := body["to"]; ok || body["recipient"] != "CO.100" || body["context"] == nil {
+		t.Fatalf("unexpected media reply: %v", body)
 	}
 }
 
@@ -233,8 +239,11 @@ func TestSendTemplateWithoutComponents(t *testing.T) {
 		decode(t, r, &body)
 		writeJSON(w, 200, sendResponse("wamid.6"))
 	})
-	if _, err := c.SendTemplate(context.Background(), testAccount(), "919876543210", "hello_world", "en_US", nil); err != nil {
+	if _, err := c.SendTemplate(context.Background(), testAccount(), "US.ENT.100", "hello_world", "en_US", nil /** components **/); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, ok := body["to"]; ok || body["recipient"] != "US.ENT.100" {
+		t.Fatalf("unexpected parent BSUID recipient: %v", body)
 	}
 	if _, ok := body["template"].(map[string]any)["components"]; ok {
 		t.Fatal("expected no components key")

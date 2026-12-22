@@ -15,7 +15,8 @@ var testAllowed = AllowedFields{
 
 var testRenderers = FieldRenderers{
 	"conversations": {
-		"tags": func(operator, value string, paramIndex int) (string, []any, error) {
+		"created_at": {Timestamp: "conversations.created_at"},
+		"tags": {Render: func(operator, value string, paramIndex int) (string, []any, error) {
 			switch operator {
 			case "contains":
 				return fmt.Sprintf("conversations.id IN (SELECT conversation_id FROM conversation_tags WHERE tag_id = ANY($%d::int[]))", paramIndex), []any{value}, nil
@@ -24,7 +25,7 @@ var testRenderers = FieldRenderers{
 			default:
 				return "", nil, fmt.Errorf("bad tag op")
 			}
-		},
+		}},
 	},
 }
 
@@ -281,5 +282,45 @@ func TestDateFilterInvalidTimezoneFallsBackToUTC(t *testing.T) {
 		if slices.Contains(args, any(loc)) && loc != "" {
 			t.Fatalf("loc %q: invalid timezone leaked into args: %v", loc, args)
 		}
+	}
+}
+
+func TestRollingDateFilters(t *testing.T) {
+	for _, tc := range []struct {
+		operator string
+		value    string
+		seconds  float64
+		clause   string
+	}{
+		{"older than", "48h", 172800, "conversations.created_at < NOW() - make_interval(secs => $2)"},
+		{"within the last", "1h30m", 5400, "conversations.created_at >= NOW() - make_interval(secs => $2) AND conversations.created_at <= NOW()"},
+		{"within the next", "0.5h", 1800, "conversations.created_at > NOW() AND conversations.created_at <= NOW() + make_interval(secs => $2)"},
+	} {
+		filter := fmt.Sprintf(`[{"model":"conversations","field":"status_id","operator":"equals","value":"1"},
+			{"model":"conversations","field":"created_at","operator":%q,"value":%q}]`, tc.operator, tc.value)
+		query, args, err := build(t, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(query, tc.clause) || !slices.Equal(args, []any{"1", tc.seconds, 30, 0}) {
+			t.Errorf("%s: unexpected query %s with args %v", tc.operator, query, args)
+		}
+	}
+}
+
+func TestInvalidRollingDateFilters(t *testing.T) {
+	for _, operator := range []string{"older than", "within the last", "within the next"} {
+		t.Run(operator, func(t *testing.T) {
+			for _, value := range []string{"", "0", "0h", "-1h", "48", "2026-12-17", "999999999h"} {
+				filter := fmt.Sprintf(`[{"model":"conversations","field":"created_at","operator":%q,"value":%q}]`, operator, value)
+				if err := ValidateFilters(filter, testAllowed, testRenderers); !errors.Is(err, ErrInvalidDuration) {
+					t.Errorf("expected invalid duration for %q, got %v", value, err)
+				}
+			}
+			filter := fmt.Sprintf(`[{"model":"conversations","field":"status_id","operator":%q,"value":"1h"}]`, operator)
+			if err := ValidateFilters(filter, testAllowed, testRenderers); err == nil {
+				t.Fatal("expected a timestamp field to be required")
+			}
+		})
 	}
 }

@@ -13,6 +13,9 @@
 
 <script setup>
 import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useEmitter } from '@/composables/useEmitter'
+import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
 import { Button } from '@shared-ui/components/ui/button'
 import { Copy, Check } from 'lucide-vue-next'
 
@@ -20,10 +23,20 @@ const props = defineProps({
   text: { type: String, required: true }
 })
 
+const { t } = useI18n()
+const emitter = useEmitter()
 const copied = ref(false)
 
 const copy = async () => {
-  await navigator.clipboard.writeText(props.text)
+  try {
+    await navigator.clipboard.writeText(props.text)
+  } catch {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: t('globals.messages.somethingWentWrong')
+    })
+    return
+  }
   copied.value = true
   setTimeout(() => {
     copied.value = false

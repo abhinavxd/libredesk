@@ -1,6 +1,7 @@
 package template
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -25,7 +27,7 @@ var notificationSeedPattern = regexp.MustCompile(`(?s)VALUES\s*\(\s*'email_notif
 func TestDefaultTemplateConflict(t *testing.T) {
 	db := testutil.NewDB(t, "default_template_conflict")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +70,7 @@ func TestDefaultTemplateConflict(t *testing.T) {
 func TestUpdateDefaultTemplateType(t *testing.T) {
 	db := testutil.NewDB(t, "default_template_type")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +119,9 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 		{"comment only", `{{/* template "content" . */}}`, false},
 		{"comment and single", `{{/* template "content" . */}}{{ template "content" . }}`, true},
 		{"malformed", `{{ template "content" .`, false},
+		{"unfinished HTML context", `<a href="{{ .Contact.Email }}{{ template "content" . }}`, false},
+		{"different branch contexts", `{{ if .Show }}<a href="{{ else }}<p>{{ end }}{{ template "content" . }}`, false},
+		{"complete conditional URLs", `{{ if .Contact.Email }}<a href="mailto:{{ .Contact.Email }}">Contact</a>{{ else }}<a href="https://example.com/">Contact</a>{{ end }}{{ template "content" . }}`, true},
 		{"wrong name", `{{ template "contents" . }}`, false},
 		{"literal template text", `{{ printf "%s" "{{ template \"content\" . }}" }}`, false},
 		{"nested wrappers", `{{ define "inner" }}{{ template "content" . }}{{ end }}{{ define "outer" }}{{ template "inner" . }}{{ end }}{{ template "outer" . }}`, true},
@@ -145,13 +150,26 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 	}
 }
 
+func TestValidateOutgoingTemplateDoesNotExecuteFunctions(t *testing.T) {
+	m := &Manager{i18n: testutil.NewI18n(t), funcMap: template.FuncMap{
+		"mustNotRun": func() string {
+			t.Fatal("validation executed a template function")
+			return ""
+		},
+	}}
+	err := m.validateOutgoingTemplate(models.Template{Type: TypeEmailOutgoing, Body: `{{ mustNotRun }}{{ template "content" . }}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRenderString(t *testing.T) {
 	m := &Manager{}
 	conv := cmodels.Conversation{
 		Contact: cmodels.ConversationContact{FirstName: "<i>Sam</i>", LastName: `O'Neil "Jr" & Co`},
 		Subject: null.StringFrom("Café & 日本語 {{ .Author.FirstName }}"),
 	}
-	data := BuildConversationData(conv, umodels.User{}, umodels.User{FirstName: "Alex"})
+	data := m.BuildConversationData(conv, umodels.User{}, umodels.User{FirstName: "Alex"})
 	for _, tc := range []struct {
 		name string
 		body string
@@ -208,25 +226,28 @@ func TestStoredEmailSubjectAndBody(t *testing.T) {
 	db := testutil.NewDB(t, "stored_email_subject_body")
 	lo := logf.New(logf.Opts{})
 	layout := template.Must(template.New("base").Parse(`{{ define "header" }}<html>{{ end }}{{ define "footer" }}</html>{{ end }}`))
-	m, err := New(&lo, db, nil /** webTpls **/, layout, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, layout, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
 	saved, err := m.Create(models.Template{
 		Name: "Subject and body", Type: TypeEmailNotification,
-		Subject: null.StringFrom("Re: {{ .Conversation.Subject }}"),
+		Subject: null.StringFrom(`Re: {{ .Conversation.Subject }} [{{ index .Contact.CustomAttributes "missing" }}{{ .Contact.CustomAttributes.empty }}{{ .Contact.CustomAttributes.plan }}]`),
 		Body:    "<p>{{ .Conversation.Subject }}</p>",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	conv := cmodels.Conversation{Subject: null.StringFrom("A & <b>B</b>")}
-	data := BuildConversationData(conv, umodels.User{}, umodels.User{})
+	conv := cmodels.Conversation{
+		Subject: null.StringFrom("A & <b>B</b>"),
+		Contact: cmodels.ConversationContact{CustomAttributes: json.RawMessage(`{"empty":null,"plan":"Pro"}`)},
+	}
+	data := m.BuildConversationData(conv, umodels.User{}, umodels.User{})
 	body, subject, err := m.RenderStoredEmailTemplate(saved.Name, data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if subject != "Re: A & <b>B</b>" || body != "<html><p>A &amp; &lt;b&gt;B&lt;/b&gt;</p></html>" {
+	if subject != "Re: A & <b>B</b> [Pro]" || body != "<html><p>A &amp; &lt;b&gt;B&lt;/b&gt;</p></html>" {
 		t.Fatalf("unexpected subject %q or body %q", subject, body)
 	}
 }
@@ -234,7 +255,7 @@ func TestStoredEmailSubjectAndBody(t *testing.T) {
 func TestDefaultOutgoingEmail(t *testing.T) {
 	db := testutil.NewDB(t, "default_outgoing_email")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +274,7 @@ func TestDefaultOutgoingEmail(t *testing.T) {
 	conv := cmodels.Conversation{ReferenceNumber: "42", Contact: cmodels.ConversationContact{FirstName: "A & B"}}
 	recipient := umodels.User{FirstName: conv.Contact.FirstName}
 	t.Run("formatted reply and signature", func(t *testing.T) {
-		data := BuildConversationData(conv, recipient, umodels.User{FirstName: "Alex"})
+		data := m.BuildConversationData(conv, recipient, umodels.User{FirstName: "Alex"})
 		const reply = `<p><strong>Thanks</strong> <a href="https://example.com/help">Help</a></p>`
 		got, err := m.RenderEmailWithTemplate(data, m.RenderString(data, reply))
 		if err != nil {
@@ -266,7 +287,7 @@ func TestDefaultOutgoingEmail(t *testing.T) {
 		}
 	})
 	t.Run("automated survey keeps all rating links without an agent signature", func(t *testing.T) {
-		data := BuildConversationData(conv, recipient, umodels.User{Email: null.StringFrom(umodels.SystemUserEmail)})
+		data := m.BuildConversationData(conv, recipient, umodels.User{Email: null.StringFrom(umodels.SystemUserEmail)})
 		const link = "https://example.com/survey/42"
 		data["CSATLink"] = link
 		survey, err := m.RenderStoredTemplate(TmplCSATRequest, data)
@@ -292,7 +313,7 @@ func TestDefaultOutgoingEmail(t *testing.T) {
 func TestStoredSurveyLink(t *testing.T) {
 	db := testutil.NewDB(t, "stored_survey_link")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +333,7 @@ func TestStoredSurveyLink(t *testing.T) {
 		{"unsupported scheme", "custom:survey", "#ZgotmplZ?rating=5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data := BuildConversationData(cmodels.Conversation{}, umodels.User{FirstName: "A & B"}, umodels.User{})
+			data := m.BuildConversationData(cmodels.Conversation{}, umodels.User{FirstName: "A & B"}, umodels.User{})
 			data["CSATLink"] = tc.link
 			got, err := m.RenderStoredTemplate(saved.Name, data)
 			want := `<a href="` + tc.want + `">Rate A &amp; B</a>`
@@ -327,7 +348,7 @@ func TestStoredTemplateErrors(t *testing.T) {
 	db := testutil.NewDB(t, "stored_template_errors")
 	lo := logf.New(logf.Opts{})
 	layout := template.Must(template.New("base").Parse(`{{ define "header" }}<html>{{ end }}{{ define "footer" }}</html>{{ end }}`))
-	m, err := New(&lo, db, nil /** webTpls **/, layout, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, layout, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +456,7 @@ func TestEmailTemplateAvailability(t *testing.T) {
 func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	db := testutil.NewDB(t, "outgoing_template_content")
 	lo := logf.New(logf.Opts{})
-	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,6 +476,7 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		"<p>Support header</p>",
 		`{{/* template "content" . */}}`,
 		`{{ template "content" .`,
+		`{{ if .Contact.Email }}<a href="mailto:{{ else }}<a href="https://example.com/?q={{ end }}{{ .Contact.Email }}">Contact</a>{{ template "content" . }}`,
 		`{{ if .Recipient.FirstName }}<a href="{{ else }}<a title="{{ end }}x">Link</a>{{ template "content" . }}`,
 	} {
 		t.Run("reject "+body, func(t *testing.T) {
@@ -565,7 +587,7 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 		const layout = `Hi {{ .Recipient.FirstName }} {{ template "content" . }}`
 		db.MustExec(`UPDATE templates SET body = $1 WHERE id = $2`, layout, saved.ID)
 		conv := cmodels.Conversation{Subject: null.StringFrom("A & <b>B</b>")}
-		data := BuildConversationData(conv, umodels.User{FirstName: "<i>Sam</i>"}, umodels.User{})
+		data := m.BuildConversationData(conv, umodels.User{FirstName: "<i>Sam</i>"}, umodels.User{})
 		reply := m.RenderString(data, "<p>{{ .Conversation.Subject }}</p>")
 		got, err := m.RenderEmailWithTemplate(data, reply)
 		const want = "Hi &lt;i&gt;Sam&lt;/i&gt; <p>A &amp; &lt;b&gt;B&lt;/b&gt;</p>"
@@ -573,6 +595,90 @@ func TestOutgoingTemplatePreservesReply(t *testing.T) {
 			t.Fatalf("outgoing email = %q, want %q, error = %v", got, want, err)
 		}
 	})
+}
+
+func TestOutgoingTemplateWholeObjects(t *testing.T) {
+	db := testutil.NewDB(t, "outgoing_whole_objects")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := cmodels.Conversation{
+		CustomAttributes: json.RawMessage(`{"plan":"internal"}`),
+		Contact:          cmodels.ConversationContact{PhoneNumber: null.StringFrom("5551234"), CustomAttributes: json.RawMessage(`{"tier":"gold"}`)},
+		AssigneeEmail:    null.StringFrom("agent@example.com"),
+	}
+	data := m.BuildConversationData(conv, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+	data["Recipient"] = data["Contact"]
+	const body = `{{ .Contact }}|{{ range .Recipient }}{{ . }}{{ end }}|{{ range .Conversation }}{{ . }}{{ end }}|{{ .Inbox }}|{{ template "content" . }}`
+	if _, err := m.Create(models.Template{Name: "Objects", Type: TypeEmailOutgoing, IsDefault: true, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.RenderEmailWithTemplate(data, "reply")
+	if err != nil || got != "map[Email: FirstName: FullName: LastName:]|||map[Channel: Name:]|reply" {
+		t.Fatalf("whole objects = %q, %v", got, err)
+	}
+	const explicit = `{{ with .Contact }}{{ .PhoneNumber }}{{ end }}|{{ index .Contact.CustomAttributes "tier" }}|{{ $.Conversation.CustomAttributes.plan }}|{{ .Conversation.Assignee.Email }}`
+	if got := m.RenderString(data, explicit); got != "5551234|gold|internal|agent@example.com" {
+		t.Fatalf("selected fields = %q", got)
+	}
+}
+
+func TestOutgoingTemplateTimestamps(t *testing.T) {
+	db := testutil.NewDB(t, "outgoing_template_timestamps")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{{ template "content" . }}{{ with .Conversation.NextSLADeadlineAt }}{{ . }}|{{ .Format "2006-01-02" }}{{ end }}|{{ .Conversation.ResolvedAt.Format "15:04" }}`
+	if _, err := m.Create(models.Template{Name: "Deadlines", Type: TypeEmailOutgoing, IsDefault: true, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	conversation := cmodels.Conversation{NextSLADeadlineAt: null.TimeFrom(time.Date(2026, time.December, 16, 20, 30, 0, 0, time.UTC))}
+	check := func(want string) {
+		t.Helper()
+		data := m.BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+		got, err := m.RenderEmailWithTemplate(data, "Due: ")
+		if err != nil || got != want {
+			t.Fatalf("rendered %q, want %q, error %v", got, want, err)
+		}
+	}
+	check("Due: 17 Dec 2026, 2:00 AM IST|2026-12-17|")
+	if err := m.Reload(nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, "America/New_York"); err != nil {
+		t.Fatal(err)
+	}
+	check("Due: 16 Dec 2026, 3:30 PM EST|2026-12-16|")
+}
+
+func TestOutgoingTemplateMissingAttributes(t *testing.T) {
+	db := testutil.NewDB(t, "outgoing_template_attributes")
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t), "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `<p>{{ .Contact.CustomAttributes.missing }}|{{ .Conversation.CustomAttributes.missing }}|{{ .Contact.CustomAttributes.nested.missing }}|{{ .Contact.CustomAttributes.empty }}|{{ .Contact.CustomAttributes.enabled }}|{{ .Contact.CustomAttributes.count }}|{{ .Contact.FirstName }}</p>{{ template "content" . }}{{ range .PreviousMessages }}<p>{{ .SenderName }}|{{ .SenderEmail }}|{{ .Content }}</p>{{ end }}`
+	if _, err := m.Create(models.Template{Name: "Optional attributes", Type: TypeEmailOutgoing, IsDefault: true, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	data := m.BuildConversationData(cmodels.Conversation{Contact: cmodels.ConversationContact{
+		FirstName:        "Customer <one> & two",
+		CustomAttributes: json.RawMessage(`{"nested":{},"empty":null,"enabled":false,"count":0}`),
+	}}, umodels.User{}, umodels.User{})
+	data["PreviousMessages"] = []map[string]any{{
+		"SenderName": "Agent & B", "SenderEmail": "a&b@example.com", "Content": template.HTML("Old &lt;text&gt;<br>Second"),
+	}}
+	reply := `<p>Original <b>reply</b> {{ .Author.FirstName }}</p>`
+	got, err := m.RenderEmailWithTemplate(data, reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<p>||||false|0|Customer &lt;one&gt; &amp; two</p>` + reply + `<p>Agent &amp; B|a&amp;b@example.com|Old &lt;text&gt;<br>Second</p>`
+	if got != want {
+		t.Fatalf("rendered email = %q, want %q", got, want)
+	}
 }
 
 func TestRenderNotificationEmailUsesSystemLayout(t *testing.T) {
@@ -612,7 +718,7 @@ func TestRenderNotificationEmailUsesCurrentFunctions(t *testing.T) {
 	m := &Manager{}
 	for _, rootURL := range []string{"https://support.example.com", "https://updated.example.com"} {
 		funcs := template.FuncMap{"RootURL": func() string { return rootURL }}
-		if err := m.Reload(nil /** webTpls **/, layout, funcs); err != nil {
+		if err := m.Reload(nil /** webTpls **/, layout, funcs, "UTC"); err != nil {
 			t.Fatal(err)
 		}
 		got, err := m.RenderNotificationEmail(`<a href="{{ RootURL }}">View conversation</a>`, nil /** data **/)
@@ -626,6 +732,7 @@ func TestRenderNotificationEmailUsesCurrentFunctions(t *testing.T) {
 }
 
 func TestBuildConversationData(t *testing.T) {
+	m := &Manager{}
 	conversation := cmodels.Conversation{
 		ReferenceNumber: "C-42",
 		Subject:         null.StringFrom("Account <question>"),
@@ -680,7 +787,7 @@ func TestBuildConversationData(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			data := BuildConversationData(conversation, tt.recipient, tt.author)
+			data := m.BuildConversationData(conversation, tt.recipient, tt.author)
 			var rendered strings.Builder
 			if err := content.Execute(&rendered, data); err != nil {
 				t.Fatal(err)
@@ -690,6 +797,102 @@ func TestBuildConversationData(t *testing.T) {
 				t.Fatalf("rendered = %q, want %q", rendered.String(), want)
 			}
 		})
+	}
+}
+
+func TestConversationTemplateValueFormatting(t *testing.T) {
+	m := &Manager{}
+	at := time.Date(2026, time.December, 7, 10, 30, 0, 123000000, time.FixedZone("IST", 19800))
+	conversation := cmodels.Conversation{
+		CreatedAt:        at,
+		Contact:          cmodels.ConversationContact{CustomAttributes: json.RawMessage(`{"account-tier":"gold","order_id":1234567,"values":[-1234567,0,1.25,1234567.0,18446744073709551615]}`)},
+		Tags:             null.JSONFrom([]byte(`["billing","日本語"]`)),
+		CustomAttributes: json.RawMessage(`{"order.ref":"AB","order":{"id":9007199254740993},"paid":true,"items":["book","pen"]}`),
+	}
+	data := m.BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+	for _, tc := range []struct{ body, want string }{
+		{`{{ range .Conversation.Tags }}{{ . }}|{{ end }}`, "billing|日本語|"},
+		{`{{ if .Conversation.CustomAttributes.paid }}Paid{{ end }}|{{ .Conversation.CustomAttributes.order.id }}|{{ range .Conversation.CustomAttributes.items }}{{ . }}|{{ end }}`, "Paid|9007199254740993|book|pen|"},
+		{`{{ index .Contact.CustomAttributes "account-tier" }}|{{ index .Conversation.CustomAttributes "order.ref" }}`, "gold|AB"},
+		{`{{ .Contact.CustomAttributes.order_id }}|{{ range .Contact.CustomAttributes.values }}{{ if . }}{{ . }}{{ else }}zero{{ end }}|{{ end }}`, "1234567|-1234567|zero|1.25|1234567|18446744073709551615|"},
+		{`{{ .Conversation.CreatedAt }}`, "07 Dec 2026, 5:00 AM UTC"},
+		{`{{ .Conversation.CreatedAt.Format "15:04:05.000" }}`, "05:00:00.123"},
+	} {
+		if got := m.RenderString(data, tc.body); got != tc.want {
+			t.Errorf("rendering %s: got %q, want %q", tc.body, got, tc.want)
+		}
+	}
+}
+
+func TestTemplateComparisons(t *testing.T) {
+	m := &Manager{}
+	if err := m.Reload(nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, "UTC"); err != nil {
+		t.Fatal(err)
+	}
+	data := m.BuildConversationData(cmodels.Conversation{
+		Priority: null.StringFrom("High"),
+		Tags:     null.JSONFrom([]byte(`["billing","vip"]`)),
+		Contact: cmodels.ConversationContact{CustomAttributes: json.RawMessage(
+			`{"whole":5,"fraction":4.8,"zero":0,"negative":-2,"id":9007199254740993,"plan":"pro","paid":true,"empty":null,"list":["a"]}`)},
+	}, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+	const attr = ".Contact.CustomAttributes."
+	for _, tc := range []struct{ condition, want string }{
+		{"gt " + attr + "whole 4.5", "yes"},
+		{"gt " + attr + "fraction 4.5", "yes"},
+		{"gt " + attr + "fraction 4", "yes"},
+		{"lt " + attr + "fraction 5", "yes"},
+		{"lt " + attr + "negative 0.5", "yes"},
+		{"ge " + attr + "whole 5.0", "yes"},
+		{"le " + attr + "whole 4.9", "no"},
+		{"eq " + attr + "whole 5.0", "yes"},
+		{"eq " + attr + "fraction 4.8", "yes"},
+		{"ne " + attr + "fraction 4", "yes"},
+		{"lt " + attr + "fraction " + attr + "whole", "yes"},
+		{"eq " + attr + "id 9007199254740993", "yes"},
+		{"eq " + attr + "id 9007199254740992", "no"},
+		{"gt " + attr + "id 9007199254740992.0", "yes"},
+		{"eq " + attr + "zero 0", "yes"},
+		{"gt " + attr + "missing 4.5", "no"},
+		{"lt " + attr + "missing 4.5", "no"},
+		{"le " + attr + "empty 4", "no"},
+		{"eq " + attr + "missing 0", "no"},
+		{"ne " + attr + "missing \"pro\"", "yes"},
+		{"eq " + attr + "missing " + attr + "empty", "yes"},
+		{"eq " + attr + "plan \"free\" \"pro\"", "yes"},
+		{"lt " + attr + "plan \"z\"", "yes"},
+		{"eq " + attr + "paid true", "yes"},
+		{"eq .Conversation.Priority \"High\"", "yes"},
+		{"eq .Conversation.ClosedAt \"\"", "yes"},
+		{"eq .Conversation.CreatedAt .Conversation.CreatedAt", "yes"},
+		{"gt (len .Conversation.Tags) 1", "yes"},
+		{"4.5 | gt " + attr + "whole", "yes"},
+	} {
+		if got := m.RenderString(data, "{{ if "+tc.condition+" }}yes{{ else }}no{{ end }}"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.condition, got, tc.want)
+		}
+	}
+	for _, condition := range []string{
+		"eq " + attr + "plan 5",
+		"gt " + attr + "plan 5",
+		"gt " + attr + "paid true",
+		"eq " + attr + "list " + attr + "list",
+		"eq " + attr + "plan",
+	} {
+		if got, err := renderString(data, "{{ if "+condition+" }}yes{{ end }}", m.funcMap); err == nil {
+			t.Errorf("%s: accepted incompatible values and rendered %q", condition, got)
+		}
+	}
+}
+
+func TestEmptyConversationTemplateData(t *testing.T) {
+	m := &Manager{}
+	conversation := cmodels.Conversation{InboxChannel: "livechat", InboxMail: "Live chat"}
+	data := m.BuildConversationData(conversation, umodels.User{} /** recipient **/, umodels.User{} /** author **/)
+	body := `{{ with .Conversation.CustomAttributes.language }}unexpected{{ end }}{{ with .Contact.CustomAttributes.language }}unexpected{{ end }}` +
+		`{{ range .Conversation.Tags }}unexpected{{ end }}{{ .Inbox.Email }}|{{ .Conversation.CreatedAt }}|{{ .Conversation.NextSLADeadlineAt }}` +
+		`{{ with .Conversation.NextSLADeadlineAt }}unexpected{{ end }}{{ .Conversation.ClosedAt.Format "2006-01-02" }}`
+	if got := m.RenderString(data, body); got != "||" {
+		t.Fatalf("empty template data rendered %q", got)
 	}
 }
 
@@ -718,7 +921,7 @@ func TestDefaultNotificationTemplatesRenderForRecipient(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing default template %q", name)
 			}
-			data := BuildConversationData(conversation, recipient, umodels.User{FirstName: "Customer", LastName: "A"})
+			data := m.BuildConversationData(conversation, recipient, umodels.User{FirstName: "Customer", LastName: "A"})
 			data["MentionedBy"] = data["Author"]
 			data["Message"] = map[string]any{"UUID": "message-a", "Content": "Latest <reply>"}
 			data["SLA"] = map[string]any{"Metric": "First response", "DueIn": "5 minutes", "OverdueBy": "2 minutes"}
@@ -803,7 +1006,7 @@ func emailTemplateManager(t *testing.T) *Manager {
 		t.Fatal(err)
 	}
 	m := &Manager{}
-	if err := m.Reload(nil /** webTpls **/, layout, funcs); err != nil {
+	if err := m.Reload(nil /** webTpls **/, layout, funcs, "UTC"); err != nil {
 		t.Fatal(err)
 	}
 	return m

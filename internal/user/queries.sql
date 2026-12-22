@@ -35,7 +35,7 @@ ORDER BY users.first_name, users.last_name, users.id;
 WITH soft_delete AS (
     UPDATE users
     SET deleted_at = now(), updated_at = now()
-    WHERE id = $1 AND type = 'agent'
+    WHERE id = $1 AND type = 'agent' AND deleted_at IS NULL
     RETURNING id
 ),
 -- Delete from user_roles and teams
@@ -49,7 +49,8 @@ delete_user_roles AS (
     WHERE user_id IN (SELECT id FROM soft_delete)
     RETURNING 1
 )
-SELECT count(*) FROM soft_delete;
+SELECT email, EXISTS (SELECT 1 FROM soft_delete) AS deleted
+FROM users WHERE id = $1 AND type = 'agent';
 
 -- name: get-user
 SELECT
@@ -73,6 +74,7 @@ SELECT
     u.api_key_last_used_at,
     u.external_user_id,
     u.api_secret,
+    u.meta,
     u.custom_attributes,
     array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL) AS roles,
     COALESCE(
@@ -102,7 +104,7 @@ WHERE id = $2;
 
 -- name: update-agent
 WITH not_removed_roles AS (
- SELECT r.id FROM unnest($5::text[]) role_name
+ SELECT r.id, r.name FROM unnest($5::text[]) role_name
  JOIN roles r ON r.name = role_name
 ),
 old_roles AS (
@@ -124,24 +126,43 @@ SET first_name = COALESCE($2, first_name),
  enabled = COALESCE($8, enabled),
  availability_status = COALESCE($9, availability_status),
  updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+RETURNING id, email, first_name, last_name, enabled, availability_status,
+    ARRAY(SELECT name FROM not_removed_roles) AS roles;
 
 -- name: update-custom-attributes
 UPDATE users
 SET custom_attributes = $2,
 updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: upsert-custom-attributes
 UPDATE users
 SET custom_attributes = COALESCE(custom_attributes, '{}'::jsonb) || $2,
 updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
+
+-- name: merge-custom-attributes
+-- Attributes sent as null are removed.
+UPDATE users
+SET custom_attributes = jsonb_strip_nulls(COALESCE(custom_attributes, '{}'::jsonb) || $2),
+updated_at = now()
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
+
+-- name: remove-custom-attribute
+UPDATE users
+SET custom_attributes = custom_attributes - $2::text, updated_at = NOW()
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-avatar
 UPDATE users  
 SET avatar_url = $2, updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-availability
 UPDATE users
@@ -202,7 +223,7 @@ WHERE id = $1 AND type = 'agent';
 UPDATE users
 SET password = $1, reset_password_token = NULL, reset_password_token_expiry = NULL
 WHERE reset_password_token = $2 AND reset_password_token_expiry > now()
-RETURNING id;
+RETURNING id, email;
 
 -- name: insert-agent
 WITH inserted_user AS (
@@ -226,7 +247,8 @@ DO UPDATE SET email = COALESCE(NULLIF(EXCLUDED.email, ''), users.email),
               phone_number = COALESCE(NULLIF(EXCLUDED.phone_number, ''), users.phone_number),
               phone_number_country_code = COALESCE(NULLIF(EXCLUDED.phone_number_country_code, ''), users.phone_number_country_code),
               updated_at = now()
-RETURNING id;
+-- xmax is 0 only when the row was inserted, so created is false for an update.
+RETURNING id, xmax = 0 AS created, COALESCE((SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id), true) AS changed;
 
 -- name: insert-contact-without-external-id
 INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id)
@@ -235,7 +257,7 @@ ON CONFLICT (email) WHERE type = 'contact' AND deleted_at IS NULL AND external_u
 DO UPDATE SET first_name = COALESCE(NULLIF(EXCLUDED.first_name, ''), users.first_name),
               last_name = COALESCE(NULLIF(EXCLUDED.last_name, ''), users.last_name),
               updated_at = now()
-RETURNING id;
+RETURNING id, xmax = 0 AS created, COALESCE((SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id), true) AS changed;
 
 -- name: insert-contact-if-absent
 INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id, custom_attributes)
@@ -261,7 +283,8 @@ SELECT EXISTS(
 
 -- name: set-external-user-id
 UPDATE users SET external_user_id = $2, updated_at = now()
-WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL;
+WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: set-contact-phone-if-missing
 UPDATE users SET phone_number = $2, phone_number_country_code = NULLIF($3, ''), updated_at = now()
@@ -270,55 +293,181 @@ WHERE id = $1
   AND deleted_at IS NULL
   AND (phone_number IS NULL OR phone_number = '');
 
+-- name: update-channel-username
+WITH keys AS (
+    SELECT $2::channels::text || '_username' AS username, $2::channels::text || '_username_seen_at' AS seen_at
+), previous AS (
+    SELECT u.id, keys.username, keys.seen_at, u.meta->>keys.username IS DISTINCT FROM $3::text AS changed
+    FROM users u CROSS JOIN keys
+    WHERE u.id = $1 AND u.type = 'contact' AND u.deleted_at IS NULL
+        AND (u.meta->>keys.seen_at IS NULL OR (u.meta->>keys.seen_at)::timestamptz < $4::timestamptz)
+    FOR UPDATE OF u
+)
+UPDATE users u
+SET meta = u.meta || jsonb_build_object(previous.username, $3::text, previous.seen_at, $4::timestamptz),
+    updated_at = CASE WHEN previous.changed THEN now() ELSE u.updated_at END
+FROM previous
+WHERE u.id = previous.id
+RETURNING previous.changed;
+
 -- name: update-contact-name-if-default
 UPDATE users SET first_name = $2, last_name = $3, updated_at = now()
 WHERE id = $1
   AND type = 'contact'
   AND deleted_at IS NULL
   AND first_name = $4
-  AND COALESCE(last_name, '') = '';
+  AND COALESCE(last_name, '') = ''
+  AND (first_name != $2 OR $3 != '');
 
 -- name: get-contact-id-by-channel-identity
-SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $2;
+SELECT contact_id FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $2 AND retired_at IS NULL;
 
 -- name: get-channel-identities-by-contact
-SELECT channel, identifier FROM contact_channel_identities WHERE contact_id = $1 ORDER BY id;
+SELECT channel, identifier, channel_account_ids FROM contact_channel_identities
+WHERE contact_id = $1 AND retired_at IS NULL
+ORDER BY valid_from DESC NULLS LAST, id DESC;
 
--- name: get-channel-identity
-SELECT identifier FROM contact_channel_identities WHERE contact_id = $1 AND channel = $2::channels ORDER BY id LIMIT 1;
+-- name: find-contacts-by-channel-identities
+-- Check blocked contacts first, then prefer open conversations, resolved history and sender order.
+SELECT ci.contact_id, ci.identifier, ci.valid_from
+FROM contact_channel_identities ci
+JOIN users u ON u.id = ci.contact_id
+WHERE ci.channel = $1::channels AND ci.retired_at IS NULL AND ci.identifier = ANY($2::text[])
+ORDER BY u.enabled, (
+    SELECT bool_or(s.category != 'resolved')
+    FROM conversations c JOIN conversation_statuses s ON s.id = c.status_id
+    WHERE c.contact_id = ci.contact_id AND c.inbox_id = $3
+) DESC NULLS LAST, array_position($2::text[], ci.identifier);
 
--- name: insert-channel-identity
-INSERT INTO contact_channel_identities (contact_id, channel, identifier)
-VALUES ($1, $2::channels, $3)
-ON CONFLICT (channel, identifier) DO UPDATE SET updated_at = now()
-RETURNING contact_id;
+-- name: get-channel-recipient
+-- Phone numbers work across accounts. Other identifiers require a matching account.
+SELECT identifier FROM contact_channel_identities
+WHERE contact_id = $1 AND channel = $2::channels AND retired_at IS NULL
+    AND (identifier ~ '^[0-9]+$' OR $3 = ANY(channel_account_ids))
+ORDER BY (identifier ~ '^[0-9]+$') DESC, valid_from DESC NULLS LAST, id DESC LIMIT 1;
 
--- name: update-channel-identity
--- $1=channel, $2=old identifier, $3=new identifier. No-op when the new identifier already belongs to a contact.
-UPDATE contact_channel_identities SET identifier = $3, updated_at = now()
-WHERE channel = $1::channels AND identifier = $2
-AND NOT EXISTS (
-    SELECT 1 FROM contact_channel_identities WHERE channel = $1::channels AND identifier = $3
+-- name: resolve-historical-sender
+-- A delayed message can reveal a phone that was unknown when the sender's ID changed.
+WITH candidates AS (
+    SELECT id, contact_id, valid_from, retired_at FROM contact_channel_identities
+    WHERE channel = $1::channels AND identifier = ANY($2::text[])
+        AND (retired_at >= $3 OR retired_at IS NULL)
+), owner AS (
+    SELECT contact_id, retired_at FROM candidates
+    WHERE EXISTS (SELECT 1 FROM candidates WHERE retired_at IS NOT NULL)
+    ORDER BY (valid_from IS NULL OR valid_from <= $3) DESC, retired_at NULLS LAST, id LIMIT 1
+), phone_history AS (
+    INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from, retired_at)
+    SELECT owner.contact_id, $1::channels, $4, $3, owner.retired_at FROM owner
+    WHERE $4 != '' AND owner.retired_at IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM contact_channel_identities ci
+            WHERE ci.channel = $1::channels AND ci.identifier = $4
+                AND (ci.retired_at IS NULL OR ci.retired_at >= $3)
+                AND (ci.valid_from IS NULL OR ci.valid_from <= owner.retired_at)
+        )
 )
+SELECT contact_id FROM owner;
+
+-- name: find-contacts-for-identity-change
+-- Use replacement IDs only when none of the previous IDs identifies a contact.
+WITH previous AS (
+    SELECT DISTINCT ON (identifier) contact_id
+    FROM contact_channel_identities
+    WHERE channel = $1::channels AND identifier = ANY($2::text[])
+        AND (retired_at IS NULL OR retired_at = $4) AND (valid_from IS NULL OR valid_from <= $4)
+    ORDER BY identifier, retired_at NULLS LAST, id
+), replacements AS (
+    SELECT DISTINCT ON (identifier) contact_id
+    FROM contact_channel_identities
+    WHERE channel = $1::channels AND identifier = ANY($3::text[])
+        AND (retired_at IS NULL OR retired_at > $4)
+    ORDER BY identifier, retired_at NULLS LAST, id
+)
+SELECT contact_id, true AS previous FROM previous
+UNION
+SELECT contact_id, false FROM replacements WHERE NOT EXISTS (SELECT 1 FROM previous);
+
+-- name: link-channel-receipt
+-- A delayed receipt must never reactivate a retired identifier.
+INSERT INTO contact_channel_identities AS ci (contact_id, channel, identifier, channel_account_ids, valid_from)
+SELECT $1, $2::channels, $3, ARRAY[$4::text], $5
+WHERE NOT EXISTS (
+    SELECT 1 FROM contact_channel_identities
+    WHERE channel = $2::channels AND identifier = $3 AND retired_at IS NOT NULL
+)
+ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
+SET valid_from = CASE WHEN ci.valid_from > EXCLUDED.valid_from THEN EXCLUDED.valid_from ELSE ci.valid_from END,
+    channel_account_ids = CASE WHEN $4 = ANY(ci.channel_account_ids) THEN ci.channel_account_ids
+        ELSE array_append(ci.channel_account_ids, $4) END
+WHERE ci.contact_id = $1 AND (ci.valid_from > EXCLUDED.valid_from OR NOT ($4 = ANY(ci.channel_account_ids)));
+
+-- name: register-channel-account
+UPDATE contact_channel_identities current_id
+SET channel_account_ids = ARRAY(
+    SELECT DISTINCT unnest(current_id.channel_account_ids || ARRAY[$4::text] || COALESCE((
+        SELECT previous.channel_account_ids FROM contact_channel_identities previous
+        WHERE previous.contact_id = $1 AND previous.channel = $2::channels
+            AND previous.identifier = $5 AND previous.retired_at IS NULL
+    ), '{}'::text[]))
+)
+WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3 AND retired_at IS NULL
+    AND ($5 != '' OR NOT ($4 = ANY(channel_account_ids)));
+
+-- name: activate-channel-identity
+-- When two accounts report the same change, keep the replacement number even if one account omits it.
+INSERT INTO contact_channel_identities AS ci (contact_id, channel, identifier, valid_from, confirmed_at)
+SELECT $1, $2::channels, $3, $4, CASE WHEN $5 THEN $4::timestamptz END
+WHERE NOT EXISTS (
+    SELECT 1 FROM contact_channel_identities
+    WHERE channel = $2::channels AND identifier = $3 AND retired_at >= $4
+        AND NOT ($5 AND contact_id = $1 AND retired_at = $4)
+)
+ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE
+SET valid_from = LEAST(ci.valid_from, EXCLUDED.valid_from),
+    confirmed_at = GREATEST(ci.confirmed_at, EXCLUDED.confirmed_at)
+WHERE ci.contact_id = EXCLUDED.contact_id
 RETURNING contact_id;
+
+-- name: retire-whatsapp-phone-numbers
+UPDATE contact_channel_identities SET retired_at = $3
+WHERE contact_id = $1 AND channel = $2::channels AND identifier ~ '^[0-9]+$' AND retired_at IS NULL
+    AND (valid_from IS NULL OR valid_from < $3)
+    AND (confirmed_at IS NULL OR confirmed_at < $3);
+
+-- name: retire-channel-identity
+-- A channel can disclose an old identifier for the first time in the change event.
+WITH retired AS (
+    UPDATE contact_channel_identities SET retired_at = $4
+    WHERE contact_id = $1 AND channel = $2::channels AND identifier = $3 AND retired_at IS NULL
+        AND (valid_from IS NULL OR valid_from <= $4)
+    RETURNING id
+)
+INSERT INTO contact_channel_identities (contact_id, channel, identifier, retired_at)
+SELECT $1, $2::channels, $3, $4
+WHERE NOT EXISTS (SELECT 1 FROM retired)
+    AND NOT EXISTS (
+        SELECT 1 FROM contact_channel_identities
+        WHERE channel = $2::channels AND identifier = $3
+            AND ((retired_at IS NULL AND (valid_from IS NULL OR valid_from <= $4)) OR retired_at >= $4)
+    );
 
 -- name: upsert-contact-with-channel-identity
--- Atomic: a contact with no email and no ext_id has no uniqueness key, so a separate insert + link would orphan user rows on retry.
--- $1=email, $2=first_name, $3=last_name, $4=password, $5=avatar_url, $6=channel, $7=identifier
+-- Contacts without email or external ID rely on the channel identifier for uniqueness.
 WITH existing AS (
     SELECT contact_id FROM contact_channel_identities
-    WHERE channel = $6::channels AND identifier = $7
+    WHERE channel = $1::channels AND identifier = $2 AND retired_at IS NULL
 ),
 new_contact AS (
-    INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id)
-    SELECT $1, 'contact', $2, $3, $4, $5, NULL
+    INSERT INTO users (type, first_name, last_name, "password")
+    SELECT 'contact', $3, $4, $5
     WHERE NOT EXISTS (SELECT 1 FROM existing)
     RETURNING id
 ),
 new_identity AS (
-    INSERT INTO contact_channel_identities (contact_id, channel, identifier)
-    SELECT id, $6::channels, $7 FROM new_contact
-    ON CONFLICT (channel, identifier) DO UPDATE SET updated_at = now()
+    INSERT INTO contact_channel_identities (contact_id, channel, identifier, valid_from)
+    SELECT id, $1::channels, $2, $6 FROM new_contact
+    ON CONFLICT (channel, identifier) WHERE retired_at IS NULL DO UPDATE SET updated_at = now()
     RETURNING contact_id
 )
 SELECT COALESCE(
@@ -347,7 +496,7 @@ WHERE id = $1;
 -- name: toggle-enable
 UPDATE users
 SET enabled = $3, updated_at = NOW()
-WHERE id = $1 AND type = $2;
+WHERE id = $1 AND type = $2 AND enabled != $3;
 
 -- name: insert-contact
 INSERT INTO users (email, type, first_name, last_name, "password", phone_number, phone_number_country_code, country)
@@ -355,6 +504,7 @@ VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7)
 RETURNING id;
 
 -- name: update-contact
+-- old is the row before this update, so changed is false when the same values are saved again.
 UPDATE users
 SET first_name = COALESCE($2, first_name),
     last_name = COALESCE($3, last_name),
@@ -364,7 +514,8 @@ SET first_name = COALESCE($2, first_name),
     phone_number_country_code = $7,
     country = $8,
     updated_at = now()
-WHERE id = $1 and type in ('contact', 'visitor');
+WHERE id = $1 and type in ('contact', 'visitor')
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-contact-basic-info
 UPDATE users
@@ -374,7 +525,8 @@ SET first_name = COALESCE(NULLIF($2, ''), first_name),
     phone_number = COALESCE(NULLIF($5, ''), phone_number),
     phone_number_country_code = COALESCE(NULLIF($6, ''), phone_number_country_code),
     updated_at = now()
-WHERE id = $1 AND type IN ('contact', 'visitor');
+WHERE id = $1 AND type IN ('contact', 'visitor')
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: get-notes
 SELECT 
@@ -462,7 +614,7 @@ WHERE id = $1;
 -- name: revoke-api-key
 UPDATE users 
 SET api_key = NULL, api_secret = NULL, api_key_last_used_at = NULL, updated_at = now()
-WHERE id = $1;
+WHERE id = $1 AND api_key IS NOT NULL;
 
 -- name: update-api-secret-hash
 UPDATE users
@@ -527,7 +679,7 @@ WHERE id = $1 AND type = 'visitor' AND deleted_at IS NULL
 -- name: update-visitor-email
 UPDATE users SET email = $2, updated_at = NOW()
 WHERE id = $1 AND type = 'visitor' AND deleted_at IS NULL
-RETURNING id;
+RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: merge-visitor-to-contact
 WITH visitor AS (
