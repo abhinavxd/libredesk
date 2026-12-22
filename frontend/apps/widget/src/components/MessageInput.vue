@@ -92,7 +92,10 @@ const newMessage = computed({
   }
 })
 const isUploading = ref(false)
-const isSending = ref(false)
+const isSendingReply = ref(false)
+const isSending = computed(() =>
+  chatStore.currentConversation?.uuid ? isSendingReply.value : !!chatStore.pendingFirstMessage
+)
 const config = computed(() => widgetStore.config)
 const quickReplies = computed(() => {
   if (chatStore.currentConversation?.uuid) return []
@@ -122,8 +125,14 @@ const { startTyping, stopTyping } = useTypingIndicator((isTyping) => {
   }
 })
 
-const initChatConversation = async (messageText) => {
+const initChatConversation = async (messageText, tempMessageID) => {
+  const session = userStore.userSessionToken
   const resp = await api.initChatConversation({ message: messageText, ...proactive.replyPayload() })
+  if (chatStore.pendingFirstMessage?.uuid !== tempMessageID) return
+  if (session !== userStore.userSessionToken) {
+    chatStore.pendingFirstMessage = null
+    return
+  }
   const {
     conversation,
     session_token,
@@ -139,76 +148,59 @@ const initChatConversation = async (messageText) => {
     saveSession(session_token, user, userStore, true)
   }
 
-  // Add the new conversation to the list
+  chatStore.pendingFirstMessage = null
   chatStore.addConversationToList(conversation)
+  proactive.replied()
 
-  // Update chat store with new conversation and messages.
+  if (chatStore.currentConversation?.uuid) return
   chatStore.setCurrentConversation(conversation)
   chatStore.replaceMessages(messages)
-  proactive.replied()
 }
 
-const sendMessageToConversation = async (messageText, tempMessageID) => {
-  const messageResp = await api.sendChatMessage(chatStore.currentConversation.uuid, {
+const sendMessageToConversation = async (conversationUUID, messageText, tempMessageID) => {
+  const messageResp = await api.sendChatMessage(conversationUUID, {
     message: messageText
   })
 
-  if (tempMessageID && messageResp.data.data) {
-    chatStore.replaceMessage(
-      chatStore.currentConversation.uuid,
-      tempMessageID,
-      messageResp.data.data
-    )
-  }
   if (messageResp.data.data) {
-    chatStore.updateConversationListLastMessage(
-      chatStore.currentConversation.uuid,
-      messageResp.data.data
-    )
+    chatStore.replaceMessage(conversationUUID, tempMessageID, messageResp.data.data)
   }
 }
 
 const sendMessage = async () => {
-  // Empty or already sending?
-  if (!newMessage.value.trim() || isSending.value) return
+  const text = newMessage.value
+  const messageText = text.trim()
+  if (!messageText || isSending.value) return
 
-  // Stop typing when sending message
   stopTyping()
-
-  // Convert text to HTML.
-  const messageText = newMessage.value.trim()
-
-  // Clear input field immediately
+  emit('error', '')
+  const conversationUUID = chatStore.currentConversation.uuid
+  const key = draftKey.value
+  const drafts = chatStore.drafts
   newMessage.value = ''
 
-  // Add pending message before API call so we can remove it on failure.
-  let tempMessageID = null
-  if (chatStore.currentConversation?.uuid) {
-    tempMessageID = chatStore.addPendingMessage(
-      chatStore.currentConversation.uuid,
-      messageText,
-      userStore.isVisitor ? 'visitor' : 'contact',
-      userStore.userID
-    )
-  }
+  const tempMessageID = chatStore.addPendingMessage(
+    conversationUUID,
+    messageText,
+    userStore.isVisitor ? 'visitor' : 'contact',
+    userStore.userID
+  )
   try {
-    isSending.value = true
-    if (!chatStore.currentConversation.uuid) {
-      await initChatConversation(messageText)
+    if (!conversationUUID) {
+      await initChatConversation(messageText, tempMessageID)
     } else {
-      await sendMessageToConversation(messageText, tempMessageID)
+      isSendingReply.value = true
+      await sendMessageToConversation(conversationUUID, messageText, tempMessageID)
     }
-    emit('error', '')
   } catch (error) {
-    // Remove failed message if we have a temp ID.
-    if (tempMessageID) {
-      chatStore.removeMessage(chatStore.currentConversation.uuid, tempMessageID)
-    }
-
-    newMessage.value = messageText
-    emit('error', handleHTTPError(error).message)
+    chatStore.removeMessage(conversationUUID, tempMessageID)
+    if (drafts !== chatStore.drafts) return
+    // After leaving an invitation, the next chat uses the ordinary draft.
+    const restoreKey = conversationUUID || (proactive.pending?.id === key ? key : 'new')
+    if (!drafts[restoreKey]) drafts[restoreKey] = text
+    if (error.name !== 'AbortError') emit('error', handleHTTPError(error).message)
   } finally {
-    isSending.value = false
+    isSendingReply.value = false
     focusTextarea()
   }
 }

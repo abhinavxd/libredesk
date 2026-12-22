@@ -32,7 +32,7 @@ export const useProactiveStore = defineStore('proactive', () => {
     pending.value = null
   }
   const next = async (context, pageGeneration) => {
-    if (!browserKey || busy || invitation.value || pending.value || !widget.config.has_campaigns || widget.isOpen || chat.getConversations.some(item => item.unread_message_count > 0)) return
+    if (!browserKey || busy || invitation.value || pending.value || chat.pendingFirstMessage || !widget.config.has_campaigns || widget.isOpen || chat.getConversations.some(item => item.unread_message_count > 0)) return
     busy = true
     const request = generation
     try {
