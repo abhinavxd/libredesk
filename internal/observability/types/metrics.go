@@ -9,6 +9,7 @@ const (
 	DefaultAddress              = "127.0.0.1:9090"
 	DefaultPath                 = "/metrics"
 	DefaultMaxHeaderLabelValues = 100
+	DefaultMaxHTTPRequestSeries = 10000
 )
 
 // DefaultBuckets defines the default Prometheus histogram bucket boundaries in seconds.
@@ -21,13 +22,17 @@ type Metrics struct {
 
 // Prometheus configures the Prometheus metrics endpoint and HTTP instrumentation.
 type Prometheus struct {
-	Enabled              bool              `toml:"enabled" json:"enabled"`
-	Address              string            `toml:"address" json:"address"`
-	Path                 string            `toml:"path" json:"path"`
-	Buckets              []float64         `toml:"buckets" json:"buckets,omitempty"`
-	AddRouteLabels       bool              `toml:"add_route_labels" json:"add_route_labels"`
+	Enabled        bool      `toml:"enabled" json:"enabled"`
+	Address        string    `toml:"address" json:"address"`
+	Path           string    `toml:"path" json:"path"`
+	Buckets        []float64 `toml:"buckets" json:"buckets,omitempty"`
+	AddRouteLabels bool      `toml:"add_route_labels" json:"add_route_labels"`
+	// HeaderLabels maps Prometheus label names to HTTP request header names.
+	// Only map headers overwritten by a trusted reverse proxy or ingress;
+	// client-controlled headers can spoof attribution and exhaust first-seen label budgets.
 	HeaderLabels         map[string]string `toml:"header_labels" json:"header_labels,omitempty"`
 	MaxHeaderLabelValues int               `toml:"max_header_label_values" json:"max_header_label_values,omitempty"`
+	MaxHTTPRequestSeries int               `toml:"max_http_request_series" json:"max_http_request_series,omitempty"`
 }
 
 // DefaultPrometheus returns a Prometheus configuration populated with defaults.
@@ -39,6 +44,7 @@ func DefaultPrometheus() *Prometheus {
 		Buckets:              slices.Clone(DefaultBuckets),
 		AddRouteLabels:       true,
 		MaxHeaderLabelValues: DefaultMaxHeaderLabelValues,
+		MaxHTTPRequestSeries: DefaultMaxHTTPRequestSeries,
 	}
 }
 
@@ -58,6 +64,9 @@ func (p *Prometheus) SetDefaults() {
 	}
 	if p.MaxHeaderLabelValues <= 0 {
 		p.MaxHeaderLabelValues = DefaultMaxHeaderLabelValues
+	}
+	if p.MaxHTTPRequestSeries <= 0 {
+		p.MaxHTTPRequestSeries = DefaultMaxHTTPRequestSeries
 	}
 }
 

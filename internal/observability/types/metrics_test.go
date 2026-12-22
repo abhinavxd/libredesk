@@ -15,9 +15,9 @@ func TestDefaultPrometheus(t *testing.T) {
 	assert.Equal(t, DefaultPath, cfg.Path)
 	assert.Equal(t, DefaultBuckets, cfg.Buckets)
 	assert.Equal(t, DefaultMaxHeaderLabelValues, cfg.MaxHeaderLabelValues)
+	assert.Equal(t, DefaultMaxHTTPRequestSeries, cfg.MaxHTTPRequestSeries)
 	assert.True(t, cfg.AddRouteLabels)
 	assert.Nil(t, cfg.HeaderLabels)
-	assert.Equal(t, DefaultMaxHeaderLabelValues, cfg.MaxHeaderLabelValues)
 
 	// Mutating DefaultPrometheus().Buckets must not affect DefaultBuckets or future calls.
 	cfg.Buckets[0] = 999
@@ -27,11 +27,13 @@ func TestDefaultPrometheus(t *testing.T) {
 
 func TestPrometheusSetDefaultsPreservesExplicitValues(t *testing.T) {
 	cfg := &Prometheus{
-		Enabled:        true,
-		Address:        "0.0.0.0:9100",
-		Path:           "custom/metrics",
-		Buckets:        []float64{0.1, 1.0},
-		AddRouteLabels: false,
+		Enabled:              true,
+		Address:              "0.0.0.0:9100",
+		Path:                 "custom/metrics",
+		Buckets:              []float64{0.1, 1.0},
+		AddRouteLabels:       false,
+		MaxHeaderLabelValues: 25,
+		MaxHTTPRequestSeries: 500,
 	}
 	cfg.SetDefaults()
 
@@ -40,6 +42,8 @@ func TestPrometheusSetDefaultsPreservesExplicitValues(t *testing.T) {
 	assert.Equal(t, "/custom/metrics", cfg.NormalizedPath())
 	assert.Equal(t, []float64{0.1, 1.0}, cfg.Buckets)
 	assert.False(t, cfg.AddRouteLabels)
+	assert.Equal(t, 25, cfg.MaxHeaderLabelValues)
+	assert.Equal(t, 500, cfg.MaxHTTPRequestSeries)
 }
 
 func TestPrometheusSetDefaultsFillsEmptyFields(t *testing.T) {
@@ -50,6 +54,7 @@ func TestPrometheusSetDefaultsFillsEmptyFields(t *testing.T) {
 	assert.Equal(t, DefaultPath, cfg.Path)
 	assert.Equal(t, DefaultBuckets, cfg.Buckets)
 	assert.Equal(t, DefaultMaxHeaderLabelValues, cfg.MaxHeaderLabelValues)
+	assert.Equal(t, DefaultMaxHTTPRequestSeries, cfg.MaxHTTPRequestSeries)
 	// Mutating cfg.Buckets must not mutate DefaultBuckets.
 	cfg.Buckets[0] = 999
 	assert.Equal(t, 0.005, DefaultBuckets[0])

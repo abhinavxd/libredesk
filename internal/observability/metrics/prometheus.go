@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -155,7 +156,7 @@ func RegisterPrometheus(cfg *otypes.Prometheus, opts ...Option) (Registry, error
 	httpRequests := newPromCounterWithHeadersFrom(stdprometheus.CounterOpts{
 		Name: HTTPRequestsTotalName,
 		Help: "Total number of HTTP requests processed, partitioned by status code, method, protocol, and optional route and header labels.",
-	}, resolvedCfg.HeaderLabels, headerKeys, slices.Clone(baseLabels), resolvedCfg.MaxHeaderLabelValues)
+	}, resolvedCfg.HeaderLabels, headerKeys, slices.Clone(baseLabels), resolvedCfg.MaxHeaderLabelValues, resolvedCfg.MaxHTTPRequestSeries)
 
 	httpDuration := newPromHistogramFrom(stdprometheus.HistogramOpts{
 		Name:    HTTPRequestDurationName,
@@ -363,21 +364,73 @@ func (l *headerValueLimiter) bound(headerLabel, val string) string {
 	return val
 }
 
-func newPromCounterWithHeadersFrom(opts stdprometheus.CounterOpts, headers map[string]string, headerKeys []string, labelNames []string, maxHeaderValues int) *promCounterWithHeaders {
+type seriesBudgetLimiter struct {
+	maxSeries int
+	mu        sync.RWMutex
+	admitted  map[string]struct{}
+}
+
+func newSeriesBudgetLimiter(maxSeries int) *seriesBudgetLimiter {
+	if maxSeries <= 0 {
+		maxSeries = otypes.DefaultMaxHTTPRequestSeries
+	}
+	return &seriesBudgetLimiter{
+		maxSeries: maxSeries,
+		admitted:  make(map[string]struct{}),
+	}
+}
+
+func (l *seriesBudgetLimiter) admit(key string) bool {
+	l.mu.RLock()
+	_, exists := l.admitted[key]
+	l.mu.RUnlock()
+	if exists {
+		return true
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, exists = l.admitted[key]; exists {
+		return true
+	}
+	if len(l.admitted) >= l.maxSeries {
+		return false
+	}
+	l.admitted[key] = struct{}{}
+	return true
+}
+
+func seriesKey(labelNames []string, labels stdprometheus.Labels) string {
+	var b strings.Builder
+	for _, name := range labelNames {
+		v := labels[name]
+		b.WriteString(strconv.Itoa(len(v)))
+		b.WriteByte(':')
+		b.WriteString(v)
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+func newPromCounterWithHeadersFrom(opts stdprometheus.CounterOpts, headers map[string]string, headerKeys []string, labelNames []string, maxHeaderValues, maxSeries int) *promCounterWithHeaders {
 	allLabels := make([]string, 0, len(labelNames)+len(headerKeys))
 	allLabels = append(allLabels, labelNames...)
 	allLabels = append(allLabels, headerKeys...)
 
 	cv := stdprometheus.NewCounterVec(opts, allLabels)
 	var limiter *headerValueLimiter
+	var seriesLimiter *seriesBudgetLimiter
 	if len(headerKeys) > 0 {
 		limiter = newHeaderValueLimiter(headerKeys, maxHeaderValues)
+		seriesLimiter = newSeriesBudgetLimiter(maxSeries)
 	}
 	c := &promCounterWithHeaders{
-		cv:         cv,
-		headers:    headers,
-		headerKeys: headerKeys,
-		limiter:    limiter,
+		cv:            cv,
+		allLabels:     allLabels,
+		headers:       headers,
+		headerKeys:    headerKeys,
+		limiter:       limiter,
+		seriesLimiter: seriesLimiter,
 	}
 	if len(allLabels) == 0 {
 		c.collector = cv.WithLabelValues()
@@ -388,10 +441,12 @@ func newPromCounterWithHeadersFrom(opts stdprometheus.CounterOpts, headers map[s
 
 type promCounterWithHeaders struct {
 	cv               *stdprometheus.CounterVec
+	allLabels        []string
 	labelNamesValues labelNamesValues
 	headers          map[string]string
 	headerKeys       []string
 	limiter          *headerValueLimiter
+	seriesLimiter    *seriesBudgetLimiter
 	collector        stdprometheus.Counter
 }
 
@@ -414,13 +469,31 @@ func (c *promCounterWithHeaders) With(headers HeaderGetter, labelValues ...strin
 		lnv = lnv.With(headerPairs...)
 	}
 
+	labels := lnv.ToLabels()
+	if c.seriesLimiter != nil && len(c.headerKeys) > 0 {
+		allOverflow := true
+		for _, headerLabel := range c.headerKeys {
+			if labels[headerLabel] != HeaderLabelOverflowValue {
+				allOverflow = false
+				break
+			}
+		}
+		if !allOverflow && !c.seriesLimiter.admit(seriesKey(c.allLabels, labels)) {
+			for _, headerLabel := range c.headerKeys {
+				labels[headerLabel] = HeaderLabelOverflowValue
+			}
+		}
+	}
+
 	return &promCounterWithHeaders{
 		cv:               c.cv,
+		allLabels:        c.allLabels,
 		labelNamesValues: lnv,
 		headers:          c.headers,
 		headerKeys:       c.headerKeys,
 		limiter:          c.limiter,
-		collector:        c.cv.With(lnv.ToLabels()),
+		seriesLimiter:    c.seriesLimiter,
+		collector:        c.cv.With(labels),
 	}
 }
 

@@ -258,3 +258,79 @@ func TestHeaderLabelValuesBoundedConcurrently(t *testing.T) {
 	// Exactly 5 distinct tenant-* values should be kept; the remaining 45 collapse into OTHER.
 	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",tenant="OTHER"} 45`)
 }
+
+func TestHTTPRequestSeriesBudgetBoundsCartesianProduct(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	cfg.AddRouteLabels = false
+	cfg.HeaderLabels = map[string]string{
+		"tenant": "X-Tenant",
+		"region": "X-Region",
+	}
+	cfg.MaxHeaderLabelValues = 10
+	cfg.MaxHTTPRequestSeries = 3
+
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	requests := []mapHeaderGetter{
+		{"X-Tenant": "t1", "X-Region": "us"},
+		{"X-Tenant": "t1", "X-Region": "eu"},
+		{"X-Tenant": "t2", "X-Region": "us"},
+		// Admitted again after budget is full: must keep its original series.
+		{"X-Tenant": "t1", "X-Region": "us"},
+		// New combinations within per-header caps but exceeding overall series budget: must collapse to OTHER.
+		{"X-Tenant": "t2", "X-Region": "eu"},
+		{"X-Tenant": "t3", "X-Region": "ap"},
+	}
+	for _, hdrs := range requests {
+		reg.HTTPRequestsCounter().With(hdrs, "code", "200", "method", "GET", "protocol", "http").Add(1)
+	}
+
+	rec := httptest.NewRecorder()
+	PrometheusHandler(reg).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",region="us",tenant="t1"} 2`)
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",region="eu",tenant="t1"} 1`)
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",region="us",tenant="t2"} 1`)
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",region="OTHER",tenant="OTHER"} 2`)
+	assert.NotContains(t, body, `region="eu",tenant="t2"`)
+	assert.NotContains(t, body, `region="ap",tenant="t3"`)
+}
+
+func TestHTTPRequestSeriesBudgetBoundedConcurrently(t *testing.T) {
+	cfg := otypes.DefaultPrometheus()
+	cfg.AddRouteLabels = false
+	cfg.HeaderLabels = map[string]string{
+		"tenant": "X-Tenant",
+		"region": "X-Region",
+	}
+	cfg.MaxHeaderLabelValues = 50
+	cfg.MaxHTTPRequestSeries = 10
+
+	reg, err := RegisterPrometheus(cfg)
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			hdrs := mapHeaderGetter{
+				"X-Tenant": fmt.Sprintf("t-%d", id%10),
+				"X-Region": fmt.Sprintf("r-%d", id/10),
+			}
+			reg.HTTPRequestsCounter().With(hdrs, "code", "200", "method", "GET", "protocol", "http").Add(1)
+		}(i)
+	}
+	wg.Wait()
+
+	rec := httptest.NewRecorder()
+	PrometheusHandler(reg).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+
+	// Exactly 10 distinct combinations should be admitted; the remaining 40 collapse into OTHER/OTHER.
+	assert.Contains(t, body, `libredesk_http_requests_total{code="200",method="GET",protocol="http",region="OTHER",tenant="OTHER"} 40`)
+}
