@@ -18,6 +18,7 @@ export const useChatStore = defineStore('chat', () => {
   let typingTimeout = null
   const isTyping = ref(false)
   const currentConversation = ref({})
+  const pendingFirstMessage = ref(null)
   const conversations = ref(null)
   const messageCache = reactive(new MessageCache(50))
   const isLoadingConversations = ref(false)
@@ -27,7 +28,7 @@ export const useChatStore = defineStore('chat', () => {
   const getCurrentConversationMessages = computed(() => {
     messageCacheVersion.value // Force reactivity tracking
     const convId = currentConversation.value?.uuid
-    if (!convId) return []
+    if (!convId) return pendingFirstMessage.value ? [pendingFirstMessage.value] : []
     return messageCache.getAllPagesMessages(convId)
   })
   const getCurrentConversationLastMessage = computed(
@@ -140,6 +141,11 @@ export const useChatStore = defineStore('chat', () => {
       status: files.length > 0 ? 'uploading' : 'sending',
       created_at: new Date().toISOString()
     }
+    // The first message has no conversation UUID until the server accepts it.
+    if (!conversationUUID) {
+      pendingFirstMessage.value = pendingMessage
+      return pendingMessage.uuid
+    }
     messageCache.addMessage(conversationUUID, pendingMessage)
     messageCacheVersion.value++ // Trigger reactivity
 
@@ -155,6 +161,10 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   const removeMessage = (conversationUUID, msgID) => {
+    if (!conversationUUID) {
+      if (pendingFirstMessage.value?.uuid === msgID) pendingFirstMessage.value = null
+      return
+    }
     messageCache.removeMessage(conversationUUID, msgID)
     messageCacheVersion.value++ // Trigger reactivity
   }
@@ -225,6 +235,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   const setCurrentConversation = (conversation) => {
+    pendingFirstMessage.value = null
     if (conversation === null) {
       conversation = {}
     }
@@ -314,6 +325,7 @@ export const useChatStore = defineStore('chat', () => {
     isTyping,
     conversations,
     currentConversation,
+    pendingFirstMessage,
     isLoadingConversations,
     isLoadingConversation,
 

@@ -148,65 +148,46 @@ const initChatConversation = async (messageText) => {
   proactive.replied()
 }
 
-const sendMessageToConversation = async (messageText, tempMessageID) => {
-  const messageResp = await api.sendChatMessage(chatStore.currentConversation.uuid, {
+const sendMessageToConversation = async (conversationUUID, messageText, tempMessageID) => {
+  const messageResp = await api.sendChatMessage(conversationUUID, {
     message: messageText
   })
 
-  if (tempMessageID && messageResp.data.data) {
-    chatStore.replaceMessage(
-      chatStore.currentConversation.uuid,
-      tempMessageID,
-      messageResp.data.data
-    )
-  }
   if (messageResp.data.data) {
-    chatStore.updateConversationListLastMessage(
-      chatStore.currentConversation.uuid,
-      messageResp.data.data
-    )
+    chatStore.replaceMessage(conversationUUID, tempMessageID, messageResp.data.data)
   }
 }
 
 const sendMessage = async () => {
-  // Empty or already sending?
-  if (!newMessage.value.trim() || isSending.value) return
+  const draft = newMessage.value
+  const messageText = draft.trim()
+  if (!messageText || isSending.value) return
 
-  // Stop typing when sending message
   stopTyping()
-
-  // Convert text to HTML.
-  const messageText = newMessage.value.trim()
-
-  // Clear input field immediately
+  emit('error', '')
+  const conversationUUID = chatStore.currentConversation.uuid
+  // Leaving a chat during verification can change which draft the input displays.
+  const key = draftKey.value
+  const drafts = chatStore.drafts
   newMessage.value = ''
+  isSending.value = true
 
-  // Add pending message before API call so we can remove it on failure.
-  let tempMessageID = null
-  if (chatStore.currentConversation?.uuid) {
-    tempMessageID = chatStore.addPendingMessage(
-      chatStore.currentConversation.uuid,
-      messageText,
-      userStore.isVisitor ? 'visitor' : 'contact',
-      userStore.userID
-    )
-  }
+  const tempMessageID = chatStore.addPendingMessage(
+    conversationUUID,
+    messageText,
+    userStore.isVisitor ? 'visitor' : 'contact',
+    userStore.userID
+  )
   try {
-    isSending.value = true
-    if (!chatStore.currentConversation.uuid) {
+    if (!conversationUUID) {
       await initChatConversation(messageText)
     } else {
-      await sendMessageToConversation(messageText, tempMessageID)
+      await sendMessageToConversation(conversationUUID, messageText, tempMessageID)
     }
-    emit('error', '')
   } catch (error) {
-    // Remove failed message if we have a temp ID.
-    if (tempMessageID) {
-      chatStore.removeMessage(chatStore.currentConversation.uuid, tempMessageID)
-    }
-
-    newMessage.value = messageText
-    emit('error', handleHTTPError(error).message)
+    chatStore.removeMessage(conversationUUID, tempMessageID)
+    if (!drafts[key]) drafts[key] = draft
+    if (error.name !== 'AbortError') emit('error', handleHTTPError(error).message)
   } finally {
     isSending.value = false
     focusTextarea()
