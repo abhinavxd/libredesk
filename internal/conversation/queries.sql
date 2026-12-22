@@ -1042,7 +1042,7 @@ ORDER BY (m.type = 'outgoing') DESC, m.id DESC
 LIMIT 1;
 
 -- name: get-portal-reply-cc
--- Everyone on the latest human email except the contact and the inbox's own addresses.
+-- Everyone on the latest human email except the contact and the inbox's own addresses. A forwarded email counts its original sender instead of the forwarder.
 WITH latest AS (
     SELECT m.meta
     FROM conversation_messages m
@@ -1077,7 +1077,10 @@ SELECT ARRAY(
     FROM latest
     CROSS JOIN LATERAL jsonb_array_elements_text(
         COALESCE(NULLIF(latest.meta->'cc', 'null'::jsonb), '[]'::jsonb)
-        || COALESCE(NULLIF(latest.meta->'from', 'null'::jsonb), '[]'::jsonb)
+        || CASE WHEN COALESCE(latest.meta->>'contact_address', '') != ''
+            THEN jsonb_build_array(latest.meta->>'contact_address')
+            ELSE COALESCE(NULLIF(latest.meta->'from', 'null'::jsonb), '[]'::jsonb)
+        END
         || COALESCE(NULLIF(latest.meta->'to', 'null'::jsonb), '[]'::jsonb)
     ) WITH ORDINALITY AS participant(email, ord)
     WHERE REGEXP_REPLACE(LOWER(participant.email), '\+conv-[0-9a-f-]{36}@', '@') NOT IN (SELECT email FROM excluded)

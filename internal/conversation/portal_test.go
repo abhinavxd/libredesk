@@ -95,6 +95,8 @@ func TestPortalReplyCCPreservesRecipientChanges(t *testing.T) {
 	insert("incoming", `{"from":["colleague@example.test"],"to":["support@example.test"],"cc":["Customer@example.test","partner@example.test"]}`)
 	insert("incoming", `{}`)
 	check([]string{"partner@example.test", "colleague@example.test"})
+	insert("incoming", `{"from":["webform@example.test"],"contact_address":"customer@example.test","to":["support@example.test"],"cc":["partner@example.test"]}`)
+	check([]string{"partner@example.test"})
 }
 
 func TestGetContactPortalConversations(t *testing.T) {
