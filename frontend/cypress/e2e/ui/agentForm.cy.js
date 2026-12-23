@@ -80,7 +80,7 @@ describe('Agent form', () => {
     cy.get('input[name="email"]').should('have.value', agentEmail)
     fieldBlock('Teams').should('contain', teamName)
     fieldBlock('Roles').should('contain', roleName)
-    cy.get('button[role="checkbox"]').should('have.attr', 'data-state', 'checked')
+    cy.switchField('Enabled').should('have.attr', 'aria-checked', 'true')
     cy.get('input[name="new_password"]').should('have.value', '')
   })
 

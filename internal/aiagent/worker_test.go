@@ -18,6 +18,97 @@ import (
 	"github.com/zerodha/logf"
 )
 
+func TestSplitReply(t *testing.T) {
+	const question = "Did that help?\n[[suggestions]] [\"Yes\",\"No\"]"
+	const confirm = "\n[[confirm]]\n" + question
+	const partial = "You can attach files.[[cite:12]] I'm unsure about spreadsheets."
+	match := &searchKnowledgeTool{
+		searched: true, citationsEnabled: true,
+		hits: []aimodels.SearchResult{{SourceType: aimodels.SourceHelpArticle, SourceID: 12}},
+	}
+	miss := &searchKnowledgeTool{searched: true}
+	noSearch := &searchKnowledgeTool{}
+	action := runOutcome{calledTools: []calledTool{{name: "cancel_order"}}, hasToolResult: true}
+	tests := []struct {
+		name    string
+		answer  string
+		search  *searchKnowledgeTool
+		outcome runOutcome
+		body    string
+		confirm string
+		ids     []int
+	}{
+		{"complete", "Yes.[[cite:12]]" + confirm, match, runOutcome{}, "Yes.[[cite:12]]", question, []int{12}},
+		{"partial with citation", "[[partial]]\n" + partial + confirm, match, runOutcome{}, partial, "", []int{12}},
+		{"partial without question", "[[partial]]\nUnsure.", miss, runOutcome{}, "Unsure.", "", nil},
+		{"no matches", "Unsure." + confirm, miss, runOutcome{}, "Unsure.", "", nil},
+		{"action after miss", "Cancelled." + confirm, miss, action, "Cancelled.", question, nil},
+		{"transcript after miss", "You asked about billing." + confirm, miss, runOutcome{hasToolResult: true}, "You asked about billing.", question, nil},
+		{"request failed after miss", "Could not cancel." + confirm, miss, runOutcome{calledTools: action.calledTools}, "Could not cancel.", "", nil},
+		{"request failed without search", "Could not cancel." + confirm, noSearch, runOutcome{calledTools: action.calledTools}, "Could not cancel.", "", nil},
+		{"request succeeded without search", "Cancelled." + confirm, noSearch, action, "Cancelled.", question, nil},
+		{"failed action", "[[partial]] Could not cancel." + confirm, miss, action, "Could not cancel.", "", nil},
+		{"discarded citation", "[[partial]] Unsure." + confirm + "[[cite:12]]", match, runOutcome{}, "Unsure.", "", nil},
+		{"question citation", "Yes.\n[[confirm]] Did that help?[[cite:12]]", match, runOutcome{}, "Yes.", "Did that help?", nil},
+		{"legacy citation", "Yes.\n[[sources]] [12]" + confirm, match, runOutcome{}, "Yes.", question, []int{12}},
+		{"sources before clarification", "[[sources]] [12]\n[[confirm]]\nWhich plan are you using?", match, runOutcome{}, "Which plan are you using?", "", []int{12}},
+		{"inline citation before clarification", "[[cite:12]]\n[[confirm]]\nWhich plan?", match, runOutcome{}, "Which plan?", "", nil},
+		{"sources before bare confirmation", "[[sources]] [12]" + confirm, miss, runOutcome{}, "", "", nil},
+		{"no search needed", "Done." + confirm, noSearch, runOutcome{}, "Done.", question, nil},
+		{"handoff", "Transferring." + confirm, match, runOutcome{handedOff: true}, "Transferring.", "", nil},
+		{"resolved", "Thanks." + confirm, match, runOutcome{resolved: true}, "Thanks.", "", nil},
+		{"partial trailing sources", "[[partial]] Unsure." + confirm + "\n[[sources]] [12]", match, runOutcome{}, "Unsure.", "", []int{12}},
+		{"trailing sources", "Yes." + confirm + "\n[[sources]] [12]", match, runOutcome{}, "Yes.", question, []int{12}},
+		{"repeated sources", "Yes.[[cite:12]]" + confirm + "\n[[sources]] [12]", match, runOutcome{}, "Yes.[[cite:12]]", question, []int{12}},
+		{"leading clarification", "[[confirm]] Which plan?\n[[suggestions]] [\"A\",\"B\"]", miss, runOutcome{}, "Which plan?\n[[suggestions]] [\"A\",\"B\"]", "", nil},
+		{"repeated marker", "[[partial]] A. [[confirm]]B." + confirm, match, runOutcome{}, "A. B.", "", nil},
+		{"trailing marker", "A." + confirm + "\n[[confirm]]", match, runOutcome{}, "A.", question, nil},
+		{"missing answer", confirm, match, runOutcome{}, "", "", nil},
+		{"leading marker", "[[confirm]]\nYou can export.[[cite:12]]", match, runOutcome{}, "You can export.[[cite:12]]", "", []int{12}},
+		{"leading marker and question", "[[confirm]]\nYou can export.\n" + confirmationExample, match, runOutcome{}, "You can export.", confirmationExample, nil},
+		{"bare question with citation", "[[confirm]]\nDid that help?[[cite:12]]", match, runOutcome{}, "", "", nil},
+		{"citation before unmarked question", "[[cite:12]]\n" + question, match, runOutcome{}, "", "", nil},
+		{"citations without an answer", "[[partial]]\n[[cite:12]] [[cite:12]]", match, runOutcome{}, "", "", nil},
+		{"citation and buttons only", "[[cite:12]]\n[[suggestions]] [\"Yes\",\"No\"]", match, runOutcome{}, "", "", nil},
+		{"buttons before confirmation", "[[suggestions]] [\"Yes\",\"No\"]" + confirm, match, runOutcome{}, "", "", nil},
+		{"buttons before clarification", "[[cite:12]]\n[[suggestions]] []\n[[confirm]]\nWhich plan?", match, runOutcome{}, "Which plan?", "", nil},
+		{"cited answer before unmarked question", "Done.[[cite:12]]\n" + question, match, runOutcome{}, "Done.[[cite:12]]", question, []int{12}},
+		{"unmarked cited question", "Done.\nDid that answer your question?[[cite:12]]", match, runOutcome{}, "Done.", confirmationExample, nil},
+		{"partial cited question", "[[partial]] Unsure.\nDid that answer your question?[[cite:12]]", match, runOutcome{}, "Unsure.", "", nil},
+		{"clarification", "[[partial]]\nWhich?\n[[suggestions]] [\"A\",\"B\"]" + confirm, match, runOutcome{}, "Which?\n[[suggestions]] [\"A\",\"B\"]", "", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, followUp, ids := splitReply(tt.answer, tt.search, &tt.outcome)
+			if body != tt.body || followUp != tt.confirm || !reflect.DeepEqual(ids, tt.ids) {
+				t.Fatalf("got %q, %q, %v, want %q, %q, %v", body, followUp, ids, tt.body, tt.confirm, tt.ids)
+			}
+		})
+	}
+}
+
+func TestUnmarkedConfirmation(t *testing.T) {
+	const withButtons = "Did that answer your question?\n[[suggestions]] [\"Yes\",\"No\"]"
+	for _, tt := range []struct {
+		answer, body, confirm string
+	}{
+		{"Done.\n\n" + withButtons, "Done.", withButtons},
+		{"Done.\r\n Did that resolve your question? ", "Done.", "Did that resolve your question?"},
+		{"Done.\nDID THAT ANSWER YOUR QUESTIONS?", "Done.", "DID THAT ANSWER YOUR QUESTIONS?"},
+		{"[[partial]] Unsure.\n" + withButtons, "Unsure.", ""},
+		{"Did that answer your question?", "", ""},
+		{"One.\nDid that answer your question?\nTwo.", "One.\nDid that answer your question?\nTwo.", ""},
+		{"One. Did that answer your question?", "One. Did that answer your question?", ""},
+		{"Which account?\n[[suggestions]] [\"A\",\"B\"]", "Which account?\n[[suggestions]] [\"A\",\"B\"]", ""},
+		{"Fertig.\n[[confirm]]\nHat das geholfen?", "Fertig.", "Hat das geholfen?"},
+	} {
+		body, confirm, _ := splitReply(tt.answer, &searchKnowledgeTool{}, &runOutcome{})
+		if body != tt.body || confirm != tt.confirm {
+			t.Errorf("splitReply(%q) = %q, %q, want %q, %q", tt.answer, body, confirm, tt.body, tt.confirm)
+		}
+	}
+}
+
 func TestSplitSuggestions(t *testing.T) {
 	body, suggestions := splitSuggestions("Which plan?\n[[suggestions]] [\"Basic\",\"Pro\",\"Enterprise\",\"Extra\"]")
 	if body != "Which plan?" {
@@ -78,7 +169,8 @@ func TestSplitArticleSources(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			body, ids := splitArticleSources(tt.answer, hits, tt.enabled)
+			answer, legacyIDs := splitLegacySources(tt.answer)
+			body, ids := filterArticleCitations(answer, legacyIDs, hits, tt.enabled)
 			if body != tt.body || !reflect.DeepEqual(ids, tt.ids) {
 				t.Fatalf("got %q, %v, want %q, %v", body, ids, tt.body, tt.ids)
 			}

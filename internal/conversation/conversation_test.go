@@ -21,12 +21,14 @@ import (
 	custommodels "github.com/abhinavxd/libredesk/internal/custom_attribute/models"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
 	slaModels "github.com/abhinavxd/libredesk/internal/sla/models"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	vmodels "github.com/abhinavxd/libredesk/internal/view/models"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/abhinavxd/libredesk/internal/whatsapp"
 	"github.com/abhinavxd/libredesk/internal/ws"
@@ -877,6 +879,124 @@ func TestUnassignOpenUnassignsEachOpenConversation(t *testing.T) {
 	}
 }
 
+func TestViewTimestampFilters(t *testing.T) {
+	m, conv, agent := automationActionFixture(t, "view_timestamps")
+	m.settingsStore = stubSettingsStore{}
+	db := m.db
+
+	var policy, assistant int
+	require.NoError(t, db.Get(&policy, `INSERT INTO sla_policies (name, first_response_time, resolution_time)
+		VALUES ('Support', '1h', '4h') RETURNING id`))
+	require.NoError(t, db.Get(&assistant, `INSERT INTO ai_assistants (user_id) VALUES ($1) RETURNING id`, agent.ID))
+
+	// A ticket with an unanswered survey and breaches only on a previous SLA has no current timestamps for either.
+	db.MustExec(`INSERT INTO csat_responses (conversation_id) VALUES ($1)`, conv.ID)
+	db.MustExec(`UPDATE conversations SET sla_policy_id = $2 WHERE id = $1`, conv.ID, policy)
+	db.MustExec(`WITH previous AS (
+		INSERT INTO applied_slas (conversation_id, sla_policy_id, status, created_at, first_response_breached_at, resolution_breached_at)
+		VALUES ($1, $2, 'breached', NOW() - INTERVAL '3 days', NOW() - INTERVAL '2 days', NOW() - INTERVAL '1 day')
+		RETURNING id
+	)
+	INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, status, deadline_at, breached_at)
+	SELECT id, $2, 'next_response', 'breached', NOW(), NOW() FROM previous`, conv.ID, policy)
+	db.MustExec(`INSERT INTO applied_slas (conversation_id, sla_policy_id) VALUES ($1, $2)`, conv.ID, policy)
+
+	// Populate one field at a time so a filter reading the wrong timestamp returns different IDs.
+	addTicket := func(t *testing.T, field string, at time.Time) int {
+		t.Helper()
+		var id int
+		require.NoError(t, db.Get(&id, `INSERT INTO conversations (contact_id, inbox_id, status_id, sla_policy_id)
+			SELECT contact_id, inbox_id, status_id, sla_policy_id FROM conversations WHERE id = $1 RETURNING id`, conv.ID))
+		t.Cleanup(func() { db.MustExec(`DELETE FROM conversations WHERE id = $1`, id) })
+		earlier, later := at.Add(-24*time.Hour), at.Add(24*time.Hour)
+		switch field {
+		case "last_incoming_at":
+			db.MustExec(`INSERT INTO conversation_messages (conversation_id, type, status, sender_id, sender_type, created_at)
+				VALUES ($1, 'incoming', 'received', $2, 'contact', $4),
+				       ($1, 'incoming', 'received', $2, 'contact', $5),
+				       ($1, 'outgoing', 'sent', $3, 'agent', $6)`, id, conv.ContactID, agent.ID, earlier, at, later)
+		case "csat_responded_at":
+			db.MustExec(`INSERT INTO csat_responses (conversation_id, rating, response_timestamp)
+				VALUES ($1, 2, $2), ($1, 4, $3), ($1, 0, NULL)`, id, earlier, at)
+		case "last_ai_handoff_at":
+			db.MustExec(`INSERT INTO ai_agent_events (assistant_id, conversation_id, type, created_at)
+				VALUES ($1, $2, 'handoff', $3), ($1, $2, 'handoff', $4), ($1, $2, 'resolve', $5)`, assistant, id, earlier, at, later)
+		case "first_response_breached_at", "resolution_breached_at":
+			db.MustExec(`INSERT INTO applied_slas (conversation_id, sla_policy_id, `+field+`) VALUES ($1, $2, $3)`, id, policy, at)
+		case "next_response_breached_at":
+			var applied int
+			require.NoError(t, db.Get(&applied, `INSERT INTO applied_slas (conversation_id, sla_policy_id)
+				VALUES ($1, $2) RETURNING id`, id, policy))
+			db.MustExec(`INSERT INTO sla_events (applied_sla_id, sla_policy_id, type, status, deadline_at, breached_at)
+				VALUES ($1, $2, 'next_response', 'breached', $3, $3),
+				       ($1, $2, 'next_response', 'breached', $4, $4),
+				       ($1, $2, 'next_response', 'pending', $5, NULL),
+				       ($1, $2, 'resolution', 'breached', $5, $5)`, applied, policy, earlier, at, later)
+		default:
+			db.MustExec(`UPDATE conversations SET `+field+` = $2 WHERE id = $1`, id, at)
+		}
+		return id
+	}
+
+	now := conv.CreatedAt.UTC()
+	past := now.AddDate(0, 0, -3)
+	future := now.AddDate(0, 0, 3)
+	pastDate := past.Format(time.DateOnly)
+	futureDate := future.Format(time.DateOnly)
+	for _, field := range []string{
+		"created_at", "waiting_since", "snoozed_until", "last_message_at", "last_interaction_at", "next_sla_deadline_at",
+		"first_reply_at", "last_resolved_at", "last_incoming_at", "csat_responded_at", "last_ai_handoff_at",
+		"first_response_breached_at", "next_response_breached_at", "resolution_breached_at",
+	} {
+		t.Run(field, func(t *testing.T) {
+			old := addTicket(t, field, past)
+			soon := addTicket(t, field, now.Add(30*time.Minute))
+			later := addTicket(t, field, future)
+			recent := conv.ID
+			var missing []int
+			if field != "created_at" {
+				recent = addTicket(t, field, now.Add(-30*time.Minute))
+				missing = []int{conv.ID}
+			}
+
+			for _, tc := range []struct {
+				operator, value string
+				want            []int
+			}{
+				{"older than", "48h", []int{old}},
+				{"within the last", "1h30m", []int{recent}},
+				{"within the next", "1h", []int{soon}},
+				{"equals", pastDate, []int{old}},
+				{"not equals", pastDate, []int{recent, soon, later}},
+				{"less than", futureDate, []int{old, recent, soon}},
+				{"greater than", pastDate, []int{recent, soon, later}},
+				{"between", pastDate + "," + now.AddDate(0, 0, 1).Format(time.DateOnly), []int{old, recent, soon}},
+				{"set", "", []int{old, recent, soon, later}},
+				{"not set", "", missing},
+			} {
+				t.Run(tc.operator, func(t *testing.T) {
+					filter := fmt.Sprintf(`{"logic":"AND","rules":[{"logic":"AND","rules":[
+						{"model":"conversations","field":%q,"operator":%q,"value":%q}]}]}`, field, tc.operator, tc.value)
+					require.NoError(t, m.ValidateListFilters(filter))
+					lists := []string{models.AllConversations}
+					rows, err := m.GetViewConversationsList(agent.ID, agent.ID, nil /** teamIDs **/, lists, "desc", "conversations.created_at", filter, 1 /** page **/, 25 /** pageSize **/)
+					require.NoError(t, err)
+					var ids []int
+					for _, row := range rows {
+						ids = append(ids, row.ID)
+						require.Equal(t, len(tc.want), row.Total)
+					}
+					require.ElementsMatch(t, tc.want, ids)
+					view := vmodels.View{ID: 1, Filters: json.RawMessage(filter)}
+					count, err := m.GetViewCount(agent.ID, []string{am.PermConversationsReadAll}, nil /** teamIDs **/, view)
+					require.NoError(t, err)
+					require.Equal(t, len(tc.want), count)
+				})
+			}
+		})
+	}
+}
+
 func TestConversationListPaginationBeforeDetails(t *testing.T) {
 	db := testutil.NewDB(t, "conversation_list_pagination")
 	lo := logf.New(logf.Opts{})
@@ -1339,6 +1459,31 @@ func TestConversationWebhooks(t *testing.T) {
 		expectNone(t, wmodels.EventConversationStatusChanged)
 	})
 
+	t.Run("campaign replies announce the selected team once", func(t *testing.T) {
+		for _, teamID := range []int{team, 0} {
+			snapshot, err := json.Marshal(proactive.Snapshot{SenderID: agent, TeamID: teamID, Message: "Hello"})
+			require.NoError(t, err)
+			delivery := proactive.Delivery{InboxID: inboxID, Snapshot: snapshot}
+			require.NoError(t, db.Get(&delivery, `INSERT INTO widget_campaign_deliveries
+				(campaign_id, inbox_id, browser_key, session_key, snapshot)
+				VALUES (gen_random_uuid(), $1, gen_random_uuid(), gen_random_uuid(), $2)
+				RETURNING id, campaign_id`, inboxID, string(snapshot)))
+			reply := func() models.Message {
+				msg, err := m.CreateProactiveConversation(delivery, contact, "Hi", nil /** attrs **/, map[string]any{"campaign_id": delivery.CampaignID}, 0 /** maxConversations **/, time.Hour)
+				require.NoError(t, err)
+				return msg
+			}
+			first := reply()
+			if teamID > 0 {
+				expect(t, wmodels.EventConversationTeamAssigned, first.ConversationUUID, map[string]any{"assigned_team_id": teamID, "actor_id": system})
+			} else {
+				expectNone(t, wmodels.EventConversationTeamAssigned)
+			}
+			require.Equal(t, first.ConversationUUID, reply().ConversationUUID)
+			expectNone(t, wmodels.EventConversationTeamAssigned)
+		}
+	})
+
 	t.Run("team assignment has its own event", func(t *testing.T) {
 		conv := newConversation("Open")
 		if err := m.UpdateConversationTeamAssignee(conv.UUID, team, actor); err != nil {
@@ -1493,6 +1638,35 @@ func TestWhatsAppStatusWebhooks(t *testing.T) {
 		)
 		INSERT INTO conversation_messages (type, status, conversation_id, sender_id, sender_type, content, text_content, content_type, source_id)
 		SELECT 'outgoing', 'sent', id, contact_id, 'agent', 'Hello', 'Hello', 'text', 'wamid.1' FROM conv`)
+	t.Run("duplicate receipt waits for the first update", func(t *testing.T) {
+		tx, err := db.Beginx()
+		require.NoError(t, err)
+		defer tx.Rollback()
+		args := []any{"wamid.1", WhatsAppStatusSent, `{"provider_status":"sent"}`, "" /** wabaID **/, "" /** phoneNumberID **/}
+		_, err = tx.Stmtx(m.q.ApplyWhatsAppMessageStatus).Exec(args...)
+		require.NoError(t, err)
+
+		var receipt struct {
+			models.Message
+			Changed bool `db:"changed"`
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- m.q.ApplyWhatsAppMessageStatus.Get(&receipt, args...)
+		}()
+		require.Eventually(t, func() bool {
+			var waiting bool
+			err := db.Get(&waiting, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+				AND wait_event_type = 'Lock' AND query LIKE '%UPDATE conversation_messages%'
+			)`)
+			return err == nil && waiting
+		}, 5*time.Second, 10*time.Millisecond)
+		require.NoError(t, tx.Commit())
+		require.NoError(t, <-done)
+		require.False(t, receipt.Changed)
+	})
+
 	at := time.Now().Truncate(time.Second)
 	for _, tt := range []struct {
 		name   string

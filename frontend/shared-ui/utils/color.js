@@ -15,14 +15,15 @@ const parseHexRGB = (hex) => {
   ]
 }
 
-const relativeLuminance = (hex) => {
-  const [r8, g8, b8] = parseHexRGB(hex)
+const rgbLuminance = ([r8, g8, b8]) => {
   const toLinear = (c) => {
     const v = c / 255
     return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
   }
   return 0.2126 * toLinear(r8) + 0.7152 * toLinear(g8) + 0.0722 * toLinear(b8)
 }
+
+const relativeLuminance = (hex) => rgbLuminance(parseHexRGB(hex))
 
 /**
  * Convert hex color to HSL format for CSS variables.
@@ -73,9 +74,12 @@ export const getContrastingHSL = (hex) => {
 }
 
 // WCAG contrast ratio between two hex colors, from 1 (identical) to 21 (black/white).
-export const contrastRatio = (hex1, hex2) => {
-  const l1 = relativeLuminance(hex1)
-  const l2 = relativeLuminance(hex2)
+export const contrastRatio = (hex1, hex2) => contrastRatioRGB(parseHexRGB(hex1), parseHexRGB(hex2))
+
+// WCAG contrast ratio between two [r, g, b] colors with 0-255 channels.
+export const contrastRatioRGB = (rgb1, rgb2) => {
+  const l1 = rgbLuminance(rgb1)
+  const l2 = rgbLuminance(rgb2)
   const lighter = Math.max(l1, l2)
   const darker = Math.min(l1, l2)
   return (lighter + 0.05) / (darker + 0.05)

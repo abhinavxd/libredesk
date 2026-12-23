@@ -214,7 +214,8 @@ func TestCustomToolHTTPFailureLogsOutcome(t *testing.T) {
 	defer server.Close()
 	var logs bytes.Buffer
 	lo := logf.New(logf.Opts{Writer: &logs, Level: logf.DebugLevel})
-	tool := newHTTPTool(models.Tool{ID: 42, Name: "lookup", URL: server.URL, Method: http.MethodGet}, "" /** encryptionKey **/, &lo, server.Client(), ToolContext{ConversationUUID: "conversation"})
+	tctx := ToolContext{ConversationUUID: "conversation", OnToolSuccess: func() { t.Error("503 reported as a success") }}
+	tool := newHTTPTool(models.Tool{ID: 42, Name: "lookup", URL: server.URL, Method: http.MethodGet}, "" /** encryptionKey **/, &lo, server.Client(), tctx)
 	manager := &Manager{lo: &lo}
 	result := manager.executeToolCall(t.Context(), map[string]Tool{"lookup": tool}, models.ToolCall{Function: models.ToolCallFunction{Name: "lookup", Arguments: `{"otp":"private-otp-value"}`}})
 	if !strings.Contains(result, "503") {
@@ -234,13 +235,17 @@ func TestCustomToolReportsRequestOnlyWhenSent(t *testing.T) {
 	defer server.Close()
 	lo := logf.New(logf.Opts{})
 	var reported []string
-	tctx := ToolContext{OnToolRequest: func(name, displayName string) { reported = append(reported, name+"|"+displayName) }}
+	successes := 0
+	tctx := ToolContext{
+		OnToolRequest: func(name, displayName string) { reported = append(reported, name+"|"+displayName) },
+		OnToolSuccess: func() { successes++ },
+	}
 
 	blocked := newHTTPTool(models.Tool{Name: "issue_refund", DisplayName: "Issue refund", URL: server.URL, Method: http.MethodPost, RequiresVerification: true}, "" /** encryptionKey **/, &lo, server.Client(), tctx)
 	if _, err := blocked.Execute(t.Context(), `{}`); err != nil {
 		t.Fatalf("blocked tool: %v", err)
 	}
-	if requests != 0 || len(reported) != 0 {
+	if requests != 0 || len(reported) != 0 || successes != 0 {
 		t.Fatalf("unverified contact: requests=%d reported=%v, want none", requests, reported)
 	}
 
@@ -250,6 +255,9 @@ func TestCustomToolReportsRequestOnlyWhenSent(t *testing.T) {
 	}
 	if requests != 1 || len(reported) != 1 || reported[0] != "issue_refund|Issue refund" {
 		t.Fatalf("requests=%d reported=%v, want one issue_refund|Issue refund", requests, reported)
+	}
+	if successes != 1 {
+		t.Fatalf("successful tools = %d, want 1", successes)
 	}
 }
 

@@ -174,11 +174,11 @@ func TestPasswordChangesAndResetToken(t *testing.T) {
 			t.Fatalf("password rejected: user=%d err=%v", user.ID, err)
 		}
 	}
-	if err := m.UpdateAgent(id, "Agent", "", "session@example.com", nil /** roles **/, true /** enabled **/, "" /** availabilityStatus **/, "Test-Password-123!"); err != nil {
+	if _, err := m.UpdateAgent(id, "Agent", "", "session@example.com", nil /** roles **/, true /** enabled **/, "" /** availabilityStatus **/, "Test-Password-123!"); err != nil {
 		t.Fatal(err)
 	}
 	check("Test-Password-123!")
-	if err := m.UpdateAgent(id, "Agent", "", "session@example.com", nil /** roles **/, true /** enabled **/, "" /** availabilityStatus **/, "" /** newPassword **/); err != nil {
+	if _, err := m.UpdateAgent(id, "Agent", "", "session@example.com", nil /** roles **/, true /** enabled **/, "" /** availabilityStatus **/, "" /** newPassword **/); err != nil {
 		t.Fatal(err)
 	}
 	check("Test-Password-123!")
@@ -186,9 +186,9 @@ func TestPasswordChangesAndResetToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resetID, err := m.ResetPassword(token, "Test-Password-456!")
-	if err != nil || resetID != id {
-		t.Fatalf("reset id = %d, err = %v", resetID, err)
+	agent, err := m.ResetPassword(token, "Test-Password-456!")
+	if err != nil || agent.ID != id || agent.Email.String != "session@example.com" {
+		t.Fatalf("reset id = %d, email = %q, err = %v", agent.ID, agent.Email.String, err)
 	}
 	check("Test-Password-456!")
 	if _, err := m.ResetPassword(token, "Test-Password-789!"); err == nil {
@@ -230,5 +230,22 @@ func TestMarkAgentOffline(t *testing.T) {
 				t.Fatalf("status = %q, want %q", status, tc.wantStatus)
 			}
 		})
+	}
+}
+
+func TestSoftDeleteAgent(t *testing.T) {
+	m, db := newTestManager(t)
+	system := insertAgent(t, db, "System", "" /** extID **/)
+	id := insertAgent(t, db, "alex@example.com", "" /** extID **/)
+	for _, wantDeleted := range []bool{true, false} {
+		email, deleted, err := m.SoftDeleteAgent(id)
+		if err != nil || deleted != wantDeleted || email != "alex@example.com" {
+			t.Fatalf("expected deleted=%v, got deleted=%v email=%q err=%v", wantDeleted, deleted, email, err)
+		}
+	}
+	for _, invalid := range []int{system, -1} {
+		if _, _, err := m.SoftDeleteAgent(invalid); err == nil {
+			t.Fatalf("unexpected success deleting agent %d", invalid)
+		}
 	}
 }

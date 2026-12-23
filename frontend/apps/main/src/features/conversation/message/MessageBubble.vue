@@ -117,9 +117,6 @@
                 v-else-if="message.content_type !== 'text' && displayedContent"
                 ref="messageContentEl"
                 @click="onMessageContentClick"
-                :class="{
-                  'email-light-canvas': !isOutgoing && convStore.current?.inbox_channel === 'email'
-                }"
               >
                 <Letter
                   :html="displayedContent"
@@ -335,6 +332,7 @@ import api from '@main/api'
 import { containsQuoteMarkers } from '@shared-ui/utils/quotedContent.js'
 import { getMessageDeliveryStatus } from './messageDeliveryStatus.js'
 import { delayedLoading } from '@main/utils/delayed-loading'
+import { fixUnreadableText } from '@main/utils/email-text-contrast'
 
 const extendedCssProperties = [...allowedCssProperties, 'transform', 'transform-origin']
 // The sanitizer has no strikethrough tag, so these are rewritten to a styled span it keeps.
@@ -375,6 +373,10 @@ const props = defineProps({
     default: false
   },
   groupWithNext: {
+    type: Boolean,
+    default: false
+  },
+  darkMode: {
     type: Boolean,
     default: false
   }
@@ -597,6 +599,23 @@ const onMessageContentClick = (event) => {
   inlineLightboxIndex.value = idx >= 0 ? idx : 0
   inlineLightboxOpen.value = true
 }
+
+// Incoming emails keep their own colors. In dark mode, only text that is unreadable on its background is recolored.
+const recolorsEmailText = computed(
+  () => props.darkMode && !isOutgoing.value && convStore.current?.inbox_channel === 'email'
+)
+let restoreEmailText = () => {}
+watch(
+  [recolorsEmailText, sanitizedContent, messageContentEl],
+  () => {
+    restoreEmailText()
+    restoreEmailText = () => {}
+    if (!recolorsEmailText.value) return
+    if (!messageContentEl.value) return
+    restoreEmailText = fixUnreadableText(messageContentEl.value)
+  },
+  { flush: 'post' }
+)
 
 const showEnvelope = computed(() => {
   return (

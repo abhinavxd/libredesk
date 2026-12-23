@@ -2,11 +2,14 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	"github.com/abhinavxd/libredesk/internal/ai"
 	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
 	"github.com/abhinavxd/libredesk/internal/aiagent"
@@ -174,8 +177,15 @@ func handleUpdateAIConfig(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
+	// A stored key that no longer decrypts must not block replacing it, so a failed read only skips the log entry.
+	before, beforeErr := app.ai.GetProviderConfig(providerType)
 	if err := app.ai.UpdateProviderConfig(providerType, req); err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+	if beforeErr == nil {
+		if after, err := app.ai.GetProviderConfig(providerType); err == nil {
+			logAIProviderChanges(r, providerType, before, after, req.APIKey)
+		}
 	}
 	return r.SendEnvelope(true)
 }
@@ -233,6 +243,17 @@ func handleCreateAITool(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+
+	createdKey := "activityLog.aiToolCreatedWithoutApproval"
+	if tool.RequiresAgentApproval {
+		createdKey = "activityLog.aiToolCreated"
+	}
+	app.activityLog.Record(almodels.AIToolCreated, activityActor(r), almodels.TargetAITool, tool.ID, createdKey,
+		"name", tool.DisplayName,
+		"id", fmt.Sprintf("#%d", tool.ID),
+		"method", tool.Method,
+		"url", activitylog.RedactURL(tool.URL))
+
 	return r.SendEnvelope(tool)
 }
 
@@ -248,21 +269,13 @@ func handleUpdateAITool(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
-	toolInput := req.Tool
-	if req.RequiresAgentApproval == nil {
-		existing, err := app.ai.GetTool(id)
-		if err != nil {
-			return sendErrorEnvelope(r, err)
-		}
-		toolInput.RequiresAgentApproval = existing.RequiresAgentApproval
-	} else {
-		toolInput.RequiresAgentApproval = *req.RequiresAgentApproval
-	}
-	tool, err := app.ai.UpdateTool(id, toolInput)
+	saved, err := app.ai.UpdateTool(id, req.Tool, req.RequiresAgentApproval)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	return r.SendEnvelope(tool)
+
+	logAIToolChanges(r, saved.Before, saved.After, saved.AuthChanged)
+	return r.SendEnvelope(saved.After)
 }
 
 func handleDeleteAITool(r *fastglue.Request) error {
@@ -692,4 +705,68 @@ func agentToolContext(conv *cmodels.Conversation) ai.ToolContext {
 		// own OTP state does not gate an agent-initiated lookup.
 		Verified: func() bool { return true },
 	}
+}
+
+// logAIProviderChanges records provider, endpoint, model and API key changes for one AI provider type.
+func logAIProviderChanges(r *fastglue.Request, providerType string, before, after ai.ProviderConfigView, reqAPIKey string) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.provider"), before.Provider, after.Provider)
+	changes.URL(app.i18n.T("admin.ai.baseUrl"), before.BaseURL, after.BaseURL)
+	changes.Value(app.i18n.T("globals.terms.model"), before.Model, after.Model)
+	changes.SecretChanged(app.i18n.T("globals.terms.apiKey"), aiAPIKeyChanged(reqAPIKey, before.HasAPIKey))
+	changes.Int(app.i18n.T("admin.ai.dimensions"), before.Dimensions, after.Dimensions)
+	changes.Int(app.i18n.T("admin.ai.maxTokens"), before.MaxTokens, after.MaxTokens)
+	changes.Secret(app.i18n.T("admin.ai.instructions"), before.Instructions, after.Instructions)
+	changes.Value(app.i18n.T("admin.ai.reasoningEffort"), before.ReasoningEffort, after.ReasoningEffort)
+	changes.Bool(app.i18n.T("admin.ai.vision"), before.Vision, after.Vision)
+	changes.SecretChanged(app.i18n.T("admin.ai.temperature"), !reflect.DeepEqual(before.Temperature, after.Temperature))
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), before.EmbeddingMaxTokens != after.EmbeddingMaxTokens)
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.AISettingsUpdated, activityActor(r), almodels.TargetAIProvider, 0 /** target_model_id **/, "activityLog.aiProviderUpdated",
+		"providerType", providerType,
+		"changes", changes.String())
+}
+
+// logAIToolChanges records tool edits without exposing authentication headers.
+func logAIToolChanges(r *fastglue.Request, before, after aimodels.Tool, authChanged bool) {
+	var (
+		app     = r.Context.(*App)
+		changes = app.activityLog.NewChanges()
+	)
+	changes.Value(app.i18n.T("globals.terms.name"), before.DisplayName, after.DisplayName)
+	changes.Value(app.i18n.T("admin.ai.tool.method"), before.Method, after.Method)
+	changes.URL(app.i18n.T("globals.terms.url"), before.URL, after.URL)
+	changes.Bool(app.i18n.T("globals.terms.enabled"), before.Enabled, after.Enabled)
+	changes.Bool(app.i18n.T("admin.ai.tool.availableInCopilot"), before.CopilotEnabled, after.CopilotEnabled)
+	changes.Bool(app.i18n.T("admin.ai.tool.availableInGenerateReply"), before.GenerateReplyEnabled, after.GenerateReplyEnabled)
+	changes.Bool(app.i18n.T("admin.ai.tool.requireAgentApproval"), before.RequiresAgentApproval, after.RequiresAgentApproval)
+	changes.Bool(app.i18n.T("admin.ai.tool.requireVerification"), before.RequiresVerification, after.RequiresVerification)
+	changes.SecretChanged(app.i18n.T("globals.terms.credentials"), authChanged)
+	otherChanged := before.Name != after.Name ||
+		before.Description != after.Description ||
+		!jsonEqual(before.Parameters, after.Parameters)
+	changes.SecretChanged(app.i18n.T("activityLog.field.otherSettings"), otherChanged)
+	if changes.Empty() {
+		return
+	}
+	app.activityLog.Record(almodels.AIToolUpdated, activityActor(r), almodels.TargetAITool, after.ID, "activityLog.aiToolUpdated",
+		"name", after.DisplayName,
+		"id", fmt.Sprintf("#%d", after.ID),
+		"changes", changes.String())
+}
+
+// aiAPIKeyChanged reports whether an update replaces or clears the stored API key. A masked key keeps it and a blank key clears it.
+func aiAPIKeyChanged(reqAPIKey string, hadAPIKey bool) bool {
+	if strings.Contains(reqAPIKey, stringutil.PasswordDummy) {
+		return false
+	}
+	if reqAPIKey == "" {
+		return hadAPIKey
+	}
+	return true
 }

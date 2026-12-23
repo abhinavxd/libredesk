@@ -34,7 +34,7 @@ WITH cleared AS (
   UPDATE conversations SET next_sla_deadline_at = NULL
   WHERE sla_policy_id = $1 AND next_sla_deadline_at IS NOT NULL
 )
-DELETE FROM sla_policies WHERE id = $1;
+DELETE FROM sla_policies WHERE id = $1 RETURNING name;
 
 -- name: apply-sla
 -- Swaps a conversation onto a policy in one statement, which is fiddly because the old

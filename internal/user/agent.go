@@ -139,8 +139,8 @@ func (u *Manager) CreateAgent(firstName, lastName, email string, roles []string)
 	return u.Get(id, "", []string{models.UserTypeAgent})
 }
 
-// UpdateAgent updates an agent with individual field parameters
-func (u *Manager) UpdateAgent(id int, firstName, lastName, email string, roles []string, enabled bool, availabilityStatus, newPassword string) error {
+// UpdateAgent returns the saved account fields and role names.
+func (u *Manager) UpdateAgent(id int, firstName, lastName, email string, roles []string, enabled bool, availabilityStatus, newPassword string) (models.User, error) {
 	var (
 		hashedPassword any
 		err            error
@@ -149,12 +149,12 @@ func (u *Manager) UpdateAgent(id int, firstName, lastName, email string, roles [
 	// Set password?
 	if newPassword != "" {
 		if !IsStrongPassword(newPassword) {
-			return envelope.NewError(envelope.InputError, PasswordHint, nil)
+			return models.User{}, envelope.NewError(envelope.InputError, PasswordHint, nil)
 		}
 		hashedPassword, err = bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 		if err != nil {
 			u.lo.Error("error generating bcrypt password", "error", err)
-			return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+			return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 		u.lo.Info("setting new password for user", "user_id", id)
 	}
@@ -166,35 +166,37 @@ func (u *Manager) UpdateAgent(id int, firstName, lastName, email string, roles [
 		availability = null.StringFrom(availabilityStatus)
 	}
 
-	if _, err := u.q.UpdateAgent.Exec(id, firstName, lastName, email, pq.Array(roles), null.String{}, hashedPassword, enabled, availability); err != nil {
+	var updated models.User
+	if err := u.q.UpdateAgent.Get(&updated, id, firstName, lastName, email, pq.Array(roles), null.String{}, hashedPassword, enabled, availability); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
-			return envelope.NewError(envelope.GeneralError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+			return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
 		}
 		u.lo.Error("error updating user", "error", err)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return nil
+	return updated, nil
 }
 
-// SoftDeleteAgent soft deletes an agent by ID.
-func (u *Manager) SoftDeleteAgent(id int) error {
-	// Disallow if user is system user.
+// SoftDeleteAgent returns the agent email and reports only the first deletion so retries can finish cleanup.
+func (u *Manager) SoftDeleteAgent(id int) (string, bool, error) {
 	systemUser, err := u.GetSystemUser()
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if id == systemUser.ID {
-		return envelope.NewError(envelope.InputError, u.i18n.T("user.cannotDeleteSystemUser"), nil)
+		return "", false, envelope.NewError(envelope.InputError, u.i18n.T("user.cannotDeleteSystemUser"), nil)
 	}
-	var deleted int
-	if err := u.q.SoftDeleteAgent.Get(&deleted, id); err != nil {
+
+	var email null.String
+	var deleted bool
+	if err := u.q.SoftDeleteAgent.QueryRow(id).Scan(&email, &deleted); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, envelope.NewError(envelope.NotFoundError, u.i18n.Ts("globals.messages.notFound", "name", u.i18n.T("globals.terms.agent")), nil)
+		}
 		u.lo.Error("error deleting user", "error", err)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return "", false, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if deleted == 0 {
-		return envelope.NewError(envelope.NotFoundError, u.i18n.Ts("globals.messages.notFound", "name", u.i18n.T("globals.terms.agent")), nil)
-	}
-	return nil
+	return email.String, deleted, nil
 }
 
 // MarkInactiveUsersOffline sets users offline if they have been inactive for more than 5 minutes.

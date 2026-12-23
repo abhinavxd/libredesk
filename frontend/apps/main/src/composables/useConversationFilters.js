@@ -32,6 +32,8 @@ export function useConversationFilters () {
         'list': FIELD_OPERATORS.SELECT,
     }
 
+    const dateFilter = (label) => ({ label, type: FIELD_TYPE.DATE, operators: FIELD_OPERATORS.DATE })
+
     const conversationsListFilters = computed(() => ({
         status_id: {
             label: t('globals.terms.status'),
@@ -69,36 +71,20 @@ export function useConversationFilters () {
             operators: FIELD_OPERATORS.MULTI_SELECT,
             entity: 'tag'
         },
-        created_at: {
-            label: t('globals.terms.createdAt'),
-            type: FIELD_TYPE.DATE,
-            operators: FIELD_OPERATORS.DATE
-        },
-        waiting_since: {
-            label: t('globals.terms.waitingSince'),
-            type: FIELD_TYPE.DATE,
-            operators: FIELD_OPERATORS.DATE
-        },
-        snoozed_until: {
-            label: t('globals.terms.snoozedUntil'),
-            type: FIELD_TYPE.DATE,
-            operators: FIELD_OPERATORS.DATE
-        },
-        last_message_at: {
-            label: t('globals.terms.lastMessageAt'),
-            type: FIELD_TYPE.DATE,
-            operators: FIELD_OPERATORS.DATE
-        },
-        last_interaction_at: {
-            label: t('globals.terms.lastInteractionAt'),
-            type: FIELD_TYPE.DATE,
-            operators: FIELD_OPERATORS.DATE
-        },
-        next_sla_deadline_at: {
-            label: t('globals.terms.nextSlaDeadline'),
-            type: FIELD_TYPE.DATE,
-            operators: FIELD_OPERATORS.DATE
-        },
+        created_at: dateFilter(t('globals.terms.createdAt')),
+        waiting_since: dateFilter(t('globals.terms.waitingSince')),
+        snoozed_until: dateFilter(t('globals.terms.snoozedUntil')),
+        last_message_at: dateFilter(t('globals.terms.lastMessageAt')),
+        last_interaction_at: dateFilter(t('globals.terms.lastInteractionAt')),
+        last_incoming_at: dateFilter(t('globals.terms.lastCustomerMessageAt')),
+        first_reply_at: dateFilter(t('globals.terms.firstReplyAt')),
+        last_resolved_at: dateFilter(t('globals.terms.lastResolvedAt')),
+        last_ai_handoff_at: dateFilter(t('globals.terms.lastAiHandoffAt')),
+        csat_responded_at: dateFilter(t('globals.terms.csatSubmittedAt')),
+        next_sla_deadline_at: dateFilter(t('globals.terms.nextSlaDeadline')),
+        first_response_breached_at: dateFilter(t('globals.terms.firstResponseSlaBreach')),
+        next_response_breached_at: dateFilter(t('globals.terms.nextResponseSlaBreach')),
+        resolution_breached_at: dateFilter(t('globals.terms.resolutionSlaBreach')),
         email: {
             label: t('globals.terms.contactEmail'),
             type: FIELD_TYPE.TEXT,

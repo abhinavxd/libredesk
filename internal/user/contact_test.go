@@ -650,6 +650,16 @@ func TestContactWebhooks(t *testing.T) {
 	resolve(t, u, reused, models.ContactReuse)
 	webhooks.events = nil
 
+	setEnabled := func(enabled, wantChanged bool) error {
+		t.Helper()
+		changed, err := u.ToggleEnabled(email.ID, models.UserTypeContact, enabled)
+		if err == nil && changed != wantChanged {
+			t.Errorf("enabled=%v: changed=%v, want %v", enabled, changed, wantChanged)
+		}
+		return err
+	}
+
+	at := time.Now().Truncate(time.Second)
 	var whatsApp, visitor, merging int
 	for _, tt := range []struct {
 		name string
@@ -711,9 +721,9 @@ func TestContactWebhooks(t *testing.T) {
 		}, nil},
 		{"agent avatar", func() error { return u.UpdateAvatar(agent, "/uploads/a") }, nil},
 		{"contact avatar", func() error { return u.UpdateAvatar(email.ID, "/uploads/a") }, []string{"contact.updated"}},
-		{"blocked", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, false) }, []string{"contact.blocked blocked=true"}},
-		{"blocked again", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, false) }, nil},
-		{"unblocked", func() error { return u.ToggleEnabled(email.ID, models.UserTypeContact, true) }, []string{"contact.blocked blocked=false"}},
+		{"blocked", func() error { return setEnabled(false /** enabled **/, true /** wantChanged **/) }, []string{"contact.blocked blocked=true"}},
+		{"blocked again", func() error { return setEnabled(false /** enabled **/, false /** wantChanged **/) }, nil},
+		{"unblocked", func() error { return setEnabled(true /** enabled **/, true /** wantChanged **/) }, []string{"contact.blocked blocked=false"}},
 		{"new WhatsApp sender", func() error {
 			var err error
 			whatsApp, err = u.UpsertContactByChannelIdentity("whatsapp", "15550001", "Wes", "" /** lastName **/, time.Now())
@@ -729,6 +739,18 @@ func TestContactWebhooks(t *testing.T) {
 		{"WhatsApp name same as the default", func() error {
 			return u.UpdateContactNameIfDefault(whatsApp, "Contact", "" /** lastName **/, "Contact")
 		}, nil},
+		{"first WhatsApp username without a phone", func() error {
+			return u.UpdateChannelUsername(whatsApp, "whatsapp", "wes", at)
+		}, []string{"contact.updated"}},
+		{"same username seen later", func() error {
+			return u.UpdateChannelUsername(whatsApp, "whatsapp", "wes", at.Add(2*time.Minute))
+		}, nil},
+		{"older username arrives late", func() error {
+			return u.UpdateChannelUsername(whatsApp, "whatsapp", "old", at.Add(time.Minute))
+		}, nil},
+		{"WhatsApp username changed", func() error {
+			return u.UpdateChannelUsername(whatsApp, "whatsapp", "wes_new", at.Add(3*time.Minute))
+		}, []string{"contact.updated"}},
 		{"phone filled in", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550001", "" /** countryCode **/) }, []string{"contact.updated"}},
 		{"phone already set", func() error { return u.SetContactPhoneIfMissing(whatsApp, "15550002", "" /** countryCode **/) }, nil},
 		{"chat visitor", func() error {

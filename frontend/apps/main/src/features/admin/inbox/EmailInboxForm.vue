@@ -980,22 +980,11 @@
 
           <li class="space-y-1.5">
             <p>{{ $t('admin.inbox.oauth.step2AddCallback') }}</p>
-            <div class="flex items-center gap-2">
-              <Input
-                :aria-label="$t('admin.inbox.oauth.step2AddCallback')"
-                :model-value="callbackUrl"
-                readonly
-                class="font-mono text-xs"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                @click="copyToClipboard(callbackUrl)"
-              >
-                {{ $t('globals.terms.copy') }}
-              </Button>
-            </div>
+            <CopyInput
+              :aria-label="$t('admin.inbox.oauth.step2AddCallback')"
+              :model-value="callbackUrl"
+              class="font-mono text-xs"
+            />
           </li>
 
           <li>{{ $t('admin.inbox.oauth.step3EnterCredentials') }}</li>
@@ -1065,6 +1054,7 @@ import {
   FormMessage,
   FormDescription
 } from '@shared-ui/components/ui/form/index.js'
+import CopyInput from '@/components/CopyInput.vue'
 import { Input } from '@shared-ui/components/ui/input/index.js'
 import {
   TagsInput,
@@ -1456,20 +1446,6 @@ const submitOAuthCredentials = async () => {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
       description: handleHTTPError(error).message
-    })
-  }
-}
-
-const copyToClipboard = async (text) => {
-  try {
-    await navigator.clipboard.writeText(text)
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      description: t('globals.messages.copied')
-    })
-  } catch (error) {
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      variant: 'destructive',
-      description: t('globals.messages.somethingWentWrong')
     })
   }
 }

@@ -1,10 +1,13 @@
 package stringutil
 
 import (
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
 )
+
+var displayStyle = regexp.MustCompile(`(?i)(?:^|;)\s*display\s*:\s*([^;!]+)(!\s*important)?`)
 
 // prepareHTMLForEmbedding rewrites structural markup (tables, link hrefs) into text that survives flattening.
 func prepareHTMLForEmbedding(htmlContent string) string {
@@ -14,12 +17,59 @@ func prepareHTMLForEmbedding(htmlContent string) string {
 	}
 	inlineAnchorMarkdown(doc)
 	flattenTables(doc)
+	unwrapInlineFormatting(doc)
 
 	var b strings.Builder
 	if err := html.Render(&b, doc); err != nil {
 		return htmlContent
 	}
 	return b.String()
+}
+
+// inlineDisplay takes the last display declaration, giving priority to important declarations.
+func inlineDisplay(n *html.Node) string {
+	var display string
+	important := false
+	for _, match := range displayStyle.FindAllStringSubmatch(attrValue(n, "style"), -1) {
+		if important && match[2] == "" {
+			continue
+		}
+		display = strings.ToLower(strings.TrimSpace(match[1]))
+		important = match[2] != ""
+	}
+	return display
+}
+
+// unwrapInlineFormatting prevents the text converter from adding periods after bold labels and spaces between highlighted tokens.
+func unwrapInlineFormatting(n *html.Node) {
+	layout := inlineDisplay(n)
+	separateChildren := layout == "flex" || layout == "grid" || layout == "inline-flex" || layout == "inline-grid"
+	var next *html.Node
+	for child := n.FirstChild; child != nil; child = next {
+		next = child.NextSibling
+		if child.Type != html.ElementNode || nonContentElements[child.Data] {
+			continue
+		}
+		unwrapInlineFormatting(child)
+		switch child.Data {
+		case "b", "strong", "span", "em", "i":
+			// Only merge plain inline text outside flex and grid layouts.
+			if separateChildren {
+				continue
+			}
+			switch inlineDisplay(child) {
+			case "", "inline", "contents":
+			default:
+				continue
+			}
+			for child.FirstChild != nil {
+				part := child.FirstChild
+				child.RemoveChild(part)
+				n.InsertBefore(part, child)
+			}
+			n.RemoveChild(child)
+		}
+	}
 }
 
 // flattenTables turns each table into a <pre> of one header-labelled line per row, which also keeps it unsplittable.

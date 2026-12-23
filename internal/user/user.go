@@ -385,25 +385,25 @@ func (u *Manager) SetResetPasswordToken(id int) (string, error) {
 	return token, nil
 }
 
-// ResetPassword sets a password for a given user's reset password token and returns the user ID.
-func (u *Manager) ResetPassword(token, password string) (int, error) {
+// ResetPassword sets a password for a given user's reset password token and returns the saved user ID and email.
+func (u *Manager) ResetPassword(token, password string) (models.User, error) {
 	if !IsStrongPassword(password) {
-		return 0, envelope.NewError(envelope.InputError, "Password is not strong enough, "+PasswordHint, nil)
+		return models.User{}, envelope.NewError(envelope.InputError, "Password is not strong enough, "+PasswordHint, nil)
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		u.lo.Error("error generating bcrypt password", "error", err)
-		return 0, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	var id int
-	if err := u.q.SetPassword.Get(&id, passwordHash, token); err != nil {
+	var agent models.User
+	if err := u.q.SetPassword.Get(&agent, passwordHash, token); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, envelope.NewError(envelope.InputError, u.i18n.T("user.resetPasswordTokenExpired"), nil)
+			return models.User{}, envelope.NewError(envelope.InputError, u.i18n.T("user.resetPasswordTokenExpired"), nil)
 		}
 		u.lo.Error("error setting new password", "error", err)
-		return 0, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return id, nil
+	return agent, nil
 }
 
 // UpdateAvailability updates the availability status of an user.
@@ -495,17 +495,18 @@ func (u *Manager) RemoveCustomAttribute(id int, key string) error {
 	return nil
 }
 
-// ToggleEnabled toggles the enabled status of an user.
-func (u *Manager) ToggleEnabled(id int, typ string, enabled bool) error {
+// ToggleEnabled reports whether the user changed state.
+func (u *Manager) ToggleEnabled(id int, typ string, enabled bool) (bool, error) {
 	res, err := u.q.ToggleEnable.Exec(id, typ, enabled)
 	if err != nil {
 		u.lo.Error("error toggling user enabled status", "error", err)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return false, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if rows, _ := res.RowsAffected(); rows > 0 {
+	rows, _ := res.RowsAffected()
+	if rows > 0 {
 		u.SendContactWebhook(wmodels.EventContactBlocked, id)
 	}
-	return nil
+	return rows > 0, nil
 }
 
 // GenerateAPIKey generates a new API key and secret for a user
@@ -568,13 +569,15 @@ func (u *Manager) ValidateAPIKey(apiKey, apiSecret string) (models.User, error) 
 	return user, nil
 }
 
-// RevokeAPIKey deactivates the API key for a user
-func (u *Manager) RevokeAPIKey(userID int) error {
-	if _, err := u.q.RevokeAPIKey.Exec(userID); err != nil {
+// RevokeAPIKey reports whether an existing API key was revoked.
+func (u *Manager) RevokeAPIKey(userID int) (bool, error) {
+	res, err := u.q.RevokeAPIKey.Exec(userID)
+	if err != nil {
 		u.lo.Error("error revoking API key", "error", err, "user_id", userID)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return false, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return nil
+	rows, _ := res.RowsAffected()
+	return rows > 0, nil
 }
 
 // MergeVisitorToContact reports whether an active visitor was merged into the contact.
@@ -626,7 +629,7 @@ func (u *Manager) GetUserIDsByRole(roleID int) ([]int, error) {
 	return ids, nil
 }
 
-// ChangeSystemUserPassword updates the system user's password with a newly prompted one.
+// ChangeSystemUserPassword sets a newly prompted password for the System user and removes its two-factor authentication.
 func ChangeSystemUserPassword(ctx context.Context, db *sqlx.DB) (int, error) {
 	// Prompt for password and get hashed password
 	hashedPassword, err := promptAndHashPassword(ctx)
@@ -720,9 +723,16 @@ func promptAndHashPassword(ctx context.Context) ([]byte, error) {
 }
 
 // updateSystemUserPassword updates the password of the system user in the database.
+// updateSystemUserPassword sets the System user's password and removes its authenticator, so an operator with server access can always recover the account.
 func updateSystemUserPassword(db *sqlx.DB, hashedPassword []byte) (int, error) {
 	var id int
-	err := db.Get(&id, `UPDATE users SET password = $1 WHERE email = $2 RETURNING id`, hashedPassword, models.SystemUserEmail)
+	err := db.Get(&id, `
+		WITH sys AS (
+			UPDATE users SET password = $1 WHERE email = $2 RETURNING id
+		), cleared AS (
+			DELETE FROM user_two_factor WHERE user_id IN (SELECT id FROM sys)
+		)
+		SELECT id FROM sys`, hashedPassword, models.SystemUserEmail)
 	if err != nil {
 		return 0, fmt.Errorf("failed to update system user password: %v", err)
 	}
@@ -741,7 +751,7 @@ func (u *Manager) makeUserListQuery(page, pageSize int, userTypes []string, orde
 	}, filtersJSON, dbutil.AllowedFields{
 		"users": {"email", "phone_number", "created_at", "updated_at"},
 	}, dbutil.FieldRenderers{
-		"users": {"full_name": renderUserFullNameFilter},
+		"users": {"full_name": {Render: renderUserFullNameFilter}},
 	})
 }
 
