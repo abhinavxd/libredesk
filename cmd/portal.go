@@ -284,7 +284,7 @@ func handlePortalTickets(r *fastglue.Request) error {
 		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
 		lcl       = portalI18n(app, r)
 		filter    = string(r.RequestCtx.QueryArgs().Peek("status"))
-		query     = strings.TrimSpace(string(r.RequestCtx.QueryArgs().Peek("q")))
+		query     = strings.TrimSpace(stringutil.SanitizeUTF8(string(r.RequestCtx.QueryArgs().Peek("q"))))
 		page, _   = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page")))
 	)
 	if filter != "open" && filter != "resolved" {
@@ -294,7 +294,7 @@ func handlePortalTickets(r *fastglue.Request) error {
 		page = 1
 	}
 
-	conversations, total, err := app.conversation.GetContactPortalConversations(contactID, filter, strings.TrimPrefix(query, "#"), page, portalTicketsPageSize)
+	conversations, total, err := app.conversation.GetContactPortalConversations(contactID, filter, strings.TrimSpace(strings.TrimPrefix(query, "#")), page, portalTicketsPageSize)
 	if err != nil {
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
