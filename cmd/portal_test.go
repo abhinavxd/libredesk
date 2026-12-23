@@ -378,12 +378,12 @@ func TestPortalOIDCVerifiedLogin(t *testing.T) {
 				token = string(c.Value())
 			}
 		})
-		contactID, _, err := loadPortalSession(f.app, token)
+		session, err := loadPortalSession(f.app, token)
 		if err != nil {
 			t.Fatalf("no usable session cookie: %v", err)
 		}
 		var email, userType string
-		if err := f.db.QueryRow(`SELECT email, type FROM users WHERE id = $1`, contactID).Scan(&email, &userType); err != nil || email != "customer@example.com" || userType != "contact" {
+		if err := f.db.QueryRow(`SELECT email, type FROM users WHERE id = $1`, session.ContactID).Scan(&email, &userType); err != nil || email != "customer@example.com" || userType != "contact" {
 			t.Fatalf("session user = %q %q, %v", email, userType, err)
 		}
 		if via := f.mr.HGet(portalSessionPrefix+token, "via"); via != portalViaOIDC {
@@ -517,16 +517,22 @@ func TestPortalOTPCheckScript(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	const key = portalOTPPrefix + "jane@example.com"
+	const (
+		key       = portalOTPPrefix + "jane@example.com"
+		resendKey = portalOTPResendPrefix + "jane@example.com"
+	)
 	pending := func(t *testing.T, raw string) {
 		t.Helper()
 		if err := rd.Set(t.Context(), key, raw, portalOTPTTL).Err(); err != nil {
 			t.Fatal(err)
 		}
+		if err := rd.Set(t.Context(), resendKey, "reservation", portalOTPTTL).Err(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	check := func(t *testing.T, code string) int {
 		t.Helper()
-		res, err := checkPortalOTPScript.Run(t.Context(), rd, []string{key}, code, portalOTPMaxAttempts).Int()
+		res, err := checkPortalOTPScript.Run(t.Context(), rd, []string{key, resendKey}, code, portalOTPMaxAttempts).Int()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -537,6 +543,9 @@ func TestPortalOTPCheckScript(t *testing.T) {
 		pending(t, `{"code":"123456"}`)
 		if check(t, "123456") != 1 {
 			t.Fatal("correct code rejected")
+		}
+		if mr.Exists(resendKey) {
+			t.Fatal("used code still blocks the next send")
 		}
 		if check(t, "123456") != 0 {
 			t.Fatal("code accepted a second time")
@@ -553,9 +562,15 @@ func TestPortalOTPCheckScript(t *testing.T) {
 			if ttl := mr.TTL(key); ttl <= 0 || ttl > portalOTPTTL-time.Minute {
 				t.Fatalf("wrong guess %d reset or dropped the expiry: %v", i, ttl)
 			}
+			if !mr.Exists(resendKey) {
+				t.Fatalf("wrong guess %d dropped the resend throttle of a live code", i)
+			}
 		}
 		if check(t, "000000") != 0 || mr.Exists(key) {
 			t.Fatal("code survived the last allowed wrong guess")
+		}
+		if mr.Exists(resendKey) {
+			t.Fatal("code rejected at the attempt cap still blocks the next send")
 		}
 		if check(t, "123456") != 0 {
 			t.Fatal("correct code accepted after the attempt cap")
@@ -578,35 +593,35 @@ func TestPortalSessionLifecycle(t *testing.T) {
 	t.Cleanup(func() { rd.Close() })
 	app := &App{redis: rd}
 
-	token, err := createPortalSession(app, 42, portalViaCode)
+	token, err := createPortalSession(app, 42, "" /** email **/, portalViaCode)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := createPortalSession(app, 43, portalViaOIDC)
+	other, err := createPortalSession(app, 43, "" /** email **/, portalViaOIDC)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if contactID, _, err := loadPortalSession(app, token); err != nil || contactID != 42 {
-		t.Fatalf("loadPortalSession = (%d, %v)", contactID, err)
+	if session, err := loadPortalSession(app, token); err != nil || session.ContactID != 42 {
+		t.Fatalf("loadPortalSession = (%d, %v)", session.ContactID, err)
 	}
 
 	// Each load restarts the 30 day expiry, so an active customer stays signed in.
 	mr.FastForward(portalSessionTTL - time.Hour)
-	if _, _, err := loadPortalSession(app, token); err != nil {
+	if _, err := loadPortalSession(app, token); err != nil {
 		t.Fatalf("active session expired: %v", err)
 	}
 	mr.FastForward(2 * time.Hour)
-	if _, _, err := loadPortalSession(app, token); err != nil {
+	if _, err := loadPortalSession(app, token); err != nil {
 		t.Fatalf("session did not slide: %v", err)
 	}
-	if _, _, err := loadPortalSession(app, other); err == nil {
+	if _, err := loadPortalSession(app, other); err == nil {
 		t.Fatal("idle session outlived its expiry")
 	}
 
 	if err := deletePortalSession(app, token); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := loadPortalSession(app, token); err == nil {
+	if _, err := loadPortalSession(app, token); err == nil {
 		t.Fatal("deleted session still loads")
 	}
 }
@@ -637,15 +652,15 @@ func TestPortalPageAuth(t *testing.T) {
 	}
 	session := func(t *testing.T, userID int) (string, string) {
 		t.Helper()
-		token, err := createPortalSession(app, userID, portalViaCode)
+		token, err := createPortalSession(app, userID, "" /** email **/, portalViaCode)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, csrf, err := loadPortalSession(app, token)
+		stored, err := loadPortalSession(app, token)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return token, csrf
+		return token, stored.CSRF
 	}
 	serve := func(t *testing.T, method, uri, token string, csrf *string) (*fastglue.Request, bool) {
 		t.Helper()
@@ -732,6 +747,16 @@ func TestPortalPageAuth(t *testing.T) {
 		})
 	}
 
+	t.Run("email changed since login", func(t *testing.T) {
+		stale, _ := session(t, contactID)
+		db.MustExec(`UPDATE users SET email = 'new@example.com' WHERE id = $1`, contactID)
+		defer db.MustExec(`UPDATE users SET email = NULL WHERE id = $1`, contactID)
+		r, called := serve(t, "GET", "/portal", stale, nil)
+		if called || !strings.HasSuffix(location(r), "/portal/login") || mr.Exists(portalSessionPrefix+stale) {
+			t.Fatalf("old login still works: called=%v location=%q", called, location(r))
+		}
+	})
+
 	t.Run("portal disabled", func(t *testing.T) {
 		app.consts.Store(&constants{PortalEnabled: false})
 		r, called := serve(t, "GET", "/portal", token, nil)
@@ -748,7 +773,7 @@ func TestPortalGuestPageCSRF(t *testing.T) {
 	lo := logf.New(logf.Opts{})
 	app := &App{redis: rd, lo: &lo}
 	app.consts.Store(&constants{PortalEnabled: true})
-	live, err := createPortalSession(app, 7, portalViaCode)
+	live, err := createPortalSession(app, 7, "" /** email **/, portalViaCode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -931,11 +956,11 @@ func TestPortalLogoutRevokesOnlyOwnedWidgetCredentials(t *testing.T) {
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
 	app := &App{redis: rd}
-	token, err := createPortalSession(app, 7, portalViaCode)
+	token, err := createPortalSession(app, 7, "" /** email **/, portalViaCode)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := createPortalSession(app, 7, portalViaCode)
+	other, err := createPortalSession(app, 7, "" /** email **/, portalViaCode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1054,7 +1079,7 @@ func TestPortalWidgetCredentialLookupFailureKeepsRevocationIndex(t *testing.T) {
 	rd.AddHook(hook)
 	app := &App{user: users, inbox: inboxes, helpcenter: hc, redis: rd, lo: &lo}
 	app.consts.Store(&constants{PortalHelpCenterID: 1})
-	portalToken, err := createPortalSession(app, contact, portalViaCode)
+	portalToken, err := createPortalSession(app, contact, "customer@example.test", portalViaCode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1083,6 +1108,10 @@ func TestPortalWidgetCredentialLookupFailureKeepsRevocationIndex(t *testing.T) {
 	replacement := portalWidgetSessionToken(app, portalToken)
 	if replacement == "" || replacement == original {
 		t.Fatal("confirmed expiry did not regenerate a credential")
+	}
+	db.MustExec(`UPDATE users SET email = 'new@example.test' WHERE id = $1`, contact)
+	if got := portalWidgetSessionToken(app, portalToken); got != "" {
+		t.Fatal("login from before the email change still gets a chat session")
 	}
 	if err := deletePortalSession(app, portalToken); err != nil {
 		t.Fatal(err)

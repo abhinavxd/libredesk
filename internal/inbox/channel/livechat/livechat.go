@@ -429,7 +429,7 @@ func (c Config) ResolveHandoffForm(conv models.Conversation, getAttribute func(i
 			}
 		} else {
 			attr, err := getAttribute(field.CustomAttributeID)
-			if err != nil {
+			if err != nil || !attr.CustomerWritable || attr.Key != field.Key {
 				continue
 			}
 			field.Label, field.Type = attr.Name, attr.DataType

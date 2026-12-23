@@ -122,9 +122,7 @@ func (m *Manager) GetForCustomer(id int) (models.Form, error) {
 	}
 	m.decodeFields(&form)
 	for i, f := range form.Fields {
-		if options, ok := normalizeOptions(f.Options); ok {
-			form.Fields[i].Options = options
-		}
+		form.Fields[i].Options, _ = normalizeOptions(f.Options)
 	}
 	return form, nil
 }
@@ -245,17 +243,19 @@ func RenderHeaderBlock(lines [][2]string) string {
 	return b.String()
 }
 
-// normalizeOptions trims each choice and drops repeats, reporting false when a choice is blank, since submitted answers are trimmed before matching.
+// normalizeOptions trims each choice and drops blanks and repeats, reporting false when a choice was blank, since submitted answers are trimmed before matching.
 func normalizeOptions(options []string) ([]string, bool) {
 	out := make([]string, 0, len(options))
+	ok := true
 	for _, o := range options {
 		o = strings.TrimSpace(o)
 		if o == "" {
-			return nil, false
+			ok = false
+			continue
 		}
 		if !slices.Contains(out, o) {
 			out = append(out, o)
 		}
 	}
-	return out, true
+	return out, ok
 }

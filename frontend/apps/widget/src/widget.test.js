@@ -256,11 +256,10 @@ describe('portal session lookup', () => {
     widget.postToIframe.mockClear()
     response.resolve({ ok: true, json: async () => ({ data: { session_token: 'portal-token' } }) })
     await pending
+    expect(writeCookie).not.toHaveBeenCalled()
     if (action === 'unchanged') {
-      expect(writeCookie).toHaveBeenCalledWith(widget.getCookieName('session'), 'portal-token')
       expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: 'portal-token' }))
     } else {
-      expect(writeCookie).not.toHaveBeenCalled()
       expect(widget.postToIframe).not.toHaveBeenCalled()
     }
   })

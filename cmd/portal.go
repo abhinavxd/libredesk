@@ -104,7 +104,7 @@ var portalQuoteMarkers = []string{
 	"gmail_quote_container",
 }
 
-// checkPortalOTPScript matches the pending code, deleting it on match, expiry corruption, or the attempt cap.
+// checkPortalOTPScript matches the pending code, deleting it with its resend reservation on match, corruption or the attempt cap, so the next request sends a new code.
 var checkPortalOTPScript = redis.NewScript(`
 local raw = redis.call('GET', KEYS[1])
 if not raw then
@@ -112,16 +112,16 @@ if not raw then
 end
 local ok, p = pcall(cjson.decode, raw)
 if not ok or type(p) ~= 'table' or type(p.code) ~= 'string' or p.code == '' then
-	redis.call('DEL', KEYS[1])
+	redis.call('DEL', KEYS[1], KEYS[2])
 	return 0
 end
 if p.code == ARGV[1] then
-	redis.call('DEL', KEYS[1])
+	redis.call('DEL', KEYS[1], KEYS[2])
 	return 1
 end
 p.attempts = (p.attempts or 0) + 1
 if p.attempts >= tonumber(ARGV[2]) then
-	redis.call('DEL', KEYS[1])
+	redis.call('DEL', KEYS[1], KEYS[2])
 else
 	redis.call('SET', KEYS[1], cjson.encode(p), 'KEEPTTL')
 end
@@ -169,6 +169,13 @@ type portalLanguage struct {
 	Path string
 }
 
+// portalSession is a stored login. Email is the contact's address at login, so a later change ends the session.
+type portalSession struct {
+	ContactID int
+	Email     string
+	CSRF      string
+}
+
 // portalFieldView is one portal ticket form field rendered with the answer already submitted for it.
 type portalFieldView struct {
 	pfmodels.Field
@@ -214,23 +221,23 @@ func portalPage(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler
 		}
 
 		token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie))
-		contactID, csrf, err := loadPortalSession(app, token)
+		session, err := loadPortalSession(app, token)
 		if err != nil {
 			return redirectPortalLoginReturn(r)
 		}
 
-		u, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+		u, err := app.user.Get(session.ContactID, "", []string{umodels.UserTypeContact})
 		if e, ok := errors.AsType[envelope.Error](err); ok && e.ErrorType != envelope.NotFoundError {
 			return renderPortalError(r, fasthttp.StatusInternalServerError)
 		}
-		if err != nil || !u.Enabled {
+		if err != nil || !u.Enabled || u.Email.String != session.Email {
 			deletePortalSession(app, token)
 			clearPortalSessionCookie(r)
 			return redirectPortalLoginReturn(r)
 		}
 
 		if r.RequestCtx.IsPost() {
-			if string(r.RequestCtx.FormValue("csrf")) != csrf {
+			if string(r.RequestCtx.FormValue("csrf")) != session.CSRF {
 				return redirectPortalLogin(r)
 			}
 		} else {
@@ -238,8 +245,8 @@ func portalPage(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler
 			setPortalCookie(r, portalSessionCookie, token, "/", portalSessionTTL)
 		}
 
-		r.RequestCtx.SetUserValue(ctxPortalContactID, contactID)
-		r.RequestCtx.SetUserValue(ctxPortalCSRF, csrf)
+		r.RequestCtx.SetUserValue(ctxPortalContactID, session.ContactID)
+		r.RequestCtx.SetUserValue(ctxPortalCSRF, session.CSRF)
 		return handler(r)
 	}
 }
@@ -254,7 +261,7 @@ func portalGuestPage(handler fastglue.FastRequestHandler) fastglue.FastRequestHa
 		}
 		token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie))
 		if token != "" {
-			if _, _, err := loadPortalSession(app, token); err == nil && r.RequestCtx.IsGet() {
+			if _, err := loadPortalSession(app, token); err == nil && r.RequestCtx.IsGet() {
 				return r.RedirectURI("/portal", fasthttp.StatusFound, nil, "")
 			}
 		}
@@ -753,7 +760,7 @@ func handlePortalVerifyCode(r *fastglue.Request) error {
 		return redirectPortalLogin(r)
 	}
 
-	res, err := checkPortalOTPScript.Run(ctx, app.redis, []string{portalOTPPrefix + email}, code, portalOTPMaxAttempts).Int()
+	res, err := checkPortalOTPScript.Run(ctx, app.redis, []string{portalOTPPrefix + email, portalOTPResendPrefix + email}, code, portalOTPMaxAttempts).Int()
 	if err != nil {
 		app.lo.Error("error checking portal otp", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
@@ -967,12 +974,12 @@ func startPortalSession(r *fastglue.Request, email, via, returnTo string) error 
 		return redirectPortalLoginError(r, "disabled")
 	}
 
-	return finishPortalLogin(r, user.ID, returnTo, via)
+	return finishPortalLogin(r, u, returnTo, via)
 }
 
-func finishPortalLogin(r *fastglue.Request, contactID int, returnTo, via string) error {
+func finishPortalLogin(r *fastglue.Request, contact umodels.User, returnTo, via string) error {
 	app := r.Context.(*App)
-	token, err := createPortalSession(app, contactID, via)
+	token, err := createPortalSession(app, contact.ID, contact.Email.String, via)
 	if err != nil {
 		app.lo.Error("error creating portal session", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
@@ -980,7 +987,7 @@ func finishPortalLogin(r *fastglue.Request, contactID int, returnTo, via string)
 	// A same-name cookie left at /portal is more specific than the one below and would win the lookup.
 	clearPortalCookie(r, portalSessionCookie, "/portal")
 	setPortalCookie(r, portalSessionCookie, token, "/", portalSessionTTL)
-	app.lo.Info("portal login successful", "contact_id", contactID)
+	app.lo.Info("portal login successful", "contact_id", contact.ID)
 	return r.Redirect(returnTo, fasthttp.StatusSeeOther, nil, "")
 }
 
@@ -1691,12 +1698,12 @@ func portalLivechatInboxUUID(app *App) string {
 func portalWidgetSessionToken(app *App, portalToken string) string {
 	app.portalSessionsMu.Lock()
 	defer app.portalSessionsMu.Unlock()
-	contactID, _, err := loadPortalSession(app, portalToken)
+	session, err := loadPortalSession(app, portalToken)
 	if err != nil {
 		return ""
 	}
-	u, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
-	if err != nil || !u.Enabled {
+	u, err := app.user.Get(session.ContactID, "", []string{umodels.UserTypeContact})
+	if err != nil || !u.Enabled || u.Email.String != session.Email {
 		return ""
 	}
 	inboxRecord, ok := portalLivechatInbox(app)
@@ -1724,9 +1731,9 @@ func portalWidgetSessionToken(app *App, portalToken string) string {
 		}
 		deleteSessionToken(app, existing)
 	}
-	token, err := generateSessionToken(app, contactID, inboxRecord.ID, u.ExternalUserID.String, getSessionDuration(config))
+	token, err := generateSessionToken(app, u.ID, inboxRecord.ID, u.ExternalUserID.String, getSessionDuration(config))
 	if err != nil {
-		app.lo.Error("error creating portal widget session", "contact_id", contactID, "error", err)
+		app.lo.Error("error creating portal widget session", "contact_id", u.ID, "error", err)
 		return ""
 	}
 	pipe := app.redis.Pipeline()
@@ -1782,7 +1789,7 @@ func redirectPortalLoginError(r *fastglue.Request, code string) error {
 }
 
 // createPortalSession stores a new session token in Redis and returns it.
-func createPortalSession(app *App, userID int, via string) (string, error) {
+func createPortalSession(app *App, userID int, email, via string) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("generating portal session token: %w", err)
@@ -1796,7 +1803,7 @@ func createPortalSession(app *App, userID int, via string) (string, error) {
 
 	ctx := context.Background()
 	pipe := app.redis.Pipeline()
-	pipe.HSet(ctx, portalSessionPrefix+token, map[string]any{"user_id": strconv.Itoa(userID), "csrf": csrf, "via": via})
+	pipe.HSet(ctx, portalSessionPrefix+token, map[string]any{"user_id": strconv.Itoa(userID), "email": email, "csrf": csrf, "via": via})
 	pipe.Expire(ctx, portalSessionPrefix+token, portalSessionTTL)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return "", fmt.Errorf("storing portal session: %w", err)
@@ -1804,22 +1811,22 @@ func createPortalSession(app *App, userID int, via string) (string, error) {
 	return token, nil
 }
 
-// loadPortalSession returns the session's contact ID and CSRF token, sliding the TTL.
-func loadPortalSession(app *App, token string) (int, string, error) {
+// loadPortalSession returns the stored session, sliding the TTL.
+func loadPortalSession(app *App, token string) (portalSession, error) {
 	if token == "" {
-		return 0, "", fmt.Errorf("no portal session token")
+		return portalSession{}, fmt.Errorf("no portal session token")
 	}
 	ctx := context.Background()
 	data, err := app.redis.HGetAll(ctx, portalSessionPrefix+token).Result()
 	if err != nil {
-		return 0, "", fmt.Errorf("looking up portal session: %w", err)
+		return portalSession{}, fmt.Errorf("looking up portal session: %w", err)
 	}
 	userID, _ := strconv.Atoi(data["user_id"])
 	if userID <= 0 {
-		return 0, "", fmt.Errorf("portal session not found or expired")
+		return portalSession{}, fmt.Errorf("portal session not found or expired")
 	}
 	app.redis.Expire(ctx, portalSessionPrefix+token, portalSessionTTL)
-	return userID, data["csrf"], nil
+	return portalSession{ContactID: userID, Email: data["email"], CSRF: data["csrf"]}, nil
 }
 
 // deletePortalSession revokes the portal and every widget credential issued by that session.

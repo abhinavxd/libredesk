@@ -618,9 +618,8 @@
 
         // With sessionPath set, resolveSessionToken returns the portal contact's token, the visitor's own token when nobody is signed in to the portal, or null when the lookup fails.
         resolveSessionToken (generation, visitorToken) {
-            var cookieToken = this.getCookie(this.getCookieName('session'));
             if (!this.config.sessionPath) {
-                return Promise.resolve(cookieToken);
+                return Promise.resolve(this.getCookie(this.getCookieName('session')));
             }
             var self = this;
             var timer;
@@ -636,10 +635,8 @@
                 .then(function (resp) { return resp.ok ? resp.json() : null; })
                 .then(function (body) {
                     if (generation !== self.identityGeneration || signal.aborted || !body || !body.data) return null;
-                    var token = body.data.session_token;
-                    if (!token) return visitorToken || '';
-                    self.setCookie(self.getCookieName('session'), token);
-                    return token;
+                    // Kept out of the session cookie, which every subdomain can read.
+                    return body.data.session_token || visitorToken || '';
                 })
                 .catch(function () { return null; })
                 .finally(function () { clearTimeout(timer); });

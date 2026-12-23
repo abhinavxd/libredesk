@@ -64,7 +64,7 @@ func TestGetForCustomerUsesCurrentListChoices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.MustExec(`UPDATE custom_attribute_definitions SET values = '{Pro," Enterprise "}' WHERE key = 'plan'`)
+	db.MustExec(`UPDATE custom_attribute_definitions SET values = '{Pro," Enterprise "," "}' WHERE key = 'plan'`)
 	customer, err := m.GetForCustomer(form.ID)
 	if err != nil || len(customer.Fields) != 2 {
 		t.Fatalf("customer form = %+v, %v", customer.Fields, err)
