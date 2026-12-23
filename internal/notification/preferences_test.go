@@ -1,12 +1,47 @@
 package notifier
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/notification/models"
+	smodels "github.com/abhinavxd/libredesk/internal/setting/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/zerodha/logf"
 )
+
+type emailSettingStub struct{ enabled bool }
+
+func (s *emailSettingStub) GetEmailNotification() (smodels.EmailNotification, error) {
+	return smodels.EmailNotification{Enabled: s.enabled}, nil
+}
+
+func TestEnabledChannelsFollowsEmailSetting(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	settings := &emailSettingStub{}
+	manager, err := NewPreferenceManager(PreferenceManagerOpts{
+		DB:       testutil.NewDB(t, "notification_preferences_email_setting"),
+		Lo:       &lo,
+		I18n:     testutil.NewI18n(t),
+		Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{false, true, false} {
+		settings.enabled = enabled
+		channels, err := manager.EnabledChannels([]int{1}, models.NotificationTypeAssignment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(channels[1], models.NotificationChannelEmail); got != enabled {
+			t.Fatalf("email channel = %v with the setting at %v", got, enabled)
+		}
+		if !slices.Contains(channels[1], models.NotificationChannelInApp) {
+			t.Fatal("in-app channel must not depend on the email setting")
+		}
+	}
+}
 
 func TestEnabledChannelsReturnsLookupFailure(t *testing.T) {
 	db := testutil.NewDB(t, "notification_preferences_read_failure")

@@ -155,8 +155,6 @@ type App struct {
 
 	// Global state that stores data on an available app update.
 	update *AppUpdate
-	// Flag to indicate if app restart is required for settings to take effect.
-	restartRequired bool
 	sync.Mutex
 }
 
@@ -265,13 +263,13 @@ func main() {
 		auth                        = initAuth(oidc, rdb, i18n, ssrfControl)
 		twoFactor                   = initTwoFactor(db, i18n)
 		wsHub                       = initWS(user)
-		notifier                    = initNotifier()
+		notifier                    = initNotifier(settings)
 		userNotification            = initUserNotification(db, i18n)
-		notificationPreference      = initNotificationPreference(db, i18n)
+		notificationPreference      = initNotificationPreference(db, settings, i18n)
 		replyDeliveryChecker        = initReplyDeliveryChecker(userNotification, user, notificationPreference)
 		pushNotification            = initPushNotification(db, settings, i18n, replyDeliveryChecker)
 		notificationEmailQueue      = initNotificationEmailQueue(db, notifier, replyDeliveryChecker)
-		notifDispatcher             = initNotifDispatcher(userNotification, notificationPreference, pushNotification, notificationEmailQueue, wsHub, ko.Bool("notification.email.enabled"))
+		notifDispatcher             = initNotifDispatcher(userNotification, notificationPreference, pushNotification, notificationEmailQueue, wsHub)
 		automation                  = initAutomationEngine(db, i18n)
 		ai                          = initAI(ctx, db, i18n, ssrfControl, settings)
 		sla                         = initSLA(db, team, settings, businessHours, template, user, i18n, notifDispatcher)
@@ -313,9 +311,7 @@ func main() {
 	go conversation.RunDraftCleaner(ctx, draftRetentionDuration)
 	go userNotification.RunNotificationCleaner(ctx)
 	go helpCenter.RunSearchLogCleaner(ctx)
-	if ko.Bool("notification.email.enabled") {
-		go notificationEmailQueue.Run(ctx)
-	}
+	go notificationEmailQueue.Run(ctx)
 	go pushNotification.Run(ctx)
 	go aiAgent.Run(ctx, cmp.Or(ko.Int("ai_agent.worker_count"), 10))
 	go ai.Run(ctx)

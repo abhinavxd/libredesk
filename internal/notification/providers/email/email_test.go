@@ -5,12 +5,45 @@ import (
 	"testing"
 
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
+	smodels "github.com/abhinavxd/libredesk/internal/setting/models"
 	"github.com/jhillyerd/enmime/v2"
 	"github.com/stretchr/testify/require"
 )
 
+type settingStub struct{ cfg smodels.EmailNotification }
+
+func (s *settingStub) GetEmailNotification() (smodels.EmailNotification, error) { return s.cfg, nil }
+
+func TestSMTPPoolFollowsSavedSettings(t *testing.T) {
+	settings := &settingStub{cfg: smodels.EmailNotification{Host: "old.example.com", Port: 587, MaxConns: 2, EmailAddress: "old@example.com"}}
+	sender := New(settings)
+
+	first, from, err := sender.smtpPool()
+	require.NoError(t, err)
+	require.Equal(t, "old@example.com", from)
+
+	same, _, err := sender.smtpPool()
+	require.NoError(t, err)
+	require.Same(t, first, same, "unchanged settings must keep the open connections")
+
+	settings.cfg.Host = "new.example.com"
+	settings.cfg.EmailAddress = "new@example.com"
+	changed, from, err := sender.smtpPool()
+	require.NoError(t, err)
+	require.NotSame(t, first, changed)
+	require.Equal(t, "new@example.com", from)
+
+	settings.cfg.AuthProtocol = "unknown"
+	_, _, err = sender.smtpPool()
+	require.Error(t, err)
+
+	settings.cfg.AuthProtocol = "none"
+	_, _, err = sender.smtpPool()
+	require.NoError(t, err, "fixing bad settings must work without a restart")
+}
+
 func TestEmailSubjectWhitespace(t *testing.T) {
-	sender := &Email{from: "support@example.com"}
+	sender := &Email{}
 	for _, tt := range []struct {
 		name, subject, want string
 	}{
@@ -24,7 +57,7 @@ func TestEmailSubjectWhitespace(t *testing.T) {
 		{"blank", "\r\n\t ", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			email := sender.prepareEmail(tt.subject, "Hello\n\nthere\n", []string{"agent@example.com"}, notifier.Message{ContentType: "plain"})
+			email := sender.prepareEmail("support@example.com", tt.subject, "Hello\n\nthere\n", []string{"agent@example.com"}, notifier.Message{ContentType: "plain"})
 			require.Equal(t, "Hello\n\nthere\n", string(email.Text))
 			raw, err := email.Bytes()
 			require.NoError(t, err)
