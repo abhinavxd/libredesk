@@ -307,6 +307,7 @@ func TestSMTPSubjectWhitespace(t *testing.T) {
 		{"blank", "\r\n\t ", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			message := captureSMTPMessage(t, func(e *Email) error {
 				return e.Send(models.OutboundMessage{
 					From: "support@example.com", To: []string{"customer@example.net"},
@@ -330,6 +331,7 @@ func TestSMTPAutoSubmittedHeader(t *testing.T) {
 		{"no meta", ``, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			message := captureSMTPMessage(t, func(e *Email) error {
 				return e.Send(models.OutboundMessage{
 					From: "support@example.com", To: []string{"customer@example.net"},
@@ -360,6 +362,7 @@ func TestAliasReplyRouting(t *testing.T) {
 		{name: "primary with reply-to without plus addressing", from: "support@example.com", replyTo: "replies@example.net", disablePlus: true, want: "replies@example.net"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			message := captureSMTPMessage(t, func(e *Email) error {
 				e.replyTo = tt.replyTo
 				e.enablePlusAddressing = !tt.disablePlus
@@ -387,6 +390,7 @@ func TestAliasVerificationMessageFormat(t *testing.T) {
 func TestAliasVerificationReceivingAddress(t *testing.T) {
 	for _, replyTo := range []string{"replies@example.net", "Replies <replies@example.net>"} {
 		t.Run(replyTo, func(t *testing.T) {
+			t.Parallel()
 			message := captureSMTPMessage(t, func(e *Email) error {
 				e.replyTo = replyTo
 				return e.StartAliasVerification("billing@example.com", "test-token")
@@ -406,6 +410,7 @@ func TestSMTPTransportAndLongReferences(t *testing.T) {
 				for _, subject := range []string{"Reply", "é" + strings.Repeat("a", 50)} {
 					name := fmt.Sprintf("tls=%s/count=%d/bytes=%d/subject=%q", tlsMode, count, idBytes, subject)
 					t.Run(name, func(t *testing.T) {
+						t.Parallel()
 						references := make([]string, count)
 						for i := range count {
 							references[i] = fmt.Sprintf("%03d", i) + strings.Repeat("a", idBytes-15) + "@example.com"

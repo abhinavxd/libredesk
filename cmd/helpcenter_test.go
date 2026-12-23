@@ -387,3 +387,21 @@ func TestCollectionTrail(t *testing.T) {
 		})
 	}
 }
+
+func TestRedirectHelpCenterCanonicalHostStaysOnDomain(t *testing.T) {
+	hc := hcmodels.HelpCenter{Slug: "docs", CustomDomain: "https://help.example.com"}
+	for path, want := range map[string]string{
+		"/hc/docs":              "https://help.example.com",
+		"/hc/docs/en/a":         "https://help.example.com/en/a",
+		"/hc/docs/en?q=a@b":     "https://help.example.com/en?q=a@b",
+		"/hc/docs@example.org":  "",
+		"/hc/docs.example.org/": "",
+	} {
+		r := &fastglue.Request{RequestCtx: &fasthttp.RequestCtx{}}
+		r.RequestCtx.Request.SetRequestURI(path)
+		redirected := redirectHelpCenterCanonicalHost(r, hc)
+		if got := strings.TrimSuffix(string(r.RequestCtx.Response.Header.Peek("Location")), "/"); redirected != (want != "") || got != want {
+			t.Errorf("%s: redirected %v to %q, want %q", path, redirected, got, want)
+		}
+	}
+}

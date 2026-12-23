@@ -42,6 +42,14 @@ export const createPushNotifications = (apiClient = api, browser = defaultBrowse
     if (enabled.value) await save(subscription)
   }
 
+  // Enabling two-factor deletes every push subscription of the agent, including this browser's.
+  const resave = async () => {
+    if (!enabled.value) return
+    const worker = await existingWorker()
+    const subscription = await worker?.pushManager.getSubscription()
+    if (subscription) await save(subscription)
+  }
+
   const enable = async (vapidPublicKey) => {
     if (!supported.value || !vapidPublicKey) return false
     permission.value = await browser.Notification.requestPermission()
@@ -74,7 +82,7 @@ export const createPushNotifications = (apiClient = api, browser = defaultBrowse
     }
   }
 
-  return { supported, permission, enabled, refresh, enable, disable }
+  return { supported, permission, enabled, refresh, resave, enable, disable }
 }
 
 const pushNotifications = createPushNotifications()

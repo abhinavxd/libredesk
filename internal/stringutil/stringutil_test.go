@@ -750,6 +750,16 @@ func TestHTML2TextMarkdownLinks(t *testing.T) {
 			html: `<p><a name="top">Top</a> of page.</p>`,
 			want: "Top of page.",
 		},
+		{
+			name: "unclosed link keeps its address after a table",
+			html: `<p><a href="/order">View</p><table><tr><td><a href="/help">Help</a></td></tr></table><p>Order</a></p>`,
+			want: "[View](/order)\n\n[Help](/help)\n\n[Order](/order)",
+		},
+		{
+			name: "unclosed link with a line break hint",
+			html: `<p><a href="/order">View</p><p><wbr>Order</a></p>`,
+			want: "[View](/order)\n\n[Order](/order)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -776,6 +786,27 @@ func TestNormalizeMessageID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := NormalizeMessageID(tc.in); got != tc.want {
 				t.Errorf("NormalizeMessageID(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMarkdown2HTML(t *testing.T) {
+	for _, tt := range []struct{ name, markdown, want string }{
+		{
+			name:     "normal answer",
+			markdown: "Hi **Sam**,\nthe _refund_ is ~~late~~ done.\n\n1. Open [Billing](https://example.com/b?a=1&b=2)\n2. Run `make`\n\n| Plan | Price |\n|---|---|\n| Pro | $29 |\n\n> note\n\nhttps://example.com <b>x</b>",
+			want:     "<p>Hi <strong>Sam</strong>,<br>\nthe <em>refund</em> is <del>late</del> done.</p>\n<ol>\n<li>Open <a href=\"https://example.com/b?a=1&amp;b=2\">Billing</a></li>\n<li>Run <code>make</code></li>\n</ol>\n<table>\n<thead>\n<tr>\n<th>Plan</th>\n<th>Price</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Pro</td>\n<td>$29</td>\n</tr>\n</tbody>\n</table>\n<blockquote>\n<p>note</p>\n</blockquote>\n<p><a href=\"https://example.com\">https://example.com</a> <!-- raw HTML omitted -->x<!-- raw HTML omitted --></p>\n",
+		},
+		{
+			name:     "image as text",
+			markdown: "see ![my **order**](https://example.org/x.png?d=1) [here](https://example.org)",
+			want:     "<p>see my <strong>order</strong> <a href=\"https://example.org\">here</a></p>\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Markdown2HTML(tt.markdown); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
 	}

@@ -249,7 +249,8 @@ const {
   clearMediaFiles,
   setMediaFiles
 } = useFileUpload({
-  linkedModel: 'messages'
+  linkedModel: 'messages',
+  getDraftKey: () => currentDraftKey.value
 })
 
 // Meta's per-type upload caps, less the 2% headroom the backend applies. Mirrors maxMediaBytes in internal/inbox/channel/whatsapp.
@@ -307,6 +308,8 @@ const uploadFiles = (files) => {
 
 const messageType = defineModel('messageType', { default: 'reply' })
 const currentConversationUUID = computed(() => conversationStore.current?.uuid || null)
+// Uploads and AI answers apply only while the draft they were started for is still open.
+const currentDraftKey = computed(() => `${currentConversationUUID.value}::${messageType.value}`)
 watch(
   currentConversationUUID,
   async (uuid, prevUuid) => {
@@ -371,10 +374,11 @@ const runAiGeneration = async (requestFn) => {
   if (isGenerating.value || pendingToolApproval.value) return
   const uuid = currentConversationUUID.value
   if (!uuid) return
+  const draftKey = currentDraftKey.value
   isGenerating.value = true
   try {
     const resp = await requestFn(uuid)
-    if (uuid !== currentConversationUUID.value) return
+    if (draftKey !== currentDraftKey.value) return
     const result = resp.data.data
     if (result.status === 'approval_required') {
       pendingToolApproval.value = result.approval
@@ -440,7 +444,7 @@ const handleCopilotInsertReply = (html) => {
 }
 
 const setMessageTypeFromPalette = (type) => {
-  if (isGenerating.value || !isAllowedMessageType(type)) return
+  if (isGenerating.value || pendingToolApproval.value || !isAllowedMessageType(type)) return
   messageType.value = type
 }
 
@@ -694,6 +698,7 @@ const processSend = async (
       clearMediaFiles()
       emailErrors.value = []
       mentions.value = []
+      if (!isPrivate) fillRecipients()
     }
     if (statusToSet) conversationStore.updateStatus(convUUID, statusToSet)
   }
@@ -718,6 +723,17 @@ watch(
   },
   { deep: true }
 )
+
+let filledRecipients = ''
+const recipientsKey = () => JSON.stringify([to.value, cc.value, bcc.value])
+const fillRecipients = () => {
+  to.value = conversationStore.currentTo?.join(', ') || ''
+  cc.value = conversationStore.currentCC?.join(', ') || ''
+  bcc.value = conversationStore.currentBCC?.join(', ') || ''
+  showCc.value = cc.value.length > 0
+  showBcc.value = bcc.value.length > 0
+  filledRecipients = recipientsKey()
+}
 
 const pickSender = (value) => {
   sendFrom.value = value
@@ -761,30 +777,17 @@ watch(
   { deep: true }
 )
 
-// Initialize to, cc, and bcc fields with the current conversation's values.
+// Keep recipients the agent has edited, since the store values change whenever a new message arrives.
 watch(
-  () => conversationStore.currentCC,
-  (newVal) => {
-    cc.value = newVal?.join(', ') || ''
-    showCc.value = cc.value.length > 0
-  },
-  { deep: true, immediate: true }
-)
-
-watch(
-  () => conversationStore.currentTo,
-  (newVal) => {
-    to.value = newVal?.join(', ') || ''
+  [
+    currentConversationUUID,
+    () => conversationStore.currentTo,
+    () => conversationStore.currentCC,
+    () => conversationStore.currentBCC
+  ],
+  ([uuid], [previousUUID] = []) => {
+    if (uuid !== previousUUID || recipientsKey() === filledRecipients) fillRecipients()
   },
   { immediate: true }
-)
-
-watch(
-  () => conversationStore.currentBCC,
-  (newVal) => {
-    bcc.value = newVal?.join(', ') || ''
-    showBcc.value = bcc.value.length > 0
-  },
-  { deep: true, immediate: true }
 )
 </script>

@@ -23,7 +23,7 @@ var (
 
 // HTML2TextNoQuotes converts email HTML to plain text with quoted reply chains removed, returning "" when the message was quote-only.
 func HTML2TextNoQuotes(htmlContent string) string {
-	doc, err := html.Parse(strings.NewReader(htmlContent))
+	doc, err := parseHTML(htmlContent)
 	if err != nil {
 		return TrimPlainTextQuotes(HTML2TextMarkdownLinks(htmlContent))
 	}

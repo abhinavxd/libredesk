@@ -134,6 +134,15 @@ func (m *PushManager) Delete(userID int, endpoint string) error {
 	return nil
 }
 
+// DeleteAll stops push notifications in every browser of the user.
+func (m *PushManager) DeleteAll(userID int) error {
+	if err := m.store.DeleteAll(userID); err != nil {
+		m.lo.Error("error deleting push subscriptions", "user_id", userID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
 func (m *PushManager) Send(userID int, payload nmodels.PushPayload, reference nmodels.NotificationReference) bool {
 	if m.publicKey == "" || m.privateKey == "" {
 		return false

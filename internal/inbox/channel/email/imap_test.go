@@ -1449,7 +1449,6 @@ func TestMimeParser_Charsets(t *testing.T) {
 			name: "html meta-only charset shift_jis detected",
 			raw: headers + "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
 				"PGh0bWw+PGhlYWQ+PG1ldGEgY2hhcnNldD0ic2hpZnRfamlzIj48L2hlYWQ+PGJvZHk+gqiMqZDPguCC6IKgguiCqoLGgqSCsoK0gqKC3IK3gUI8L2JvZHk+PC9odG1sPg==\r\n",
-			wantText: "お見積もりありがとうございます。",
 			wantHTML: "<html><head><meta charset=\"shift_jis\"></head><body>お見積もりありがとうございます。</body></html>",
 		},
 		{

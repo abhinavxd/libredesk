@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -220,7 +223,12 @@ func handleChatInit(r *fastglue.Request) error {
 		return handleWidgetCampaignReply(r, req, inbox, initialConfig)
 	}
 
+	// A rejected request must not create or change a contact. Anonymous visitors have contact ID 0 here.
 	contactID := widgetContact(r).ID
+	if err := checkConversationPermissions(app, config, isVisitor, contactID, inbox.ID); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	if contactID > 0 {
 		conversationAttrs = saveContactAttrsAndCollectConvoAttrs(app, contactID, req.FormData, initialConfig)
 	} else {
@@ -229,11 +237,6 @@ func handleChatInit(r *fastglue.Request) error {
 			return sendErrorEnvelope(r, err)
 		}
 		contactID = visitor.ID
-	}
-
-	// Check conversation permissions based on user type.
-	if err := checkConversationPermissions(app, config, isVisitor, contactID, inbox.ID); err != nil {
-		return sendErrorEnvelope(r, err)
 	}
 
 	app.lo.Info("creating new live chat conversation for user", "user_id", contactID, "inbox_id", inbox.ID, "is_visitor", isVisitor)
@@ -429,14 +432,14 @@ func handleAuthExchange(r *fastglue.Request) error {
 
 	// Reuse existing valid session and refresh its TTL.
 	if oldToken, err := app.redis.Get(ctx, reverseKey).Result(); err == nil && oldToken != "" {
-		contact, err := loadSession(app, oldToken, inbox.ID, config)
+		contact, err := loadSession(app, oldToken, inbox, config)
 		if err == nil && contact.ID == contactID && contact.ExternalUserID.String == claims.ExternalUserID {
 			return sendSession(oldToken)
 		}
 	}
 
 	// Generate new session token.
-	token, err := generateSessionToken(app, contactID, inbox.ID, claims.ExternalUserID, sessionTTL)
+	token, err := generateSessionToken(app, contactID, inbox, claims.ExternalUserID, sessionTTL)
 	if err != nil {
 		app.lo.Error("error generating session token", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
@@ -867,7 +870,7 @@ func createVisitorContact(app *App, formData map[string]any, config livechat.Con
 		return umodels.User{}, "", nil, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
-	token, err := generateSessionToken(app, visitor.ID, inbox.ID, "" /** externalUserID **/, defaultSessionTTL)
+	token, err := generateSessionToken(app, visitor.ID, inbox, "" /** externalUserID **/, defaultSessionTTL)
 	if err != nil {
 		app.lo.Error("error generating session token for visitor", "error", err)
 		return umodels.User{}, "", nil, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
@@ -968,7 +971,7 @@ func normalizeChatSubject(subject string) string {
 }
 
 // generateSessionToken creates a random session token and stores it in Redis.
-func generateSessionToken(app *App, userID, inboxID int, externalUserID string, ttl time.Duration) (string, error) {
+func generateSessionToken(app *App, userID int, inbox imodels.Inbox, externalUserID string, ttl time.Duration) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("generating random token: %w", err)
@@ -979,8 +982,11 @@ func generateSessionToken(app *App, userID, inboxID int, externalUserID string, 
 	ctx := context.Background()
 	fields := map[string]any{
 		"user_id":          strconv.Itoa(userID),
-		"inbox_id":         strconv.Itoa(inboxID),
+		"inbox_id":         strconv.Itoa(inbox.ID),
 		"external_user_id": externalUserID,
+	}
+	if externalUserID != "" {
+		fields["secret_mac"] = sessionSecretMAC(inbox, token)
 	}
 	pipe := app.redis.Pipeline()
 	pipe.HSet(ctx, key, fields)
@@ -992,7 +998,7 @@ func generateSessionToken(app *App, userID, inboxID int, externalUserID string, 
 }
 
 // loadSession validates the inbox and login before refreshing the token and returning the current contact.
-func loadSession(app *App, token string, inboxID int, config livechat.Config) (umodels.User, error) {
+func loadSession(app *App, token string, inbox imodels.Inbox, config livechat.Config) (umodels.User, error) {
 	ctx := context.Background()
 	key := widgetSessionPrefix + token
 	data, err := app.redis.HGetAll(ctx, key).Result()
@@ -1000,8 +1006,11 @@ func loadSession(app *App, token string, inboxID int, config livechat.Config) (u
 		app.lo.Error("error loading widget session", "error", err)
 		return umodels.User{}, fmt.Errorf("looking up session: %w", err)
 	}
-	if data["inbox_id"] != strconv.Itoa(inboxID) {
+	if data["inbox_id"] != strconv.Itoa(inbox.ID) {
 		return umodels.User{}, fmt.Errorf("no session for this inbox")
+	}
+	if data["external_user_id"] != "" && !hmac.Equal([]byte(data["secret_mac"]), []byte(sessionSecretMAC(inbox, token))) {
+		return umodels.User{}, fmt.Errorf("session was signed in with another inbox secret")
 	}
 
 	userID, _ := strconv.Atoi(data["user_id"])
@@ -1015,9 +1024,16 @@ func loadSession(app *App, token string, inboxID int, config livechat.Config) (u
 		ttl = getSessionDuration(config)
 	}
 	if err := app.redis.Expire(ctx, key, ttl).Err(); err != nil {
-		app.lo.Warn("error refreshing widget session expiry", "inbox_id", inboxID, "contact_id", userID, "error", err)
+		app.lo.Warn("error refreshing widget session expiry", "inbox_id", inbox.ID, "contact_id", userID, "error", err)
 	}
 	return contact, nil
+}
+
+// sessionSecretMAC ties a signed-in session to the inbox secret, so changing the secret ends the session.
+func sessionSecretMAC(inbox imodels.Inbox, token string) string {
+	mac := hmac.New(sha256.New, []byte(inbox.Secret.String))
+	mac.Write([]byte(token))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // sessionContact allows a visitor upgrade but rejects a disabled contact or a different login.

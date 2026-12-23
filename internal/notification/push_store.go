@@ -7,6 +7,7 @@ type pushQueries struct {
 	Upsert     *sqlx.Stmt `query:"upsert-push-subscription"`
 	Delete     *sqlx.Stmt `query:"delete-push-subscription"`
 	DeleteByID *sqlx.Stmt `query:"delete-push-subscription-by-id"`
+	DeleteAll  *sqlx.Stmt `query:"delete-user-push-subscriptions"`
 }
 
 type PushSubscription struct {
@@ -27,6 +28,7 @@ type pushSubscriptionStore interface {
 	Upsert(userID int, subscription PushSubscriptionInput) error
 	Delete(userID int, endpoint string) error
 	DeleteByID(id int) error
+	DeleteAll(userID int) error
 }
 
 type sqlPushStore struct {
@@ -53,5 +55,10 @@ func (s *sqlPushStore) Delete(userID int, endpoint string) error {
 
 func (s *sqlPushStore) DeleteByID(id int) error {
 	_, err := s.q.DeleteByID.Exec(id)
+	return err
+}
+
+func (s *sqlPushStore) DeleteAll(userID int) error {
+	_, err := s.q.DeleteAll.Exec(userID)
 	return err
 }

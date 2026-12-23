@@ -420,7 +420,7 @@ func (m *Manager) failedRunReason(outcome *runOutcome, reason string) string {
 	for i, t := range outcome.calledTools {
 		names[i] = t.displayName
 	}
-	return strings.TrimSpace(reason + " " + m.i18n.Ts("ai.agent.handoffToolsCalled", "tools", html.EscapeString(strings.Join(names, ", "))))
+	return strings.TrimSpace(reason + " " + m.i18n.Ts("ai.agent.handoffToolsCalled", "tools", strings.Join(names, ", ")))
 }
 
 // resolve runs after the reply is queued so the CSAT survey sent on resolve follows the answer.
@@ -527,7 +527,9 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 	if note == "" {
 		note = m.i18n.T("ai.agent.handoffDefault")
 	}
-	if _, err := m.convo.SendPrivateNote(nil, assistant.UserID, conv.UUID, note, nil); err != nil {
+	// The reason is plain text that may quote the customer's HTML, and a private note is HTML.
+	noteHTML := strings.ReplaceAll(html.EscapeString(note), "\n", "<br>")
+	if _, err := m.convo.SendPrivateNote(nil, assistant.UserID, conv.UUID, noteHTML, nil); err != nil {
 		m.lo.Error("error posting handoff note", "conversation_uuid", conv.UUID, "error", err)
 	}
 	movedToTeam := false
@@ -868,7 +870,7 @@ func splitReply(answer string, search *searchKnowledgeTool, outcome *runOutcome)
 // hasReplyText excludes citations and reply buttons when checking for a visible answer.
 func hasReplyText(answer string) bool {
 	body, _, _ := strings.Cut(answer, suggestionsMarker)
-	return withoutInlineCitations(body) != ""
+	return hasVisibleText(stringutil.Markdown2HTML(withoutInlineCitations(body)))
 }
 
 // splitConfirmation preserves text before the last question and recovers known questions without a marker.

@@ -15,8 +15,11 @@ import (
 
 	"github.com/inbucket/html2text"
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/renderer/html"
+	"github.com/yuin/goldmark/util"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -36,12 +39,21 @@ var (
 	// Italy, San Marino, Côte d'Ivoire and Congo keep the leading 0 in international numbers.
 	trunkZeroKeptDialCodes = map[string]bool{"39": true, "378": true, "225": true, "242": true}
 
-	// markdownRenderer escapes raw HTML in the input; single newlines render as <br>.
+	// markdownRenderer escapes raw HTML in the input and writes images as their alt text. Single newlines render as <br>.
 	markdownRenderer = goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
-		goldmark.WithRendererOptions(html.WithHardWraps()),
+		goldmark.WithRendererOptions(html.WithHardWraps(), renderer.WithNodeRenderers(util.Prioritized(imageAltRenderer{}, 100 /** priority **/))),
 	)
 )
+
+// imageAltRenderer writes only the alt text of an image, because loading an image URL written by a model can send customer data to another server.
+type imageAltRenderer struct{}
+
+func (imageAltRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+	reg.Register(ast.KindImage, func(util.BufWriter, []byte, ast.Node, bool) (ast.WalkStatus, error) {
+		return ast.WalkContinue, nil
+	})
+}
 
 // NormalizeWhatsAppPhone strips formatting to the bare digit string Meta uses as the wa_id.
 func NormalizeWhatsAppPhone(s string) string {
@@ -440,8 +452,12 @@ func CapitalizeFirst(s string) string {
 	return string(unicode.ToUpper(r)) + s[size:]
 }
 
-func htmlToText(html string, opts html2text.Options) string {
-	out, err := html2text.FromString(html, opts)
+func htmlToText(content string, opts html2text.Options) string {
+	doc, err := parseHTML(content)
+	if err != nil {
+		return ""
+	}
+	out, err := html2text.FromHTMLNode(doc, opts)
 	if err != nil {
 		return ""
 	}

@@ -1333,6 +1333,9 @@
                     <p class="ui-description">
                       {{ $t('admin.inbox.livechat.installation.identity.howItWorks') }}
                     </p>
+                    <p class="ui-description">
+                      {{ $t('admin.inbox.livechat.installation.identity.verifiedEmail') }}
+                    </p>
                   </div>
 
                   <div class="relative">
@@ -1754,7 +1757,7 @@ const integrationSnippet = computed(() => {
 const jwtPayloadExample = computed(() => {
   return `{
   "external_user_id": "your_app_user_123",    // Required: Your system's unique user ID
-  "email": "user@example.com",                // Required: User's email
+  "email": "user@example.com",                // Required: User's verified email
   "first_name": "John",                       // Required: User's first name
   "last_name": "Doe",                         // Optional: User's last name
   "phone_number": "9876543210",                // Optional: User's phone number (e.g. "199999999999")

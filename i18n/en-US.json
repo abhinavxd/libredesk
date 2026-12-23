@@ -452,6 +452,7 @@
   "admin.inbox.livechat.installation.identity.howItWorks": "Your server generates a signed JWT containing the user's details. Use the secret key from the Security tab to sign it with the HS256 algorithm.",
   "admin.inbox.livechat.installation.identity.secretWarning": "Never expose the secret key in client-side code. Always generate the JWT on your server.",
   "admin.inbox.livechat.installation.identity.title": "Identity verification",
+  "admin.inbox.livechat.installation.identity.verifiedEmail": "Only send an email address your app has verified. The user can see the past conversations linked to that address.",
   "admin.inbox.livechat.installation.instructions.step1": "Copy the code snippet below",
   "admin.inbox.livechat.installation.instructions.step2": "Paste it just before the closing `body` tag on every page where you want the live chat widget to appear",
   "admin.inbox.livechat.installation.instructions.title": "Installation instructions",

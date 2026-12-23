@@ -226,8 +226,10 @@ import { Label } from '@shared-ui/components/ui/label'
 import { Badge } from '@shared-ui/components/ui/badge'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import RecoveryCodes from '@main/components/auth/RecoveryCodes.vue'
+import { usePushNotifications } from '@main/composables/usePushNotifications'
 
 const { t } = useI18n()
+const pushNotifications = usePushNotifications()
 const loading = ref(true)
 const loaded = ref(false)
 const busy = ref(false)
@@ -340,6 +342,7 @@ const submit = async () => {
       action.value === 'setup'
         ? await api.enableTwoFactor(data)
         : await api.regenerateTwoFactorCodes(data)
+    if (action.value === 'setup') pushNotifications.resave().catch(() => {})
     recoveryCodes.value = response.data.data.recovery_codes
     status.value = {
       ...status.value,

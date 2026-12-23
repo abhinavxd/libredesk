@@ -124,6 +124,8 @@ func handleEnableTwoFactor(r *fastglue.Request) error {
 	recordTwoFactorActivity(r, user, "activityLog.twoFactorEnabled")
 	// Sessions opened before two-factor was on never passed a code check, so they end here and this browser stays signed in. The auth package logs a failure, and the recovery codes are still returned because they are shown once.
 	_ = app.auth.DestroyOtherUserSessions(r, user.ID)
+	// This browser saves its push subscription again after this response.
+	_ = app.pushNotification.DeleteAll(user.ID)
 	app.wsHub.KickUser(user.ID)
 	r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
 	return r.SendEnvelope(map[string]any{"recovery_codes": codes})
@@ -193,7 +195,7 @@ func handleResetAgentTwoFactor(r *fastglue.Request) error {
 	if agent.Type != models.UserTypeAgent {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.agent")), nil, envelope.NotFoundError)
 	}
-	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+	if err := endAgentSessions(r, id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	app.wsHub.KickUser(id)
@@ -215,7 +217,7 @@ func signOutAgentsWithoutTwoFactor(app *App, r *fastglue.Request) error {
 	}
 	for _, id := range ids {
 		app.wsHub.KickUser(id)
-		if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+		if err := endAgentSessions(r, id); err != nil {
 			return err
 		}
 	}

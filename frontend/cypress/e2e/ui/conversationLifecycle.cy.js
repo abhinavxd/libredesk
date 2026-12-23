@@ -657,6 +657,46 @@ describe('Conversation lifecycle', () => {
     expectSentRecipients(ccConversationUuid, { cc: [ccAddress], bcc: [] })
   })
 
+  it('updates untouched recipients on a new message and keeps edited ones', () => {
+    const email = `lifecycle.recipients.${stamp}@example.com`
+    const edited = `lifecycle.edited.${stamp}@example.com`
+    const receive = (uuid, text) => {
+      cy.api('POST', `/api/v1/conversations/${uuid}/messages`, { sender_type: 'contact', message: `<p>${text}</p>` })
+      cy.incomingEmail(text, { timeout: 15000 })
+    }
+    captureSend()
+    cy.api('POST', '/api/v1/conversations', {
+      inbox_id: inboxId,
+      contact_email: email,
+      first_name: 'Lifecycle',
+      last_name: `Recipients${stamp}`,
+      subject: `${subject} recipients`,
+      content: '<p>Customer opened the recipients conversation.</p>',
+      initiator: 'contact'
+    }).then(({ body }) => {
+      const { uuid } = body.data
+      cy.api('POST', `/api/v1/conversations/${uuid}/messages`, {
+        sender_type: 'agent',
+        private: false,
+        message: '<p>Looping in a colleague.</p>',
+        to: [email],
+        cc: [ccAddress],
+        bcc: []
+      })
+      openConversation(uuid)
+      recipientRow(/^CC$/).find('input').should('have.value', ccAddress)
+      receive(uuid, 'First answer without CC')
+      cy.contains('label', /^CC$/).should('not.exist')
+
+      cy.contains('button', /^CC$/).click()
+      recipientRow(/^CC$/).find('input').type(edited)
+      receive(uuid, 'Second answer without CC')
+      recipientRow(/^CC$/).find('input').should('have.value', edited)
+      sendReply('Reply with the edited CC')
+      expectSentRecipients(uuid, { cc: [edited], bcc: [] })
+    })
+  })
+
   it('sends a reply that appears in the thread', () => {
     cy.intercept('POST', `**/conversations/${conversationUuid}/messages`).as('sendReply')
 

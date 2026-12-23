@@ -20,7 +20,7 @@ import { useWidgetStore } from './store/widget.js'
 import { useChatStore } from '@widget/store/chat.js'
 import { useUserStore } from './store/user.js'
 import { initWidgetWS, closeWidgetWebSocket, sendPageVisit, skipInitialWsSync } from './websocket.js'
-import api, { setApiSessionToken, initVisitorToken, saveSession, registerStores } from '@widget/api/index.js'
+import api, { setApiSessionToken, initVisitorToken, saveSession, endSession, registerStores } from '@widget/api/index.js'
 import { useUnreadCount } from './composables/useUnreadCount.js'
 import { initAudioContext } from '@shared-ui/composables/useNotificationSound.js'
 import { hexToHSL, getContrastingHSL } from '@shared-ui/utils/color.js'
@@ -223,7 +223,7 @@ const setupParentMessageListeners = () => {
       switchingContact.value = false
       proactive.reset()
       chatStore.resetDrafts()
-      userStore.clearSessionToken()
+      endSession(userStore)
       chatStore.conversations = null
       chatStore.setCurrentConversation(null)
       help.reset()

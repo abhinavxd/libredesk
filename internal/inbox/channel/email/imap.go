@@ -42,7 +42,7 @@ const (
 var recipientHeaders = []string{"To", "Cc", "Bcc", "X-Original-To", "Original-Recipient", "Envelope-To", "X-Envelope-To", "Delivered-To"}
 
 // Charset autodetection is disabled: it overrides the declared charset and misreads mostly-ASCII UTF-8 bodies as ISO-8859-1.
-var mimeParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
+var mimeParser = enmime.NewParser(enmime.DisableCharacterDetection(true), enmime.DisableTextConversion(true))
 
 // NetEase 163/126 reject SELECT with "Unsafe Login" until the client identifies itself with ID (RFC 2971).
 var imapHostsRequiringID = []string{"imap.163.com", "imap.126.com"}

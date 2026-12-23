@@ -461,6 +461,9 @@ export const useConversationStore = defineStore('conversation', () => {
     }
 
     if (!conv || !msgData || !inboxEmail) {
+      currentTo.value = []
+      currentCC.value = []
+      currentBCC.value = []
       currentFrom.value = ''
       currentFromOptions.value = []
       return

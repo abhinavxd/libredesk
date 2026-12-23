@@ -377,6 +377,7 @@ const props = defineProps({
   editor: { type: Object, default: null },
   showArticleTools: { type: Boolean, default: false },
   showAi: { type: Boolean, default: false },
+  draftKey: { type: String, default: '' },
   enableInlineImages: { type: Boolean, default: false }
 })
 
@@ -416,8 +417,12 @@ const complete = async (promptKey) => {
   isGenerating.value = true
   emit('aiGenerationChange', true)
   try {
-    const content = await aiPromptStore.complete(promptKey, props.editor.getHTML())
-    if (content !== null) props.editor.commands.setContent(content, true)
+    const { draftKey } = props
+    const original = props.editor.getHTML()
+    const content = await aiPromptStore.complete(promptKey, original)
+    // Another draft may be open by now, or the agent may have typed more. Both must stay as they are.
+    if (content === null || draftKey !== props.draftKey || props.editor?.getHTML() !== original) return
+    props.editor.commands.setContent(content, true)
   } finally {
     isGenerating.value = false
     emit('aiGenerationChange', false)

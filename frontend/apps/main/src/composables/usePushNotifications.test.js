@@ -87,6 +87,19 @@ describe('createPushNotifications', () => {
     expect(state.enabled.value).toBe(true)
   })
 
+  it('saves the current subscription again only when push is on', async () => {
+    const { browser } = makeBrowser({ permission: 'granted', subscription })
+    const api = { createPushSubscription: vi.fn().mockResolvedValue({}) }
+    const state = createPushNotifications(api, browser)
+
+    await state.resave()
+    expect(api.createPushSubscription).not.toHaveBeenCalled()
+
+    await state.refresh('vapid-key', [subscription.endpoint])
+    await state.resave()
+    expect(api.createPushSubscription).toHaveBeenCalledTimes(2)
+  })
+
   it('does not subscribe when permission is denied', async () => {
     const { browser, pushManager } = makeBrowser({ permission: 'default' })
     browser.Notification.requestPermission.mockResolvedValue('denied')
