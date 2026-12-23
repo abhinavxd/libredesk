@@ -156,8 +156,8 @@ importers:
         specifier: ^1.19.0
         version: 1.19.0(vue@3.5.44)
       vue-emoji-lite:
-        specifier: ^0.1.0
-        version: 0.1.0(vue@3.5.44)
+        specifier: https://github.com/abhinavxd/vue-emoji-lite/releases/download/v0.1.1/vue-emoji-lite-0.1.1.tgz
+        version: https://github.com/abhinavxd/vue-emoji-lite/releases/download/v0.1.1/vue-emoji-lite-0.1.1.tgz(vue@3.5.44)
       vue-i18n:
         specifier: ^11.4.29
         version: 11.4.29(vue@3.5.44)
@@ -3597,8 +3597,9 @@ packages:
     peerDependencies:
       vue: ^3.0.0
 
-  vue-emoji-lite@0.1.0:
-    resolution: {integrity: sha512-TUfcWbJSH2e2K036ryk/ESaBelMWkqhLYP9+hClbO209h+6uBvqkFZJbzt0OBMl4FzWyisjwyUXLIDs9Q0zt3g==}
+  vue-emoji-lite@https://github.com/abhinavxd/vue-emoji-lite/releases/download/v0.1.1/vue-emoji-lite-0.1.1.tgz:
+    resolution: {integrity: sha512-tj943Lx5rF7UjhDiPMwnVg07H3OYUFEyPbFU+Fy7j1M2dcaezu3cGBl5T8e69bzaTr8ku077/wnzCBH9jRyKqA==, tarball: https://github.com/abhinavxd/vue-emoji-lite/releases/download/v0.1.1/vue-emoji-lite-0.1.1.tgz}
+    version: 0.1.1
     peerDependencies:
       vue: ^3.5.0
 
@@ -7279,7 +7280,7 @@ snapshots:
     dependencies:
       vue: 3.5.44
 
-  vue-emoji-lite@0.1.0(vue@3.5.44):
+  vue-emoji-lite@https://github.com/abhinavxd/vue-emoji-lite/releases/download/v0.1.1/vue-emoji-lite-0.1.1.tgz(vue@3.5.44):
     dependencies:
       vue: 3.5.44
 
