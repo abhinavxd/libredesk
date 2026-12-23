@@ -131,6 +131,7 @@ func TestPortalLocaleReturn(t *testing.T) {
 		{"POST", "/portal/tickets", "", "/portal/tickets/new"},
 		{"POST", "/portal/tickets", "article=refunds&article_locale=fr", "/portal/tickets/new?article=refunds&article_locale=fr"},
 		{"POST", "/portal/tickets/42/reply", "", "/portal/tickets/42"},
+		{"POST", "/portal/tickets/42/resolve", "", "/portal/tickets/42"},
 		{"POST", "/portal/login", "", "/portal/login"},
 		{"POST", "/portal/logout", "", "/portal"},
 	} {

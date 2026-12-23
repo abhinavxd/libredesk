@@ -486,6 +486,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/portal/tickets", rateLimit(portalPage(handlePortalCreateTicket), "portal"))
 	getAndHead("/portal/tickets/{number}", rateLimit(portalPage(handlePortalTicketView), "portal"))
 	g.POST("/portal/tickets/{number}/reply", rateLimit(portalPage(handlePortalTicketReply), "portal"))
+	g.POST("/portal/tickets/{number}/resolve", rateLimit(portalPage(handlePortalTicketResolve), "portal"))
 
 	g.GET("/csat/{uuid}", rateLimit(handleShowCSAT, "public"))
 	g.GET("/csat/{uuid}/widget", rateLimit(handleShowCSATWidget, "public"))

@@ -8,7 +8,15 @@
         </ol>
     </nav>
     <div class="pt-ticket-head">
-        <h1>{{ .Data.Subject }}</h1>
+        <div class="pt-ticket-title">
+            <h1>{{ .Data.Subject }}</h1>
+            {{ if not .Data.Resolved }}
+            <form action="/portal/tickets/{{ .Data.ReferenceNumber }}/resolve" method="POST">
+                <input type="hidden" name="csrf" value="{{ .Data.CSRF }}" />
+                <button type="submit" class="pt-btn pt-btn-outline">{{ LucideIcon "check" }}{{ .L.T "globals.messages.markAsResolved" }}</button>
+            </form>
+            {{ end }}
+        </div>
         <div class="pt-ticket-meta">
             {{ template "portal-status-badge" .Data }}
             <button type="button" class="pt-ref-copy" data-pt-copy="{{ .Data.ReferenceNumber }}" data-copied="{{ .L.T "globals.messages.copied" }}" title="{{ .L.T "globals.messages.copyTicketNumber" }}" aria-label="{{ .L.T "globals.messages.copyTicketNumber" }} #{{ .Data.ReferenceNumber }}">
@@ -62,6 +70,7 @@
     {{ if .Data.ReplyBlocked }}
     <p class="pt-muted">{{ .L.T "widget.conversationClosed" }}</p>
     {{ else }}
+    {{ if .Data.Resolved }}<p class="pt-reply-note">{{ .L.T "portal.replyReopensTicket" }}</p>{{ else if .Data.ReplyTime }}<p class="pt-reply-note">{{ .Data.ReplyTime }}</p>{{ end }}
     <form class="pt-reply" action="/portal/tickets/{{ .Data.ReferenceNumber }}/reply" method="POST" enctype="multipart/form-data">
         <input type="hidden" name="csrf" value="{{ .Data.CSRF }}" />
         <h2><label for="pt-reply-message">{{ .L.Tc "globals.terms.reply" 1 }}</label></h2>

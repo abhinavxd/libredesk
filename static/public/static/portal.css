@@ -19,6 +19,7 @@ body.pt main#hc-main > .pt-wrap { max-width: 62rem; margin: 0 auto; padding: 2re
     line-height: 1.333;
     overflow-wrap: anywhere;
 }
+.pt-head-note { flex-basis: 100%; margin: -0.5rem 0 0; color: var(--hc-muted); overflow-wrap: anywhere; }
 .pt-breadcrumb { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--hc-muted); }
 .pt-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; list-style: none; padding: 0; margin: 0; }
 .pt-breadcrumb li { display: inline-flex; align-items: center; gap: 0.5rem; }
@@ -47,6 +48,8 @@ body.pt main#hc-main > .pt-wrap { max-width: 62rem; margin: 0 auto; padding: 2re
     background: color-mix(in srgb, var(--hc-accent-ink) 88%, var(--hc-ink));
     text-decoration: none;
 }
+.pt-btn.pt-btn-outline { border-color: var(--hc-border); background: var(--hc-bg); color: var(--hc-ink); }
+.pt-btn.pt-btn-outline:hover { border-color: var(--hc-accent-line); background: var(--hc-accent-tint); }
 body.pt button:disabled { cursor: not-allowed; opacity: 0.55; }
 body.pt :is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--hc-accent-ink); outline-offset: 3px; }
 .pt-error {
@@ -59,8 +62,12 @@ body.pt :is(a, button, input, select, textarea):focus-visible { outline: 2px sol
 }
 
 .pt-tickets .pt-page-head { margin-bottom: 1.25rem; }
-.pt-filters { display: flex; gap: 1.25rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--hc-border); }
-.pt-filters a { display: inline-flex; align-items: center; justify-content: center; min-height: 2.25rem; padding: 0 0.25rem 0.75rem; border-bottom: 2px solid transparent; color: var(--hc-muted); font-size: 0.875rem; }
+.pt-toolbar { display: flex; flex-wrap: wrap-reverse; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1.25rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--hc-border); }
+.pt-search { position: relative; flex: 0 1 18rem; margin-bottom: 0.5rem; }
+.pt-search > svg { position: absolute; inset-inline-start: 0.75rem; top: 50%; width: 1rem; height: 1rem; transform: translateY(-50%); color: var(--hc-muted); pointer-events: none; }
+body.pt .pt-search input[type="text"] { padding-inline-start: 2.25rem; }
+.pt-filters { display: flex; gap: 1.25rem; }
+.pt-filters a { margin-bottom: -1px; display: inline-flex; align-items: center; justify-content: center; min-height: 2.25rem; padding: 0 0.25rem 0.75rem; border-bottom: 2px solid transparent; color: var(--hc-muted); font-size: 0.875rem; }
 .pt-filters a:hover { color: var(--hc-ink); text-decoration: none; }
 .pt-filters a[aria-current="page"] { color: var(--hc-ink); border-bottom-color: var(--hc-ink); font-weight: 500; }
 .pt-ticket-list { list-style: none; margin: 0; padding: 0; }
@@ -103,6 +110,9 @@ body.pt .pt-ticket-link:focus-visible { outline-offset: -3px; }
 .pt-empty p:last-child { margin-bottom: 0; }
 
 .pt-ticket-head { padding-bottom: 1.25rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--hc-border); }
+.pt-ticket-title { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1.25rem; margin-bottom: 0.75rem; }
+.pt-ticket-title h1 { flex: 1 1 20rem; min-inline-size: 0; }
+.pt-reply-note { margin: 0 0 0.75rem; color: var(--hc-muted); overflow-wrap: anywhere; }
 .pt-ticket-meta { display: flex; align-items: center; gap: 0.75rem 1.25rem; flex-wrap: wrap; margin-top: 0.5rem; font-size: 0.75rem; }
 .pt-ref-copy { background: var(--hc-bg); font-family: inherit; cursor: pointer; }
 .pt-ref-copy svg { width: 0.875rem; height: 0.875rem; flex: none; }
@@ -240,6 +250,8 @@ body.pt #pt-code { font-size: 1.25rem; letter-spacing: 0.25em; text-align: cente
     .pt-form-fields { grid-template-columns: minmax(0, 1fr); }
     .pt-page-head { margin-bottom: 1.25rem; }
     .pt-filters { gap: 1.5rem; }
+    .pt-search { flex-basis: 100%; }
+    .pt-ticket-title h1 { flex-basis: 100%; }
     .pt-ticket-link { grid-template-columns: 2.125rem minmax(0, 1fr) max-content 1rem; gap: 0.375rem 0.625rem; min-height: 4.875rem; padding: 0.75rem 0; }
     .pt-row-heading { grid-column: 1 / span 3; grid-row: 1; }
     .pt-ticket-link > .pt-ref { grid-column: 1; grid-row: 2; }

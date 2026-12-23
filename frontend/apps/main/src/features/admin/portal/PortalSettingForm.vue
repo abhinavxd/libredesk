@@ -90,6 +90,17 @@
           <FormMessage />
         </FormItem>
       </FormField>
+
+      <FormField v-slot="{ value, handleChange, meta }" name="reply_time_message">
+        <FormItem>
+          <FormLabel>{{ t('admin.portal.replyTimeMessage') }}</FormLabel>
+          <FormControl>
+            <Input :model-value="value" @update:model-value="handleChange($event, meta.validated)" />
+          </FormControl>
+          <FormDescription>{{ t('admin.portal.replyTimeMessage.description') }}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      </FormField>
     </div>
 
     <fieldset class="space-y-4">
@@ -269,7 +280,8 @@ watch(
         max_attachment_size_mb: newValues.max_attachment_size_mb || maxUploadSize.value,
         status_in_progress: newValues.status_in_progress || '',
         status_awaiting_reply: newValues.status_awaiting_reply || '',
-        status_resolved: newValues.status_resolved || ''
+        status_resolved: newValues.status_resolved || '',
+        reply_time_message: newValues.reply_time_message || ''
       },
       false
     )

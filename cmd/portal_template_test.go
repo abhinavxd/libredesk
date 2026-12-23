@@ -50,6 +50,83 @@ func TestPortalTicketMessageNavigation(t *testing.T) {
 	}
 }
 
+func TestPortalTicketResolveAndReplyNotes(t *testing.T) {
+	const reopen, replyTime = "Send a reply to reopen it.", "We reply within 1 day <b>"
+	for _, tc := range []struct {
+		name                                string
+		data                                map[string]any
+		wantButton, wantReopen, wantMessage bool
+	}{
+		{"waiting on the team", map[string]any{"ReplyTime": replyTime}, true, false, true},
+		{"no message set", map[string]any{"ReplyTime": ""}, true, false, false},
+		{"resolved", map[string]any{"Resolved": true, "ReplyTime": ""}, false, true, false},
+		{"closed chat that refuses replies", map[string]any{"Resolved": true, "ReplyBlocked": true}, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := template.Must(template.New("test").Funcs(template.FuncMap{
+				"LucideIcon": func(string) template.HTML { return "" },
+			}).Parse(`{{define "portal-header"}}{{end}}{{define "portal-footer"}}{{end}}{{define "portal-status-badge"}}{{end}}`))
+			tmpl = template.Must(tmpl.ParseFiles("../static/public/web-templates/portal/ticket.html"))
+			data := map[string]any{"ReferenceNumber": "42", "Page": 1, "TotalPages": 1, "CSRF": "token"}
+			for key, value := range tc.data {
+				data[key] = value
+			}
+			var out bytes.Buffer
+			if err := tmpl.ExecuteTemplate(&out, "portal-ticket", map[string]any{"L": testutil.NewI18n(t), "Data": data}); err != nil {
+				t.Fatal(err)
+			}
+			html := out.String()
+			if strings.Contains(html, `action="/portal/tickets/42/resolve"`) != tc.wantButton {
+				t.Fatal("incorrect resolve button")
+			}
+			if strings.Contains(html, reopen) != tc.wantReopen {
+				t.Fatal("incorrect reopen note")
+			}
+			if strings.Contains(html, "We reply within 1 day &lt;b&gt;") != tc.wantMessage {
+				t.Fatal("incorrect or unescaped reply time message")
+			}
+		})
+	}
+}
+
+func TestPortalTicketSearchKeepsFilters(t *testing.T) {
+	render := func(t *testing.T, data map[string]any) string {
+		t.Helper()
+		tmpl := template.Must(template.New("test").Funcs(template.FuncMap{
+			"LucideIcon": func(string) template.HTML { return "" },
+		}).Parse(`{{define "portal-header"}}{{end}}{{define "portal-footer"}}{{end}}{{define "portal-status-badge"}}{{end}}{{define "hc-arrow-icon"}}{{end}}`))
+		tmpl = template.Must(tmpl.ParseFiles("../static/public/web-templates/portal/tickets.html"))
+		var out bytes.Buffer
+		if err := tmpl.ExecuteTemplate(&out, "portal-tickets", map[string]any{"L": testutil.NewI18n(t), "Data": data}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+
+	html := render(t, map[string]any{
+		"Tickets": []portalTicketRow{{ReferenceNumber: "42"}}, "StatusFilter": "open", "Query": `a&b "c"`,
+		"Page": 2, "TotalPages": 3, "PrevPage": 1, "NextPage": 3,
+	})
+	for _, want := range []string{
+		`href="/portal?q=a%26b%20%22c%22"`,
+		`href="/portal?status=resolved&amp;q=a%26b%20%22c%22"`,
+		`href="/portal?status=open&amp;q=a%26b%20%22c%22&amp;page=1"`,
+		`href="/portal?status=open&amp;q=a%26b%20%22c%22&amp;page=3"`,
+		`<input type="hidden" name="status" value="open" />`,
+		`value="a&amp;b &#34;c&#34;"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if html := render(t, map[string]any{"StatusFilter": "", "Query": "zzz", "TotalPages": 0}); !strings.Contains(html, `role="search"`) || !strings.Contains(html, "No results found") {
+		t.Error("a search without results lost the search box or the empty message")
+	}
+	if html := render(t, map[string]any{"StatusFilter": "", "Query": "", "TotalPages": 0}); strings.Contains(html, `role="search"`) {
+		t.Error("search shown to a contact without tickets")
+	}
+}
+
 func TestPortalNumericFieldAllowsDecimals(t *testing.T) {
 	tmpl := template.Must(template.New("test").Funcs(template.FuncMap{
 		"AssetVer":   func() string { return "test" },

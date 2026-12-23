@@ -7,7 +7,10 @@
             <li><span aria-hidden="true">/</span><span aria-current="page">{{ .L.T "globals.messages.newTicket" }}</span></li>
         </ol>
     </nav>
-    <div class="pt-page-head"><h1>{{ .L.T "globals.messages.newTicket" }}</h1></div>
+    <div class="pt-page-head">
+        <h1>{{ .L.T "globals.messages.newTicket" }}</h1>
+        {{ if .Data.ReplyTime }}<p class="pt-head-note">{{ .Data.ReplyTime }}</p>{{ end }}
+    </div>
     {{ if .Data.Error }}<p class="pt-error" role="alert">{{ .Data.Error }}</p>{{ end }}
     <form class="pt-new-ticket" action="/portal/tickets" method="POST" enctype="multipart/form-data"
         data-pt-hc-slug="{{ .Data.Brand.HelpCenterSlug }}"

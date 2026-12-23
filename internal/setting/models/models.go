@@ -46,6 +46,7 @@ type Portal struct {
 	StatusInProgress       string `json:"portal.status_in_progress"`
 	StatusAwaitingReply    string `json:"portal.status_awaiting_reply"`
 	StatusResolved         string `json:"portal.status_resolved"`
+	ReplyTimeMessage       string `json:"portal.reply_time_message"`
 }
 
 type Settings struct {

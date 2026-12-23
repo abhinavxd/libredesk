@@ -19,7 +19,8 @@ func V2_12_0_RC1(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 			('portal.max_attachment_size_mb', '0'::jsonb),
 			('portal.status_in_progress', '""'::jsonb),
 			('portal.status_awaiting_reply', '""'::jsonb),
-			('portal.status_resolved', '""'::jsonb)
+			('portal.status_resolved', '""'::jsonb),
+			('portal.reply_time_message', '""'::jsonb)
 		ON CONFLICT ("key") DO NOTHING;
 	`); err != nil {
 		return err

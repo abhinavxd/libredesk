@@ -12,10 +12,13 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/attachment"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/csat"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
+	"github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/jmoiron/sqlx"
 	"github.com/volatiletech/null/v9"
@@ -137,7 +140,7 @@ func TestGetContactPortalConversations(t *testing.T) {
 	m.db.MustExec(`UPDATE conversations SET last_message = 'private note', last_message_sender = 'agent', last_message_at = $1 WHERE contact_id = $2`, now, contactID)
 
 	// All conversations of the contact, newest activity first, never another contact's.
-	all, total, err := m.GetContactPortalConversations(contactID, "", 1, 10)
+	all, total, err := m.GetContactPortalConversations(contactID, "", "" /** search **/, 1, 10)
 	if err != nil {
 		t.Fatalf("fetching all: %v", err)
 	}
@@ -158,7 +161,7 @@ func TestGetContactPortalConversations(t *testing.T) {
 	}
 
 	// Open filter excludes both resolved-category statuses.
-	open, total, err := m.GetContactPortalConversations(contactID, "open", 1, 10)
+	open, total, err := m.GetContactPortalConversations(contactID, "open", "" /** search **/, 1, 10)
 	if err != nil {
 		t.Fatalf("fetching open: %v", err)
 	}
@@ -167,7 +170,7 @@ func TestGetContactPortalConversations(t *testing.T) {
 	}
 
 	// Resolved filter covers Resolved and Closed.
-	resolved, total, err := m.GetContactPortalConversations(contactID, "resolved", 1, 10)
+	resolved, total, err := m.GetContactPortalConversations(contactID, "resolved", "" /** search **/, 1, 10)
 	if err != nil {
 		t.Fatalf("fetching resolved: %v", err)
 	}
@@ -181,14 +184,14 @@ func TestGetContactPortalConversations(t *testing.T) {
 	}
 
 	// Pagination: page size 3 splits 4 rows into 3 + 1, total stays 4.
-	page1, total, err := m.GetContactPortalConversations(contactID, "", 1, 3)
+	page1, total, err := m.GetContactPortalConversations(contactID, "", "" /** search **/, 1, 3)
 	if err != nil {
 		t.Fatalf("fetching page 1: %v", err)
 	}
 	if total != 4 || len(page1) != 3 {
 		t.Fatalf("page 1: want total=4 len=3, got total=%d len=%d", total, len(page1))
 	}
-	page2, total, err := m.GetContactPortalConversations(contactID, "", 2, 3)
+	page2, total, err := m.GetContactPortalConversations(contactID, "", "" /** search **/, 2, 3)
 	if err != nil {
 		t.Fatalf("fetching page 2: %v", err)
 	}
@@ -197,12 +200,131 @@ func TestGetContactPortalConversations(t *testing.T) {
 	}
 
 	// A contact with no conversations gets an empty page, not an error.
-	none, total, err := m.GetContactPortalConversations(999999, "", 1, 10)
+	none, total, err := m.GetContactPortalConversations(999999, "", "" /** search **/, 1, 10)
 	if err != nil {
 		t.Fatalf("fetching for unknown contact: %v", err)
 	}
 	if total != 0 || len(none) != 0 {
 		t.Fatalf("want empty result, got total=%d len=%d", total, len(none))
+	}
+}
+
+func TestPortalConversationSearch(t *testing.T) {
+	m := newPortalTestManager(t)
+	var inboxID, contactID, otherContactID int
+	if err := m.db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Support', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []*int{&contactID, &otherContactID} {
+		if err := m.db.Get(id, `INSERT INTO users (type, first_name) VALUES ('contact', 'Customer') RETURNING id`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		contact         int
+		number, subject string
+		status          string
+	}{
+		{contactID, "9001", "Refund for order", "Open"},
+		{contactID, "9002", "Refund at 50%", "Resolved"},
+		{contactID, "9003", "Login_issue", "Open"},
+		{otherContactID, "9004", "Refund of someone else", "Open"},
+	} {
+		m.db.MustExec(`INSERT INTO conversations (contact_id, inbox_id, status_id, reference_number, subject)
+			VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = $3), $4, $5)`, c.contact, inboxID, c.status, c.number, c.subject)
+	}
+	m.db.MustExec(`INSERT INTO conversations (contact_id, inbox_id, status_id, reference_number)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Open'), '9005')`, contactID, inboxID)
+
+	for _, tc := range []struct {
+		name, status, search string
+		want                 []string
+	}{
+		{"empty search", "", "", []string{"9005", "9003", "9002", "9001"}},
+		{"subject in any case", "", "REFUND", []string{"9002", "9001"}},
+		{"with a status filter", "resolved", "refund", []string{"9002"}},
+		{"ticket number", "", "9003", []string{"9003"}},
+		{"part of a ticket number", "", "900", []string{"9005", "9003", "9002", "9001"}},
+		{"ticket without a subject", "", "9005", []string{"9005"}},
+		{"percent sign is literal", "", "%", []string{"9002"}},
+		{"underscore is literal", "", "_", []string{"9003"}},
+		{"another contact's ticket", "", "9004", nil},
+		{"no match", "", "invoice", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, total, err := m.GetContactPortalConversations(contactID, tc.status, tc.search, 1, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, row := range rows {
+				got = append(got, row.ReferenceNumber)
+			}
+			if total != len(tc.want) || !slices.Equal(got, tc.want) {
+				t.Fatalf("search %q returned %v (total %d), want %v", tc.search, got, total, tc.want)
+			}
+		})
+	}
+}
+
+func TestContactResolvesOwnTicket(t *testing.T) {
+	for _, byContact := range []bool{true, false} {
+		t.Run(fmt.Sprintf("contact=%v", byContact), func(t *testing.T) {
+			m, conv, _ := automationActionFixture(t, "portal_resolve")
+			m.settingsStore, m.slaStore = stubSettingsStore{}, webhookSLAStore{}
+			var err error
+			if m.csatStore, err = csat.New(csat.Opts{DB: m.db, Lo: m.lo, I18n: m.i18n}); err != nil {
+				t.Fatal(err)
+			}
+			if m.template, err = template.New(m.lo, m.db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, m.i18n, "UTC"); err != nil {
+				t.Fatal(err)
+			}
+			m.db.MustExec(`UPDATE inboxes SET channel = 'email', enabled = true, csat_enabled = true, "from" = 'support@example.com' WHERE id = $1`, conv.InboxID)
+			m.db.MustExec(`UPDATE users SET email = 'customer@example.com', first_name = 'Customer', last_name = '' WHERE id = $1`, conv.ContactID)
+			system, err := m.userStore.GetSystemUser()
+			if err != nil {
+				t.Fatal(err)
+			}
+			actor := umodels.User{FirstName: "Agent", Type: umodels.UserTypeAgent}
+			if err := m.db.Get(&actor.ID, `INSERT INTO users (type, first_name, last_name, email) VALUES ('agent', 'Agent', '', 'agent@example.com') RETURNING id`); err != nil {
+				t.Fatal(err)
+			}
+
+			wantSender := actor.ID
+			if byContact {
+				if actor, err = m.userStore.Get(conv.ContactID, "", []string{umodels.UserTypeContact}); err != nil {
+					t.Fatal(err)
+				}
+				wantSender = system.ID
+			}
+			for range 2 {
+				if err := m.UpdateConversationStatus(conv.UUID, 0 /** statusID **/, models.StatusResolved, "" /** snoozeDur **/, actor); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			after, err := m.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Status.String != models.StatusResolved || !after.ResolvedAt.Valid {
+				t.Fatalf("ticket not resolved: status=%q resolved_at=%v", after.Status.String, after.ResolvedAt)
+			}
+			var surveySenders []int
+			if err := m.db.Select(&surveySenders, `SELECT sender_id FROM conversation_messages WHERE conversation_id = $1 AND meta->>'is_csat' = 'true'`, conv.ID); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(surveySenders, []int{wantSender}) {
+				t.Fatalf("survey senders=%v, want one from %d", surveySenders, wantSender)
+			}
+			var activitySenders []string
+			if err := m.db.Select(&activitySenders, `SELECT sender_type || ' ' || sender_id FROM conversation_messages WHERE conversation_id = $1 AND meta->>'activity_type' = $2`, conv.ID, models.ActivityStatusChange); err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf("%s %d", actor.Type, actor.ID); !slices.Equal(activitySenders, []string{want}) {
+				t.Fatalf("status change recorded by %v, want one by %q", activitySenders, want)
+			}
+		})
 	}
 }
 
@@ -235,7 +357,7 @@ func TestPortalUnreadReadPosition(t *testing.T) {
 	}
 	check := func(want int) {
 		t.Helper()
-		rows, total, err := m.GetContactPortalConversations(contactID, "", 1, 10)
+		rows, total, err := m.GetContactPortalConversations(contactID, "", "" /** search **/, 1, 10)
 		if err != nil || total != 1 || len(rows) != 1 {
 			t.Fatalf("portal list: rows=%d total=%d err=%v", len(rows), total, err)
 		}
@@ -254,7 +376,7 @@ func TestPortalUnreadReadPosition(t *testing.T) {
         VALUES ($1, $2, 'agent', 'outgoing', 'sent', false, $3, 'text', 'Email copy', '{"continuity_email":true}')`, conversationID, contactID, baseline.Add(7*time.Minute))
 	check(2)
 
-	if rows, total, err := m.GetContactPortalConversations(otherContactID, "", 1, 10); err != nil || total != 0 || len(rows) != 0 {
+	if rows, total, err := m.GetContactPortalConversations(otherContactID, "", "" /** search **/, 1, 10); err != nil || total != 0 || len(rows) != 0 {
 		t.Fatalf("another contact saw tickets: total=%d err=%v", total, err)
 	}
 	arrivedLater := baseline.Add(6 * time.Minute)

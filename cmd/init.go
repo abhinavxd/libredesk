@@ -102,6 +102,7 @@ type constants struct {
 	PortalStatusInProgress       string
 	PortalStatusAwaitingReply    string
 	PortalStatusResolved         string
+	PortalReplyTimeMessage       string
 }
 
 // Config loads config from files and environment variables into koanf.
@@ -201,6 +202,7 @@ func initConstants() *constants {
 		PortalStatusInProgress:       ko.String("portal.status_in_progress"),
 		PortalStatusAwaitingReply:    ko.String("portal.status_awaiting_reply"),
 		PortalStatusResolved:         ko.String("portal.status_resolved"),
+		PortalReplyTimeMessage:       ko.String("portal.reply_time_message"),
 	}
 }
 

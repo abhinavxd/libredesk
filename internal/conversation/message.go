@@ -1024,6 +1024,11 @@ func (m *Manager) InsertConversationActivity(activityType, conversationUUID, new
 	// Store the activity type structurally so callers can filter activities without parsing i18n content.
 	meta, _ := json.Marshal(map[string]string{"activity_type": activityType})
 
+	senderType := models.SenderTypeAgent
+	if actor.Type == umodels.UserTypeContact {
+		senderType = models.SenderTypeContact
+	}
+
 	message := models.Message{
 		Type:             models.MessageActivity,
 		Status:           models.MessageStatusSent,
@@ -1032,7 +1037,7 @@ func (m *Manager) InsertConversationActivity(activityType, conversationUUID, new
 		ConversationUUID: conversationUUID,
 		Private:          true,
 		SenderID:         actor.ID,
-		SenderType:       models.SenderTypeAgent,
+		SenderType:       senderType,
 		Meta:             meta,
 	}
 

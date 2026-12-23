@@ -669,13 +669,13 @@ func (c *Manager) GetPortalReplyCC(conversationID int) ([]string, error) {
 	return cc, nil
 }
 
-// GetContactPortalConversations returns one page of a contact's conversations and the total row count.
-func (c *Manager) GetContactPortalConversations(contactID int, statusFilter string, page, pageSize int) ([]models.PortalConversation, int, error) {
+// GetContactPortalConversations returns one page of a contact's conversations and the total row count. The search matches the subject or reference number.
+func (c *Manager) GetContactPortalConversations(contactID int, statusFilter, search string, page, pageSize int) ([]models.PortalConversation, int, error) {
 	var conversations = make([]models.PortalConversation, 0)
 	if page < 1 {
 		page = 1
 	}
-	if err := c.q.GetContactPortalConversations.Select(&conversations, contactID, statusFilter, pageSize, (page-1)*pageSize); err != nil {
+	if err := c.q.GetContactPortalConversations.Select(&conversations, contactID, statusFilter, search, dbutil.ContainsPattern(search), pageSize, (page-1)*pageSize); err != nil {
 		c.lo.Error("error fetching portal conversations", "contact_id", contactID, "error", err)
 		return nil, 0, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -1347,7 +1347,9 @@ func (c *Manager) UpdateConversationStatus(uuid string, statusID int, status, sn
 		if inb, err := c.inboxStore.GetDBRecord(conversationBeforeChange.InboxID); err != nil {
 			c.lo.Error("error fetching inbox for CSAT on resolve", "conversation_uuid", uuid, "error", err)
 		} else if inb.CSATEnabled {
-			if err := c.SendCSATReply(actor.ID, conversationBeforeChange); err != nil {
+			if senderID, err := c.surveySenderID(actor); err != nil {
+				c.lo.Error("error fetching CSAT sender on resolve", "conversation_uuid", uuid, "error", err)
+			} else if err := c.SendCSATReply(senderID, conversationBeforeChange); err != nil {
 				c.lo.Error("error sending CSAT on resolve", "conversation_uuid", uuid, "error", err)
 			}
 		}
@@ -2395,6 +2397,15 @@ func (c *Manager) addConversationParticipant(userID int, conversationUUID string
 	}
 
 	return nil
+}
+
+// surveySenderID returns the system user when a contact resolves their own ticket, because only an agent user can send the survey.
+func (c *Manager) surveySenderID(actor umodels.User) (int, error) {
+	if actor.Type != umodels.UserTypeContact {
+		return actor.ID, nil
+	}
+	systemUser, err := c.userStore.GetSystemUser()
+	return systemUser.ID, err
 }
 
 // getConversationTags retrieves the tags associated with a conversation.

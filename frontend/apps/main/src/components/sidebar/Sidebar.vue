@@ -286,6 +286,7 @@ watch(
                             <span>{{
                               t(child.titleKey, child.isTitleKeyPlural === true ? 2 : 1)
                             }}</span>
+                            <BetaBadge v-if="child.badge">{{ child.badge }}</BetaBadge>
                           </router-link>
                         </SidebarMenuButton>
                       </SidebarMenuSubItem>

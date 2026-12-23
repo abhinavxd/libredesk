@@ -208,7 +208,8 @@ const submitForm = async (values) => {
     'portal.max_attachment_size_mb': values.max_attachment_size_mb,
     'portal.status_in_progress': values.status_in_progress,
     'portal.status_awaiting_reply': values.status_awaiting_reply,
-    'portal.status_resolved': values.status_resolved
+    'portal.status_resolved': values.status_resolved,
+    'portal.reply_time_message': values.reply_time_message
   })
   initialValues.value = { ...values }
 }

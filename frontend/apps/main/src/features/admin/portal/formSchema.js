@@ -12,7 +12,8 @@ export const createFormSchema = (t, helpCenters, maxUploadSize) =>
       max_attachment_size_mb: attachmentLimit(t, maxUploadSize),
       status_in_progress: z.string().default(''),
       status_awaiting_reply: z.string().default(''),
-      status_resolved: z.string().default('')
+      status_resolved: z.string().default(''),
+      reply_time_message: z.string().default('')
     })
 
     .superRefine((values, ctx) => {

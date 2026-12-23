@@ -298,6 +298,7 @@ func handleUpdatePortalSettings(r *fastglue.Request) error {
 	req.StatusInProgress = strings.TrimSpace(req.StatusInProgress)
 	req.StatusAwaitingReply = strings.TrimSpace(req.StatusAwaitingReply)
 	req.StatusResolved = strings.TrimSpace(req.StatusResolved)
+	req.ReplyTimeMessage = strings.TrimSpace(req.ReplyTimeMessage)
 
 	// A disabled inbox or deleted help center must not stop an admin from turning the portal off.
 	if req.Enabled && req.InboxID != 0 {

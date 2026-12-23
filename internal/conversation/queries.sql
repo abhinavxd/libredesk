@@ -615,8 +615,9 @@ FROM conversations c
 LEFT JOIN conversation_statuses cs ON c.status_id = cs.id
 WHERE c.contact_id = $1
     AND ($2 = '' OR ($2 = 'resolved' AND cs.category = 'resolved') OR ($2 = 'open' AND COALESCE(cs.category::TEXT, '') != 'resolved'))
+    AND ($3 = '' OR c.subject ILIKE $4 ESCAPE '\' OR c.reference_number ILIKE $4 ESCAPE '\')
 ORDER BY COALESCE(c.last_interaction_at, c.created_at) DESC, c.id DESC
-LIMIT $3 OFFSET $4;
+LIMIT $5 OFFSET $6;
 
 -- name: mark-portal-conversation-read
 -- Read positions only advance through messages displayed to the contact.

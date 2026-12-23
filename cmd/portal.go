@@ -284,6 +284,7 @@ func handlePortalTickets(r *fastglue.Request) error {
 		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
 		lcl       = portalI18n(app, r)
 		filter    = string(r.RequestCtx.QueryArgs().Peek("status"))
+		query     = strings.TrimSpace(string(r.RequestCtx.QueryArgs().Peek("q")))
 		page, _   = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page")))
 	)
 	if filter != "open" && filter != "resolved" {
@@ -293,13 +294,13 @@ func handlePortalTickets(r *fastglue.Request) error {
 		page = 1
 	}
 
-	conversations, total, err := app.conversation.GetContactPortalConversations(contactID, filter, page, portalTicketsPageSize)
+	conversations, total, err := app.conversation.GetContactPortalConversations(contactID, filter, strings.TrimPrefix(query, "#"), page, portalTicketsPageSize)
 	if err != nil {
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
 
 	if page > 1 && len(conversations) == 0 {
-		return r.RedirectURI("/portal", fasthttp.StatusSeeOther, map[string]any{"status": filter}, "")
+		return r.RedirectURI("/portal", fasthttp.StatusSeeOther, map[string]any{"status": filter, "q": query}, "")
 	}
 	loc := portalTimezone(app)
 	rows := make([]portalTicketRow, 0, len(conversations))
@@ -329,6 +330,7 @@ func handlePortalTickets(r *fastglue.Request) error {
 	return renderPortalPage(r, "portal-tickets", lcl.Tc("globals.terms.myTicket", 2), map[string]interface{}{
 		"Tickets":      rows,
 		"StatusFilter": filter,
+		"Query":        query,
 		"Page":         page,
 		"TotalPages":   totalPages,
 		"PrevPage":     page - 1,
@@ -395,6 +397,10 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 
 	label, class := portalStatusLabel(lcl, app.consts.Load().(*constants), conversation.StatusCategory.String, conversation.LastInteractionSender.String, conversation.WaitingSince.Valid)
 	subject := portalSubject(lcl, conversation.Subject.String)
+	replyTime := ""
+	if class == "open" {
+		replyTime = app.consts.Load().(*constants).PortalReplyTimeMessage
+	}
 	if err := renderPortalPage(r, "portal-ticket", subject, map[string]interface{}{
 		"ReferenceNumber": conversation.ReferenceNumber,
 		"Subject":         subject,
@@ -411,6 +417,8 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 		"Error":           errMsg,
 		"Message":         reply,
 		"ReplyBlocked":    portalReplyBlocked(app, conversation),
+		"Resolved":        class == "resolved",
+		"ReplyTime":       replyTime,
 	}); err != nil {
 		return err
 	}
@@ -478,6 +486,28 @@ func handlePortalTicketReply(r *fastglue.Request) error {
 	return r.RedirectURI("/portal/tickets/"+conversation.ReferenceNumber, fasthttp.StatusSeeOther, nil, "")
 }
 
+// handlePortalTicketResolve lets the contact mark their own ticket resolved. A later reply reopens it.
+func handlePortalTicketResolve(r *fastglue.Request) error {
+	var (
+		app       = r.Context.(*App)
+		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
+	)
+	conversation, err := getPortalConversation(r)
+	if err != nil {
+		return renderPortalError(r, fasthttp.StatusNotFound)
+	}
+	if conversation.StatusCategory.String != smodels.CategoryResolved {
+		contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+		if err != nil {
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
+		if err := app.conversation.UpdateConversationStatus(conversation.UUID, 0 /** statusID **/, cmodels.StatusResolved, "" /** snoozeDur **/, contact); err != nil {
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
+	}
+	return r.RedirectURI("/portal/tickets/"+conversation.ReferenceNumber, fasthttp.StatusSeeOther, nil, "")
+}
+
 // handlePortalNewTicket renders the new-ticket form, seeding the subject from the article the contact came from.
 func handlePortalNewTicket(r *fastglue.Request) error {
 	var (
@@ -505,6 +535,7 @@ func handlePortalNewTicket(r *fastglue.Request) error {
 		"AskSubject":    form.AskSubject,
 		"FormFields":    portalFieldViews(r, form, false),
 		"FormName":      form.Name,
+		"ReplyTime":     app.consts.Load().(*constants).PortalReplyTimeMessage,
 	})
 }
 
@@ -542,6 +573,7 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 			"AskSubject":    form.AskSubject,
 			"FormFields":    portalFieldViews(r, form, true),
 			"FormName":      form.Name,
+			"ReplyTime":     app.consts.Load().(*constants).PortalReplyTimeMessage,
 		})
 	}
 
@@ -1322,7 +1354,7 @@ func portalLocaleReturn(r *fastglue.Request) string {
 		}
 		return "/portal/tickets/new?" + url.Values{"article": {article}, "article_locale": {string(r.RequestCtx.FormValue("article_locale"))}}.Encode()
 	default:
-		return strings.TrimSuffix(path, "/reply")
+		return strings.TrimSuffix(strings.TrimSuffix(path, "/reply"), "/resolve")
 	}
 }
 

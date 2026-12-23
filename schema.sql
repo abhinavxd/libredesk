@@ -1176,6 +1176,7 @@ VALUES
 	('portal.status_in_progress', '""'::jsonb),
 	('portal.status_awaiting_reply', '""'::jsonb),
 	('portal.status_resolved', '""'::jsonb),
+	('portal.reply_time_message', '""'::jsonb),
     ('notification.email.username', '"admin@yourcompany.com"'::jsonb),
     ('notification.email.host', '""'::jsonb),
     ('notification.email.port', '587'::jsonb),
