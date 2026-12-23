@@ -27,6 +27,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
 	"github.com/valyala/fasthttp"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
@@ -1020,8 +1021,21 @@ func loadSession(app *App, token string, inboxID int, config livechat.Config) (u
 		return umodels.User{}, err
 	}
 
+	portalToken := data[widgetSessionPortalField]
+	if portalToken != "" {
+		// Chat opened from the portal ends with that portal login, or when the contact's email changes.
+		email, err := app.redis.HGet(ctx, portalSessionPrefix+portalToken, "email").Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			app.lo.Error("error loading the portal login of a widget session", "error", err)
+			return umodels.User{}, fmt.Errorf("looking up portal login: %w", err)
+		}
+		if err != nil || email != contact.Email.String {
+			return umodels.User{}, errWidgetSessionInvalid
+		}
+	}
+
 	ttl := defaultSessionTTL
-	if contact.ExternalUserID.String != "" || data[widgetSessionPortalField] != "" {
+	if contact.ExternalUserID.String != "" || portalToken != "" {
 		ttl = getSessionDuration(config)
 	}
 	if err := app.redis.Expire(ctx, key, ttl).Err(); err != nil {

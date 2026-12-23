@@ -1737,8 +1737,8 @@ func portalWidgetSessionToken(app *App, portalToken string) string {
 		return ""
 	}
 	pipe := app.redis.Pipeline()
-	// Portal contacts without an external ID also follow the inbox's session duration.
-	pipe.HSet(ctx, widgetSessionPrefix+token, widgetSessionPortalField, "1")
+	// The chat session names its portal login, so loadSession can end it with that login.
+	pipe.HSet(ctx, widgetSessionPrefix+token, widgetSessionPortalField, portalToken)
 	pipe.HSet(ctx, key, field, token)
 	if _, err := pipe.Exec(ctx); err != nil {
 		deleteSessionToken(app, token)

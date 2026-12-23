@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/abhinavxd/libredesk/internal/oidc"
 	"mime/multipart"
@@ -28,6 +29,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	"github.com/abhinavxd/libredesk/internal/portalform"
 	pfmodels "github.com/abhinavxd/libredesk/internal/portalform/models"
 	"github.com/zerodha/logf"
@@ -1112,6 +1114,22 @@ func TestPortalWidgetCredentialLookupFailureKeepsRevocationIndex(t *testing.T) {
 	db.MustExec(`UPDATE users SET email = 'new@example.test' WHERE id = $1`, contact)
 	if got := portalWidgetSessionToken(app, portalToken); got != "" {
 		t.Fatal("login from before the email change still gets a chat session")
+	}
+	if _, err := loadSession(app, replacement, inboxID, livechat.Config{}); !errors.Is(err, errWidgetSessionInvalid) {
+		t.Fatalf("chat session issued before the email change still works: %v", err)
+	}
+	db.MustExec(`UPDATE users SET email = 'customer@example.test' WHERE id = $1`, contact)
+	if _, err := loadSession(app, replacement, inboxID, livechat.Config{}); err != nil {
+		t.Fatalf("chat session of a live portal login was refused: %v", err)
+	}
+	expired, err := createPortalSession(app, contact, "customer@example.test", portalViaCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := portalWidgetSessionToken(app, expired)
+	mr.Del(portalSessionPrefix + expired)
+	if _, err := loadSession(app, orphan, inboxID, livechat.Config{}); orphan == "" || !errors.Is(err, errWidgetSessionInvalid) {
+		t.Fatalf("chat session outlived its portal login: %v", err)
 	}
 	if err := deletePortalSession(app, portalToken); err != nil {
 		t.Fatal(err)
