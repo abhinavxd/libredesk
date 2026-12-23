@@ -429,8 +429,7 @@
   z-index: 9999 !important;
 }
 
-// The picker resets border radii to zero when its stylesheet loads on first use.
-body .ep {
+.ep {
   --ep-background: hsl(var(--popover));
   --ep-color: hsl(var(--popover-foreground));
   --ep-border: hsl(var(--border));
@@ -438,15 +437,7 @@ body .ep {
   --ep-accent: hsl(var(--ring));
 
   --ep-width: min(20rem, calc(100vw - 2rem));
-  @apply rounded-md shadow-md;
-
-  .ep-search {
-    @apply rounded-md;
-  }
-
-  button {
-    @apply rounded-sm;
-  }
+  @apply shadow-md;
 }
 
 // Hide number input spinners.
