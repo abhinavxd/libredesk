@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"testing"
@@ -239,6 +240,35 @@ func TestWidgetSessionStorageFailureIsVisible(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "level=error") || strings.Contains(logs.String(), token) {
 		t.Fatalf("storage failure logging is missing or exposes the session: %s", logs.String())
+	}
+}
+
+func TestWidgetUploadDailyLimit(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { client.Close() })
+	lo := logf.New(logf.Opts{Writer: io.Discard})
+	app := &App{lo: &lo, redis: client}
+	const file = 20 << 20
+
+	for i := range maxWidgetUploadBytes / file {
+		if !allowWidgetUpload(t.Context(), app, "192.0.2.1", file) {
+			t.Fatalf("upload %d refused below the limit", i+1)
+		}
+	}
+	if allowWidgetUpload(t.Context(), app, "192.0.2.1", 1) {
+		t.Fatal("upload accepted above the limit")
+	}
+	if !allowWidgetUpload(t.Context(), app, "192.0.2.2", file) {
+		t.Fatal("another IP was refused")
+	}
+	server.FastForward(widgetUploadWindow)
+	if !allowWidgetUpload(t.Context(), app, "192.0.2.1", file) {
+		t.Fatal("upload refused after the window ended")
+	}
+	server.SetError("storage unavailable")
+	if !allowWidgetUpload(t.Context(), app, "192.0.2.1", maxWidgetUploadBytes+1) {
+		t.Fatal("upload refused while Redis is down")
 	}
 }
 

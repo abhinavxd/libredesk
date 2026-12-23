@@ -38,8 +38,11 @@ const (
 	maxChatConversationsPerContact  = 50
 	chatConversationRateLimitWindow = 24 * time.Hour
 	widgetSessionPrefix             = "widget_session:"
+	widgetUploadPrefix              = "widget_upload_bytes:"
 	defaultSessionTTL               = 180 * 24 * time.Hour
 	minSessionTTL                   = 1 * time.Hour
+	widgetUploadWindow              = 24 * time.Hour
+	maxWidgetUploadBytes            = 500 << 20
 	maxChatMessageLength            = 10000
 	maxChatSubjectLength            = 255
 	maxEmailLength                  = 254
@@ -695,6 +698,10 @@ func handleWidgetMediaUpload(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("media.fileTypeNotAllowed"), nil, envelope.InputError)
 	}
 
+	if !allowWidgetUpload(r.RequestCtx, app, httputil.ClientIP(r.RequestCtx, app.clientIPHeader), srcFileSize) {
+		return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, app.i18n.T("media.uploadLimitReached"), nil, envelope.RateLimitError)
+	}
+
 	fileContent, err := io.ReadAll(file)
 	if err != nil {
 		app.lo.Error("error reading file content", "error", err)
@@ -729,6 +736,19 @@ func handleWidgetMediaUpload(r *fastglue.Request) error {
 	}
 
 	return sendChatMessageResponse(app, r, message.UUID)
+}
+
+// allowWidgetUpload adds the file to the uploads from this IP and reports whether they still fit the daily limit.
+func allowWidgetUpload(ctx context.Context, app *App, clientIP string, size int64) bool {
+	key := widgetUploadPrefix + clientIP
+	pipe := app.redis.TxPipeline()
+	total := pipe.IncrBy(ctx, key, size)
+	pipe.ExpireNX(ctx, key, widgetUploadWindow)
+	if _, err := pipe.Exec(ctx); err != nil {
+		app.lo.Warn("widget upload limit check unavailable, allowing upload", "error", err)
+		return true
+	}
+	return total.Val() <= maxWidgetUploadBytes
 }
 
 // sendChatMessageResponse fetches an inserted message by UUID, signs attachment and

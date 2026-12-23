@@ -1755,6 +1755,7 @@
   "media.fileSizeTooLarge": "File size too large, please upload a file less than {size}",
   "media.fileTypeNotAllowed": "File type not allowed",
   "media.invalidOrExpiredURL": "Invalid or expired media URL",
+  "media.uploadLimitReached": "Daily upload limit reached. This file was not sent. Try again tomorrow.",
   "navigation.away": "Away",
   "navigation.keyboardShortcuts": "Keyboard shortcuts",
   "navigation.logout": "Logout",
