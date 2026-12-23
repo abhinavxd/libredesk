@@ -165,8 +165,12 @@ const fill = () => {
   applyTheme()
   render()
   observer.disconnect()
-  observer.observe(row)
-  observer.observe(root)
+  cancelAnimationFrame(pendingMeasure)
+  // The email can be added while the page is still handling a size change, and watching the frame at that moment raises an error event.
+  pendingMeasure = requestAnimationFrame(() => {
+    observer.observe(row)
+    observer.observe(root)
+  })
 }
 
 const render = () => {
