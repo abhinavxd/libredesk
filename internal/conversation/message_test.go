@@ -135,7 +135,7 @@ func TestProcessIncomingMessageSkipsConcurrentDuplicates(t *testing.T) {
 func TestBuildTemplateDataLoadsConversationDetails(t *testing.T) {
 	db := testutil.NewDB(t, "template_conversation_data")
 	lo := logf.New(logf.Opts{})
-	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t), template: &template.Manager{}}
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t), template: &template.Manager{}, settingsStore: stubSettingsStore{}}
 	if err := m.template.Reload(nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, "Asia/Kolkata"); err != nil {
 		t.Fatal(err)
 	}
@@ -1194,7 +1194,7 @@ func TestOutgoingEmailRendering(t *testing.T) {
 	if err := db.Get(&agent.ID, `INSERT INTO users (type, first_name, email) VALUES ('agent', $1, 'alex@example.com') RETURNING id`, agent.FirstName); err != nil {
 		t.Fatal(err)
 	}
-	m := &Manager{lo: &lo, i18n: lang, template: templates, userStore: replyUserStore{agent: agent}}
+	m := &Manager{lo: &lo, i18n: lang, template: templates, userStore: replyUserStore{agent: agent}, settingsStore: stubSettingsStore{}}
 	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 		t.Fatal(err)
 	}

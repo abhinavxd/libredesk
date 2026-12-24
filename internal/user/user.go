@@ -155,6 +155,7 @@ type queries struct {
 	UpdateAPISecretHash  *sqlx.Stmt `query:"update-api-secret-hash"`
 	UpdateAPIKeyLastUsed *sqlx.Stmt `query:"update-api-key-last-used"`
 
+	LockVisitorForMerge   *sqlx.Stmt `query:"lock-visitor-for-merge"`
 	MergeVisitorToContact *sqlx.Stmt `query:"merge-visitor-to-contact"`
 	DeleteContact         *sqlx.Stmt `query:"delete-contact"`
 	ExportContactData     *sqlx.Stmt `query:"export-contact-data"`
@@ -590,9 +591,25 @@ func (u *Manager) MergeVisitorToContact(visitorID, contactID int) (bool, error) 
 	if notify {
 		visitor, visitorErr = u.GetVisitor(visitorID)
 	}
+	tx, err := u.db.Beginx()
+	if err != nil {
+		return false, fmt.Errorf("starting visitor merge: %w", err)
+	}
+	defer tx.Rollback()
+	// Locking in its own statement lets the merge see replies committed while it waited.
+	var lockedID int
+	if err := tx.Stmtx(u.q.LockVisitorForMerge).Get(&lockedID, visitorID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("locking visitor for merge: %w", err)
+	}
 	var merged bool
-	if err := u.q.MergeVisitorToContact.Get(&merged, visitorID, contactID); err != nil {
+	if err := tx.Stmtx(u.q.MergeVisitorToContact).Get(&merged, visitorID, contactID); err != nil {
 		return false, fmt.Errorf("merging visitor to contact: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing visitor merge: %w", err)
 	}
 	if merged && notify && visitorErr == nil {
 		u.sendContactDeletedWebhook(visitor, contactID)

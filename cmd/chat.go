@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -26,6 +27,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
 	"github.com/valyala/fasthttp"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
@@ -35,6 +37,7 @@ const (
 	maxChatConversationsPerContact  = 50
 	chatConversationRateLimitWindow = 24 * time.Hour
 	widgetSessionPrefix             = "widget_session:"
+	widgetSessionPortalField        = "portal"
 	defaultSessionTTL               = 180 * 24 * time.Hour
 	minSessionTTL                   = 1 * time.Hour
 	maxChatMessageLength            = 10000
@@ -47,6 +50,9 @@ const (
 	fieldTypePhone                  = "phone"
 	phoneCountryCodeSuffix          = "_country_code"
 )
+
+// errWidgetSessionInvalid separates a missing or outdated session from a storage failure.
+var errWidgetSessionInvalid = errors.New("widget session is missing, expired or no longer matches the user")
 
 // Claims holds JWT claims for a JWT user.
 type Claims struct {
@@ -70,6 +76,7 @@ type customAttributeWidget struct {
 	Values   []string `json:"values"`
 	Name     string   `json:"-"`
 	DataType string   `json:"-"`
+	Key      string   `json:"-"`
 }
 
 type chatInitReq struct {
@@ -409,7 +416,7 @@ func handleAuthExchange(r *fastglue.Request) error {
 	}
 
 	ctx := context.Background()
-	reverseKey := fmt.Sprintf("widget_user:%d:%d", inbox.ID, contactID)
+	reverseKey := widgetUserKey(inbox.ID, contactID)
 	sessionTTL := getSessionDuration(config)
 
 	sendSession := func(token string) error {
@@ -963,6 +970,10 @@ func verifyStandardJWT(jwtToken string, inboxSecret string) (Claims, error) {
 	return *claims, nil
 }
 
+func widgetUserKey(inboxID, contactID int) string {
+	return fmt.Sprintf("widget_user:%d:%d", inboxID, contactID)
+}
+
 func normalizeChatSubject(subject string) string {
 	return stringutil.TruncateRunes(strings.Join(strings.Fields(subject), " "), maxChatSubjectLength)
 }
@@ -1001,7 +1012,7 @@ func loadSession(app *App, token string, inboxID int, config livechat.Config) (u
 		return umodels.User{}, fmt.Errorf("looking up session: %w", err)
 	}
 	if data["inbox_id"] != strconv.Itoa(inboxID) {
-		return umodels.User{}, fmt.Errorf("no session for this inbox")
+		return umodels.User{}, errWidgetSessionInvalid
 	}
 
 	userID, _ := strconv.Atoi(data["user_id"])
@@ -1010,8 +1021,21 @@ func loadSession(app *App, token string, inboxID int, config livechat.Config) (u
 		return umodels.User{}, err
 	}
 
+	portalToken := data[widgetSessionPortalField]
+	if portalToken != "" {
+		// Chat opened from the portal ends with that portal login, or when the contact's email changes.
+		email, err := app.redis.HGet(ctx, portalSessionPrefix+portalToken, "email").Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			app.lo.Error("error loading the portal login of a widget session", "error", err)
+			return umodels.User{}, fmt.Errorf("looking up portal login: %w", err)
+		}
+		if err != nil || email != contact.Email.String {
+			return umodels.User{}, errWidgetSessionInvalid
+		}
+	}
+
 	ttl := defaultSessionTTL
-	if contact.ExternalUserID.String != "" {
+	if contact.ExternalUserID.String != "" || portalToken != "" {
 		ttl = getSessionDuration(config)
 	}
 	if err := app.redis.Expire(ctx, key, ttl).Err(); err != nil {
@@ -1023,8 +1047,11 @@ func loadSession(app *App, token string, inboxID int, config livechat.Config) (u
 // sessionContact allows a visitor upgrade but rejects a disabled contact or a different login.
 func sessionContact(app *App, userID int, externalUserID string) (umodels.User, error) {
 	contact, err := app.user.GetContactOrVisitor(userID, "" /** email **/)
-	if err != nil || !contact.Enabled || contact.ExternalUserID.String != externalUserID {
-		return umodels.User{}, fmt.Errorf("widget session no longer matches an active user")
+	if err != nil {
+		return umodels.User{}, fmt.Errorf("looking up session user: %w", err)
+	}
+	if !contact.Enabled || contact.ExternalUserID.String != externalUserID {
+		return umodels.User{}, errWidgetSessionInvalid
 	}
 	return contact, nil
 }
@@ -1117,6 +1144,9 @@ func validateCustomAttributes(formData map[string]any, config livechat.Config, a
 		attr, err := app.customAttribute.Get(field.CustomAttributeID)
 		if err != nil {
 			app.lo.Warn("custom attribute not found", "custom_attribute_id", field.CustomAttributeID, "error", err)
+			continue
+		}
+		if !attr.CustomerWritable || attr.Key != field.Key {
 			continue
 		}
 
@@ -1287,7 +1317,7 @@ func filterPreChatFormFields(fields []livechat.PreChatFormField, app *App) ([]li
 	existingCustomAttrs := make(map[int]customAttributeWidget)
 	for id := range customAttrIDs {
 		attr, err := app.customAttribute.Get(id)
-		if err != nil {
+		if err != nil || !attr.CustomerWritable {
 			continue
 		}
 		existingCustomAttrs[id] = customAttributeWidget{
@@ -1295,6 +1325,7 @@ func filterPreChatFormFields(fields []livechat.PreChatFormField, app *App) ([]li
 			Values:   attr.Values,
 			Name:     attr.Name,
 			DataType: attr.DataType,
+			Key:      attr.Key,
 		}
 	}
 
@@ -1308,7 +1339,7 @@ func filterPreChatFormFields(fields []livechat.PreChatFormField, app *App) ([]li
 		}
 
 		// Only keep custom fields if their custom attribute exists
-		if attr, exists := existingCustomAttrs[field.CustomAttributeID]; exists {
+		if attr, exists := existingCustomAttrs[field.CustomAttributeID]; exists && attr.Key == field.Key {
 			// Sync label and type from the current custom attribute definition.
 			field.Label = attr.Name
 			field.Type = attr.DataType

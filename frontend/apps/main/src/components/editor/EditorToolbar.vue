@@ -416,8 +416,12 @@ const complete = async (promptKey) => {
   isGenerating.value = true
   emit('aiGenerationChange', true)
   try {
-    const content = await aiPromptStore.complete(promptKey, props.editor.getHTML())
-    if (content !== null) props.editor.commands.setContent(content, true)
+    const editor = props.editor
+    const original = editor.getHTML()
+    const content = await aiPromptStore.complete(promptKey, original)
+    if (content !== null && props.editor === editor && !editor.isDestroyed && editor.getHTML() === original) {
+      editor.commands.setContent(content, true)
+    }
   } finally {
     isGenerating.value = false
     emit('aiGenerationChange', false)

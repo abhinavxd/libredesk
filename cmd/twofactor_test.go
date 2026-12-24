@@ -179,7 +179,7 @@ func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
 		case "/keys":
 			json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": "AQAB"}}})
 		case "/token":
-			token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "aud": "libredesk", "sub": "agent", "exp": time.Now().Add(time.Minute).Unix(), "email": "agent@example.com", "email_verified": true})
+			token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "aud": "libredesk", "sub": "agent", "exp": time.Now().Add(time.Minute).Unix(), "email": "agent@example.com", "email_verified": true, "nonce": "test-nonce"})
 			token.Header["kid"] = "test"
 			signed, err := token.SignedString(key)
 			if err != nil {
@@ -235,7 +235,7 @@ func TestOIDCLoginSkipsSecondFactor(t *testing.T) {
 		t.Fatalf("expected local login to be disabled, got %d", verify.RequestCtx.Response.StatusCode())
 	}
 	start := twoFactorRequestForTest(app, nil)
-	if err := app.auth.SetSessionValues(start, map[string]any{oidcStateSessKey: "test-state", oidcNextSessKey: "/account/security"}); err != nil {
+	if err := app.auth.SetSessionValues(start, map[string]any{oidcStateSessKey: "test-state", oidcNonceSessKey: "test-nonce", oidcVerifierSessKey: "test-verifier", oidcNextSessKey: "/account/security"}); err != nil {
 		t.Fatal(err)
 	}
 	var session fasthttp.Cookie

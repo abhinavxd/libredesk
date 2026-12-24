@@ -162,14 +162,18 @@ const { pause, resume } = useIntervalFn(
   120_000,
   { immediate: false }
 )
-watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
-  if (visible === 'visible' && inbox) {
-    conversationStore.fetchSidebarCounts()
-    resume()
-  } else {
-    pause()
-  }
-}, { immediate: true })
+watch(
+  [visibility, () => isInboxRoute(route.path)],
+  ([visible, inbox]) => {
+    if (visible === 'visible' && inbox) {
+      conversationStore.fetchSidebarCounts()
+      resume()
+    } else {
+      pause()
+    }
+  },
+  { immediate: true }
+)
 </script>
 
 <template>
@@ -282,6 +286,7 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
                             <span>{{
                               t(child.titleKey, child.isTitleKeyPlural === true ? 2 : 1)
                             }}</span>
+                            <BetaBadge v-if="child.badge">{{ child.badge }}</BetaBadge>
                           </router-link>
                         </SidebarMenuButton>
                       </SidebarMenuSubItem>

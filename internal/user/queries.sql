@@ -681,6 +681,9 @@ UPDATE users SET email = $2, updated_at = NOW()
 WHERE id = $1 AND type = 'visitor' AND deleted_at IS NULL
 RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
+-- name: lock-visitor-for-merge
+SELECT id FROM users WHERE id = $1 AND type = 'visitor' FOR UPDATE;
+
 -- name: merge-visitor-to-contact
 WITH visitor AS (
     SELECT id FROM users WHERE id = $1 AND type = 'visitor' AND enabled AND deleted_at IS NULL FOR UPDATE

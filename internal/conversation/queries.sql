@@ -5,6 +5,13 @@ WHERE snoozed_until <= NOW()
   AND status_id = (SELECT id FROM conversation_statuses WHERE name = 'Snoozed')
 RETURNING uuid;
 
+-- name: check-conversation-cap
+SELECT COUNT(*) < $3::int FROM conversations WHERE contact_id = $1 AND created_at >= $2;
+
+-- name: lock-capped-conversation-contact
+-- Ordinary message inserts can keep their foreign-key key-share locks.
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
 -- name: insert-conversation
 -- $11 = rate limit window start (timestamptz), $12 = max conversations (0 = unlimited)
 -- $13 = subject reference marker template (placeholder: {ref})
@@ -574,6 +581,54 @@ WHERE c.contact_id = $1 AND c.inbox_id = $2
 ORDER BY c.created_at DESC
 LIMIT 200;
 
+-- name: get-contact-portal-conversations
+SELECT
+    COUNT(*) OVER() AS total,
+    c.created_at,
+    c.uuid,
+    c.reference_number,
+    c.subject,
+    c.last_interaction,
+    c.last_interaction_at,
+    c.last_interaction_sender,
+    c.waiting_since,
+    cs.name AS status,
+    COALESCE(cs.category::TEXT, '') AS status_category,
+    (
+        SELECT COUNT(*)
+        FROM conversation_messages m
+        WHERE m.conversation_id = c.id
+            AND m.private IS FALSE
+            AND COALESCE(m.meta->>'continuity_email', 'false') != 'true'
+            AND m.type IN ('incoming', 'outgoing')
+    ) - 1 AS reply_count,
+    (
+        SELECT COUNT(*)
+        FROM conversation_messages m
+        WHERE m.conversation_id = c.id
+            AND m.private IS FALSE
+            AND COALESCE(m.meta->>'continuity_email', 'false') != 'true'
+            AND m.type = 'outgoing'
+            AND m.created_at > COALESCE(c.contact_last_seen_at, c.created_at)
+    ) AS unread_message_count
+FROM conversations c
+LEFT JOIN conversation_statuses cs ON c.status_id = cs.id
+WHERE c.contact_id = $1
+    AND ($2 = '' OR ($2 = 'resolved' AND cs.category = 'resolved') OR ($2 = 'open' AND COALESCE(cs.category::TEXT, '') != 'resolved'))
+    AND ($3 = '' OR c.subject ILIKE $4 ESCAPE '\' OR c.reference_number ILIKE $4 ESCAPE '\')
+ORDER BY COALESCE(c.last_interaction_at, c.created_at) DESC, c.id DESC
+LIMIT $5 OFFSET $6;
+
+-- name: mark-portal-conversation-read
+-- Read positions only advance through messages displayed to the contact.
+UPDATE conversations
+SET contact_last_seen_at = $3,
+    updated_at = NOW()
+WHERE uuid = $1
+    AND contact_id = $2
+    AND COALESCE(contact_last_seen_at, created_at) < $3
+RETURNING contact_last_seen_at;
+
 -- name: get-conversation-uuid
 SELECT uuid from conversations where id = $1;
 
@@ -986,6 +1041,53 @@ JOIN conversations c ON c.id = m.conversation_id
 WHERE c.uuid = $1 AND m.private = false AND m.type IN ('incoming', 'outgoing')
 ORDER BY (m.type = 'outgoing') DESC, m.id DESC
 LIMIT 1;
+
+-- name: get-portal-reply-cc
+-- Everyone on the latest human email except the contact and the inbox's own addresses. A forwarded email counts its original sender instead of the forwarder.
+WITH latest AS (
+    SELECT m.meta
+    FROM conversation_messages m
+    WHERE m.conversation_id = $1
+        AND m.private = false
+        AND m.type IN ('incoming', 'outgoing')
+        AND NOT COALESCE((m.meta->>'is_automated')::boolean, false)
+        AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
+        AND NOT COALESCE((m.meta->>'is_csat')::boolean, false)
+        AND m.meta ?| ARRAY['from', 'to', 'cc']
+    ORDER BY m.created_at DESC, m.id DESC
+    LIMIT 1
+),
+excluded AS (
+    SELECT LOWER(ct.email) AS email
+    FROM conversations c
+    JOIN users ct ON ct.id = c.contact_id
+    WHERE c.id = $1 AND ct.email IS NOT NULL
+    UNION
+    SELECT LOWER(owned.email)
+    FROM conversations c
+    JOIN inbox_email_addresses owned ON owned.inbox_id = c.inbox_id
+    WHERE c.id = $1
+    UNION
+    SELECT LOWER(inb.config->>'reply_to')
+    FROM conversations c
+    JOIN inboxes inb ON inb.id = c.inbox_id
+    WHERE c.id = $1 AND inb.config->>'reply_to' IS NOT NULL
+)
+SELECT ARRAY(
+    SELECT participant.email
+    FROM latest
+    CROSS JOIN LATERAL jsonb_array_elements_text(
+        COALESCE(NULLIF(latest.meta->'cc', 'null'::jsonb), '[]'::jsonb)
+        || CASE WHEN COALESCE(latest.meta->>'contact_address', '') != ''
+            THEN jsonb_build_array(latest.meta->>'contact_address')
+            ELSE COALESCE(NULLIF(latest.meta->'from', 'null'::jsonb), '[]'::jsonb)
+        END
+        || COALESCE(NULLIF(latest.meta->'to', 'null'::jsonb), '[]'::jsonb)
+    ) WITH ORDINALITY AS participant(email, ord)
+    WHERE REGEXP_REPLACE(LOWER(participant.email), '\+conv-[0-9a-f-]{36}@', '@') NOT IN (SELECT email FROM excluded)
+    GROUP BY participant.email
+    ORDER BY MIN(participant.ord)
+) AS cc;
 
 -- name: get-automated-reply-message
 SELECT m.type, COALESCE(m.meta, '{}'::jsonb) AS meta

@@ -52,6 +52,8 @@
         </FormItem>
       </FormField>
 
+
+
       <FormField v-slot="{ componentField }" name="data_type">
         <FormItem>
           <FormLabel>{{ $t('globals.terms.type') }}</FormLabel>
@@ -140,6 +142,17 @@
       </FormField>
     </FormGrid>
 
+    <FormField v-slot="{ value, handleChange }" name="customer_writable">
+      <FormItem>
+        <SwitchField
+          :title="$t('globals.messages.allowCustomerInput')"
+          :description="$t('admin.customAttributes.customerWritable.description')"
+          :checked="value"
+          @update:checked="handleChange"
+        />
+      </FormItem>
+    </FormField>
+
     <!-- Form submit button slot -->
     <slot name="footer"></slot>
   </form>
@@ -172,6 +185,7 @@ import {
   SelectValue
 } from '@shared-ui/components/ui/select'
 import { Input } from '@shared-ui/components/ui/input'
+import SwitchField from '@shared-ui/components/SwitchField.vue'
 
 const props = defineProps({
   form: {

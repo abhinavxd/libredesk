@@ -36,6 +36,7 @@
     {{ template "classic-article-items" (map "Articles" .Data.Related "Base" .Data.HelpCenter.BasePath) }}
 </aside>
 {{ end }}
+{{ template "hc-ticket-prompt" . }}
 </div>
 
 {{ template "hc-article-behavior" . }}

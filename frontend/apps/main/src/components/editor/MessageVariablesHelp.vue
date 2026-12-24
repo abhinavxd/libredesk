@@ -97,6 +97,7 @@ const variables = computed(() => {
   if (!props.automation && !sla && name !== 'Conversation assigned') {
     paths.push(...fields('Author', personFields))
   }
+  if (!name) paths.push('.Conversation.PortalURL')
   if (sla) paths.push('.SLA.Metric', name === 'SLA breached' ? '.SLA.OverdueBy' : '.SLA.DueIn')
   if (name === 'CSAT request') paths.push('.CSATLink', '.CSATUUID')
   if (name === 'Mentioned in conversation') paths.push(...fields('MentionedBy', personFields))

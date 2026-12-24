@@ -55,6 +55,10 @@ export default defineConfig(({ mode, command }) => {
           target: apiTarget,
           changeOrigin: true,
         },
+        '/portal': {
+          target: apiTarget,
+          changeOrigin: false,
+        },
         '/widget.js': {
           target: apiTarget,
           changeOrigin: true,
