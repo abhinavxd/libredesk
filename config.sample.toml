@@ -45,6 +45,11 @@ keepalive_timeout = "10s"
 # libredesk automatically keeps local login available when no OIDC provider is enabled to prevent lockout.
 # If an enabled provider is unavailable or misconfigured, set auth.local_login_enabled = true to restore password login.
 local_login_enabled = true
+# Scopes requested from OIDC providers. Applies to all providers. Defaults to
+# ["openid", "profile", "email"] when not set; "openid" is always requested.
+# Some providers only put claims such as the email in the ID token when an extra scope is
+# requested, for example Microsoft AD FS needs "allatclaims":
+# oidc_scopes = ["openid", "profile", "email", "allatclaims"]
 
 # File upload provider to use, either `fs` or `s3`.
 [upload]

@@ -61,11 +61,18 @@ type Provider struct {
 	VerifyEmail  bool
 }
 
+// defaultOIDCScopes are the scopes requested from OIDC providers when none are configured.
+var defaultOIDCScopes = []string{oidc.ScopeOpenID, "profile", "email"}
+
 // Config holds OIDC providers and cookies security settings
 type Config struct {
 	Providers       []Provider
 	SecureCookies   bool
 	SessionLifetime time.Duration
+	// Scopes is the list of scopes requested from OIDC providers. Defaults to
+	// "openid profile email" when empty. Some providers need extra scopes
+	// to include claims in the ID token, for example "allatclaims" on AD FS.
+	Scopes []string
 }
 
 type oidcProvider struct {
@@ -225,12 +232,35 @@ func (a *Auth) buildProvider(provider Provider) (oauth2.Config, oidcProvider, er
 		ClientID:     provider.ClientID,
 		ClientSecret: provider.ClientSecret,
 		Endpoint:     oidcProv.Endpoint(),
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+		Scopes:       oidcScopes(a.cfg.Scopes),
 	}
 
 	verifier := oidcProv.Verifier(&oidc.Config{ClientID: provider.ClientID})
 
 	return oauthCfg, oidcProvider{provider: oidcProv, verifier: verifier, verifyEmail: provider.VerifyEmail}, nil
+}
+
+// oidcScopes returns the scopes to request from OIDC providers. Blank and duplicate
+// entries are dropped and "openid" is always requested first, since the provider
+// would not return an ID token without it. Falls back to the defaults when empty.
+func oidcScopes(configured []string) []string {
+	var cleaned []string
+	for _, s := range configured {
+		s = strings.TrimSpace(s)
+		if s == "" || s == oidc.ScopeOpenID || slices.Contains(cleaned, s) {
+			continue
+		}
+		cleaned = append(cleaned, s)
+	}
+	// Nothing usable configured (or only "openid", which is always added), use the defaults
+	// unless the operator explicitly asked for the openid scope on its own.
+	if len(cleaned) == 0 {
+		if slices.ContainsFunc(configured, func(s string) bool { return strings.TrimSpace(s) == oidc.ScopeOpenID }) {
+			return []string{oidc.ScopeOpenID}
+		}
+		return slices.Clone(defaultOIDCScopes)
+	}
+	return append([]string{oidc.ScopeOpenID}, cleaned...)
 }
 
 // configuredProvider requires the caller to hold providerMu.
