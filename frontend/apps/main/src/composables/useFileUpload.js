@@ -35,13 +35,14 @@ export function useFileUpload (options = {}) {
      * under the message (MessageBubble filters by disposition).
      *
      * @param {File} file
-     * @param {{ inline?: boolean }} opts
+     * @param {{ inline?: boolean, publicImage?: boolean }} opts
      */
-    const upload = async (file, { inline = false } = {}) => {
+    const upload = async (file, { inline = false, publicImage = false } = {}) => {
         try {
             const resp = await api.uploadMedia({
                 files: file,
                 inline,
+                ...(publicImage && { public_image: true }),
                 linked_model: linkedModel
             })
             return resp.data.data

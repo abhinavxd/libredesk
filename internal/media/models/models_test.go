@@ -55,3 +55,24 @@ func TestContentDisposition(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicModelPermission(t *testing.T) {
+	tests := []struct{ model, object string }{
+		{ModelSettings, "general_settings"}, {ModelInboxes, "inboxes"},
+		{ModelOIDC, "oidc"}, {ModelHelpCenters, "help_center"}, {ModelHelpArticles, "help_center"},
+	}
+	for _, tt := range tests {
+		object, action, public := PublicModelPermission(tt.model, true /* publicImage */)
+		if _, _, legacyPublic := PublicModelPermission(tt.model, false /* publicImage */); legacyPublic != (tt.model == ModelHelpArticles) {
+			t.Errorf("default visibility changed for %s", tt.model)
+		}
+		if object != tt.object || action != "manage" || !public {
+			t.Errorf("unexpected public permission for %s: %s %s %v", tt.model, object, action, public)
+		}
+	}
+	for _, model := range []string{ModelMessages, ModelUser, "", "unknown", "Settings"} {
+		if _, _, public := PublicModelPermission(model, true /* publicImage */); public {
+			t.Errorf("private model %q became public", model)
+		}
+	}
+}

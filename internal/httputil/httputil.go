@@ -14,6 +14,19 @@ func IsValidHTTPURL(raw string) bool {
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
+// IsValidAssetURL accepts HTTP URLs and local absolute paths for images in widget styles.
+func IsValidAssetURL(raw string) bool {
+	if strings.ContainsAny(raw, "\\\"<>{} \t\r\n") {
+		return false
+	}
+	raw, _, _ = strings.Cut(raw, "#")
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+		_, err := url.ParseRequestURI(raw)
+		return err == nil
+	}
+	return IsValidHTTPURL(raw)
+}
+
 // IsOriginTrusted checks if the given origin is trusted based on the trusted domains list
 // Expects trustedDomains to be a list of domain strings, which can include wildcards.
 // Like "*.example.com" or "example.com".

@@ -313,17 +313,18 @@
                   </Tabs>
 
                   <FormField
-                    v-slot="{ componentField }"
+                    v-slot="{ value, handleChange, meta }"
                     :name="`${brandingPath}.logo_url`"
                     keep-value
                   >
                     <FormItem>
-                      <FormLabel>{{ $t('globals.terms.logoUrl') }}</FormLabel>
+                      <FormLabel>{{ $t('globals.terms.logo') }}</FormLabel>
                       <FormControl>
-                        <Input
-                          type="url"
-                          placeholder="https://example.com/logo.png"
-                          v-bind="componentField"
+                        <ImagePicker
+                          linked-model="inboxes"
+                          :label="$t('globals.terms.logo')"
+                          :model-value="value"
+                          @update:model-value="handleChange($event, meta.validated)"
                         />
                       </FormControl>
                       <FormMessage />
@@ -470,17 +471,19 @@
 
                   <FormField
                     v-if="activeBackgroundType === 'image'"
-                    v-slot="{ componentField }"
+                    v-slot="{ value, handleChange, meta }"
                     :name="`${brandingPath}.home_screen.background.image_url`"
                     keep-value
                   >
                     <FormItem>
-                      <FormLabel>{{ $t('globals.messages.backgroundImageUrl') }}</FormLabel>
+                      <FormLabel>{{ $t('globals.messages.backgroundImage') }}</FormLabel>
                       <FormControl>
-                        <Input
-                          type="url"
-                          placeholder="https://example.com/background.jpg"
-                          v-bind="componentField"
+                        <ImagePicker
+                          linked-model="inboxes"
+                          :label="$t('globals.messages.backgroundImage')"
+                          crop
+                          :model-value="value"
+                          @update:model-value="handleChange($event, meta.validated)"
                         />
                       </FormControl>
                       <FormMessage />
@@ -531,17 +534,18 @@
 
                   <div class="grid grid-cols-2 gap-4">
                     <FormField
-                      v-slot="{ componentField }"
+                      v-slot="{ value, handleChange, meta }"
                       :name="`${brandingPath}.launcher.logo_url`"
                       keep-value
                     >
                       <FormItem>
                         <FormLabel>{{ $t('admin.inbox.livechat.launcher.logo') }}</FormLabel>
                         <FormControl>
-                          <Input
-                            type="url"
-                            placeholder="https://example.com/launcher-logo.png"
-                            v-bind="componentField"
+                          <ImagePicker
+                            linked-model="inboxes"
+                            :label="$t('admin.inbox.livechat.launcher.logo')"
+                            :model-value="value"
+                            @update:model-value="handleChange($event, meta.validated)"
                           />
                         </FormControl>
                         <FormMessage />
@@ -802,11 +806,12 @@
                                     @change="updateHomeApps"
                                   />
                                   <FormGrid compact class="gap-2">
-                                    <Input
+                                    <ImagePicker
                                       v-model="item.image_url"
-                                      type="url"
-                                      :placeholder="$t('globals.messages.coverImageUrl')"
-                                      @change="updateHomeApps"
+                                      linked-model="inboxes"
+                                      :label="$t('globals.messages.coverImage')"
+                                      crop
+                                      @update:model-value="updateHomeApps"
                                     />
                                     <Input
                                       v-model="item.url"
@@ -1529,6 +1534,7 @@ const HINT_CLASS = '!mt-2 text-muted-foreground text-xs flex items-start gap-1.5
 import AdminToolbar from '@main/layouts/admin/AdminToolbar.vue'
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { usePreferredReducedMotion } from '@vueuse/core'
+import ImagePicker from '@main/components/ImagePicker.vue'
 import { watch, computed, ref, inject, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'

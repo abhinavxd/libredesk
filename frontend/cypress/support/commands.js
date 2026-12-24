@@ -82,3 +82,25 @@ Cypress.Commands.add('api', (method, path, body, options = {}) => {
     })
   })
 })
+
+Cypress.Commands.add('openImagePicker', (label) => {
+  cy.get(`button[aria-label="${label}"]:visible`).click()
+  cy.get('[role="dialog"]').should('be.visible')
+})
+
+Cypress.Commands.add('setImageURL', (label, url) => {
+  cy.openImagePicker(label)
+  cy.contains('[role="dialog"] [role="tab"]', 'Paste URL').click()
+  cy.get('[role="dialog"] input[type="text"]').clear()
+  cy.get('[role="dialog"] input[type="text"]').type(url)
+  cy.contains('[role="dialog"] button', 'Use image').click()
+  cy.get('[role="dialog"]').should('not.exist')
+})
+
+Cypress.Commands.add('checkImageURL', (label, url) => {
+  cy.openImagePicker(label)
+  cy.contains('[role="dialog"] [role="tab"]', 'Paste URL').click()
+  cy.get('[role="dialog"] input[type="text"]').should('have.value', url)
+  cy.contains('[role="dialog"] button', 'Cancel').click()
+  cy.get('[role="dialog"]').should('not.exist')
+})

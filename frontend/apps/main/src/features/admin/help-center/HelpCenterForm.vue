@@ -192,14 +192,15 @@
             :open="openSection === 'brand'"
             @toggle="toggleSection('brand')"
           >
-            <FormField v-slot="{ componentField }" name="theme.favicon">
+            <FormField v-slot="{ value, handleChange, meta }" name="theme.favicon">
               <FormItem>
-                <FormLabel>{{ t('admin.general.faviconURL') }}</FormLabel>
+                <FormLabel>{{ t('globals.terms.favicon') }}</FormLabel>
                 <FormControl>
-                  <Input
-                    type="text"
-                    :placeholder="t('helpCenter.faviconHint')"
-                    v-bind="componentField"
+                  <ImagePicker
+                    linked-model="help_centers"
+                    :label="$t('globals.terms.favicon')"
+                    :model-value="value"
+                    @update:model-value="handleChange($event, meta.validated)"
                   />
                 </FormControl>
                 <FormMessage />
@@ -248,14 +249,19 @@
             </Tabs>
 
             <FormField
-              v-slot="{ componentField }"
+              v-slot="{ value, handleChange, meta }"
               :name="editingScheme === 'dark' ? 'theme.logo_url_dark' : 'theme.logo_url'"
               keep-value
             >
               <FormItem>
-                <FormLabel>{{ t('globals.terms.logoUrl') }}</FormLabel>
+                <FormLabel>{{ t('globals.terms.logo') }}</FormLabel>
                 <FormControl>
-                  <Input type="text" v-bind="componentField" />
+                  <ImagePicker
+                    linked-model="help_centers"
+                    :label="$t('globals.terms.logo')"
+                    :model-value="value"
+                    @update:model-value="handleChange($event, meta.validated)"
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -359,14 +365,17 @@
             </div>
 
             <div v-show="isClassic && form.values.theme?.header?.background_type === 'image'">
-              <FormField v-slot="{ componentField }" name="theme.header.background_image">
+              <FormField v-slot="{ value, handleChange, meta }" name="theme.header.background_image">
                 <FormItem>
-                  <FormLabel>{{ t('globals.messages.backgroundImageUrl') }}</FormLabel>
+                  <FormLabel>{{ t('globals.messages.backgroundImage') }}</FormLabel>
                   <FormControl>
-                    <Input
-                      type="text"
-                      placeholder="https://example.com/header.jpg"
-                      v-bind="componentField"
+                    <ImagePicker
+                      linked-model="help_centers"
+                      :label="$t('globals.messages.backgroundImage')"
+                      crop
+                      :aspect-ratio="3"
+                      :model-value="value"
+                      @update:model-value="handleChange($event, meta.validated)"
                     />
                   </FormControl>
                   <FormDescription>{{ t('helpCenter.styling.headerImageHint') }}</FormDescription>
@@ -768,6 +777,7 @@
 <script setup>
 import AdminToolbar from '@main/layouts/admin/AdminToolbar.vue'
 import FormGrid from '@shared-ui/components/FormGrid.vue'
+import ImagePicker from '@main/components/ImagePicker.vue'
 import { watch, computed, ref, inject, onMounted, nextTick } from 'vue'
 import { useForm, useFieldArray } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'

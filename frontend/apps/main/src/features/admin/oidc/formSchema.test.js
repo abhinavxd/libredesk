@@ -92,3 +92,7 @@ describe('OIDC Form Schema', () => {
         expect(() => schema.parse({})).toThrow()
     })
 })
+
+test('accepts an uploaded custom provider logo', () => {
+    expect(() => schema.parse({ ...validForm, logo_url: '/uploads/123' })).not.toThrow()
+})

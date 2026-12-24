@@ -824,3 +824,17 @@ describe('Livechat Inbox Form Schema', () => {
     expect(() => schema.parse({})).toThrow()
   })
 })
+
+test('accepts uploaded images in both widget themes and announcements', () => {
+  const branding = {
+    ...validBranding,
+    logo_url: '/uploads/logo',
+    launcher: { ...validBranding.launcher, logo_url: '/uploads/launcher' },
+    home_screen: { ...validBranding.home_screen, background: { type: 'image', image_url: '/uploads/background' } }
+  }
+  expect(() => schema.parse({ ...validForm, config: {
+    ...validConfig,
+    branding: { light: branding, dark: branding },
+    home_apps: [{ type: 'announcement', title: 'News', description: '', image_url: '/uploads/cover', url: 'https://example.com/news' }]
+  } })).not.toThrow()
+})

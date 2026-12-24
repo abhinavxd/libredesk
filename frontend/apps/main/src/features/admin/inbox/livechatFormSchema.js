@@ -1,3 +1,4 @@
+import { isImageURL } from '@main/utils/image'
 import { z } from 'zod'
 import { isGoDuration } from '@shared-ui/utils/string'
 
@@ -10,6 +11,7 @@ const optionalUrl = (t) =>
     .url({ message: t('validation.invalidUrl') })
     .optional()
     .or(z.literal(''))
+const optionalImageURL = (t) => z.string().refine((v) => !v || isImageURL(v), t('globals.messages.invalidImageURL')).optional()
 const rangeNumber = (t, min, max) => {
   const msg = t('validation.minmaxNumber', { min, max })
   return z.coerce
@@ -32,9 +34,9 @@ const branding = (t) =>
     colors: z.object({
       primary: hexColor(t)
     }),
-    logo_url: optionalUrl(t),
+    logo_url: optionalImageURL(t),
     launcher: z.object({
-      logo_url: optionalUrl(t),
+      logo_url: optionalImageURL(t),
       color: hexColor(t)
     }),
     home_screen: z.object({
@@ -45,7 +47,7 @@ const branding = (t) =>
           color: optionalHexColor(t),
           gradient_start: optionalHexColor(t),
           gradient_end: optionalHexColor(t),
-          image_url: optionalUrl(t)
+          image_url: optionalImageURL(t)
         })
         .superRefine((bg, ctx) => {
           // An empty solid color falls back to the page background, gradients and images render nothing.
@@ -326,7 +328,7 @@ export const createFormSchema = (t) =>
           type: z.enum(['announcement', 'external_link', 'help']),
           title: z.string().optional().or(z.literal('')),
           description: z.string().optional().or(z.literal('')),
-          image_url: optionalUrl(t),
+          image_url: optionalImageURL(t),
           url: optionalUrl(t),
           text: z.string().optional().or(z.literal(''))
         })

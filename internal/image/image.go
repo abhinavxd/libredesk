@@ -53,6 +53,23 @@ func IsImageByContent(r io.ReadSeeker) bool {
 	return false
 }
 
+// BrandingContentType returns the detected MIME type for supported images or an empty string and rewinds the reader.
+func BrandingContentType(r io.ReadSeeker) string {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return ""
+	}
+	defer r.Seek(0, io.SeekStart)
+	mtype, err := mimetype.DetectReader(r)
+	if err != nil {
+		return ""
+	}
+	switch mtype.String() {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon", "image/vnd.microsoft.icon":
+		return mtype.String()
+	}
+	return ""
+}
+
 // GetDimensions returns the width and height of the image in the provided file without decoding the bitmap.
 func GetDimensions(r io.Reader) (int, int, error) {
 	cfg, _, err := image.DecodeConfig(r)

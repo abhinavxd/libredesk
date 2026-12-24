@@ -158,7 +158,7 @@ describe('Live chat inbox form: branches the other specs skip', () => {
 
   it('rejects an image background with no url, then saves one', () => {
     cy.intercept('PUT', `**/api/v1/inboxes/${inboxId}`).as('updateInbox')
-    const imageUrl = `https://cypress.test/${stamp}/background.jpg`
+    const imageUrl = `https://cypress.test/${stamp}/background(1).jpg`
 
     editInbox(inboxId)
     cy.openInboxSection('Branding')
@@ -167,7 +167,7 @@ describe('Live chat inbox form: branches the other specs skip', () => {
     cy.get('@updateInbox.all').should('have.length', 0)
     cy.inboxSection('Branding').should('have.attr', 'data-state', 'open')
 
-    cy.get('input[name="config.branding.light.home_screen.background.image_url"]').type(imageUrl)
+    cy.setImageURL('Background image', imageUrl)
     cy.get('button[type="submit"]').click()
     savedConfig('@updateInbox').then((config) => {
       expect(config.branding.light.home_screen.background.type).to.eq('image')
@@ -467,8 +467,7 @@ describe('Live chat inbox form: branches the other specs skip', () => {
     cy.inboxSection('Branding')
       .find('[role="tab"][data-state="active"]')
       .should('contain.text', 'Dark')
-    cy.get('input[name="config.branding.dark.logo_url"]').clear()
-    cy.get('input[name="config.branding.dark.logo_url"]').type('https://cypress.test/dark.png')
+    cy.setImageURL('Logo', 'https://cypress.test/dark.png')
 
     cy.get('button[type="submit"]').click()
     savedConfig('@updateInbox').then((config) => {

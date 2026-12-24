@@ -98,3 +98,22 @@ func TestServeMediaFileSandboxesDownloads(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadPath(t *testing.T) {
+	root := "https://support.example.com"
+	path := "/uploads/logo?source=https://cdn.example.com"
+	proxy := "https://proxy.example.com/image?url=" + root + path
+	for _, tt := range []struct{ input, stored, rendered string }{
+		{root + path, path, root + path},
+		{path, path, root + path},
+		{proxy, proxy, proxy},
+		{proxy + "#50%", proxy + "#50%", proxy + "#50%"},
+		{"HTTPS://cdn.example.com/logo", "HTTPS://cdn.example.com/logo", "HTTPS://cdn.example.com/logo"},
+		{"", "", ""},
+	} {
+		got := uploadPath(root, tt.input)
+		if got != tt.stored || absoluteURL(root, got) != tt.rendered {
+			t.Errorf("input %q stored as %q and rendered as %q", tt.input, got, absoluteURL(root, got))
+		}
+	}
+}
