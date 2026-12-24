@@ -635,6 +635,12 @@ const routes = [
                 meta: { titleKey: 'globals.terms.tag', titleCount: 2 }
               },
               {
+                path: 'silenced-emails',
+                name: 'silenced-emails',
+                component: () => import('@main/views/admin/silenced-emails/SilencedEmailsView.vue'),
+                meta: { titleKey: 'admin.silencedEmails.title' }
+              },
+              {
                 path: 'statuses',
                 component: () => import('@main/views/admin/status/StatusView.vue'),
                 meta: { titleKey: 'globals.terms.status', titleCount: 2 }

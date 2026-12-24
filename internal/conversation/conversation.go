@@ -416,6 +416,12 @@ type queries struct {
 	ReOpenConversation                  *sqlx.Stmt `query:"re-open-conversation"`
 	UnsnoozeAll                         *sqlx.Stmt `query:"unsnooze-all"`
 	DeleteConversation                  *sqlx.Stmt `query:"delete-conversation"`
+	IsEmailSilencedStmt                 *sqlx.Stmt `query:"is-email-silenced"`
+	InsertSilencedEmail                 *sqlx.Stmt `query:"insert-silenced-email"`
+	DeleteSilencedEmail                 *sqlx.Stmt `query:"delete-silenced-email"`
+	ListSilencedEmailsStmt              *sqlx.Stmt `query:"list-silenced-emails"`
+	GetOpenConversationUUIDsByEmail     *sqlx.Stmt `query:"get-open-conversation-uuids-by-email"`
+	EnsureTagExists                     *sqlx.Stmt `query:"ensure-tag-exists"`
 	RemoveConversationAssignee          *sqlx.Stmt `query:"remove-conversation-assignee"`
 
 	// Draft queries.
@@ -1917,7 +1923,7 @@ func (m *Manager) buildNotificationRecipients(userIDs []int, render func(recipie
 			continue
 		}
 
-		if recipient.Email.String != "" {
+		if strings.Contains(recipient.Email.String, "@") {
 			subject, content, err := render(recipient)
 			if err != nil {
 				m.lo.Error("error rendering email notification", "user_id", id, "error", err)

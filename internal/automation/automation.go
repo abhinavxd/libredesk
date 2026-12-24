@@ -79,6 +79,11 @@ type conversationStore interface {
 	GetConversationsCreatedAfter(after time.Time, afterID, limit int) ([]cmodels.ConversationRef, error)
 }
 
+type silenceStore interface {
+	IsEmailSilenced(email string) (bool, error)
+	AutoCloseSilencedConversation(conv cmodels.Conversation) error
+}
+
 type queries struct {
 	GetAll                  *sqlx.Stmt `query:"get-all"`
 	GetRule                 *sqlx.Stmt `query:"get-rule"`
@@ -356,9 +361,38 @@ func (e *Engine) EvaluateConversationUpdateRulesByID(conversationID int, convers
 	e.EvaluateConversationUpdateRules(conversation, eventType, nil, actor)
 }
 
+// handleSilencedConversation auto-closes and suppresses downstream rules when the sender is silenced.
+func (e *Engine) handleSilencedConversation(conversation cmodels.Conversation) bool {
+	ss, ok := e.conversationStore.(silenceStore)
+	if !ok {
+		return false
+	}
+	email := conversation.Contact.Email.String
+	if email == "" {
+		return false
+	}
+	silenced, err := ss.IsEmailSilenced(email)
+	if err != nil {
+		e.lo.Error("error checking silenced sender in automation", "uuid", conversation.UUID, "error", err)
+		return false
+	}
+	if !silenced {
+		return false
+	}
+	e.suppress(conversation.UUID)
+	defer e.unsuppress(conversation.UUID)
+	if err := ss.AutoCloseSilencedConversation(conversation); err != nil {
+		e.lo.Error("error auto-closing silenced conversation in automation", "uuid", conversation.UUID, "error", err)
+	}
+	return true
+}
+
 // handleNewConversation handles new conversation events.
 func (e *Engine) handleNewConversation(conversation cmodels.Conversation) {
 	e.lo.Debug("handling new conversation for automation rule evaluation", "uuid", conversation.UUID)
+	if e.handleSilencedConversation(conversation) {
+		return
+	}
 	rules := e.filterRulesByType(models.RuleTypeNewConversation, "")
 	if len(rules) == 0 {
 		e.lo.Debug("no rules to evaluate for new conversation rule evaluation", "uuid", conversation.UUID)
@@ -370,6 +404,9 @@ func (e *Engine) handleNewConversation(conversation cmodels.Conversation) {
 // handleUpdateConversation handles update conversation events with specific eventType.
 func (e *Engine) handleUpdateConversation(conversation cmodels.Conversation, eventType string, previousValues map[string]string) {
 	e.lo.Debug("handling update conversation for automation rule evaluation", "uuid", conversation.UUID, "event_type", eventType)
+	if eventType == models.EventConversationMessageIncoming && e.handleSilencedConversation(conversation) {
+		return
+	}
 	rules := e.filterRulesByType(models.RuleTypeConversationUpdate, eventType)
 	if len(rules) == 0 {
 		e.lo.Debug("no rules to evaluate for conversation update", "uuid", conversation.UUID, "event_type", eventType)
