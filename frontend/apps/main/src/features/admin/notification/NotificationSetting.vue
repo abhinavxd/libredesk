@@ -23,13 +23,11 @@ import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useEmitter } from '@main/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import LoadingOverlay from '@main/components/layout/LoadingOverlay.vue'
-import { useAppSettingsStore } from '@main/stores/appSettings'
 
 const initialValues = ref({})
 const { t } = useI18n()
 const isLoading = ref(false)
 const emitter = useEmitter()
-const appSettingsStore = useAppSettingsStore()
 
 onMounted(() => {
   getNotificationSettings()
@@ -67,10 +65,9 @@ const submitForm = async (values) => {
     )
     await api.updateEmailNotificationSettings(updatedValues)
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      description: t('admin.notification.restartApp')
+      description: t('globals.messages.savedSuccessfully')
     })
     await getNotificationSettings()
-    appSettingsStore.fetchSettings()
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',

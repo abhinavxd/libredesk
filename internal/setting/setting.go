@@ -222,6 +222,20 @@ func (m *Manager) GetAppRootURL() (string, error) {
 	return strings.Trim(string(rootURL), "\""), nil
 }
 
+// GetEmailNotification returns the saved email notification settings.
+func (m *Manager) GetEmailNotification() (models.EmailNotification, error) {
+	var out models.EmailNotification
+	b, err := m.GetByPrefix("notification.email")
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		m.lo.Error("error decoding email notification settings", "error", err)
+		return out, envelope.NewError(envelope.GeneralError, "Error fetching settings", nil)
+	}
+	return out, nil
+}
+
 // GetAppTimezone returns the configured app timezone, empty if unset or unreadable.
 func (m *Manager) GetAppTimezone() string {
 	b, err := m.Get("app.timezone")
