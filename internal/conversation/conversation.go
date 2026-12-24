@@ -380,6 +380,7 @@ type queries struct {
 	GetUnassignedConversations          *sqlx.Stmt `query:"get-unassigned-conversations"`
 	GetConversations                    string     `query:"get-conversations"`
 	GetConversationsPageBase            string     `query:"get-conversations-page-base"`
+	HasNonClosedConversation            *sqlx.Stmt `query:"has-non-closed-conversation"`
 	GetContactChatConversations         *sqlx.Stmt `query:"get-contact-chat-conversations"`
 	GetChatConversation                 *sqlx.Stmt `query:"get-chat-conversation"`
 	GetContactPreviousConversations     *sqlx.Stmt `query:"get-contact-previous-conversations"`
@@ -578,6 +579,13 @@ func (c *Manager) GetConversationsByContactEmailForAI(email string) ([]models.AI
 		return conversations, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return conversations, nil
+}
+
+// HasNonClosedConversation checks the contact's entire inbox history, including chats outside the widget list.
+func (c *Manager) HasNonClosedConversation(contactID, inboxID int) (bool, error) {
+	var exists bool
+	err := c.q.HasNonClosedConversation.Get(&exists, contactID, inboxID, models.StatusClosed)
+	return exists, err
 }
 
 // GetContactChatConversations retrieves chat conversations for a contact in a specific inbox.

@@ -527,6 +527,13 @@ WHERE c.contact_id = $1
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT $3;
 
+-- name: has-non-closed-conversation
+SELECT EXISTS (
+    SELECT 1 FROM conversations c
+    JOIN conversation_statuses cs ON cs.id = c.status_id
+    WHERE c.contact_id = $1 AND c.inbox_id = $2 AND cs.name != $3
+);
+
 -- name: get-contact-chat-conversations
 SELECT
     COALESCE((SELECT json_agg(json_build_object('name', media.filename, 'content_type', media.content_type, 'uuid', media.uuid, 'size', media.size, 'content_id', media.content_id, 'disposition', media.disposition))
