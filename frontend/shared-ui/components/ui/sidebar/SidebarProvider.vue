@@ -3,7 +3,7 @@ import { useEventListener, useVModel } from '@vueuse/core';
 import { useIsMobile } from '@shared-ui/composables';
 import { TooltipProvider } from 'reka-ui';
 import { computed, ref } from 'vue';
-import { cn } from '../../../lib/utils';
+import { cn, isEditableTarget } from '@shared-ui/lib/utils';
 import {
   provideSidebarContext,
   SIDEBAR_COOKIE_MAX_AGE,
@@ -48,6 +48,7 @@ function toggleSidebar() {
 }
 
 useEventListener('keydown', (event) => {
+  if (event.isComposing || isEditableTarget(event.target)) return;
   if (
     event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
     (event.metaKey || event.ctrlKey)

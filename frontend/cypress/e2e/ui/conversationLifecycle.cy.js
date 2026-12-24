@@ -270,6 +270,22 @@ describe('Conversation lifecycle', () => {
     cy.get('[role="dialog"] input').should('have.value', value)
   })
 
+  it('keeps the conversation and sidebar open when typing accents and using Cmd+B', () => {
+    openConversation()
+    const sidebar = '[data-side="left"][data-collapsible]'
+    cy.get(sidebar).should('have.attr', 'data-state', 'expanded')
+    cy.get('.tiptap.ProseMirror').first().click().then(([editor]) => {
+      const { KeyboardEvent } = editor.ownerDocument.defaultView
+      const keydown = (options) =>
+        editor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options }))
+
+      expect(keydown({ key: 'Dead', code: 'KeyE', altKey: true }), 'Option+E starts an accent').to.be.true
+      keydown({ key: 'b', code: 'KeyB', metaKey: true })
+    })
+    statusBadge().should('contain.text', 'Open')
+    cy.get(sidebar).should('have.attr', 'data-state', 'expanded')
+  })
+
   it('focuses the date button when the custom snooze picker opens', () => {
     openConversation()
     cy.get('body').trigger('keydown', { key: 'z', code: 'KeyZ', altKey: true })

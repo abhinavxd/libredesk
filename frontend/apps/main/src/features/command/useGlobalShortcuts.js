@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { isEditableTarget } from '@shared-ui/lib/utils'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -15,7 +16,6 @@ const isMod = (event) => event.ctrlKey || event.metaKey
 const onlyAlt = (event) => event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
 const dialogIsOpen = () => Boolean(document.querySelector('[role="dialog"][data-state="open"]'))
 
-// Alt combos work while typing in the editor, so no shortcut depends on where focus is.
 export function useGlobalShortcuts() {
   const route = useRoute()
   const router = useRouter()
@@ -106,7 +106,7 @@ export function useGlobalShortcuts() {
   }
 
   const onKeydown = (event) => {
-    if (event.isComposing || event.repeat) return
+    if (event.defaultPrevented || event.isComposing || event.repeat) return
     let handled = false
     if (isMod(event) && !event.altKey) {
       const key = event.key.toLowerCase()
@@ -116,6 +116,8 @@ export function useGlobalShortcuts() {
       else if (key === 'k') handled = (palette.togglePalette(), true)
       else if (key === 'm') handled = openMacros()
     } else if (onlyAlt(event) && altKeys[event.code] && !dialogIsOpen()) {
+      // In text fields, Option can produce a symbol or start an accent with a dead key.
+      if (isEditableTarget(event.target) && event.code !== `Key${event.key.toUpperCase()}`) return
       handled = altKeys[event.code]()
     }
     if (handled) event.preventDefault()

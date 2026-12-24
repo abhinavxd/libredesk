@@ -60,10 +60,6 @@ export function useTextEditor({
       handlePaste,
       handleDrop,
       handleKeyDown: (view, event) => {
-        if (event.ctrlKey && event.key.toLowerCase() === 'b') {
-          event.stopPropagation()
-          return false
-        }
         if (event.ctrlKey && event.key === 'Enter') {
           onSend()
           return true
