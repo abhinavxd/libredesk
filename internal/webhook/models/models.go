@@ -50,6 +50,7 @@ const (
 	EventContactAttributesChanged WebhookEvent = "contact.attributes_changed"
 	EventContactDeleted           WebhookEvent = "contact.deleted"
 	EventContactBlocked           WebhookEvent = "contact.blocked"
+	EventContactMessageUnread     WebhookEvent = "contact.message_unread"
 
 	// SLA events
 	EventSLAApplied  WebhookEvent = "sla.applied"

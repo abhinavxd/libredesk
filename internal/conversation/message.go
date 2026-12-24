@@ -246,8 +246,13 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 	} else {
 		m.lo.Info("outgoing message accepted by channel", "message_uuid", message.UUID, "conversation_uuid", message.ConversationUUID, "inbox_id", message.InboxID, "channel", inb.Channel())
 	}
+	clientOffline := errors.Is(err, livechat.ErrClientNotConnected)
 	// Update status as sent.
 	m.UpdateMessageStatus(&message, models.MessageStatusSent)
+
+	if clientOffline {
+		m.sendContactMessageUnreadWebhook(message)
+	}
 
 	// Skip system user replies since we only update timestamps and SLA for human replies.
 	systemUser, err := m.userStore.GetSystemUser()
@@ -472,6 +477,52 @@ func (m *Manager) UpdateMessageStatus(message *models.Message, status string) er
 	m.sendMessageWebhook(wmodels.EventMessageUpdated, message.UUID)
 
 	return nil
+}
+
+// sendContactMessageUnreadWebhook tells subscribers that a reply reached a live chat contact who is not connected, so they can send a push notification.
+func (m *Manager) sendContactMessageUnreadWebhook(message models.Message) {
+	event := wmodels.EventContactMessageUnread
+	if !m.webhookStore.HasSubscribers(event) {
+		return
+	}
+	conversation, err := m.GetConversation(message.ConversationID, "" /** uuid **/, "" /** refNum **/)
+	if err != nil {
+		m.lo.Error("error fetching conversation for webhook", "conversation_uuid", message.ConversationUUID, "event", event, "error", err)
+		return
+	}
+	chat, err := m.GetChatConversation(message.ConversationUUID)
+	if err != nil {
+		return
+	}
+
+	text := messagePreviewText(&message)
+	if strings.TrimSpace(text) == "" && len(message.Attachments) > 0 {
+		text = m.getMediaPreview(mmodels.Media{ContentType: message.Attachments[0].ContentType})
+	}
+
+	m.webhookStore.TriggerEvent(event, map[string]any{
+		"contact_id":        conversation.ContactID,
+		"external_user_id":  conversation.Contact.ExternalUserID,
+		"conversation_uuid": message.ConversationUUID,
+		"message_uuid":      message.UUID,
+		"text":              text,
+		"unread_count":      chat.UnreadMessageCount,
+		// Copied as is into the push, it lets an app tell a libredesk push from its own and open the conversation.
+		// Values are strings since FCM accepts nothing else.
+		"push_data": map[string]string{
+			"libredesk_event":        string(event),
+			"libredesk_conversation": message.ConversationUUID,
+			"libredesk_message":      message.UUID,
+		},
+	})
+}
+
+// messagePreviewText hides CSAT message content as it contains a public link to the survey.
+func messagePreviewText(message *models.Message) string {
+	if message.HasCSAT() {
+		return "Please rate your experience with us"
+	}
+	return message.TextContent
 }
 
 func (m *Manager) sendMessageWebhook(event wmodels.WebhookEvent, uuid string) {
@@ -877,11 +928,7 @@ func (m *Manager) AfterMessageInsert(message *models.Message, inlineUUIDs []stri
 
 	// Skip updating last_message and broadcasting for continuity emails.
 	if !message.IsContinuityMessage() {
-		// Hide CSAT message content as it contains a public link to the survey.
-		lastMessage := message.TextContent
-		if message.HasCSAT() {
-			lastMessage = "Please rate your experience with us"
-		}
+		lastMessage := messagePreviewText(message)
 
 		// HTML2Text drops <img> tags, so image-only messages have empty text. Fall back to a media-type preview.
 		if strings.TrimSpace(lastMessage) == "" {

@@ -224,6 +224,10 @@ const webhookEvents = ref([
       {
         value: 'contact.blocked',
         label: t('admin.webhook.events.contactBlocked')
+      },
+      {
+        value: 'contact.message_unread',
+        label: t('admin.webhook.events.contactMessageUnread')
       }
     ]
   },

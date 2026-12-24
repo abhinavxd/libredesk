@@ -691,6 +691,7 @@
   "admin.webhook.events.aiHandedOff": "AI handed off to a human",
   "admin.webhook.events.contactBlocked": "Contact blocked or unblocked",
   "admin.webhook.events.contactCreated": "Contact created",
+  "admin.webhook.events.contactMessageUnread": "Live chat reply sent while the contact is offline",
   "admin.webhook.events.contactUpdated": "Contact updated",
   "admin.webhook.events.conversationAssigned": "Conversation assigned",
   "admin.webhook.events.conversationCreated": "Conversation created",
