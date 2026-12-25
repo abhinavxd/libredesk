@@ -1,7 +1,9 @@
 <script setup>
-import { cn } from '../../../lib/utils';
-import { Sheet, SheetContent } from '../sheet';
-import { SIDEBAR_WIDTH_MOBILE, useSidebar } from './utils';
+import { useEventListener } from '@vueuse/core';
+import { cn } from '@shared-ui/lib/utils';
+import { hasCommandModifier, isEditableTarget, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard';
+import { Sheet, SheetContent } from '@shared-ui/components/ui/sheet';
+import { SIDEBAR_KEYBOARD_SHORTCUT, SIDEBAR_WIDTH_MOBILE, useSidebar } from './utils';
 
 defineOptions({
   inheritAttrs: false,
@@ -14,7 +16,16 @@ const props = defineProps({
   class: { type: null, required: false },
 });
 
-const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+const { isMobile, state, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
+
+if (props.collapsible !== 'none') {
+  useEventListener('keydown', (event) => {
+    if (shouldIgnoreShortcut(event) || event.repeat || isEditableTarget(event.target)) return;
+    if (!hasCommandModifier(event) || event.shiftKey || event.key.toLowerCase() !== SIDEBAR_KEYBOARD_SHORTCUT) return;
+    event.preventDefault();
+    toggleSidebar();
+  });
+}
 
 // A route watcher misses taps on the entry for the current route.
 function closeOnNavItemTap (event) {

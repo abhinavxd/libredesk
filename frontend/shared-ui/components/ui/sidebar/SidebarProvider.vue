@@ -1,14 +1,13 @@
 <script setup>
-import { useEventListener, useVModel } from '@vueuse/core';
+import { useVModel } from '@vueuse/core';
 import { useIsMobile } from '@shared-ui/composables';
 import { TooltipProvider } from 'reka-ui';
 import { computed, ref } from 'vue';
-import { cn, isEditableTarget } from '@shared-ui/lib/utils';
+import { cn } from '@shared-ui/lib/utils';
 import {
   provideSidebarContext,
   SIDEBAR_COOKIE_MAX_AGE,
   SIDEBAR_COOKIE_NAME,
-  SIDEBAR_KEYBOARD_SHORTCUT,
   SIDEBAR_WIDTH,
   SIDEBAR_WIDTH_ICON,
 } from './utils';
@@ -46,17 +45,6 @@ function toggleSidebar() {
     ? setOpenMobile(!openMobile.value)
     : setOpen(!open.value);
 }
-
-useEventListener('keydown', (event) => {
-  if (event.isComposing || isEditableTarget(event.target)) return;
-  if (
-    event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
-    (event.metaKey || event.ctrlKey)
-  ) {
-    event.preventDefault();
-    toggleSidebar();
-  }
-});
 
 // We add a state so that we can do data-state="expanded" or "collapsed".
 // This makes it easier to style the sidebar with Tailwind classes.

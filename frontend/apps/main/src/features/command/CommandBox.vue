@@ -130,6 +130,7 @@ import {
   CommandList
 } from '@shared-ui/components/ui/command'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
+import { isMac } from '@shared-ui/utils/keyboard'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import MacroPicker from './MacroPicker.vue'
@@ -153,7 +154,6 @@ const palette = useCommandPalette()
 const { open, parent, searchTerm, macroContext, closePalette, setParent } = palette
 const showSnoozeDatePicker = ref(false)
 const highlightedValue = ref('')
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 const KEY_LABELS = isMac ? { Ctrl: '⌘', Alt: '⌥' } : {}
 
 useGlobalShortcuts()

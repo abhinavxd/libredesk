@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { isEditableTarget } from '@shared-ui/lib/utils'
+import { hasCommandModifier, isEditableTarget, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -12,9 +12,8 @@ import { CONVERSATION_DEFAULT_STATUSES, MACRO_CONTEXT } from '@main/constants/co
 import { MACROS_COMMAND, useCommandPalette } from './useCommandPalette'
 import { SNOOZE_COMMAND } from './providers/useConversationCommands'
 
-const isMod = (event) => event.ctrlKey || event.metaKey
 const onlyAlt = (event) => event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
-const dialogIsOpen = () => Boolean(document.querySelector('[role="dialog"][data-state="open"]'))
+const dialogIsOpen = () => Boolean(document.querySelector(':is([role="dialog"], [role="alertdialog"])[data-state="open"]'))
 
 export function useGlobalShortcuts() {
   const route = useRoute()
@@ -106,9 +105,9 @@ export function useGlobalShortcuts() {
   }
 
   const onKeydown = (event) => {
-    if (event.defaultPrevented || event.isComposing || event.repeat) return
+    if (shouldIgnoreShortcut(event) || event.repeat) return
     let handled = false
-    if (isMod(event) && !event.altKey) {
+    if (hasCommandModifier(event)) {
       const key = event.key.toLowerCase()
       // Layouts like German put "/" on a shifted key, so it cannot require an unshifted event.
       if (event.key === '/') handled = showShortcuts()
@@ -117,7 +116,9 @@ export function useGlobalShortcuts() {
       else if (key === 'm') handled = openMacros()
     } else if (onlyAlt(event) && altKeys[event.code] && !dialogIsOpen()) {
       // In text fields, Option can produce a symbol or start an accent with a dead key.
-      if (isEditableTarget(event.target) && event.code !== `Key${event.key.toUpperCase()}`) return
+      if (isEditableTarget(event.target)) {
+        if (event.getModifierState?.('AltGraph') || event.code !== `Key${event.key.toUpperCase()}`) return
+      }
       handled = altKeys[event.code]()
     }
     if (handled) event.preventDefault()

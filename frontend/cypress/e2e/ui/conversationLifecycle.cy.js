@@ -43,6 +43,12 @@ describe('Conversation lifecycle', () => {
 
   const recipientRow = (label) => cy.contains('label', label).parent()
 
+  // dispatchEvent returns false when a handler cancels the browser's default action.
+  const keydown = (target, options) => {
+    const { KeyboardEvent } = target.ownerDocument.defaultView
+    return target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options }))
+  }
+
   const sendReply = (text) => {
     cy.get('.tiptap.ProseMirror').first().click()
     cy.get('.tiptap.ProseMirror').first().type(text)
@@ -270,20 +276,53 @@ describe('Conversation lifecycle', () => {
     cy.get('[role="dialog"] input').should('have.value', value)
   })
 
-  it('keeps the conversation and sidebar open when typing accents and using Cmd+B', () => {
+  it('leaves accents, symbols and bold formatting to the editor', () => {
     openConversation()
     const sidebar = '[data-side="left"][data-collapsible]'
     cy.get(sidebar).should('have.attr', 'data-state', 'expanded')
     cy.get('.tiptap.ProseMirror').first().click().then(([editor]) => {
-      const { KeyboardEvent } = editor.ownerDocument.defaultView
-      const keydown = (options) =>
-        editor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options }))
-
-      expect(keydown({ key: 'Dead', code: 'KeyE', altKey: true }), 'Option+E starts an accent').to.be.true
-      keydown({ key: 'b', code: 'KeyB', metaKey: true })
+      const altE = { code: 'KeyE', altKey: true }
+      expect(keydown(editor, { ...altE, key: 'Dead' }), 'Option+E starts an accent').to.be.true
+      expect(keydown(editor, { ...altE, key: 'e', modifierAltGraph: true }), 'AltGr').to.be.true
+      expect(keydown(editor, { ...altE, key: 'e', keyCode: 229 }), 'input method').to.be.true
+      expect(keydown(editor, { key: '®', code: 'KeyR', altKey: true }), 'Option+R').to.be.true
+      keydown(editor, { key: 'b', code: 'KeyB', metaKey: true })
     })
     statusBadge().should('contain.text', 'Open')
     cy.get(sidebar).should('have.attr', 'data-state', 'expanded')
+  })
+
+  it('toggles the sidebar once per keypress outside the editor', () => {
+    openConversation()
+    const sidebar = '[data-side="left"][data-collapsible]'
+    const shortcut = { key: 'b', code: 'KeyB', ctrlKey: true }
+    cy.get('body').then(([body]) => {
+      keydown(body, shortcut)
+      keydown(body, { ...shortcut, repeat: true })
+    })
+    cy.get(sidebar).should('have.attr', 'data-state', 'collapsed')
+    cy.get('body').trigger('keydown', shortcut)
+    cy.get(sidebar).should('have.attr', 'data-state', 'expanded')
+  })
+
+  it('keeps a held reply shortcut on the private note and sends only with Ctrl+Enter', () => {
+    captureSend()
+    openConversation()
+    const editor = () => cy.get('.tiptap.ProseMirror[contenteditable="true"]').first()
+    editor().click().then(([target]) => {
+      const toggle = { key: 'p', code: 'KeyP', metaKey: true }
+      keydown(target, toggle)
+      keydown(target, { ...toggle, repeat: true })
+    })
+    cy.contains('[role="tab"]', 'Private note').should('have.attr', 'aria-selected', 'true')
+    editor().type(noteBody)
+    editor().then(([target]) => {
+      const send = { key: 'Enter', code: 'Enter', ctrlKey: true }
+      expect(keydown(target, { ...send, shiftKey: true }), 'Ctrl+Shift+Enter').to.be.true
+      expect(keydown(target, { ...send, altKey: true }), 'Ctrl+Alt+Enter').to.be.true
+      keydown(target, send)
+    })
+    cy.wait('@captureSend').its('request.body.private').should('eq', true)
   })
 
   it('focuses the date button when the custom snooze picker opens', () => {

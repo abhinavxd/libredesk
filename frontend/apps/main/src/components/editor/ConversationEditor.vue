@@ -27,6 +27,7 @@
 import { ref, watch } from 'vue'
 import { EditorContent, BubbleMenu } from '@tiptap/vue-3'
 import { useTypingIndicator } from '@shared-ui/composables'
+import { hasCommandModifier, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
 import { useConversationStore } from '@main/stores/conversation'
 import EditorToolbar from './EditorToolbar.vue'
 import EditorLinkDialog from './EditorLinkDialog.vue'
@@ -40,6 +41,8 @@ const props = defineProps({
   placeholder: String,
   insertContent: String,
   messageType: String,
+  onSend: Function,
+  onToggleMessageType: Function,
   autoFocus: { type: Boolean, default: true },
   disabled: { type: Boolean, default: false },
   enableMentions: { type: Boolean, default: false },
@@ -50,13 +53,7 @@ const props = defineProps({
   linkedModel: { type: String, default: 'messages' }
 })
 
-const emit = defineEmits([
-  'send',
-  'aiGenerationChange',
-  'mentionsChanged',
-  'filesDropped',
-  'toggleMessageType'
-])
+const emit = defineEmits(['aiGenerationChange', 'mentionsChanged', 'filesDropped'])
 
 const linkDialog = ref(null)
 
@@ -79,6 +76,23 @@ const { startTyping, stopTyping } = useTypingIndicator(conversationStore.sendTyp
   }
 })
 
+// Consume repeats of a bound shortcut so holding the key cannot send again or switch reply type.
+function handleKeyDown(view, event) {
+  if (shouldIgnoreShortcut(event) || event.shiftKey || event.altKey) return false
+  if (props.onSend && event.ctrlKey && event.key === 'Enter') {
+    if (!event.repeat) {
+      props.onSend()
+      stopTyping()
+    }
+    return true
+  }
+  if (props.onToggleMessageType && hasCommandModifier(event) && event.key.toLowerCase() === 'p') {
+    if (!event.repeat) props.onToggleMessageType()
+    return true
+  }
+  return false
+}
+
 const { editor, extractMentions, focus } = useTextEditor({
   extensions: buildConversationExtensions({ getPlaceholder: () => props.placeholder }),
   htmlContent,
@@ -92,11 +106,7 @@ const { editor, extractMentions, focus } = useTextEditor({
   enableMentions: () => props.enableMentions,
   getConversationSuggestions: props.getConversationSuggestions,
   conversationReferencesEnabled: () => props.enableConversationReferences,
-  onSend: () => {
-    emit('send')
-    stopTyping()
-  },
-  onToggleMessageType: () => emit('toggleMessageType'),
+  handleKeyDown,
   onUpdate: () => {
     startTyping()
     if (props.enableMentions) emit('mentionsChanged', extractMentions())

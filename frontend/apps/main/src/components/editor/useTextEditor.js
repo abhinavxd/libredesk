@@ -15,8 +15,7 @@ export function useTextEditor({
   enableMentions = () => false,
   getConversationSuggestions = null,
   conversationReferencesEnabled = () => false,
-  onSend = () => {},
-  onToggleMessageType = null,
+  handleKeyDown,
   onUpdate = () => {},
   onBlur = () => {},
   onOtherFiles = () => {}
@@ -59,23 +58,7 @@ export function useTextEditor({
       conversationReferencesEnabled,
       handlePaste,
       handleDrop,
-      handleKeyDown: (view, event) => {
-        if (event.ctrlKey && event.key === 'Enter') {
-          onSend()
-          return true
-        }
-        if (
-          onToggleMessageType &&
-          (event.ctrlKey || event.metaKey) &&
-          !event.shiftKey &&
-          !event.altKey &&
-          event.key.toLowerCase() === 'p'
-        ) {
-          event.preventDefault()
-          onToggleMessageType()
-          return true
-        }
-      }
+      handleKeyDown
     },
     onUpdate: ({ editor }) => {
       isInternalUpdate.value = true
