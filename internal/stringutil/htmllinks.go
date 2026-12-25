@@ -5,6 +5,7 @@ import (
 
 	"github.com/inbucket/html2text"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // HTML2TextMarkdownLinks preserves link destinations and image descriptions in plain text.
@@ -18,6 +19,24 @@ func HTML2TextMarkdownLinks(htmlContent string) string {
 		}
 	}
 	return htmlToText(htmlContent, html2text.Options{})
+}
+
+// unwrapBold turns <b> and <strong> into <span>, since html2text ends bold text with a "." in TextOnly mode.
+func unwrapBold(htmlContent string) string {
+	doc, err := html.Parse(strings.NewReader(htmlContent))
+	if err != nil {
+		return htmlContent
+	}
+	for n := range doc.Descendants() {
+		if n.Type == html.ElementNode && (n.DataAtom == atom.B || n.DataAtom == atom.Strong) {
+			n.Data, n.DataAtom = "span", atom.Span
+		}
+	}
+	var b strings.Builder
+	if err := html.Render(&b, doc); err != nil {
+		return htmlContent
+	}
+	return b.String()
 }
 
 func inlineImageDescriptions(n *html.Node) {

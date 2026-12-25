@@ -148,7 +148,7 @@ func GenerateSlug(title string) string {
 
 // HTML2Text converts HTML to plain text, dropping link URLs.
 func HTML2Text(html string) string {
-	return htmlToText(html, html2text.Options{TextOnly: true})
+	return htmlToText(unwrapBold(html), html2text.Options{TextOnly: true})
 }
 
 // Markdown2HTML converts markdown to HTML, falling back to the input on error.
