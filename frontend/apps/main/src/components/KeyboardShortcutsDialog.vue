@@ -36,6 +36,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isMac } from '@shared-ui/utils/keyboard'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@shared-ui/components/ui/dialog'
 
 defineProps({
@@ -48,7 +49,6 @@ defineEmits(['update:open'])
 
 const { t } = useI18n()
 
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 const mod = isMac ? '⌘' : 'Ctrl'
 const alt = isMac ? '⌥' : 'Alt'
 

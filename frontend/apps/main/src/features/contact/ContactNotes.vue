@@ -28,11 +28,12 @@
 
     <!-- Note input -->
     <div v-if="isAddingNote && userStore.can('contact_notes:write')">
-      <form @submit.prevent="addOrUpdateNote" @keydown.ctrl.enter="addOrUpdateNote">
+      <form @submit.prevent="addOrUpdateNote">
         <div class="space-y-4">
           <div class="box p-2 h-52 min-h-52">
             <Editor
               v-model:htmlContent="newNote"
+              @send="addOrUpdateNote"
               @update:htmlContent="(value) => (newNote = value)"
               :placeholder="t('editor.hint.newLineSend')"
             />
