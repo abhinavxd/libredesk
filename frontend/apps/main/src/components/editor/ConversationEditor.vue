@@ -13,6 +13,7 @@
       <EditorToolbar
         :editor="editor"
         show-ai
+        :draft-key="`${conversationStore.current?.uuid}::${messageType}`"
         @open-link="linkDialog?.open()"
         @ai-generation-change="emit('aiGenerationChange', $event)"
       />

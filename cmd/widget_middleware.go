@@ -99,7 +99,7 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 		}
 		token := strings.TrimPrefix(authHeader, "Bearer ")
 
-		contact, err := loadSession(app, token, inbox.ID, config)
+		contact, err := loadSession(app, token, inbox, config)
 		if err != nil {
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("globals.terms.unAuthorized"), nil, envelope.UnauthorizedError)
 		}
@@ -107,7 +107,7 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 
 		visitorToken := string(r.RequestCtx.Request.Header.Peek(hdrWidgetVisitorToken))
 		if visitorToken != "" && contact.ExternalUserID.String != "" {
-			visitor, err := loadSession(app, visitorToken, inbox.ID, config)
+			visitor, err := loadSession(app, visitorToken, inbox, config)
 			if err == nil && visitor.Type == umodels.UserTypeVisitor && visitor.ID != contact.ID {
 				merged, err := app.user.MergeVisitorToContact(visitor.ID, contact.ID)
 				if err != nil {

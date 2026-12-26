@@ -3,6 +3,7 @@ package email
 import (
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -306,6 +307,7 @@ func TestSMTPSubjectWhitespace(t *testing.T) {
 		{"blank", "\r\n\t ", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			message := captureSMTPMessage(t, func(e *Email) error {
 				return e.Send(models.OutboundMessage{
 					From: "support@example.com", To: []string{"customer@example.net"},
@@ -314,6 +316,29 @@ func TestSMTPSubjectWhitespace(t *testing.T) {
 			})
 			require.Equal(t, tt.want, message.GetHeader("Subject"))
 			require.Equal(t, "Hello\n\nthere\n", message.Text)
+		})
+	}
+}
+
+func TestSMTPAutoSubmittedHeader(t *testing.T) {
+	for _, tt := range []struct {
+		name, meta, want string
+	}{
+		{"automation reply", `{"is_automated":true}`, "auto-replied"},
+		{"assistant reply", `{"ai_assistant_id":3}`, "auto-replied"},
+		{"continuity email", `{"continuity_email":true}`, "auto-generated"},
+		{"agent reply", `{}`, ""},
+		{"no meta", ``, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			message := captureSMTPMessage(t, func(e *Email) error {
+				return e.Send(models.OutboundMessage{
+					From: "support@example.com", To: []string{"customer@example.net"},
+					Subject: "Hello", ContentType: "plain", Content: "Hello\n", Meta: json.RawMessage(tt.meta),
+				})
+			})
+			require.Equal(t, tt.want, message.GetHeader("Auto-Submitted"))
 		})
 	}
 }
@@ -337,6 +362,7 @@ func TestAliasReplyRouting(t *testing.T) {
 		{name: "primary with reply-to without plus addressing", from: "support@example.com", replyTo: "replies@example.net", disablePlus: true, want: "replies@example.net"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			message := captureSMTPMessage(t, func(e *Email) error {
 				e.replyTo = tt.replyTo
 				e.enablePlusAddressing = !tt.disablePlus
@@ -364,6 +390,7 @@ func TestAliasVerificationMessageFormat(t *testing.T) {
 func TestAliasVerificationReceivingAddress(t *testing.T) {
 	for _, replyTo := range []string{"replies@example.net", "Replies <replies@example.net>"} {
 		t.Run(replyTo, func(t *testing.T) {
+			t.Parallel()
 			message := captureSMTPMessage(t, func(e *Email) error {
 				e.replyTo = replyTo
 				return e.StartAliasVerification("billing@example.com", "test-token")
@@ -383,6 +410,7 @@ func TestSMTPTransportAndLongReferences(t *testing.T) {
 				for _, subject := range []string{"Reply", "é" + strings.Repeat("a", 50)} {
 					name := fmt.Sprintf("tls=%s/count=%d/bytes=%d/subject=%q", tlsMode, count, idBytes, subject)
 					t.Run(name, func(t *testing.T) {
+						t.Parallel()
 						references := make([]string, count)
 						for i := range count {
 							references[i] = fmt.Sprintf("%03d", i) + strings.Repeat("a", idBytes-15) + "@example.com"

@@ -67,7 +67,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { formatBytes, getThumbFilepath } from '@shared-ui/utils/file'
+import { formatBytes, getThumbFilepath, webUrl } from '@shared-ui/utils/file'
 import DownloadLink from '@/components/DownloadLink.vue'
 import { Popover, PopoverContent, PopoverTrigger } from '@shared-ui/components/ui/popover'
 import {
@@ -134,7 +134,8 @@ const onClick = () => {
   } else if (isAudio.value) {
     showAudio.value = true
   } else {
-    window.open(props.attachment.url, '_blank', 'noopener,noreferrer')
+    const url = webUrl(props.attachment.url)
+    if (url) window.open(url, '_blank', 'noopener,noreferrer')
   }
 }
 </script>

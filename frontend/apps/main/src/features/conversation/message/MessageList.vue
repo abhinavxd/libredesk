@@ -7,11 +7,11 @@
         <TransitionGroup
           v-else
           :key="conversationStore.current?.uuid"
-          :enter-active-class="loadingOlder ? '' : 'animate-slide-in'"
+          :enter-active-class="loadingOlder || addingRows ? '' : 'animate-slide-in'"
           tag="div"
         >
           <div
-            v-for="row in messageRows"
+            v-for="row in visibleRows"
             :key="row.message.render_key || row.message.uuid"
             :data-message-uuid="row.message.uuid"
             :class="[row.spacingClass, { 'my-2': row.message.type === 'activity' }]"
@@ -105,6 +105,8 @@ const MENTION_SETTLE_FRAMES = 3
 const MENTION_MAX_ANCHOR_FRAMES = 90
 const HIGHLIGHT_MS = 2500
 const OLDER_MESSAGES_SCROLL_DISTANCE = 48
+const EMAILS_BEFORE_FIRST_PAINT = 4
+const EMAILS_PER_FRAME = 3
 
 const route = useRoute()
 const colorMode = useColorMode()
@@ -120,6 +122,9 @@ const emitter = useEmitter()
 const unReadMessages = ref(0)
 const showAssignNudge = ref(false)
 const loadingOlder = ref(false)
+// How many of the oldest loaded messages are not in the page yet. A thread fills upwards, a few emails at a time.
+const hiddenRows = ref(0)
+const addingRows = ref(false)
 const olderSpinner = ref(false)
 
 watch(
@@ -172,7 +177,78 @@ const handleScrollToBottom = () => {
   scrollToBottom()
 }
 
-const applyOpenScroll = () => {
+const isIncomingEmail = (message) => message.type === 'incoming' && message.content_type !== 'text'
+
+// Leaves out the messages above the given one, except for the nearest few emails and the messages between them.
+const hideRowsAbove = (index, emails) => {
+  const messages = conversationStore.conversationMessages
+  while (index > 0 && emails > 0) {
+    index--
+    if (isIncomingEmail(messages[index])) emails--
+  }
+  hiddenRows.value = index
+}
+
+const showOlderRows = async (emails) => {
+  hideRowsAbove(hiddenRows.value, emails)
+  await nextTick()
+}
+
+// Returns a function that puts the first visible message back in place after messages are added above it.
+const holdPosition = (thread) => {
+  const threadTop = thread.getBoundingClientRect().top
+  const anchor = [...thread.querySelectorAll('[data-message-uuid]')].find(
+    element => element.getBoundingClientRect().bottom > threadTop
+  )
+  const anchorTop = anchor?.getBoundingClientRect().top
+  const prevHeight = thread.scrollHeight
+  const prevTop = thread.scrollTop
+  return () => {
+    if (anchor?.isConnected) {
+      scrollToOffset(thread.scrollTop + anchor.getBoundingClientRect().top - anchorTop)
+    } else {
+      scrollToOffset(thread.scrollHeight - prevHeight + prevTop)
+    }
+  }
+}
+
+// Adds the messages still left out, a few emails per animation frame, so a long thread does not block the page.
+const fillThread = () => {
+  addingRows.value = hiddenRows.value > 0
+  if (!addingRows.value) return
+  const conversationUUID = currentConversationUUID
+  let lastTop = threadEl.value.scrollTop
+  let scrolledUp = false
+  const addRows = async () => {
+    const thread = threadEl.value
+    if (!thread || conversationUUID !== currentConversationUUID) return
+    if (!hiddenRows.value) {
+      addingRows.value = false
+      // Scrolling to the top loads nothing while the thread fills, so an agent waiting there is served now.
+      if (readReady.value && thread.clientHeight > 0 && thread.scrollTop <= OLDER_MESSAGES_SCROLL_DISTANCE) loadMore()
+      return
+    }
+    const isMoving = thread.scrollTop !== lastTop
+    // useStickyScroll ignores scroll events right after it scrolls and small moves near the bottom, so an agent scrolling up is noticed here.
+    if (thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1) scrolledUp = false
+    else if (thread.scrollTop < lastTop) scrolledUp = true
+    if (scrolledUp) hasUserScrolled.value = true
+    lastTop = thread.scrollTop
+    // Restoring the position would stop a smooth scroll, so adding waits for it, unless the agent is close to the first message.
+    if (isMoving && thread.scrollTop > thread.clientHeight) {
+      requestAnimationFrame(addRows)
+      return
+    }
+    const restorePosition = holdPosition(thread)
+    await showOlderRows(EMAILS_PER_FRAME)
+    restorePosition()
+    lastTop = thread.scrollTop
+    requestAnimationFrame(addRows)
+  }
+  requestAnimationFrame(addRows)
+}
+
+const applyOpenScroll = async () => {
   const thread = threadEl.value
   if (!thread) return
   const targetUUID = route.query.scrollTo
@@ -194,12 +270,19 @@ const applyOpenScroll = () => {
       else readReady.value = true
     }
     anchorToTarget()
+    fillThread()
     targetEl.classList.add('highlight-mention')
     setTimeout(() => targetEl.classList.remove('highlight-mention'), HIGHLIGHT_MS)
   } else {
     hasUserScrolled.value = false
+    const conversationUUID = currentConversationUUID
+    while (hiddenRows.value && thread.scrollHeight <= thread.clientHeight) {
+      await showOlderRows(EMAILS_BEFORE_FIRST_PAINT)
+      if (conversationUUID !== currentConversationUUID) return
+    }
     scrollToBottom()
     readReady.value = true
+    fillThread()
   }
 }
 
@@ -238,6 +321,8 @@ watch(
     openScrollDone = false
     readReady.value = false
     showAssignNudge.value = false
+    hiddenRows.value = 0
+    addingRows.value = false
   }
 )
 
@@ -250,10 +335,16 @@ watch(
 
 watch(
   () => [conversationStore.conversationMessages.length, conversationStore.messages.loading],
-  ([len, loading]) => {
+  ([len, loading], previous) => {
+    if (loadingOlder.value && len > previous[0]) hideRowsAbove(len - previous[0], EMAILS_PER_FRAME)
+    // A reconnect replaces the messages with a shorter list, which may end before the first shown row.
+    if (hiddenRows.value > len) hiddenRows.value = len
     if (openScrollDone || loading || !len) return
     openScrollDone = true
     hasUserScrolled.value = !!route.query.scrollTo
+    const target = conversationStore.conversationMessages.findIndex(message => message.uuid === route.query.scrollTo)
+    hideRowsAbove(target === -1 ? len : target, EMAILS_BEFORE_FIRST_PAINT)
+    addingRows.value = hiddenRows.value > 0
     nextTick(applyOpenScroll)
   },
   { immediate: true }
@@ -292,6 +383,7 @@ const getSpacingClass = (index, groupWithPrev) => {
 
 const loadMore = async () => {
   if (
+    addingRows.value ||
     loadingOlder.value ||
     conversationStore.messages.loading ||
     conversationStore.messages.fetching ||
@@ -301,25 +393,16 @@ const loadMore = async () => {
   if (!thread) return
   const conversationUUID = conversationStore.current?.uuid
   const previousPage = conversationStore.messages.data.getLastFetchedPage(conversationUUID)
-  const threadTop = thread.getBoundingClientRect().top
-  const anchor = [...thread.querySelectorAll('[data-message-uuid]')].find(
-    element => element.getBoundingClientRect().bottom > threadTop
-  )
-  const anchorTop = anchor?.getBoundingClientRect().top
-  const prevHeight = thread.scrollHeight
-  const prevTop = thread.scrollTop
+  const restorePosition = holdPosition(thread)
   hasUserScrolled.value = true
   loadingOlder.value = true
   try {
     await conversationStore.fetchNextMessages()
     await nextTick()
     if (conversationUUID !== conversationStore.current?.uuid || thread !== threadEl.value) return
-    if (anchor?.isConnected) {
-      scrollToOffset(thread.scrollTop + anchor.getBoundingClientRect().top - anchorTop)
-    } else {
-      scrollToOffset(thread.scrollHeight - prevHeight + prevTop)
-    }
+    restorePosition()
     if (thread.scrollHeight <= thread.clientHeight) hasUserScrolled.value = false
+    fillThread()
   } finally {
     loadingOlder.value = false
     if (
@@ -356,6 +439,7 @@ const messageRows = computed(() => {
     }
   })
 })
+const visibleRows = computed(() => messageRows.value.slice(hiddenRows.value))
 </script>
 
 <style scoped>

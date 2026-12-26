@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { downloadUrl, getThumbFilepath } from './file'
+import { downloadUrl, getThumbFilepath, webUrl } from './file'
 
 describe('downloadUrl', () => {
     test('returns falsy input unchanged', () => {
@@ -63,6 +63,19 @@ describe('downloadUrl', () => {
         const url = 'https://s3.example.com/bucket/9A4F0A03-7B36-4E05-AACD-4EB04947A79D'
         expect(downloadUrl(url))
             .toBe('/uploads/9A4F0A03-7B36-4E05-AACD-4EB04947A79D?download=1')
+    })
+})
+
+describe('webUrl', () => {
+    test('accepts http(s) urls and root paths', () => {
+        for (const url of ['https://example.com/a', 'http://example.com', '/uploads/a']) expect(webUrl(url)).toBe(url)
+    })
+
+    test('rejects everything else', () => {
+        for (const url of ['javascript:alert(1)', ' javascript:alert(1)', 'data:text/html,x', '//example.org', '/\\example.org', '', null]) {
+            expect(webUrl(url)).toBe(null)
+        }
+        expect(downloadUrl('javascript:alert(1)')).toBe(null)
     })
 })
 

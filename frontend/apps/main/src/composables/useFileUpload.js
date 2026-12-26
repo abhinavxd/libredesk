@@ -10,6 +10,7 @@ import api from '../api'
  * @param {Function} options.onFileUploadSuccess - Callback when file upload succeeds (uploadedFile)
  * @param {Function} options.onUploadError - Optional callback when file upload fails (file, error)
  * @param {string} options.linkedModel - The linked model for the upload
+ * @param {Function} options.getDraftKey - Optional key of the open draft. A file is dropped when the key changed during its upload
  * @param {Array} options.mediaFiles - Optional external array to manage files (if not provided, internal array is used)
  */
 export function useFileUpload (options = {}) {
@@ -17,6 +18,7 @@ export function useFileUpload (options = {}) {
         onFileUploadSuccess,
         onUploadError,
         linkedModel,
+        getDraftKey,
         mediaFiles: externalMediaFiles
     } = options
 
@@ -65,7 +67,8 @@ export function useFileUpload (options = {}) {
      */
     const handleFileUpload = (event) => {
         const files = Array.from(event.target.files)
-        uploadingFiles.value = files
+        const draftKey = getDraftKey?.()
+        uploadingFiles.value = [...uploadingFiles.value, ...files]
         isUploading.value = true
 
         // Uploads run in parallel but land in selection order. WhatsApp sends each file as its own message in list order.
@@ -73,7 +76,7 @@ export function useFileUpload (options = {}) {
         for (const file of files) {
             const uploading = upload(file)
             previous = previous.then(() => uploading).then((uploadedFile) => {
-                if (uploadedFile) {
+                if (uploadedFile && getDraftKey?.() === draftKey) {
                     if (Array.isArray(mediaFiles.value)) {
                         mediaFiles.value.push(uploadedFile)
                     } else {
@@ -83,7 +86,7 @@ export function useFileUpload (options = {}) {
                         onFileUploadSuccess(uploadedFile)
                     }
                 }
-                uploadingFiles.value = uploadingFiles.value.filter((f) => f.name !== file.name)
+                uploadingFiles.value = uploadingFiles.value.filter((f) => f !== file)
                 if (uploadingFiles.value.length === 0) {
                     isUploading.value = false
                 }

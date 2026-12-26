@@ -261,21 +261,21 @@ func TestCustomToolReportsRequestOnlyWhenSent(t *testing.T) {
 	}
 }
 
-func TestCustomToolSendsContactPhone(t *testing.T) {
+func TestCustomToolSendsContactWhatsAppNumber(t *testing.T) {
 	var got []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = append(got, r.Header.Get("X-Libredesk-Contact-Phone"))
+		got = append(got, r.Header.Get("X-Libredesk-Contact-WhatsApp-Number"))
 		w.Write([]byte("ok"))
 	}))
 	defer server.Close()
 	lo := logf.New(logf.Opts{})
-	for _, phone := range []string{"+919876543210", ""} {
-		tool := newHTTPTool(models.Tool{Name: "lookup", URL: server.URL, Method: http.MethodGet}, "" /** encryptionKey **/, &lo, server.Client(), ToolContext{ContactPhone: phone})
+	for _, number := range []string{"919876543210", ""} {
+		tool := newHTTPTool(models.Tool{Name: "lookup", URL: server.URL, Method: http.MethodGet}, "" /** encryptionKey **/, &lo, server.Client(), ToolContext{ContactWhatsAppNumber: number})
 		if _, err := tool.Execute(t.Context(), `{}`); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(got, []string{"+919876543210", ""}) {
-		t.Fatalf("phone headers = %q", got)
+	if !slices.Equal(got, []string{"919876543210", ""}) {
+		t.Fatalf("whatsapp number headers = %q", got)
 	}
 }

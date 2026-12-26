@@ -20,8 +20,13 @@ export function getThumbFilepath (url) {
 export function downloadUrl (url) {
     if (!url) return url
     const match = url.match(UUID_V4_RE)
-    if (!match) return url
+    if (!match) return webUrl(url)
     return `/uploads/${match[0]}?download=1`
+}
+
+// Returns null for anything other than an http(s) URL or a root path, such as a javascript: link.
+export function webUrl (url) {
+    return /^(https?:\/\/|\/(?![/\\]))/i.test(url || '') ? url : null
 }
 
 export function downloadBlobResponse (response, filename) {

@@ -96,6 +96,9 @@ DELETE FROM notification_push_subscriptions WHERE user_id = $1 AND endpoint = $2
 -- name: delete-push-subscription-by-id
 DELETE FROM notification_push_subscriptions WHERE id = $1;
 
+-- name: delete-user-push-subscriptions
+DELETE FROM notification_push_subscriptions WHERE user_id = $1;
+
 -- name: reply-delivery-state
 SELECT c.assigned_user_id, c.assigned_team_id,
     EXISTS (

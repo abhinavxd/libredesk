@@ -1,12 +1,14 @@
 package twofactor
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/jmoiron/sqlx"
 	"github.com/pquerna/otp/totp"
@@ -116,9 +118,20 @@ func TestVerificationLockout(t *testing.T) {
 	if m.VerifyLogin(id, codes[0]) == nil {
 		t.Fatal("valid code bypassed lockout")
 	}
-	db.MustExec(`UPDATE user_two_factor SET locked_until=NOW()-INTERVAL '1 second' WHERE user_id=$1`, id)
+	const expireLock = `UPDATE user_two_factor SET locked_until=NOW()-INTERVAL '1 second' WHERE user_id=$1`
+	db.MustExec(expireLock, id)
+	var rejected envelope.Error
+	if err := m.VerifyLogin(id, "invalid"); !errors.As(err, &rejected) || rejected.ErrorType != envelope.RateLimitError {
+		t.Fatalf("wrong code after an expired lock = %v, want a new lock", err)
+	}
+	db.MustExec(expireLock, id)
 	if err := m.VerifyLogin(id, codes[0]); err != nil {
 		t.Fatalf("could not recover after lockout: %v", err)
+	}
+	for range maxAttempts - 1 {
+		if err := m.VerifyLogin(id, "invalid"); !errors.As(err, &rejected) || rejected.ErrorType != envelope.InputError {
+			t.Fatalf("wrong code after a valid one = %v, want a fresh attempt count", err)
+		}
 	}
 }
 

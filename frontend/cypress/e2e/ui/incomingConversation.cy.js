@@ -161,9 +161,9 @@ describe('Incoming conversation', () => {
   it('renders the first message as an inbound bubble', () => {
     openConversation()
 
-    cy.contains(firstInbound).should('be.visible')
-    bubbleFor(firstInbound).find('div.text-left').should('have.class', 'items-start')
-    bubbleFor(firstInbound)
+    cy.incomingEmail(firstInbound).find('iframe').should('be.visible')
+    cy.incomingEmail(firstInbound).find('div.text-left').should('have.class', 'items-start')
+    cy.incomingEmail(firstInbound)
       .find('.message-bubble')
       .should('not.have.class', 'bg-secondary')
       .and('not.have.class', 'bg-private')
@@ -199,9 +199,9 @@ describe('Incoming conversation', () => {
       .its('status')
       .should('eq', 200)
 
-    cy.contains(secondInbound, { timeout: 15000 }).should('be.visible')
-    bubbleFor(secondInbound).find('div.text-left').should('have.class', 'items-start')
-    bubbleFor(secondInbound)
+    cy.incomingEmail(secondInbound, { timeout: 15000 }).find('iframe').should('be.visible')
+    cy.incomingEmail(secondInbound).find('div.text-left').should('have.class', 'items-start')
+    cy.incomingEmail(secondInbound)
       .find('.message-bubble')
       .should('not.have.class', 'bg-secondary')
       .and('not.have.class', 'bg-private')

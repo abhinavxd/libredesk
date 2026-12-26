@@ -557,6 +557,46 @@ func (a *Auth) DestroyUserSessions(ctx context.Context, userID int) error {
 	return nil
 }
 
+// DestroyOtherUserSessions ends every session of the user except the one that made this request.
+func (a *Auth) DestroyOtherUserSessions(r *fastglue.Request, userID int) error {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+
+	sess, err := a.sess.Acquire(r.RequestCtx, r, r)
+	if err != nil {
+		a.logger.Error("error acquiring session", "user_id", userID, "error", err)
+		return envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	indexKey := userSessionKeyPrefix + strconv.Itoa(userID)
+	ids, err := a.rd.SMembers(r.RequestCtx, indexKey).Result()
+	if err != nil {
+		a.logger.Error("error fetching user sessions", "user_id", userID, "error", err)
+		return envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	var (
+		keys   []string
+		others []any
+	)
+	for _, id := range ids {
+		if id == sess.ID() {
+			continue
+		}
+		keys = append(keys, sessionKeyPrefix+id)
+		others = append(others, id)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	p := a.rd.TxPipeline()
+	p.Del(r.RequestCtx, keys...)
+	p.SRem(r.RequestCtx, indexKey, others...)
+	if _, err := p.Exec(r.RequestCtx); err != nil {
+		a.logger.Error("error destroying other user sessions", "user_id", userID, "error", err)
+		return envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
 // resolveRedirectURL reads the provider's redirect URL from the current root URL setting.
 func (a *Auth) resolveRedirectURL(providerID int) (string, error) {
 	fn, ok := a.redirectURLs[providerID]

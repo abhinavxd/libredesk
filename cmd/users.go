@@ -324,7 +324,7 @@ func handleUpdateAgent(r *fastglue.Request) error {
 	}
 
 	if req.NewPassword != "" || !req.Enabled {
-		if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+		if err := endAgentSessions(r, id); err != nil {
 			return sendErrorEnvelope(r, err)
 		}
 	}
@@ -380,7 +380,7 @@ func handleDeleteAgent(r *fastglue.Request) error {
 
 	defer app.wsHub.KickUser(id)
 	defer app.user.InvalidateAgentCache(id)
-	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+	if err := endAgentSessions(r, id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
@@ -524,10 +524,19 @@ func handleSetPassword(r *fastglue.Request) error {
 		IP:    httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
 	}, models.UserModel, agent.ID, "activityLog.agentPasswordReset")
 
-	if err := app.auth.DestroyUserSessions(r.RequestCtx, agent.ID); err != nil {
+	if err := endAgentSessions(r, agent.ID); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(true)
+}
+
+// endAgentSessions signs the agent out everywhere. Push subscriptions go too, because a signed-out browser would keep showing message previews.
+func endAgentSessions(r *fastglue.Request, id int) error {
+	app := r.Context.(*App)
+	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+		return err
+	}
+	return app.pushNotification.DeleteAll(id)
 }
 
 // validateAvatarFile checks avatar type and size without side effects.

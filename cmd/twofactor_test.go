@@ -17,6 +17,7 @@ import (
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/oidc"
 	omodels "github.com/abhinavxd/libredesk/internal/oidc/models"
 	"github.com/abhinavxd/libredesk/internal/setting"
@@ -431,7 +432,7 @@ func TestSystemUserRecoversFromLostAuthenticator(t *testing.T) {
 
 func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 	server := miniredis.RunT(t)
-	app, _, id := newTwoFactorTestAppWithRedis(t, "twofactor_required_reset", server)
+	app, db, id := newTwoFactorTestAppWithRedis(t, "twofactor_required_reset", server)
 	setup, err := app.twoFactor.BeginSetup(id, "agent@example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -472,6 +473,7 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 	if status, err := app.twoFactor.Status(id); err != nil || !status.Enabled {
 		t.Fatalf("failed signout removed authenticator: %+v %v", status, err)
 	}
+	db.MustExec(`INSERT INTO notification_push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1, 'https://push.example/lost-laptop', 'key', 'auth')`, id)
 	if r := reset(); r.RequestCtx.Response.StatusCode() != fasthttp.StatusOK {
 		t.Fatalf("admin reset failed: %s", r.RequestCtx.Response.Body())
 	}
@@ -482,6 +484,45 @@ func TestRequiredTwoFactorBlocksDisableAndAllowsAdminReset(t *testing.T) {
 	after.RequestCtx.Request.Header.SetCookie("libredesk_session", session)
 	if sessionUser, _ := app.auth.ValidateSession(after); sessionUser.ID != 0 {
 		t.Fatal("reset kept the agent signed in")
+	}
+	if endpoints, err := app.pushNotification.Endpoints(id); err != nil || len(endpoints) != 0 {
+		t.Fatalf("reset kept push subscriptions: %v %v", endpoints, err)
+	}
+}
+
+func TestEnableTwoFactorEndsOtherSessions(t *testing.T) {
+	app, db, id := newTwoFactorTestApp(t, "twofactor_enable_sessions")
+	db.MustExec(`INSERT INTO notification_push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1, 'https://push.example/old-laptop', 'key', 'auth')`, id)
+	current := sessionCookieForTest(t, app, id)
+	other := sessionCookieForTest(t, app, id)
+	setup, err := app.twoFactor.BeginSetup(id, "agent@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := totp.GenerateCode(setup.Secret, time.Now())
+	enable := twoFactorRequestForTest(app, map[string]string{"password": "TestPassword123!", "code": code})
+	enable.RequestCtx.Request.Header.SetCookie("libredesk_session", current)
+	enable.RequestCtx.Request.Header.SetCookie("csrf_token", "test")
+	enable.RequestCtx.Request.Header.Set("X-CSRFTOKEN", "test")
+	if err := auth(handleEnableTwoFactor)(enable); err != nil {
+		t.Fatal(err)
+	}
+	if enable.RequestCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("enable failed: %d %s", enable.RequestCtx.Response.StatusCode(), enable.RequestCtx.Response.Body())
+	}
+	// The browser that turned two-factor on stays signed in. A session opened before it is ended.
+	for _, tc := range []struct {
+		cookie string
+		want   int
+	}{{current, id}, {other, 0}} {
+		check := twoFactorRequestForTest(app, nil)
+		check.RequestCtx.Request.Header.SetCookie("libredesk_session", tc.cookie)
+		if sessionUser, _ := app.auth.ValidateSession(check); sessionUser.ID != tc.want {
+			t.Fatalf("session user = %d, want %d", sessionUser.ID, tc.want)
+		}
+	}
+	if endpoints, err := app.pushNotification.Endpoints(id); err != nil || len(endpoints) != 0 {
+		t.Fatalf("enabling two-factor kept push subscriptions: %v %v", endpoints, err)
 	}
 }
 
@@ -650,7 +691,15 @@ func newTwoFactorTestAppWithRedis(t *testing.T, name string, server *miniredis.M
 	if err := db.Get(&id, `INSERT INTO users(type,email,first_name,last_name,password,enabled) VALUES('agent','agent@example.com','Test','Agent',$1,true) RETURNING id`, string(hash)); err != nil {
 		t.Fatal(err)
 	}
-	app := &App{user: users, twoFactor: mfa, auth: a, lo: &lo, i18n: translations, activityLog: logs, wsHub: ws.NewHub(&lo, users)}
+	settings, err := setting.New(setting.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	push, err := notifier.NewPushManager(notifier.PushManagerOpts{DB: db, Settings: settings, Lo: &lo, I18n: translations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{user: users, twoFactor: mfa, auth: a, lo: &lo, i18n: translations, activityLog: logs, wsHub: ws.NewHub(&lo, users), pushNotification: push}
 	app.consts.Store(&constants{AppBaseURL: "http://localhost:9000"})
 	return app, db, id
 }

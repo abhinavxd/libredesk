@@ -1349,7 +1349,12 @@ func redirectHelpCenterCanonicalHost(r *fastglue.Request, hc hcmodels.HelpCenter
 	if origin == "" || r.RequestCtx.UserValue(hcHostRewriteKey) != nil {
 		return false
 	}
-	uri := origin + strings.TrimPrefix(string(r.RequestCtx.Path()), "/hc/"+hc.Slug)
+	rest := strings.TrimPrefix(string(r.RequestCtx.Path()), "/hc/"+hc.Slug)
+	// Anything else, such as "@example.org", would become part of the host.
+	if rest != "" && !strings.HasPrefix(rest, "/") {
+		return false
+	}
+	uri := origin + rest
 	if qs := r.RequestCtx.URI().QueryString(); len(qs) > 0 {
 		uri += "?" + string(qs)
 	}

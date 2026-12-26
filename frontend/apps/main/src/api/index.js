@@ -31,7 +31,15 @@ export function abortRouteScope () {
   routeAbort = new AbortController()
 }
 
+// The browser resolves '..' before sending, so an id that holds one reaches a different endpoint.
+function leavesEndpoint (url) {
+  const path = url.split(/[?#]/)[0]
+  return new URL(url, window.location.origin).pathname.split('/').length !== path.split(/[/\\]/).length
+}
+
 http.interceptors.request.use((request) => {
+  if (leavesEndpoint(request.url)) throw new Error('Invalid request URL')
+
   const token = getCSRFToken()
   if (token) {
     request.headers['X-CSRFTOKEN'] = token

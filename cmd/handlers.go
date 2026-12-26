@@ -19,6 +19,9 @@ import (
 const (
 	maxPageSize = 500
 	maxIDsParam = 200
+
+	// serveStaticFiles serves embedded files under this path only.
+	staticPublicPrefix = "/static/public/"
 )
 
 // initHandlers initializes the HTTP routes and handlers for the application.
@@ -30,7 +33,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/auth/2fa/setup/confirm", rateLimit(sessionLogin(handleConfirmLoginTwoFactorSetup), "auth"))
 	g.GET("/api/v1/users/me/2fa", auth(handleGetTwoFactor))
 	g.POST("/api/v1/users/me/2fa/setup", rateLimit(auth(handleSetupTwoFactor), "auth"))
-	g.POST("/api/v1/users/me/2fa/enable", rateLimit(auth(handleEnableTwoFactor), "auth"))
+	g.POST("/api/v1/users/me/2fa/enable", rateLimit(auth(sessionChange(handleEnableTwoFactor)), "auth"))
 	g.POST("/api/v1/users/me/2fa/disable", rateLimit(auth(sessionChange(handleDisableTwoFactor)), "auth"))
 	g.POST("/api/v1/users/me/2fa/recovery-codes", rateLimit(auth(handleRegenerateTwoFactorCodes), "auth"))
 	g.POST("/api/v1/auth/logout", auth(handleLogout))
@@ -530,6 +533,10 @@ func serveStaticFiles(r *fastglue.Request) error {
 	app := r.Context.(*App)
 
 	filePath := string(r.RequestCtx.Path())
+	// The route matches the path as the client sent it. Path() has ".." segments resolved and can point outside the public folder.
+	if !strings.HasPrefix(filePath, staticPublicPrefix) {
+		return r.SendErrorEnvelope(http.StatusNotFound, app.i18n.T("validation.notFoundFile"), nil, envelope.NotFoundError)
+	}
 
 	file, err := app.fs.Get(filePath)
 	if err != nil {

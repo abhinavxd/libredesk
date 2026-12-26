@@ -31,6 +31,21 @@ func TestMatchStep(t *testing.T) {
 	}
 }
 
+func TestLockFor(t *testing.T) {
+	for attempts, want := range map[int]time.Duration{
+		0:               5 * time.Minute,
+		maxAttempts:     5 * time.Minute,
+		maxAttempts + 1: 10 * time.Minute,
+		maxAttempts + 2: 20 * time.Minute,
+		maxAttempts + 3: 40 * time.Minute,
+		maxAttempts + 4: time.Hour,
+		maxAttempts + 5: time.Hour,
+		1000:            time.Hour,
+	} {
+		require.Equal(t, want, lockFor(attempts), "attempts=%d", attempts)
+	}
+}
+
 func TestRecoveryCodes(t *testing.T) {
 	codes, hashes := newRecoveryCodes()
 	if len(codes) != 10 || len(hashes) != 10 {

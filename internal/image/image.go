@@ -22,6 +22,10 @@ const (
 	llmJPEGQuality = 85
 	// maxDecodePixels bounds width*height read from the header, blocking a small file that declares huge dimensions. 25 MP is ~100 MB of RGBA per agent worker.
 	maxDecodePixels = 25_000_000
+	// maxDecodeEdge is the largest edge a JPEG can have. The resize filter needs memory in proportion to the longest edge.
+	maxDecodeEdge = 65_535
+	// maxThumbAspect keeps long phone screenshots sharp at full thumbnail width.
+	maxThumbAspect = 4
 	// AvatarMaxDim caps an avatar's longest edge. The largest render is the 128px `lg` variant, at up to 4x DPI.
 	AvatarMaxDim      = 512
 	avatarJPEGQuality = 85
@@ -63,14 +67,14 @@ func GetDimensions(r io.Reader) (int, int, error) {
 }
 
 // CreateThumb generates a thumbnail of the given image file with the specified maximum dimension.
-// The thumbnail's width will be resized to `thumbPxSize` while maintaining the aspect ratio.
+// The thumbnail is `thumbPxSize` wide, or maxThumbAspect times that high for a very tall image, keeping its aspect ratio.
 func CreateThumb(thumbPxSize int, r io.ReadSeeker) (*bytes.Reader, error) {
 	cfg, _, err := image.DecodeConfig(r)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxDecodePixels/cfg.Height {
-		return nil, fmt.Errorf("invalid or too-large image dimensions %dx%d", cfg.Width, cfg.Height)
+	if err := checkDecodeSize(cfg); err != nil {
+		return nil, err
 	}
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return nil, err
@@ -80,7 +84,11 @@ func CreateThumb(thumbPxSize int, r io.ReadSeeker) (*bytes.Reader, error) {
 		return nil, err
 	}
 
-	thumb := imaging.Resize(img, thumbPxSize, 0, imaging.Lanczos)
+	width, height := thumbPxSize, 0
+	if size := img.Bounds(); size.Dy() > size.Dx()*maxThumbAspect {
+		width, height = 0, thumbPxSize*maxThumbAspect
+	}
+	thumb := imaging.Resize(img, width, height, imaging.Lanczos)
 	var out bytes.Buffer
 	if err := imaging.Encode(&out, thumb, imaging.PNG); err != nil {
 		return nil, err
@@ -96,8 +104,8 @@ func EncodeForLLM(content []byte) (data string, mediaType string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxDecodePixels/cfg.Height {
-		return "", "", fmt.Errorf("invalid or too-large image dimensions %dx%d", cfg.Width, cfg.Height)
+	if err := checkDecodeSize(cfg); err != nil {
+		return "", "", err
 	}
 	img, err := imaging.Decode(bytes.NewReader(content))
 	if err != nil {
@@ -120,8 +128,8 @@ func Downscale(maxDim int, r io.ReadSeeker) (*bytes.Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxDecodePixels/cfg.Height {
-		return nil, fmt.Errorf("invalid or too-large image dimensions %dx%d", cfg.Width, cfg.Height)
+	if err := checkDecodeSize(cfg); err != nil {
+		return nil, err
 	}
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return nil, err
@@ -147,4 +155,11 @@ func Downscale(maxDim int, r io.ReadSeeker) (*bytes.Reader, error) {
 		return nil, err
 	}
 	return bytes.NewReader(out.Bytes()), nil
+}
+
+func checkDecodeSize(cfg image.Config) error {
+	if cfg.Width <= 0 || cfg.Height <= 0 || max(cfg.Width, cfg.Height) > maxDecodeEdge || cfg.Width > maxDecodePixels/cfg.Height {
+		return fmt.Errorf("invalid or too-large image dimensions %dx%d", cfg.Width, cfg.Height)
+	}
+	return nil
 }
