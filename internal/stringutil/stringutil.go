@@ -149,8 +149,18 @@ func GenerateSlug(title string) string {
 }
 
 // HTML2Text converts HTML to plain text, dropping link URLs.
-func HTML2Text(html string) string {
-	return htmlToText(html, html2text.Options{TextOnly: true})
+func HTML2Text(content string) string {
+	doc, err := nethtml.Parse(strings.NewReader(strings.TrimLeft(content, "\uFEFF")))
+	if err != nil {
+		return ""
+	}
+	// html2text adds a period after each bold element in plain text.
+	normalizeBold(doc)
+	out, err := html2text.FromHTMLNode(doc, html2text.Options{TextOnly: true})
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 // Markdown2HTML converts markdown to HTML, falling back to the input on error.
@@ -442,20 +452,21 @@ func CapitalizeFirst(s string) string {
 	return string(unicode.ToUpper(r)) + s[size:]
 }
 
-func htmlToText(content string, opts html2text.Options) string {
-	doc, err := nethtml.Parse(strings.NewReader(strings.TrimLeft(content, "\uFEFF")))
-	if err != nil {
-		return ""
+// normalizeBold leaves heading children alone because html2text already renders them as Markdown.
+func normalizeBold(n *nethtml.Node) {
+	switch n.DataAtom {
+	case atom.H1, atom.H2, atom.H3:
+		return
+	case atom.B, atom.Strong:
+		n.Data, n.DataAtom = "span", atom.Span
 	}
-	if opts.TextOnly {
-		// html2text adds a period after bold elements. Treat them as plain inline text.
-		for n := range doc.Descendants() {
-			if n.DataAtom == atom.B || n.DataAtom == atom.Strong {
-				n.Data, n.DataAtom = "span", atom.Span
-			}
-		}
+	for child := range n.ChildNodes() {
+		normalizeBold(child)
 	}
-	out, err := html2text.FromHTMLNode(doc, opts)
+}
+
+func htmlToText(html string, opts html2text.Options) string {
+	out, err := html2text.FromString(html, opts)
 	if err != nil {
 		return ""
 	}

@@ -24,9 +24,9 @@ func TestHTML2Text(t *testing.T) {
 			want: "A bold word. Next.",
 		},
 		{
-			name: "heading keeps its separator",
-			html: "\uFEFF<h2>Title</h2><p>Read <b>this</b>.</p>",
-			want: "Title.\n\nRead this.",
+			name: "heading keeps its emphasis and separator",
+			html: "\uFEFF<h2><strong>Title</strong></h2><p>Read <b>this</b>.</p>",
+			want: "*Title*.\n\nRead this.",
 		},
 		{
 			name: "links dropped",
