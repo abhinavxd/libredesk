@@ -11,7 +11,22 @@ func TestHTML2Text(t *testing.T) {
 		{
 			name: "accented entities and formatting",
 			html: `<div dir="ltr">Ol&aacute;, tudo bem? Segue o relat&oacute;rio.<br><br>Abra&ccedil;os,<br><b>Jo&atilde;o</b></div>`,
-			want: "Olá, tudo bem? Segue o relatório.\n\nAbraços,\nJoão.",
+			want: "Olá, tudo bem? Segue o relatório.\n\nAbraços,\nJoão",
+		},
+		{
+			name: "bold label and linked address",
+			html: `<p>Your request: <strong>Status:</strong> Sent. Contact <b><a href="mailto:help@example.test">help@example.test</a></b>. Please check.</p>`,
+			want: "Your request: Status: Sent. Contact help@example.test. Please check.",
+		},
+		{
+			name: "nested bold preserves punctuation",
+			html: `<p>A <B>bold <strong>word.</strong></B> Next.</p>`,
+			want: "A bold word. Next.",
+		},
+		{
+			name: "heading keeps its separator",
+			html: "\uFEFF<h2>Title</h2><p>Read <b>this</b>.</p>",
+			want: "Title.\n\nRead this.",
 		},
 		{
 			name: "links dropped",
@@ -51,7 +66,7 @@ func TestHTML2Text(t *testing.T) {
 		{
 			name: "malformed nesting",
 			html: `<div>unclosed <b>bold <i>both</b> italic?</i> end`,
-			want: "unclosed bold both. italic? end",
+			want: "unclosed bold both italic? end",
 		},
 		{
 			name: "linked image keeps alt",

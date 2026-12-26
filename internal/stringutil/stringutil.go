@@ -17,6 +17,8 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/renderer/html"
+	nethtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -440,8 +442,20 @@ func CapitalizeFirst(s string) string {
 	return string(unicode.ToUpper(r)) + s[size:]
 }
 
-func htmlToText(html string, opts html2text.Options) string {
-	out, err := html2text.FromString(html, opts)
+func htmlToText(content string, opts html2text.Options) string {
+	doc, err := nethtml.Parse(strings.NewReader(strings.TrimLeft(content, "\uFEFF")))
+	if err != nil {
+		return ""
+	}
+	if opts.TextOnly {
+		// html2text adds a period after bold elements. Treat them as plain inline text.
+		for n := range doc.Descendants() {
+			if n.DataAtom == atom.B || n.DataAtom == atom.Strong {
+				n.Data, n.DataAtom = "span", atom.Span
+			}
+		}
+	}
+	out, err := html2text.FromHTMLNode(doc, opts)
 	if err != nil {
 		return ""
 	}
