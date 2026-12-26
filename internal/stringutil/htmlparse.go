@@ -101,3 +101,16 @@ func flattenNested(n *html.Node, inBold, inHeading, inQuote bool) {
 		flattenNested(c, inBold || bold, inHeading || heading, inQuote || quote)
 	}
 }
+
+// stripInlineBold keeps html2text from adding periods after bold text outside headings, which render as Markdown.
+func stripInlineBold(n *html.Node) {
+	if slices.Contains(headingTags, n.DataAtom) {
+		return
+	}
+	if n.DataAtom == atom.B {
+		n.DataAtom, n.Data = atom.Span, "span"
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		stripInlineBold(c)
+	}
+}

@@ -19,7 +19,7 @@ func HTML2TextMarkdownLinks(htmlContent string) string {
 			htmlContent = b.String()
 		}
 	}
-	return htmlToText(htmlContent, html2text.Options{})
+	return htmlToText(htmlContent, html2text.Options{}, false /* stripBold */)
 }
 
 func inlineImageDescriptions(n *html.Node) {

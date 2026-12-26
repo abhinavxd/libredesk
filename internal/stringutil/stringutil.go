@@ -160,7 +160,7 @@ func GenerateSlug(title string) string {
 
 // HTML2Text converts HTML to plain text, dropping link URLs.
 func HTML2Text(html string) string {
-	return htmlToText(html, html2text.Options{TextOnly: true})
+	return htmlToText(html, html2text.Options{TextOnly: true}, true /* stripBold */)
 }
 
 // Markdown2HTML converts markdown to HTML, falling back to the input on error.
@@ -452,10 +452,13 @@ func CapitalizeFirst(s string) string {
 	return string(unicode.ToUpper(r)) + s[size:]
 }
 
-func htmlToText(content string, opts html2text.Options) string {
+func htmlToText(content string, opts html2text.Options, stripBold bool) string {
 	doc, err := parseHTML(content)
 	if err != nil {
 		return ""
+	}
+	if stripBold {
+		stripInlineBold(doc)
 	}
 	out, err := html2text.FromHTMLNode(doc, opts)
 	if err != nil {
