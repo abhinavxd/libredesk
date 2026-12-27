@@ -97,7 +97,7 @@ export function useDraftManager (conversationUUID, messageType) {
     loadedMacroID.value = Number(draft?.meta?.macro_id) > 0 ? Number(draft.meta.macro_id) : 0
   }
 
-  // A held reply stays in the store while the editor is empty, so undo or a failed send can bring it back.
+  // A held reply stays in the store while the editor is empty, ready for undo or a failed send.
   const isHeld = (uuid, type) => type === 'reply' && heldReplyStore.isHeld(uuid)
   const applyStoredDraft = (uuid, type) =>
     applyDraft(isHeld(uuid, type) ? null : conversationStore.getDraft(uuid, type))
@@ -238,7 +238,7 @@ export function useDraftManager (conversationUUID, messageType) {
     { deep: true }
   )
 
-  // On a switch the key changes too and load applies the draft.
+  // Runs when a hold starts or ends in the open draft. Switching drafts goes through load.
   watch(
     [currentKey, () => isHeld(conversationUUID.value, messageType.value)],
     ([key], [prevKey]) => {

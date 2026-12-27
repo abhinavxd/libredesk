@@ -183,7 +183,7 @@ const onSelect = async (event, macro) => {
       return
     }
   }
-  // Applying a macro would replace the text of the reply that is waiting to be sent.
+  // A macro would replace the text of the waiting reply.
   if (
     props.macroContext === MACRO_CONTEXT.REPLY &&
     macroStore.currentView !== 'adding_private_note' &&

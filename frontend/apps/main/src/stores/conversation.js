@@ -33,7 +33,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const currentCC = ref([])
   const currentFrom = ref('')
   const currentFromOptions = ref([])
-  // Recipients of replies that were undone or failed, kept until the reply is sent again or its draft is removed.
+  // Recipients of undone or failed replies, kept until the next send or until the draft is removed.
   const unsentRecipients = new Map()
   let recipientsKey = ''
   const macros = ref({})

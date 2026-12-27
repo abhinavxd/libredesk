@@ -105,9 +105,8 @@ type ChannelIdentity struct {
 	ChannelAccountIDs pq.StringArray `db:"channel_account_ids" json:"channel_account_ids,omitempty"`
 }
 
-// Preferences are the settings agents pick for their own account.
 type Preferences struct {
-	// UndoSendSeconds is how long a reply waits before it is sent, 0 sends it immediately.
+	// 0 sends replies immediately.
 	UndoSendSeconds int `json:"undo_send_seconds"`
 }
 

@@ -371,7 +371,7 @@ const isReplyHeld = computed(
   () => messageType.value === 'reply' && heldReplyStore.isHeld(currentConversationUUID.value)
 )
 
-// Only the inline editor locks, the fullscreen one would stay editable.
+// Only the inline editor locks. The fullscreen one would stay editable.
 watch(isReplyHeld, (held) => {
   if (held) isEditorFullscreen.value = false
 })
@@ -602,13 +602,13 @@ const processSend = async (
     }
   }
   const undoSeconds = userStore.undoSendSeconds
-  // Chat replies are sent immediately, a wait would hold up the chat.
+  // A wait would slow down a live chat.
   const isHeldReply =
     hasContent &&
     !isPrivate &&
     conversationStore.current.inbox_channel === 'email' &&
     undoSeconds > 0
-  // A held reply locks only its own conversation, isSending would block the others too.
+  // isSending would block every conversation. A held reply locks only its own.
   if (!isHeldReply) isSending.value = true
   const sentIDs = new Set()
   let tempUUIDs = []
@@ -735,7 +735,7 @@ const processSend = async (
         hasMessageSendingErrored = true
         // Drop the bubbles for everything still unsent. Parts already accepted stay in the timeline.
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
-        // A held reply is still in its draft, releasing it brings it back.
+        // Releasing a held reply brings its draft back.
         if (isHeldReply) {
           keepRecipients()
         } else {

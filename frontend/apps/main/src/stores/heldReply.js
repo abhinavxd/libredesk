@@ -6,11 +6,11 @@ import UndoSendToast from '@/features/conversation/UndoSendToast.vue'
 
 export const HOLD_RESULT = { SEND: 'send', UNDO: 'undo', LATE: 'late' }
 
-// Timers pause while a computer sleeps, a reply later than this stays a draft because the conversation may have moved on.
+// A timer this late means the computer slept. The reply then stays a draft.
 const MAX_LATE_MS = 60 * 1000
 
 export const useHeldReplyStore = defineStore('heldReply', () => {
-  // Conversations with a reply that is waiting to be sent or is being sent.
+  // Conversations whose reply is waiting or being sent.
   const heldUUIDs = ref(new Set())
 
   const hasHeld = computed(() => heldUUIDs.value.size > 0)
@@ -19,7 +19,7 @@ export const useHeldReplyStore = defineStore('heldReply', () => {
 
   const release = (uuid) => heldUUIDs.value.delete(uuid)
 
-  // Resolves to a HOLD_RESULT, the reply stays held until the sender calls release.
+  // Resolves to a HOLD_RESULT. The reply stays held until the sender calls release.
   const hold = (uuid, seconds) => {
     heldUUIDs.value.add(uuid)
     const sendAt = Date.now() + seconds * 1000
