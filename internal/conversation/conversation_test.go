@@ -623,7 +623,7 @@ func automationActionFixture(t *testing.T, name string) (*Manager, models.Conver
 	require.NoError(t, err)
 	m := &Manager{db: db, lo: &lo, i18n: lang, userStore: users, inboxStore: inboxes, automation: engine,
 		customAttributeStore: attributes, webhookStore: whatsAppReplyWebhook{}, wsHub: ws.NewHub(&lo, users),
-		mediaStore: whatsAppReplyMedia{}, template: &template.Manager{}}
+		mediaStore: whatsAppReplyMedia{}, template: &template.Manager{}, slaStore: webhookSLAStore{}}
 	require.NoError(t, dbutil.ScanSQLFile("queries.sql", &m.q, db, efs))
 	engine.SetConversationStore(m)
 	var contactID, actorID, inboxID int
