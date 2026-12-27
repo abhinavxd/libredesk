@@ -83,6 +83,7 @@
           :isFullscreen="true"
           :isSending="isSending"
           :isDraftLoading="isDraftLoading"
+          :draftKey="loadedKey"
           :uploadingFiles="uploadingFiles"
           :uploadedFiles="mediaFiles"
           v-model:htmlContent="htmlContent"
@@ -96,7 +97,6 @@
           v-model:messageType="messageType"
           v-model:showCc="showCc"
           v-model:showBcc="showBcc"
-          v-model:mentions="mentions"
           @toggleFullscreen="isEditorFullscreen = !isEditorFullscreen"
           @send="processSend"
           @sendAndSetStatus="processSendAndSetStatus"
@@ -120,7 +120,7 @@
         class="w-full h-11 justify-start font-normal min-w-0"
         :class="{ '!bg-private': messageType === 'private_note', 'ai-generating': isGenerating }"
         :disabled="isReplyHeld"
-        @click="expandComposer"
+        @click="focusComposer"
       >
         <Pencil class="shrink-0 text-muted-foreground" />
         <span v-if="draftPreview" class="truncate">{{ draftPreview }}</span>
@@ -146,14 +146,18 @@
       class="bg-card text-card-foreground box m-2 px-2 pt-2 flex flex-col relative"
       :class="{ '!bg-private': messageType === 'private_note', 'ai-generating': isGenerating }"
       v-if="!isCollapsed && !isEditorFullscreen"
+      @focusin="skipReplyAutofocus = false"
     >
       <ReplyBoxContent
         ref="replyBoxContentRef"
         :inert="isReplyHeld"
         :class="{ 'opacity-50': isReplyHeld }"
         :isFullscreen="false"
+        :skipAutofocus="skipReplyAutofocus"
+        @update:messageType="skipReplyAutofocus = false"
         :isSending="isSending"
         :isDraftLoading="isDraftLoading"
+        :draftKey="loadedKey"
         :uploadingFiles="uploadingFiles"
         :uploadedFiles="mediaFiles"
         v-model:htmlContent="htmlContent"
@@ -167,8 +171,7 @@
         v-model:messageType="messageType"
         v-model:showCc="showCc"
         v-model:showBcc="showBcc"
-        v-model:mentions="mentions"
-        @toggleFullscreen="isEditorFullscreen = !isEditorFullscreen"
+        @toggleFullscreen="openFullscreen"
         @minimize="toggleMinimize"
         @send="processSend"
         @sendAndSetStatus="processSendAndSetStatus"
@@ -218,7 +221,6 @@ import { Pencil, Paperclip } from 'lucide-vue-next'
 import { useVisualViewportHeight } from '@main/composables/useVisualViewportHeight'
 import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
 import { useEmitter } from '@main/composables/useEmitter'
-import { useFileUpload } from '@main/composables/useFileUpload'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import ReplyBoxContent from '@/features/conversation/ReplyBoxContent.vue'
 import { UserTypeAgent } from '@/constants/user'
@@ -243,19 +245,6 @@ const resolveAllowedDraftType = (uuid) => {
   const type = conversationStore.resolveDraftType(uuid)
   return isAllowedMessageType(type) ? type : defaultMessageType.value
 }
-
-// Setup file upload composable
-const {
-  uploadingFiles,
-  handleFileUpload: _handleFileUpload,
-  handleFileDelete,
-  uploadFiles: _uploadFiles,
-  mediaFiles,
-  clearMediaFiles,
-  setMediaFiles
-} = useFileUpload({
-  linkedModel: 'messages'
-})
 
 // Meta's per-type upload caps, less the 2% headroom the backend applies. Mirrors maxMediaBytes in internal/inbox/channel/whatsapp.
 const WA_MAX_FILE_MB = { image: 5 * 0.98, video: 16 * 0.98, audio: 16 * 0.98, document: 100 * 0.98 }
@@ -300,18 +289,26 @@ function validateWhatsAppFiles(files) {
   return valid
 }
 
-const handleFileUpload = (event) => {
-  const files = validateWhatsAppFiles(Array.from(event.target.files))
-  if (files.length) _handleFileUpload({ target: { files } })
-}
+const handleFileUpload = (event) => uploadFiles(event.target.files)
 
 const uploadFiles = (files) => {
+  if (!conversationStore.isConversationOpen) return
   const valid = validateWhatsAppFiles(Array.from(files))
-  if (valid.length) _uploadFiles(valid)
+  if (valid.length) uploadAttachments(valid)
 }
 
 const messageType = defineModel('messageType', { default: 'reply' })
+const skipReplyAutofocus = ref(false)
 const currentConversationUUID = computed(() => conversationStore.current?.uuid || null)
+// Quick back-navigation can reopen the same draft before the next conversation loads.
+watch(
+  [currentConversationUUID, () => conversationStore.isConversationOpen],
+  ([, open]) => {
+    if (open) skipReplyAutofocus.value = Boolean(window.history.state?.skipReplyAutofocus)
+  },
+  { immediate: true }
+)
+
 watch(
   currentConversationUUID,
   async (uuid, prevUuid) => {
@@ -335,12 +332,18 @@ const {
   htmlContent,
   textContent,
   isLoading: isDraftLoading,
+  loadedKey,
   saveDraft,
+  saveContent,
   clearDraft,
-  loadedAttachments,
+  finishSend,
+  mediaFiles,
+  uploadingFiles,
+  uploadAttachments,
+  handleFileDelete,
   loadedMacroActions,
   loadedMacroID
-} = useDraftManager(currentConversationUUID, messageType, mediaFiles)
+} = useDraftManager(currentConversationUUID, messageType)
 
 // Rest of existing state
 const isEditorFullscreen = ref(false)
@@ -364,7 +367,6 @@ const showMissingTagsWarning = ref(false)
 const pendingToolApproval = ref(null)
 const pendingToolConversationUUID = ref('')
 const deferredStatus = ref(null)
-const mentions = ref([])
 const isReplyHeld = computed(
   () => messageType.value === 'reply' && heldReplyStore.isHeld(currentConversationUUID.value)
 )
@@ -381,6 +383,13 @@ watch(currentConversationUUID, (uuid) => {
   }
 })
 
+// A reply can arrive while a private note is open, and the note must keep its own text.
+const setReplyContent = (html) => {
+  if (heldReplyStore.isHeld(currentConversationUUID.value)) return
+  if (messageType.value === 'reply') htmlContent.value = html
+  else saveContent(currentConversationUUID.value, 'reply', html)
+}
+
 const runAiGeneration = async (requestFn) => {
   if (isGenerating.value || pendingToolApproval.value) return
   const uuid = currentConversationUUID.value
@@ -395,7 +404,7 @@ const runAiGeneration = async (requestFn) => {
       pendingToolConversationUUID.value = uuid
       return
     }
-    htmlContent.value = result.content || ''
+    setReplyContent(result.content || '')
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
@@ -429,7 +438,7 @@ const resolveGenerateToolApproval = async (approved) => {
     }
     pendingToolApproval.value = null
     pendingToolConversationUUID.value = ''
-    htmlContent.value = result.content || ''
+    setReplyContent(result.content || '')
   } catch (error) {
     if ([403, 404, 409].includes(error?.response?.status)) {
       pendingToolApproval.value = null
@@ -448,18 +457,26 @@ const resolveGenerateToolApproval = async (approved) => {
 // forcing reply mode so a private note in progress does not silently receive customer-facing text.
 const handleCopilotInsertReply = (html) => {
   if (!html || !canSendReply.value || heldReplyStore.isHeld(currentConversationUUID.value)) return
-  if (messageType.value === 'private_note') messageType.value = 'reply'
+  skipReplyAutofocus.value = false
   isMinimized.value = false
-  htmlContent.value = html
+  setReplyContent(html)
+  messageType.value = 'reply'
 }
 
 const setMessageTypeFromPalette = (type) => {
   if (isGenerating.value || !isAllowedMessageType(type)) return
+  skipReplyAutofocus.value = false
   messageType.value = type
 }
 
-const focusFromPalette = () => {
+const openFullscreen = () => {
+  skipReplyAutofocus.value = false
+  isEditorFullscreen.value = true
+}
+
+const focusComposer = () => {
   if (isReplyHeld.value) return
+  skipReplyAutofocus.value = false
   // The cramped layout renders no editor until the fullscreen dialog opens.
   if (isCramped.value && !isEditorFullscreen.value) {
     isEditorFullscreen.value = true
@@ -484,14 +501,14 @@ const toggleMinimize = () => {
 onMounted(() => {
   emitter.on(EMITTER_EVENTS.COPILOT_INSERT_REPLY, handleCopilotInsertReply)
   emitter.on(EMITTER_EVENTS.REPLY_BOX_SET_TYPE, setMessageTypeFromPalette)
-  emitter.on(EMITTER_EVENTS.REPLY_BOX_FOCUS, focusFromPalette)
+  emitter.on(EMITTER_EVENTS.REPLY_BOX_FOCUS, focusComposer)
   emitter.on(EMITTER_EVENTS.REPLY_BOX_TOGGLE_MINIMIZE, toggleMinimize)
 })
 
 onUnmounted(() => {
   emitter.off(EMITTER_EVENTS.COPILOT_INSERT_REPLY, handleCopilotInsertReply)
   emitter.off(EMITTER_EVENTS.REPLY_BOX_SET_TYPE, setMessageTypeFromPalette)
-  emitter.off(EMITTER_EVENTS.REPLY_BOX_FOCUS, focusFromPalette)
+  emitter.off(EMITTER_EVENTS.REPLY_BOX_FOCUS, focusComposer)
   emitter.off(EMITTER_EVENTS.REPLY_BOX_TOGGLE_MINIMIZE, toggleMinimize)
 })
 
@@ -507,11 +524,6 @@ const draftPreview = computed(() => textContent.value.trim() || getTextFromHTML(
 
 const isCollapsed = computed(() => isCramped.value || isMinimized.value)
 
-const expandComposer = () => {
-  if (isCramped.value) isEditorFullscreen.value = true
-  else isMinimized.value = false
-}
-
 const attachmentCount = computed(() => mediaFiles.value.length + uploadingFiles.value.length)
 
 const processSend = async (
@@ -519,9 +531,11 @@ const processSend = async (
   skipMissingTagsCheck = false,
   statusToSet = null
 ) => {
-  if (isReplyHeld.value) return
-
+  if (!conversationStore.isConversationOpen || isDraftLoading.value) return
+  if (isSending.value || isReplyHeld.value || uploadingFiles.value.length) return
   let hasMessageSendingErrored = false
+  const editor = activeContentRef()
+  const mentions = messageType.value === 'private_note' ? editor?.extractMentions() || [] : []
   isEditorFullscreen.value = false
 
   const html = htmlContent.value
@@ -529,11 +543,11 @@ const processSend = async (
   const hasContent = hasTextContent.value || hasInlineImage(html) || mediaFiles.value.length > 0
   const convUUID = conversationStore.current.uuid
   const contactName = conversationStore.currentContactName.trim()
-  // The agent can open another conversation while the send is in flight, and the editor then holds that conversation's draft.
-  const isConversationStillOpen = () => conversationStore.current?.uuid === convUUID
+  // The agent can change tabs or conversations while a send is in flight.
+  const sentType = messageType.value
   const macroID = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.id
   const macroActions = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.actions || []
-  const isPrivate = messageType.value === 'private_note'
+  const isPrivate = sentType === 'private_note'
 
   if ((isPrivate && !canSendPrivateNote.value) || (!isPrivate && !canSendReply.value)) return
 
@@ -587,7 +601,6 @@ const processSend = async (
       }
     }
   }
-  let tempUUIDs = []
   const undoSeconds = userStore.undoSendSeconds
   // Chat replies are sent immediately, a wait would hold up the chat.
   const isHeldReply =
@@ -596,20 +609,26 @@ const processSend = async (
     conversationStore.current.inbox_channel === 'email' &&
     undoSeconds > 0
   const savedRecipients = { to: to.value, cc: cc.value, bcc: bcc.value }
-  // Removing the pending messages resets the recipients to the ones of the last message.
+  // Removing the pending message resets the recipients to the ones of the last message.
   const restoreRecipients = async () => {
     await nextTick()
-    if (!isConversationStillOpen()) return
+    if (currentConversationUUID.value !== convUUID) return
     to.value = savedRecipients.to
     cc.value = savedRecipients.cc
     bcc.value = savedRecipients.bcc
     showCc.value = cc.value.length > 0
     showBcc.value = bcc.value.length > 0
   }
+  // A held reply locks only its own conversation, isSending would block the others too.
+  if (!isHeldReply) isSending.value = true
+  const sentIDs = new Set()
+  let tempUUIDs = []
 
   // Add pending message to cache for instant display.
   if (hasContent) {
     const savedContent = htmlContent.value
+    // Undo restores the editor's normalized HTML, which may differ from a generated reply.
+    const editorContent = editor?.getHTML() ?? savedContent
     const author = {
       id: userStore.userID,
       first_name: userStore.firstName,
@@ -649,8 +668,7 @@ const processSend = async (
     const parts =
       isWhatsAppReply && mediaFiles.value.length
         ? buildWhatsAppReplyParts(savedContent, mediaFiles.value)
-        : [{ content: savedContent, attachments: mediaFiles.value }]
-    const savedMentions = mentions.value
+        : [{ content: savedContent, attachments: [...mediaFiles.value] }]
     const savedSendFrom = sendFrom.value
 
     tempUUIDs = parts.map((part, i) =>
@@ -666,6 +684,8 @@ const processSend = async (
       )
     )
 
+    let restored = false
+    let stopTrackingRestore = null
     if (isHeldReply) {
       saveDraft()
       const result = await heldReplyStore.hold(convUUID, contactName, undoSeconds)
@@ -678,16 +698,23 @@ const processSend = async (
             variant: 'destructive',
             description: t('replyBox.heldReplyLate', { name: contactName })
           })
-        } else if (isConversationStillOpen() && messageType.value === 'reply') {
+        } else if (currentConversationUUID.value === convUUID && messageType.value === sentType) {
           activeContentRef()?.focus()
         }
         return
       }
     } else {
-      // Clear editor immediately.
+      // Fullscreen can unmount before the editor emits the plain text for the cleared HTML.
       htmlContent.value = ''
-      isSending.value = true
+      textContent.value = ''
+
+      // Once Undo restores the submitted text, keep subsequent edits even if the request fails.
+      stopTrackingRestore = watch(htmlContent, (content) => {
+        if (currentConversationUUID.value !== convUUID || messageType.value !== sentType) return
+        if (content === editorContent) restored = true
+      }, { flush: 'sync' })
     }
+
     for (const [i, part] of parts.entries()) {
       try {
         const response = await api.sendMessage(convUUID, {
@@ -695,7 +722,7 @@ const processSend = async (
           private: isPrivate,
           message: part.content,
           attachments: part.attachments.map((file) => file.id),
-          mentions: isPrivate ? savedMentions : [],
+          mentions,
           cc: parsedCC,
           bcc: parsedBCC,
           to: parsedTo,
@@ -703,6 +730,7 @@ const processSend = async (
           send_from: isPrivate ? '' : savedSendFrom
         })
 
+        for (const file of part.attachments) sentIDs.add(file.id)
         if (response?.data?.data) {
           conversationStore.confirmSentMessage(convUUID, tempUUIDs[i], response.data.data)
         }
@@ -710,11 +738,11 @@ const processSend = async (
         hasMessageSendingErrored = true
         // Drop the bubbles for everything still unsent. Parts already accepted stay in the timeline.
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
-        // Already-accepted attachments must not be resent on retry.
-        const sentIDs = new Set(parts.slice(0, i).flatMap((p) => p.attachments.map((f) => f.id)))
-        if (!isHeldReply && isConversationStillOpen()) {
-          if (sentIDs.size) setMediaFiles(mediaFiles.value.filter((f) => !sentIDs.has(f.id)))
-          if (i === 0) htmlContent.value = savedContent
+        // A held reply is still in its draft, releasing it brings it back.
+        if (!isHeldReply) {
+          finishSend(convUUID, sentType, {
+            sentIDs, success: false, restoreContent: i === 0 ? savedContent : '', restored
+          })
         }
         const reason = handleHTTPError(error).message
         emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
@@ -724,6 +752,8 @@ const processSend = async (
             : reason
         })
         break
+      } finally {
+        if (i === 0) stopTrackingRestore?.()
       }
     }
 
@@ -746,15 +776,10 @@ const processSend = async (
     }
   }
 
-  // Clear state on success.
   if (!hasMessageSendingErrored) {
-    clearDraft(convUUID, isPrivate ? 'private_note' : 'reply')
-    if (!isHeldReply && isConversationStillOpen()) {
-      conversationStore.resetMacro(MACRO_CONTEXT.REPLY)
-      clearMediaFiles()
-      emailErrors.value = []
-      mentions.value = []
-    }
+    if (isHeldReply) clearDraft(convUUID, sentType)
+    else finishSend(convUUID, sentType, { sentIDs, success: true, macroID })
+    if (currentConversationUUID.value === convUUID && messageType.value === sentType) emailErrors.value = []
     if (statusToSet) conversationStore.updateStatus(convUUID, statusToSet)
   }
   if (isHeldReply) {
@@ -811,17 +836,6 @@ watch(
       conversationStore.setMacro({ id, actions: [...toRaw(actions)] }, MACRO_CONTEXT.REPLY)
     else if (actions.length)
       conversationStore.setMacroActions([...toRaw(actions)], MACRO_CONTEXT.REPLY)
-  },
-  { deep: true }
-)
-
-/**
- * Watch for loaded attachments from draft and restore them to mediaFiles.
- */
-watch(
-  loadedAttachments,
-  (attachments) => {
-    setMediaFiles([...attachments])
   },
   { deep: true }
 )

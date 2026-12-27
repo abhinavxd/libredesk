@@ -117,6 +117,33 @@ describe('Composer drafts', () => {
     checkSaved('Email', (draft) => expect(draft).to.eq(null))
   })
 
+  it('waits for both uploads when two files share a name', () => {
+    const uploads = {}
+    cy.intercept('POST', '**/api/v1/media', (req) =>
+      new Cypress.Promise((resolve) => {
+        const id = Cypress.Buffer.from(req.body).includes('first file') ? 801 : 802
+        uploads[id] = () => {
+          req.reply({ body: { data: {
+            id, uuid: `same-name-${id}`, filename: 'note.txt', size: 10, content_type: 'text/plain'
+          } } })
+          resolve()
+        }
+      })
+    )
+    visitDraft()
+    panel().find('input[type="file"]:first').selectFile(['first file', 'second file'].map((text) => ({
+      contents: Cypress.Buffer.from(text), fileName: 'note.txt', mimeType: 'text/plain'
+    })), { force: true })
+    cy.wrap(uploads).should('have.keys', ['801', '802'])
+    cy.then(() => { uploads[801]() })
+    checkSaved('Email', (draft) => expect(draft.attachments).to.have.length(1))
+    panel().find('button[type="submit"]:visible').should('be.disabled')
+    cy.then(() => { uploads[802]() })
+    panel().find('button[type="submit"]:visible').should('be.enabled')
+    submit()
+    cy.wait('@send').its('request.body.attachments').should('deep.eq', [801, 802])
+  })
+
   it('persists an attachment-only draft and its removal', () => {
     const media = { id: 801, uuid: 'draft-attachment', filename: 'note.txt', size: 16 }
     visitDraft('email', { values: { ...emailDraft.values, contact_email: '', subject: '', content: '', first_name: '' }, attachments: [media] })
@@ -225,8 +252,8 @@ describe('Composer drafts', () => {
     cy.intercept('GET', '**/api/v1/macros/search*', { body: { data: [{ id: 501, name: 'Draft test macro', actions: [], has_message_content: true }] } }).as('macros')
     cy.intercept('GET', '**/api/v1/macros/501', { body: { data: { id: 501, message_content: '<p>Macro target text</p>' } } })
     visitDraft('email', emailDraft, `/inboxes/all/conversation/${uuid}`)
-    const applyMacro = (view) => {
-      cy.get('body').trigger('keydown', { key: 'm', code: 'KeyM', ctrlKey: true })
+    const applyMacro = (view, target = 'body') => {
+      cy.get(target).trigger('keydown', { key: 'm', code: 'KeyM', ctrlKey: true, force: true })
       cy.wait('@macros').its('request.url').should('include', `view=${view}`)
       cy.contains('[role="option"]', 'Draft test macro').click()
     }
@@ -235,6 +262,8 @@ describe('Composer drafts', () => {
     cy.get('.tiptap:visible').should('contain.text', 'Macro target text')
     checkSaved('Email', (draft) => expect(draft.values.content).to.eq('<p>Draft message</p>'))
     expand()
+    applyMacro('replying', '[data-reply-composer] .tiptap')
+    panel().find('.tiptap:visible').should('have.text', 'Draft message')
     applyMacro('starting_conversation')
     panel().find('.tiptap:visible').should('contain.text', 'Macro target text')
     panel().contains('[role="tab"]', 'WhatsApp').click()

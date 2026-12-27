@@ -22,7 +22,9 @@ Cypress.on('uncaught:exception', (err) => {
   const firstFrame = err.stack?.split('\n').find((line) => /^\s*at /.test(line))
   const isRadixFocusError =
     err.message.includes("reading 'focus'") && firstFrame?.includes('radix')
-  return !isRadixFocusError
+  // The browser reports this when a resize spills into the next frame. Nothing in the page fails.
+  const isResizeNotice = err.message.includes('ResizeObserver loop')
+  return !isRadixFocusError && !isResizeNotice
 })
 
 // Alternatively you can use CommonJS syntax:

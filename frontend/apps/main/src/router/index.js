@@ -732,6 +732,18 @@ router.afterEach((to, from, failure) => {
 })
 
 router.beforeEach((to, from, next) => {
+  // Conversation data and messages are both keyed by the lowercase UUID returned by the API.
+  const uuid = to.params.uuid
+  if (uuid && uuid !== uuid.toLowerCase()) {
+    return next({
+      name: to.name,
+      params: { ...to.params, uuid: uuid.toLowerCase() },
+      query: to.query,
+      hash: to.hash,
+      replace: true
+    })
+  }
+
   // Cancel in-flight requests.
   if (to.fullPath !== from.fullPath) {
     abortRouteScope()

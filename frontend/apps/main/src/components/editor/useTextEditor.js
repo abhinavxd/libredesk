@@ -1,6 +1,14 @@
 import { ref, watch, onUnmounted } from 'vue'
 import { useEditor } from '@tiptap/vue-3'
-import { useInlineImageUpload } from '@main/composables/useInlineImageUpload'
+import { hasPendingInlineUpload, useInlineImageUpload } from '@main/composables/useInlineImageUpload'
+import { hasCommandModifier, isMac } from '@shared-ui/utils/keyboard'
+
+// Skip the editor keymap without cancelling native text input or the global shortcut.
+function bypassEditorKeymap(view, event) {
+  if (event.key === '/' && hasCommandModifier(event)) return true
+  if (!isMac || !event.altKey || event.ctrlKey || event.metaKey) return false
+  return event.key === 'Dead' || event.key.length === 1
+}
 
 export function useTextEditor({
   extensions,
@@ -15,8 +23,7 @@ export function useTextEditor({
   enableMentions = () => false,
   getConversationSuggestions = null,
   conversationReferencesEnabled = () => false,
-  onSend = () => {},
-  onToggleMessageType = null,
+  handleKeyDown,
   onUpdate = () => {},
   onBlur = () => {},
   onOtherFiles = () => {}
@@ -59,27 +66,13 @@ export function useTextEditor({
       conversationReferencesEnabled,
       handlePaste,
       handleDrop,
-      handleKeyDown: (view, event) => {
-        if (event.ctrlKey && event.key.toLowerCase() === 'b') {
-          event.stopPropagation()
-          return false
-        }
-        if (event.ctrlKey && event.key === 'Enter') {
-          onSend()
-          return true
-        }
-        if (
-          onToggleMessageType &&
-          (event.ctrlKey || event.metaKey) &&
-          !event.shiftKey &&
-          !event.altKey &&
-          event.key.toLowerCase() === 'p'
-        ) {
-          event.preventDefault()
-          onToggleMessageType()
-          return true
-        }
-      }
+      handleDOMEvents: { keydown: bypassEditorKeymap },
+      handleKeyDown
+    },
+    onCreate: ({ editor }) => {
+      textContent.value = editor.getText()
+      // A new editor drops unfinished image uploads, and a leftover marker would keep Send disabled.
+      if (hasPendingInlineUpload(htmlContent.value)) htmlContent.value = editor.getHTML()
     },
     onUpdate: ({ editor }) => {
       isInternalUpdate.value = true
@@ -94,10 +87,16 @@ export function useTextEditor({
   watch(
     htmlContent,
     (newContent) => {
-      if (!isInternalUpdate.value && editor.value && newContent !== editor.value.getHTML()) {
-        editor.value.commands.setContent(newContent || '', false)
-        textContent.value = editor.value.getText()
+      if (isInternalUpdate.value || !editor.value) return
+      const current = editor.value.getHTML()
+      if (newContent === current) return
+      // Restoring a failed reply must keep the pending image nodes and their in-memory upload IDs.
+      if (hasPendingInlineUpload(current) && newContent?.endsWith(current)) {
+        editor.value.commands.insertContentAt(0, newContent.slice(0, -current.length), { updateSelection: false })
+        return
       }
+      editor.value.commands.setContent(newContent || '', false)
+      textContent.value = editor.value.getText()
     },
     { immediate: true }
   )
@@ -114,5 +113,16 @@ export function useTextEditor({
     editor.value?.commands.focus(position)
   }
 
-  return { editor, insertImages, extractMentions, focus }
+  // Tiptap's focus command waits a frame, so it can take focus from a field opened in between.
+  const focusNow = () => editor.value?.view.focus()
+
+  // Adding the history plugin again starts it empty.
+  const clearHistory = () => {
+    const history = editor.value?.state.plugins.find((plugin) => plugin.key === 'history$')
+    if (!history) return
+    editor.value.unregisterPlugin('history')
+    editor.value.registerPlugin(history)
+  }
+
+  return { editor, insertImages, extractMentions, focus, focusNow, clearHistory }
 }
