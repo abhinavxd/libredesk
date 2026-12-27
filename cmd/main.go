@@ -279,6 +279,7 @@ func main() {
 		attributes                  = initCustomAttribute(db, i18n)
 		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, attributes, notifier, rdb)
 		helpCenter                  = initHelpCenter(db, i18n, ai)
+		report                      = initReport(db, i18n, user, settings, template, notifier, ai)
 		autoassigner                = initAutoAssigner(team, user, conversation)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
 	)
@@ -313,6 +314,7 @@ func main() {
 	go conversation.RunDraftCleaner(ctx, draftRetentionDuration)
 	go userNotification.RunNotificationCleaner(ctx)
 	go helpCenter.RunSearchLogCleaner(ctx)
+	go report.RunSchedules(ctx)
 	if ko.Bool("notification.email.enabled") {
 		go notificationEmailQueue.Run(ctx)
 	}
@@ -348,7 +350,7 @@ func main() {
 		authz:            initAuthz(i18n),
 		twoFactor:        twoFactor,
 		view:             initView(db, i18n),
-		report:           initReport(db, i18n),
+		report:           report,
 		search:           initSearch(db, i18n, conversation),
 		role:             initRole(db, i18n),
 		tag:              initTag(db, i18n),

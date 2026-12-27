@@ -29,6 +29,7 @@ import { Inbox, Shield, FileLineChart, BookUser } from 'lucide-vue-next'
 import { SidebarMenuButton, SidebarMenuItem } from '@shared-ui/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { useIsMobile } from '@shared-ui/composables'
+import { REPORT_READERS } from '@main/constants/navigation'
 import { useUserStore } from '@main/stores/user'
 
 defineProps({
@@ -71,7 +72,7 @@ const items = computed(() =>
       key: 'reports',
       icon: FileLineChart,
       label: t('globals.terms.report', 2),
-      to: { name: 'reports' },
+      to: { name: userStore.can(REPORT_READERS) ? 'reports-overview' : 'reports-me' },
       isActive: route.path.startsWith('/reports'),
       show: userStore.hasReportTabPermissions
     },

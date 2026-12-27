@@ -76,6 +76,10 @@ func (w *webhookRecorder) TriggerEvent(event wmodels.WebhookEvent, data any) {
 
 func (webhookSLAStore) EvaluateConversationSLA(int) error { return nil }
 
+func (webhookSLAStore) BusinessDuration(_ int, start, end time.Time) (time.Duration, error) {
+	return end.Sub(start) / 2, nil
+}
+
 func (webhookSLAStore) ApplySLA(time.Time, int, int, int) (slaModels.SLAPolicy, error) {
 	return slaModels.SLAPolicy{Name: "Premium"}, nil
 }
@@ -685,7 +689,7 @@ func TestDisabledAgentGetsNoConversations(t *testing.T) {
 				id       int
 				previous string
 			)
-			if err := m.q.ReOpenConversation.QueryRow(uuid).Scan(&id, &previous); err != nil {
+			if err := m.q.ReOpenConversation.QueryRow(uuid, nil /** actor_id **/).Scan(&id, &previous); err != nil {
 				t.Fatal(err)
 			}
 			if previous != "Resolved" {
@@ -1447,6 +1451,98 @@ func TestConversationWebhooks(t *testing.T) {
 				expectNone(t, wmodels.EventConversationStatusChanged)
 			}
 		}
+	})
+
+	t.Run("resolving and reopening are kept for reports", func(t *testing.T) {
+		type event struct {
+			Type            string `db:"type"`
+			UserID          *int   `db:"user_id"`
+			IsFirst         bool   `db:"is_first"`
+			Seconds         *int   `db:"seconds"`
+			BusinessSeconds *int   `db:"business_seconds"`
+		}
+		conv := newConversation("Open")
+		db.MustExec(`UPDATE conversations SET created_at = NOW() - interval '2 hours' WHERE id = $1`, conv.ID)
+		for _, status := range []string{"Resolved", "Closed", "Open", "Resolved"} {
+			require.NoError(t, m.UpdateConversationStatus(conv.UUID, 0 /** statusID **/, status, "" /** snoozeDur **/, actor))
+		}
+		webhooks.take()
+		var events []event
+		require.NoError(t, db.Select(&events, `SELECT type, user_id, is_first, seconds, business_seconds FROM conversation_events WHERE conversation_id = $1 ORDER BY id`, conv.ID))
+		// Closing a resolved conversation is not a second resolution.
+		require.Len(t, events, 3)
+		require.Equal(t, []string{"resolved", "reopened", "resolved"}, []string{events[0].Type, events[1].Type, events[2].Type})
+		require.Equal(t, agent, *events[0].UserID)
+		require.True(t, events[0].IsFirst)
+		require.InDelta(t, 7200, *events[0].Seconds, 5)
+		require.InDelta(t, 3600, *events[0].BusinessSeconds, 5)
+		require.False(t, events[2].IsFirst)
+		require.InDelta(t, 7200, *events[2].Seconds, 5)
+
+		// Snoozing a resolved conversation reopens it and starts a pause.
+		require.NoError(t, m.UpdateConversationStatus(conv.UUID, 0 /** statusID **/, models.StatusSnoozed, "1h" /** snoozeDur **/, actor))
+		webhooks.take()
+		var types []string
+		require.NoError(t, db.Select(&types, `SELECT type FROM conversation_events WHERE conversation_id = $1 ORDER BY id`, conv.ID))
+		require.Equal(t, []string{"resolved", "reopened", "resolved", "reopened", "paused"}, types)
+	})
+
+	t.Run("each new owner is kept for reports", func(t *testing.T) {
+		conv := newConversation("Open")
+		var second int
+		require.NoError(t, db.Get(&second, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'second-owner@example.com', 'Second', '') RETURNING id`))
+		db.MustExec(`UPDATE conversations SET created_at = NOW() - interval '1 hour', assigned_user_id = NULL WHERE id = $1`, conv.ID)
+		db.MustExec(`DELETE FROM conversation_events WHERE conversation_id = $1`, conv.ID)
+		for _, assignee := range []int{agent, agent} {
+			require.NoError(t, m.UpdateConversationUserAssignee(conv.UUID, assignee, actor))
+		}
+		// Assigning someone else would also send them a notification.
+		require.NoError(t, m.UpdateConversationUserAssignee(conv.UUID, second, umodels.User{ID: second, FirstName: "Second"}))
+		require.NoError(t, m.RemoveConversationAssignee(conv.UUID, models.AssigneeTypeUser, actor))
+		webhooks.take()
+		var events []struct {
+			UserID  null.Int `db:"user_id"`
+			ActorID int      `db:"actor_id"`
+			IsFirst bool     `db:"is_first"`
+			Seconds null.Int `db:"seconds"`
+		}
+		require.NoError(t, db.Select(&events, `SELECT user_id, actor_id, is_first, seconds FROM conversation_events WHERE conversation_id = $1 AND type = 'assigned' ORDER BY id`, conv.ID))
+		// Assigning the same agent again changes nothing.
+		require.Len(t, events, 3)
+		require.Equal(t, []null.Int{null.IntFrom(agent), null.IntFrom(second), {}}, []null.Int{events[0].UserID, events[1].UserID, events[2].UserID})
+		require.Equal(t, actor.ID, events[0].ActorID)
+		require.True(t, events[0].IsFirst)
+		require.InDelta(t, 3600, events[0].Seconds.Int, 5)
+		require.False(t, events[1].IsFirst || events[1].Seconds.Valid)
+	})
+
+	t.Run("only waits an agent ended count as reply times", func(t *testing.T) {
+		conv := newConversation("Open")
+		var assistant int
+		require.NoError(t, db.Get(&assistant, `INSERT INTO users (type, first_name, last_name) VALUES ('ai_assistant', 'Nova', '') RETURNING id`))
+		now := time.Now()
+		wait := null.TimeFrom(now.Add(-10 * time.Minute))
+		m.recordReplyEvent(models.Message{ConversationID: conv.ID, SenderID: assistant, CreatedAt: now}, wait, 0 /** teamID **/)
+		m.recordReplyEvent(models.Message{ConversationID: conv.ID, SenderID: agent, CreatedAt: now, Meta: json.RawMessage(`{"is_automated": true}`)}, wait, 0 /** teamID **/)
+		m.recordReplyEvent(models.Message{ConversationID: conv.ID, SenderID: agent, CreatedAt: now}, wait, 0 /** teamID **/)
+		m.recordReplyEvent(models.Message{ConversationID: conv.ID, SenderID: agent, CreatedAt: now.Add(time.Minute)}, null.Time{}, 0 /** teamID **/)
+		var seconds []null.Int
+		require.NoError(t, db.Select(&seconds, `SELECT seconds FROM conversation_events WHERE conversation_id = $1 AND type = 'replied' ORDER BY id`, conv.ID))
+		require.Equal(t, []null.Int{null.IntFrom(600), {}}, seconds)
+	})
+
+	t.Run("the first reply is the first one a customer waited for", func(t *testing.T) {
+		conv := newConversation("Open")
+		now := time.Now()
+		reply := func(at time.Time, waitStartedAt null.Time) {
+			m.recordReplyEvent(models.Message{ConversationID: conv.ID, SenderID: agent, CreatedAt: at}, waitStartedAt, 0 /** teamID **/)
+		}
+		reply(now.Add(-time.Hour), null.Time{})
+		reply(now, null.TimeFrom(now.Add(-10*time.Minute)))
+		reply(now.Add(time.Minute), null.TimeFrom(now))
+		var isFirst []bool
+		require.NoError(t, db.Select(&isFirst, `SELECT is_first FROM conversation_events WHERE conversation_id = $1 AND type = 'replied' ORDER BY id`, conv.ID))
+		require.Equal(t, []bool{false, true, false}, isFirst)
 	})
 
 	t.Run("only an expired snooze sends a status change", func(t *testing.T) {

@@ -80,6 +80,7 @@ func (m *Manager) CreateProactiveConversation(delivery proactive.Delivery, conta
 		m.AfterMessageInsert(&messages[i], inlineUUIDs[i])
 	}
 	if snapshot.TeamID > 0 {
+		m.recordAssignment(uuid, 0 /** actorID **/)
 		actor, err := m.userStore.GetSystemUser()
 		if err != nil {
 			m.lo.Error("error fetching system user for campaign team assignment", "uuid", uuid, "error", err)

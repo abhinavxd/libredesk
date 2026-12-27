@@ -57,7 +57,8 @@ const (
 	PermTemplatesManage = "templates:manage"
 
 	// Reports
-	PermReportsManage = "reports:manage"
+	PermReportsManage   = "reports:manage"
+	PermReportsReadTeam = "reports:read_team"
 
 	// Business Hours
 	PermBusinessHoursManage = "business_hours:manage"
@@ -129,6 +130,7 @@ var validPermissions = map[string]struct{}{
 	PermRolesManage:                     {},
 	PermTemplatesManage:                 {},
 	PermReportsManage:                   {},
+	PermReportsReadTeam:                 {},
 	PermBusinessHoursManage:             {},
 	PermSLAManage:                       {},
 	PermGeneralSettingsManage:           {},

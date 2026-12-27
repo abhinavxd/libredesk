@@ -1,9 +1,89 @@
+// Team leads see every report except the help center, limited to their own teams.
+export const REPORT_READERS = ['reports:manage', 'reports:read_team']
+
 export const reportsNavItems = [
+  {
+    titleKey: 'report.page.me',
+    href: '/reports/me',
+    icon: 'UserRound'
+  },
+  {
+    titleKey: 'globals.messages.askJuno',
+    href: '/reports/ask',
+    permission: REPORT_READERS,
+    icon: 'Juno',
+    needsAI: true
+  },
+  {
+    titleKey: 'globals.terms.savedReport',
+    href: '/reports/saved',
+    permission: REPORT_READERS,
+    isTitleKeyPlural: true,
+    icon: 'Bookmark'
+  },
+  {
+    titleKey: 'globals.terms.live',
+    href: '/reports/live',
+    permission: REPORT_READERS,
+    icon: 'Activity'
+  },
   {
     titleKey: 'globals.terms.overview',
     href: '/reports/overview',
-    permission: 'reports:manage',
+    permission: REPORT_READERS,
     icon: 'BarChart3'
+  },
+  {
+    titleKey: 'globals.terms.conversation',
+    href: '/reports/conversations',
+    permission: REPORT_READERS,
+    isTitleKeyPlural: true,
+    icon: 'Inbox'
+  },
+  {
+    titleKey: 'report.metric.response_time',
+    href: '/reports/response-times',
+    permission: REPORT_READERS,
+    isTitleKeyPlural: true,
+    icon: 'Clock'
+  },
+  {
+    titleKey: 'globals.terms.sla',
+    href: '/reports/sla',
+    permission: REPORT_READERS,
+    icon: 'Timer'
+  },
+  {
+    titleKey: 'report.metric.csat_score',
+    href: '/reports/csat',
+    permission: REPORT_READERS,
+    icon: 'Star'
+  },
+  {
+    titleKey: 'globals.terms.agent',
+    href: '/reports/agents',
+    permission: REPORT_READERS,
+    isTitleKeyPlural: true,
+    icon: 'CircleUser'
+  },
+  {
+    titleKey: 'globals.terms.team',
+    href: '/reports/teams',
+    permission: REPORT_READERS,
+    isTitleKeyPlural: true,
+    icon: 'UsersRound'
+  },
+  {
+    titleKey: 'globals.terms.aiAssistant',
+    href: '/reports/ai-assistant',
+    permission: REPORT_READERS,
+    icon: 'Bot'
+  },
+  {
+    titleKey: 'globals.terms.helpCenter',
+    href: '/reports/help-center',
+    permission: 'reports:manage',
+    icon: 'BookOpen'
   }
 ]
 

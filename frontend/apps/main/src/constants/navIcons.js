@@ -1,6 +1,8 @@
 import {
+  Activity,
   BarChart3,
   Bell,
+  Bookmark,
   Bot,
   BookOpen,
   CircleDot,
@@ -21,6 +23,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Tag,
   Timer,
   UserRound,
@@ -32,11 +35,14 @@ import {
   Zap
 } from 'lucide-vue-next'
 import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
+import JunoIcon from '@main/features/conversation/sidebar/JunoIcon.vue'
 
 // Icon names referenced by string in navigation.js.
 export const navIconMap = {
+  Activity,
   BarChart3,
   Bell,
+  Bookmark,
   Bot,
   BookOpen,
   CircleDot,
@@ -46,6 +52,7 @@ export const navIconMap = {
   Eye,
   FileText,
   Inbox,
+  Juno: JunoIcon,
   KeyRound,
   Lightbulb,
   Link,
@@ -57,6 +64,7 @@ export const navIconMap = {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Tag,
   Timer,
   UserRound,

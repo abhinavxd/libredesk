@@ -418,12 +418,30 @@ const uploadMedia = (data) =>
       'Content-Type': 'multipart/form-data'
     }
   })
-const getOverviewCounts = () => http.get('/api/v1/reports/overview/counts')
-const getOverviewCharts = (params) => http.get('/api/v1/reports/overview/charts', { params })
-const getOverviewSLA = (params) => http.get('/api/v1/reports/overview/sla', { params })
-const getOverviewCSAT = (params) => http.get('/api/v1/reports/overview/csat', { params })
-const getOverviewMessageVolume = (params) => http.get('/api/v1/reports/overview/messages', { params })
-const getOverviewTagDistribution = (params) => http.get('/api/v1/reports/overview/tags', { params })
+// Reports read months of history, which can take longer than the default timeout.
+const REPORT_TIMEOUT = 60000
+const getReport = (path) => (params, options) =>
+  http.get(`/api/v1/reports/${path}`, { params, timeout: REPORT_TIMEOUT, ...options })
+const getReportMetrics = getReport('metrics')
+const getReportConversations = getReport('conversations')
+const getLiveReport = getReport('live')
+const getHelpCenterReport = getReport('help-center')
+const getMyReport = getReport('me')
+const getMyReportConversations = getReport('me/conversations')
+const getAgentReport = (id, params, options) => getReport(`agents/${id}`)(params, options)
+const getSavedReports = () => http.get('/api/v1/reports/saved')
+const getSavedReport = (id) => http.get(`/api/v1/reports/saved/${id}`)
+const createSavedReport = (data) => http.post('/api/v1/reports/saved', data)
+const updateSavedReport = (id, data) => http.put(`/api/v1/reports/saved/${id}`, data)
+const deleteSavedReport = (id) => http.delete(`/api/v1/reports/saved/${id}`)
+const updateReportSchedule = (id, data) => http.put(`/api/v1/reports/saved/${id}/schedule`, data)
+const deleteReportSchedule = (id) => http.delete(`/api/v1/reports/saved/${id}/schedule`)
+const sendSavedReport = (id, data) => http.post(`/api/v1/reports/saved/${id}/send`, data, { timeout: REPORT_TIMEOUT })
+const getReportChats = () => http.get('/api/v1/reports/chats')
+const getReportChat = (id) => http.get(`/api/v1/reports/chats/${id}`)
+const createReportChat = (data) => http.post('/api/v1/reports/chats', data)
+const askReportChat = (id, data) => http.post(`/api/v1/reports/chats/${id}/messages`, data)
+const deleteReportChat = (id) => http.delete(`/api/v1/reports/chats/${id}`)
 const getLanguage = (lang) => http.get(`/api/v1/lang/${lang}`)
 const getAvailableLanguages = () => http.get('/api/v1/lang')
 const createInbox = (data) =>
@@ -740,12 +758,26 @@ export default {
   getViewCount,
   getTeamUnassignedConversations,
   getViewConversations,
-  getOverviewCharts,
-  getOverviewCounts,
-  getOverviewSLA,
-  getOverviewCSAT,
-  getOverviewMessageVolume,
-  getOverviewTagDistribution,
+  getReportMetrics,
+  getReportConversations,
+  getLiveReport,
+  getHelpCenterReport,
+  getMyReport,
+  getMyReportConversations,
+  getAgentReport,
+  getSavedReports,
+  getSavedReport,
+  createSavedReport,
+  updateSavedReport,
+  deleteSavedReport,
+  updateReportSchedule,
+  deleteReportSchedule,
+  sendSavedReport,
+  getReportChats,
+  getReportChat,
+  createReportChat,
+  askReportChat,
+  deleteReportChat,
   getConversationMessage,
   getConversationMessages,
   getConversationTranscript,

@@ -46,8 +46,8 @@ const (
 	// searchSnippetLead is how many characters a search preview keeps before the first query match.
 	searchSnippetLead = 60
 
-	// searchLogRetentionDays bounds both what insights read and what the cleaner keeps.
-	searchLogRetentionDays = 90
+	// SearchLogRetentionDays bounds both what insights read and what the cleaner keeps.
+	SearchLogRetentionDays = 90
 )
 
 var (
@@ -1149,11 +1149,11 @@ func (m *Manager) GetInsights(helpCenterID, limit int) (models.Insights, error) 
 	var insights models.Insights
 	insights.TopSearches = make([]models.SearchTermStat, 0)
 	insights.NoResultSearch = make([]models.SearchTermStat, 0)
-	if err := m.q.GetTopSearchTerms.Select(&insights.TopSearches, helpCenterID, limit, searchLogRetentionDays); err != nil {
+	if err := m.q.GetTopSearchTerms.Select(&insights.TopSearches, helpCenterID, limit, SearchLogRetentionDays); err != nil {
 		m.lo.Error("error fetching top search terms", "error", err, "help_center_id", helpCenterID)
 		return insights, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if err := m.q.GetNoResultSearchTerms.Select(&insights.NoResultSearch, helpCenterID, limit, searchLogRetentionDays); err != nil {
+	if err := m.q.GetNoResultSearchTerms.Select(&insights.NoResultSearch, helpCenterID, limit, SearchLogRetentionDays); err != nil {
 		m.lo.Error("error fetching no-result search terms", "error", err, "help_center_id", helpCenterID)
 		return insights, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}

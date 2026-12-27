@@ -199,6 +199,7 @@ type slaStore interface {
 	CreateNextResponseSLAEvent(conversationID, appliedSLAID, slaPolicyID, assignedTeamID int) (time.Time, error)
 	SetLatestSLAEventMetAt(appliedSLAID int, metric string) (time.Time, error)
 	EvaluateConversationSLA(conversationID int) error
+	BusinessDuration(assignedTeamID int, start, end time.Time) (time.Duration, error)
 }
 
 type statusStore interface {
@@ -392,6 +393,11 @@ type queries struct {
 	GetConversationsCountBase           string     `query:"get-conversations-count-base"`
 	StartConversationWaitingSince       *sqlx.Stmt `query:"start-conversation-waiting-since"`
 	UpdateConversationReplyTimestamps   *sqlx.Stmt `query:"update-conversation-reply-timestamps"`
+	InsertReplyEvent                    *sqlx.Stmt `query:"insert-reply-event"`
+	GetHeldSince                        *sqlx.Stmt `query:"get-held-since"`
+	GetPauses                           *sqlx.Stmt `query:"get-pauses"`
+	GetNewAssignment                    *sqlx.Stmt `query:"get-new-assignment"`
+	InsertAssignmentEvent               *sqlx.Stmt `query:"insert-assignment-event"`
 	UpdateConversationContactLastSeen   *sqlx.Stmt `query:"update-conversation-contact-last-seen"`
 	UpsertUserLastSeen                  *sqlx.Stmt `query:"upsert-user-last-seen"`
 	MarkConversationUnread              *sqlx.Stmt `query:"mark-conversation-unread"`
@@ -839,7 +845,7 @@ func (c *Manager) ReOpenConversation(conversationUUID string, actor umodels.User
 		conversationID int
 		previousStatus string
 	)
-	if err := c.q.ReOpenConversation.QueryRow(conversationUUID).Scan(&conversationID, &previousStatus); err != nil {
+	if err := c.q.ReOpenConversation.QueryRow(conversationUUID, null.NewInt(actor.ID, actor.ID > 0)).Scan(&conversationID, &previousStatus); err != nil {
 		if err == sql.ErrNoRows {
 			return false, nil
 		}
@@ -852,6 +858,7 @@ func (c *Manager) ReOpenConversation(conversationUUID string, actor umodels.User
 		c.lo.Error("error evaluating SLA after reopen", "uuid", conversationUUID, "error", err)
 	}
 
+	c.recordAssignment(conversationUUID, actor.ID)
 	c.sendStatusReopenedWebhook(conversationUUID, previousStatus, actor.ID)
 
 	c.BroadcastConversationUpdate(conversationUUID, map[string]any{"status": models.StatusOpen})
@@ -920,6 +927,7 @@ func (c *Manager) UpdateConversationUserAssignee(uuid string, assigneeID int, ac
 	if err := c.updateAssignee(uuid, assigneeID, models.AssigneeTypeUser); err != nil {
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	c.recordAssignment(uuid, actor.ID)
 	return c.afterUserAssignedHooks(uuid, assigneeID, actor, amodels.PreviousValues(previousConversation))
 }
 
@@ -971,6 +979,7 @@ func (c *Manager) ClaimUnassignedConversation(uuid string, assigneeID, expectedT
 		return ErrConversationAlreadyAssigned
 	}
 
+	c.recordAssignment(uuid, actor.ID)
 	c.broadcastReassignment(uuid, prev, prevErr)
 	return c.afterUserAssignedHooks(uuid, assigneeID, actor, amodels.PreviousValues(previousConversation))
 }
@@ -1052,6 +1061,7 @@ func (c *Manager) UpdateConversationTeamAssignee(uuid string, teamID int, actor 
 		if err := c.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, actor); err != nil {
 			c.lo.Error("error removing conversation assignee after team change", "uuid", uuid, "error", err)
 		}
+		c.recordAssignment(uuid, actor.ID)
 
 		updatedConversation, err := c.GetConversation(0, uuid, "")
 		if err != nil {
@@ -1195,8 +1205,13 @@ func (c *Manager) UpdateConversationStatus(uuid string, statusID int, status, sn
 		return nil
 	}
 
+	now := time.Now()
+	businessSeconds := c.businessSeconds(conversationBeforeChange.AssignedTeamID.Int, conversationBeforeChange.CreatedAt, now)
+	held, heldBusiness := c.heldSeconds(conversationBeforeChange.ID, conversationBeforeChange.AssignedUserID.Int, conversationBeforeChange.AssignedTeamID.Int, conversationBeforeChange.CreatedAt, now)
+	paused, pausedBusiness := c.pausedSeconds(conversationBeforeChange.ID, conversationBeforeChange.AssignedTeamID.Int)
+
 	// Update the conversation status.
-	if _, err := c.q.UpdateConversationStatus.Exec(uuid, status, snoozeUntil); err != nil {
+	if _, err := c.q.UpdateConversationStatus.Exec(uuid, status, snoozeUntil, actor.ID, businessSeconds, held, heldBusiness, paused, pausedBusiness); err != nil {
 		c.lo.Error("error updating conversation status", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -2028,6 +2043,8 @@ func (m *Manager) RemoveConversationAssignee(uuid, typ string, actor umodels.Use
 
 // afterAssigneeRemoved fires the webhook and broadcasts that follow a removed assignee, given the conversation's prior list item.
 func (m *Manager) afterAssigneeRemoved(uuid, typ string, actor umodels.User, prev models.ConversationListItem, prevErr error) {
+	m.recordAssignment(uuid, actor.ID)
+
 	// Trigger webhook for conversation unassigned from user.
 	if typ == models.AssigneeTypeUser {
 		conversation, err := m.GetConversation(0, uuid, "")
@@ -2635,6 +2652,65 @@ func (c *Manager) updateAssignee(uuid string, assigneeID int, assigneeType strin
 	}
 	c.broadcastReassignment(uuid, prev, prevErr)
 	return nil
+}
+
+// recordAssignment stores who holds the conversation now for reports, and does nothing when that has not changed.
+func (c *Manager) recordAssignment(uuid string, actorID int) {
+	var assignment struct {
+		ConversationID int       `db:"conversation_id"`
+		UserID         null.Int  `db:"assigned_user_id"`
+		TeamID         null.Int  `db:"assigned_team_id"`
+		WaitStartedAt  null.Time `db:"wait_started_at"`
+	}
+	if err := c.q.GetNewAssignment.Get(&assignment, uuid); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			c.lo.Error("error fetching assignment for reports", "uuid", uuid, "error", err)
+		}
+		return
+	}
+	var seconds, businessSeconds null.Int
+	if assignment.WaitStartedAt.Valid {
+		now := time.Now()
+		seconds = null.IntFrom(max(0, int(now.Sub(assignment.WaitStartedAt.Time).Seconds())))
+		businessSeconds = c.businessSeconds(assignment.TeamID.Int, assignment.WaitStartedAt.Time, now)
+	}
+	if _, err := c.q.InsertAssignmentEvent.Exec(assignment.ConversationID, assignment.UserID, assignment.TeamID, actorID, seconds, businessSeconds); err != nil {
+		c.lo.Error("error recording assignment for reports", "uuid", uuid, "error", err)
+	}
+}
+
+// heldSeconds returns how much of the time between from and to the agent held the conversation, or NULL when they did not hold it at the end.
+func (c *Manager) heldSeconds(conversationID, agentID, teamID int, from, to time.Time) (null.Int, null.Int) {
+	var since null.Time
+	if err := c.q.GetHeldSince.Get(&since, conversationID, agentID, to); err != nil {
+		c.lo.Error("error fetching assignment time for reports", "conversation_id", conversationID, "error", err)
+	}
+	if !since.Valid {
+		return null.Int{}, null.Int{}
+	}
+	if since.Time.After(from) {
+		from = since.Time
+	}
+	return null.IntFrom(int(to.Sub(from).Seconds())), c.businessSeconds(teamID, from, to)
+}
+
+// pausedSeconds returns how long the conversation has been snoozed or in another waiting status, in seconds and working seconds.
+func (c *Manager) pausedSeconds(conversationID, teamID int) (null.Int, null.Int) {
+	var pauses []struct {
+		StartedAt time.Time `db:"started_at"`
+		EndedAt   time.Time `db:"ended_at"`
+	}
+	if err := c.q.GetPauses.Select(&pauses, conversationID); err != nil {
+		c.lo.Error("error fetching pauses for reports", "conversation_id", conversationID, "error", err)
+		return null.Int{}, null.Int{}
+	}
+	seconds, businessSeconds := null.IntFrom(0), null.IntFrom(0)
+	for _, pause := range pauses {
+		seconds.Int += int(pause.EndedAt.Sub(pause.StartedAt).Seconds())
+		working := c.businessSeconds(teamID, pause.StartedAt, pause.EndedAt)
+		businessSeconds = null.NewInt(businessSeconds.Int+working.Int, businessSeconds.Valid && working.Valid)
+	}
+	return seconds, businessSeconds
 }
 
 // filterLocation returns the configured app timezone for resolving date filters. The builder normalizes invalid/empty values to UTC.

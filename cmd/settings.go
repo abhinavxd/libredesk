@@ -105,6 +105,12 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 
+	if before.Timezone != req.Timezone {
+		if err := app.report.MoveSchedules(r.RequestCtx); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
+
 	if strings.TrimRight(oldRootURL, "/") != req.RootURL {
 		go reconcileWhatsAppRootURL(app)
 	}

@@ -1187,12 +1187,18 @@ func initActivityLog(db *sqlx.DB, i18n *i18n.I18n) *activitylog.Manager {
 }
 
 // initReport inits report manager.
-func initReport(db *sqlx.DB, i18n *i18n.I18n) *report.Manager {
+func initReport(db *sqlx.DB, i18n *i18n.I18n, users *user.Manager, settings *setting.Manager, template *tmpl.Manager, mailer *notifier.Service, ai *ai.Manager) *report.Manager {
 	lo := initLogger("report")
 	m, err := report.New(report.Opts{
-		DB:   db,
-		Lo:   lo,
-		I18n: i18n,
+		DB:           db,
+		Lo:           lo,
+		I18n:         i18n,
+		Users:        users,
+		Settings:     settings,
+		Template:     template,
+		Mailer:       mailer,
+		Summarizer:   ai,
+		EmailEnabled: ko.Bool("notification.email.enabled"),
 	})
 	if err != nil {
 		log.Fatalf("error initializing report manager: %v", err)
