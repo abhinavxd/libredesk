@@ -1,7 +1,7 @@
 <template>
-  <div class="flex w-full items-center justify-between gap-4 p-3">
+  <div class="flex w-full items-center justify-between gap-4">
     <span class="text-sm tabular-nums">
-      {{ $t('replyBox.sendingIn', { number: referenceNumber, seconds: secondsLeft }) }}
+      {{ $t('replyBox.sendingIn', { name: contactName, seconds: secondsLeft }) }}
     </span>
     <Button type="button" size="sm" @click="emit('undo')">
       {{ $t('globals.messages.undo') }}
@@ -15,7 +15,7 @@ import { useNow } from '@vueuse/core'
 import { Button } from '@shared-ui/components/ui/button'
 
 const props = defineProps({
-  referenceNumber: { type: String, required: true },
+  contactName: { type: String, required: true },
   sendAt: { type: Number, required: true }
 })
 const emit = defineEmits(['undo'])

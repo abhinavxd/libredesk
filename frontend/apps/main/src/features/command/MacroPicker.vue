@@ -82,9 +82,11 @@ import { CommandGroup, CommandItem } from '@shared-ui/components/ui/command'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { useConversationStore } from '@main/stores/conversation'
+import { useHeldReplyStore } from '@main/stores/heldReply'
 import { useMacroStore } from '@main/stores/macro'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
+import { MACRO_CONTEXT } from '@main/constants/conversation'
 
 const ACTION_ICONS = {
   assign_user: User,
@@ -104,6 +106,7 @@ const emit = defineEmits(['applied'])
 const { t } = useI18n()
 const emitter = useEmitter()
 const conversationStore = useConversationStore()
+const heldReplyStore = useHeldReplyStore()
 const macroStore = useMacroStore()
 
 const macros = computed(() => macroStore.macroOptions)
@@ -179,6 +182,15 @@ const onSelect = async (event, macro) => {
       })
       return
     }
+  }
+  // Applying a macro would replace the text of the reply that is waiting to be sent.
+  if (
+    props.macroContext === MACRO_CONTEXT.REPLY &&
+    heldReplyStore.isHeld(conversationStore.current?.uuid)
+  ) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { description: t('replyBox.heldReplyMacro') })
+    emit('applied')
+    return
   }
   const plainMacro = JSON.parse(JSON.stringify(macro))
   plainMacro.message_content = messageContent

@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue'
 import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { useConversationStore } from '@main/stores/conversation'
+import { useHeldReplyStore } from '@main/stores/heldReply'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
 import { getTextFromHTML } from '@shared-ui/utils/string.js'
 import api from '@main/api'
@@ -48,6 +49,7 @@ const sameDraft = (a, b) => {
 
 export function useDraftManager (conversationUUID, messageType, uploadedFiles = null) {
   const conversationStore = useConversationStore()
+  const heldReplyStore = useHeldReplyStore()
   const htmlContent = ref('')
   const textContent = ref('')
   const isLoading = ref(false)
@@ -87,6 +89,11 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
     loadedMacroID.value = Number(draft?.meta?.macro_id) > 0 ? Number(draft.meta.macro_id) : 0
   }
 
+  // A held reply stays in the store while the editor is empty, so undo or a failed send can bring it back.
+  const isHeld = (uuid, type) => type === 'reply' && heldReplyStore.isHeld(uuid)
+  const applyStoredDraft = (uuid, type) =>
+    applyDraft(isHeld(uuid, type) ? null : conversationStore.getDraft(uuid, type))
+
   const load = async (uuid, type) => {
     isLoading.value = true
     loadedKey.value = null
@@ -95,7 +102,7 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
     await conversationStore.draftsReady
     // If the user typed while drafts were still loading, keep their input instead of clobbering it.
     if (htmlContent.value === before) {
-      applyDraft(conversationStore.getDraft(uuid, type))
+      applyStoredDraft(uuid, type)
     }
     loadedKey.value = draftKey(uuid, type)
     isLoading.value = false
@@ -109,6 +116,7 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
 
   // Update the store synchronously; server sync runs in the background, never awaited.
   const save = (uuid, type) => {
+    if (isHeld(uuid, type)) return
     const draft = buildDraft()
     if (sameDraft(draft, conversationStore.getDraft(uuid, type))) return
     if (isDraftEmpty(draft)) {
@@ -120,9 +128,11 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
     }
   }
 
-  const debouncedSave = useDebounceFn(() => {
+  const saveDraft = () => {
     if (loadedKey.value === currentKey()) save(conversationUUID.value, messageType.value)
-  }, 500)
+  }
+
+  const debouncedSave = useDebounceFn(saveDraft, 500)
 
   const clearDraft = (uuid = conversationUUID.value, type = messageType.value) => {
     if (!uuid) return
@@ -144,6 +154,16 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
       if (!isLoading.value && loadedKey.value === currentKey()) debouncedSave()
     },
     { deep: true }
+  )
+
+  // On a switch the key changes too and load applies the draft.
+  watch(
+    [currentKey, () => isHeld(conversationUUID.value, messageType.value)],
+    ([key], [prevKey]) => {
+      if (key === prevKey && loadedKey.value === key) {
+        applyStoredDraft(conversationUUID.value, messageType.value)
+      }
+    }
   )
 
   // Serialize switches: a rapid A->B->A must not interleave save and load.
@@ -171,6 +191,7 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
     htmlContent,
     textContent,
     isLoading,
+    saveDraft,
     clearDraft,
     loadedAttachments,
     loadedMacroActions,

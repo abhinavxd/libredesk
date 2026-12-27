@@ -194,7 +194,7 @@ import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
 import { WHATSAPP_CHANNEL, isWhatsAppWindowOpen } from '@main/features/conversation/whatsappTemplate'
 import { useUserStore } from '@main/stores/user'
-import { useHeldReplyStore } from '@main/stores/heldReply'
+import { useHeldReplyStore, HOLD_RESULT } from '@main/stores/heldReply'
 import { useDraftManager } from '@main/composables/useDraftManager'
 import api from '@main/api'
 import { useI18n } from 'vue-i18n'
@@ -335,6 +335,7 @@ const {
   htmlContent,
   textContent,
   isLoading: isDraftLoading,
+  saveDraft,
   clearDraft,
   loadedAttachments,
   loadedMacroActions,
@@ -364,11 +365,14 @@ const pendingToolApproval = ref(null)
 const pendingToolConversationUUID = ref('')
 const deferredStatus = ref(null)
 const mentions = ref([])
-// A held reply can outlive the reply box that sent it.
-let isUnmounted = false
 const isReplyHeld = computed(
   () => messageType.value === 'reply' && heldReplyStore.isHeld(currentConversationUUID.value)
 )
+
+// Only the inline editor locks, the fullscreen one would stay editable.
+watch(isReplyHeld, (held) => {
+  if (held) isEditorFullscreen.value = false
+})
 
 watch(currentConversationUUID, (uuid) => {
   if (pendingToolApproval.value && pendingToolConversationUUID.value !== uuid) {
@@ -470,11 +474,6 @@ const focusFromPalette = () => {
   activeContentRef()?.focus()
 }
 
-// A reply box that is gone can finish a held send, so its text is still loaded in this one.
-const handleHeldReplySent = (uuid) => {
-  if (uuid === currentConversationUUID.value && messageType.value === 'reply') clearDraft()
-}
-
 const toggleMinimize = () => {
   // Unmounting the editor mid AI rewrite drops the result and leaves isGenerating stuck.
   if (isCramped.value || isEditorFullscreen.value || isGenerating.value) return
@@ -487,16 +486,13 @@ onMounted(() => {
   emitter.on(EMITTER_EVENTS.REPLY_BOX_SET_TYPE, setMessageTypeFromPalette)
   emitter.on(EMITTER_EVENTS.REPLY_BOX_FOCUS, focusFromPalette)
   emitter.on(EMITTER_EVENTS.REPLY_BOX_TOGGLE_MINIMIZE, toggleMinimize)
-  emitter.on(EMITTER_EVENTS.HELD_REPLY_SENT, handleHeldReplySent)
 })
 
 onUnmounted(() => {
-  isUnmounted = true
   emitter.off(EMITTER_EVENTS.COPILOT_INSERT_REPLY, handleCopilotInsertReply)
   emitter.off(EMITTER_EVENTS.REPLY_BOX_SET_TYPE, setMessageTypeFromPalette)
   emitter.off(EMITTER_EVENTS.REPLY_BOX_FOCUS, focusFromPalette)
   emitter.off(EMITTER_EVENTS.REPLY_BOX_TOGGLE_MINIMIZE, toggleMinimize)
-  emitter.off(EMITTER_EVENTS.HELD_REPLY_SENT, handleHeldReplySent)
 })
 
 /**
@@ -526,15 +522,13 @@ const processSend = async (
   if (isReplyHeld.value) return
 
   let hasMessageSendingErrored = false
-  // Stays true unless the agent leaves this reply while it is held, the reply box then holds something else.
-  let ownsReplyBox = true
   isEditorFullscreen.value = false
 
   const html = htmlContent.value
   if (hasPendingInlineUpload(html)) return
   const hasContent = hasTextContent.value || hasInlineImage(html) || mediaFiles.value.length > 0
   const convUUID = conversationStore.current.uuid
-  const referenceNumber = conversationStore.current.reference_number
+  const contactName = conversationStore.currentContactName.trim()
   // The agent can open another conversation while the send is in flight, and the editor then holds that conversation's draft.
   const isConversationStillOpen = () => conversationStore.current?.uuid === convUUID
   const macroID = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.id
@@ -594,6 +588,24 @@ const processSend = async (
     }
   }
   let tempUUIDs = []
+  const undoSeconds = userStore.undoSendSeconds
+  // Chat replies are sent immediately, a wait would hold up the chat.
+  const isHeldReply =
+    hasContent &&
+    !isPrivate &&
+    conversationStore.current.inbox_channel === 'email' &&
+    undoSeconds > 0
+  const savedRecipients = { to: to.value, cc: cc.value, bcc: bcc.value }
+  // Removing the pending messages resets the recipients to the ones of the last message.
+  const restoreRecipients = async () => {
+    await nextTick()
+    if (!isConversationStillOpen()) return
+    to.value = savedRecipients.to
+    cc.value = savedRecipients.cc
+    bcc.value = savedRecipients.bcc
+    showCc.value = cc.value.length > 0
+    showBcc.value = bcc.value.length > 0
+  }
 
   // Add pending message to cache for instant display.
   if (hasContent) {
@@ -638,41 +650,40 @@ const processSend = async (
       isWhatsAppReply && mediaFiles.value.length
         ? buildWhatsAppReplyParts(savedContent, mediaFiles.value)
         : [{ content: savedContent, attachments: mediaFiles.value }]
-    const savedText = textContent.value
     const savedMentions = mentions.value
     const savedSendFrom = sendFrom.value
 
-    // Everything sent below is read before the wait, the reply box can show another conversation after it.
-    if (!isPrivate && userStore.undoSendSeconds > 0) {
-      const shouldSend = await heldReplyStore.hold(
+    tempUUIDs = parts.map((part, i) =>
+      conversationStore.addPendingMessage(
         convUUID,
-        referenceNumber,
-        userStore.undoSendSeconds
+        part.content,
+        isPrivate,
+        author,
+        part.attachments,
+        i === 0 ? textContent.value : '',
+        meta,
+        isHeldReply ? undoSeconds : 0
       )
-      ownsReplyBox =
-        !isUnmounted && isConversationStillOpen() && messageType.value === 'reply'
-      if (!shouldSend) {
-        if (ownsReplyBox) nextTick(() => activeContentRef()?.focus())
+    )
+
+    if (isHeldReply) {
+      saveDraft()
+      const result = await heldReplyStore.hold(convUUID, contactName, undoSeconds)
+      if (result !== HOLD_RESULT.SEND) {
+        tempUUIDs.forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
+        heldReplyStore.release(convUUID)
+        await restoreRecipients()
+        if (result === HOLD_RESULT.LATE) {
+          emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+            variant: 'destructive',
+            description: t('replyBox.heldReplyLate', { name: contactName })
+          })
+        } else if (isConversationStillOpen() && messageType.value === 'reply') {
+          activeContentRef()?.focus()
+        }
         return
       }
-    }
-
-    // A bubble added to a closed conversation would be cached as its whole history.
-    if (isConversationStillOpen()) {
-      tempUUIDs = parts.map((part, i) =>
-        conversationStore.addPendingMessage(
-          convUUID,
-          part.content,
-          isPrivate,
-          author,
-          part.attachments,
-          i === 0 ? savedText : '',
-          meta
-        )
-      )
-    }
-
-    if (ownsReplyBox) {
+    } else {
       // Clear editor immediately.
       htmlContent.value = ''
       isSending.value = true
@@ -688,7 +699,7 @@ const processSend = async (
           cc: parsedCC,
           bcc: parsedBCC,
           to: parsedTo,
-          echo_id: isPrivate ? '' : tempUUIDs[i] || '',
+          echo_id: isPrivate ? '' : tempUUIDs[i],
           send_from: isPrivate ? '' : savedSendFrom
         })
 
@@ -701,16 +712,16 @@ const processSend = async (
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
         // Already-accepted attachments must not be resent on retry.
         const sentIDs = new Set(parts.slice(0, i).flatMap((p) => p.attachments.map((f) => f.id)))
-        if (ownsReplyBox && isConversationStillOpen()) {
+        if (!isHeldReply && isConversationStillOpen()) {
           if (sentIDs.size) setMediaFiles(mediaFiles.value.filter((f) => !sentIDs.has(f.id)))
           if (i === 0) htmlContent.value = savedContent
         }
         const reason = handleHTTPError(error).message
         emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
           variant: 'destructive',
-          description: ownsReplyBox
-            ? reason
-            : t('replyBox.heldReplyFailed', { number: referenceNumber, reason })
+          description: isHeldReply
+            ? t('replyBox.heldReplyFailed', { name: contactName, reason })
+            : reason
         })
         break
       }
@@ -738,8 +749,7 @@ const processSend = async (
   // Clear state on success.
   if (!hasMessageSendingErrored) {
     clearDraft(convUUID, isPrivate ? 'private_note' : 'reply')
-    if (!ownsReplyBox) emitter.emit(EMITTER_EVENTS.HELD_REPLY_SENT, convUUID)
-    if (ownsReplyBox && isConversationStillOpen()) {
+    if (!isHeldReply && isConversationStillOpen()) {
       conversationStore.resetMacro(MACRO_CONTEXT.REPLY)
       clearMediaFiles()
       emailErrors.value = []
@@ -747,8 +757,12 @@ const processSend = async (
     }
     if (statusToSet) conversationStore.updateStatus(convUUID, statusToSet)
   }
-  if (ownsReplyBox) isSending.value = false
-  if (!isPrivate) heldReplyStore.release(convUUID)
+  if (isHeldReply) {
+    heldReplyStore.release(convUUID)
+    if (hasMessageSendingErrored) restoreRecipients()
+  } else {
+    isSending.value = false
+  }
 }
 
 const processSendAndSetStatus = (status) => processSend(false, false, status)

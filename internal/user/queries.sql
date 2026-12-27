@@ -76,7 +76,7 @@ SELECT
     u.api_secret,
     u.meta,
     u.custom_attributes,
-    u.preferences,
+    CASE WHEN u.type = 'agent' THEN u.preferences END AS preferences,
     array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL) AS roles,
     COALESCE(
         (SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'emoji', t.emoji))

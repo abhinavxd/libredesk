@@ -1094,7 +1094,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   let pendingMessageSeq = 0
 
-  function addPendingMessage (conversationUUID, content, isPrivate, author, attachments = [], textContent = '', meta = {}) {
+  function addPendingMessage (conversationUUID, content, isPrivate, author, attachments = [], textContent = '', meta = {}, waitSeconds = 0) {
     const tempUUID = `pending-${Date.now()}-${++pendingMessageSeq}`
     const pendingMessage = {
       uuid: tempUUID,
@@ -1130,14 +1130,14 @@ export const useConversationStore = defineStore('conversation', () => {
       })
     }, 0)
 
-    // Safety net: auto-remove after 10 seconds if still pending.
+    // Safety net: auto-remove if still pending 10 seconds after the send.
     const tempId = pendingMessage.uuid
     setTimeout(() => {
       if (messages.data.hasMessage(conversationUUID, tempId)) {
         messages.data.removeMessage(conversationUUID, tempId)
         incrementMessageVersion()
       }
-    }, 10000)
+    }, waitSeconds * 1000 + 10000)
 
     return pendingMessage.uuid
   }
@@ -1170,7 +1170,8 @@ export const useConversationStore = defineStore('conversation', () => {
 
   function removePendingMessage (conversationUUID, tempUUID) {
     messages.data.removeMessage(conversationUUID, tempUUID)
-    incrementMessageVersion()
+    // Bumped right away so the reply box can restore edited recipients after they are recalculated.
+    messages.version++
   }
 
   function addNewConversation (conversation) {
