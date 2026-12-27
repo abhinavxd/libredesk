@@ -43,5 +43,6 @@ func (c *Manager) unsnoozeAll(ctx context.Context) {
 	}
 	for _, uuid := range uuids {
 		c.sendStatusReopenedWebhook(uuid, models.StatusSnoozed, systemUser.ID)
+		c.BroadcastConversationUpdate(uuid, map[string]any{"status": models.StatusOpen, "snoozed_until": nil})
 	}
 }

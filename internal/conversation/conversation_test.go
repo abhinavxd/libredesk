@@ -1453,8 +1453,12 @@ func TestConversationWebhooks(t *testing.T) {
 		expired, waiting := newConversation("Snoozed"), newConversation("Snoozed")
 		db.MustExec(`UPDATE conversations SET snoozed_until = NOW() - interval '1 minute' WHERE id = $1`, expired.ID)
 		db.MustExec(`UPDATE conversations SET snoozed_until = NOW() + interval '1 hour' WHERE id = $1`, waiting.ID)
+		client := &ws.Client{Send: make(chan wsmodels.WSMessage, 2)}
+		m.wsHub.SubscribeListReplace(client, []string{expired.UUID, waiting.UUID})
 		m.unsnoozeAll(t.Context())
 		expect(t, wmodels.EventConversationStatusChanged, expired.UUID, map[string]any{"previous_status": "Snoozed", "new_status": "Open", "actor_id": system})
+		require.Len(t, client.Send, 1)
+		require.JSONEq(t, fmt.Sprintf(`{"type":"conversation_update","data":{"uuid":%q,"status":"Open","snoozed_until":null}}`, expired.UUID), string((<-client.Send).Data))
 		m.unsnoozeAll(t.Context())
 		expectNone(t, wmodels.EventConversationStatusChanged)
 	})

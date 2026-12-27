@@ -17,6 +17,9 @@ import { useThrottleFn, useStorage } from '@vueuse/core'
 import { useUserStore } from '@/stores/user'
 import { useUsersStore } from '@/stores/users'
 import { useNotificationStore } from '@/stores/notification'
+import { useViewStore } from '@/stores/view'
+import { useSharedViewStore } from '@/stores/sharedView'
+import { failsFilters } from '@/components/filter/filterTree'
 import { delayedLoading } from '@/utils/delayed-loading'
 import api from '@main/api'
 
@@ -39,6 +42,8 @@ export const useConversationStore = defineStore('conversation', () => {
   const userStore = useUserStore()
   const usersStore = useUsersStore()
   const notificationStore = useNotificationStore()
+  const viewStore = useViewStore()
+  const sharedViewStore = useSharedViewStore()
   const router = useRouter()
   const isViewingConversation = (uuid) => router.currentRoute.value.params.uuid === uuid
 
@@ -364,7 +369,20 @@ export const useConversationStore = defineStore('conversation', () => {
 
   function belongsToList (conv) {
     const matched = matchesAssignmentScope(conv)
-    return matched === null ? true : matched
+    return matched === null ? !conv.left_view : matched
+  }
+
+  // Checks only the fields that agents change directly. A status, priority or view that is not loaded here never fails.
+  function failsView (conv) {
+    if (conversations.listType !== CONVERSATION_LIST_TYPE.VIEW) return false
+    const view = [...viewStore.views, ...sharedViewStore.sharedViewList].find(v => v.id === Number(conversations.viewID))
+    return failsFilters(view?.filters, {
+      status_id: statuses.value.find(s => s.name === conv.status)?.id,
+      // Live updates change the priority name and leave the row's priority_id as it was.
+      priority_id: conv.priority ? priorities.value.find(p => p.name === conv.priority)?.id : conv.priority,
+      assigned_user_id: conv.assigned_user_id,
+      assigned_team_id: conv.assigned_team_id
+    })
   }
 
   const conversationsList = computed(() => {
@@ -833,11 +851,21 @@ export const useConversationStore = defineStore('conversation', () => {
     return existing
   }
 
+  // With one page loaded the response is the whole list. With more, a missing row may only rank lower, so just the hidden rows go.
+  function dropStaleViewRows (results) {
+    const returned = new Set(results.map(c => c.uuid))
+    const isStale = c => conversations.page > 1 ? c.left_view : !returned.has(c.uuid)
+    conversations.data.filter(isStale).forEach(c => selectedUUIDs.value.delete(c.uuid))
+    conversations.data = conversations.data.filter(c => !isStale(c))
+  }
+
   function processConversationListResponse (response) {
     const apiResponse = response.data.data
     const newConversations = []
     for (const conv of apiResponse.results) {
       rememberAssignee(conv)
+      // The server applied the view's filters, so every returned row belongs in the list.
+      conv.left_view = false
       if (!mergeIntoList(conv.uuid, conv)) newConversations.push(conv)
     }
     conversations.page = Math.max(conversations.page, apiResponse.page)
@@ -848,6 +876,7 @@ export const useConversationStore = defineStore('conversation', () => {
     } else {
       conversations.data.push(...newConversations)
     }
+    if (conversations.listType === CONVERSATION_LIST_TYPE.VIEW && apiResponse.page === 1) dropStaleViewRows(apiResponse.results)
     conversations.total = apiResponse.total
 
     trimListToCurrentPage()
@@ -1179,7 +1208,13 @@ export const useConversationStore = defineStore('conversation', () => {
     const existing = conversations.data?.find(c => c.uuid === uuid)
     if (!existing) return null
     const wasListed = isInCurrentList(existing)
+    const failedView = failsView(existing)
     deepMerge(existing, payload)
+    // Only a change counts. A returned row that already fails means the view was edited after its filters were loaded here.
+    if (failsView(existing) !== failedView) {
+      existing.left_view = !failedView
+      if (existing.left_view) selectedUUIDs.value.delete(uuid)
+    }
     const isListed = isInCurrentList(existing)
     if (wasListed !== isListed) {
       conversations.total = Math.max(0, conversations.total + (isListed ? 1 : -1))
@@ -1190,12 +1225,9 @@ export const useConversationStore = defineStore('conversation', () => {
   function handleConvPush (payload) {
     if (!payload || !payload.uuid) return
     rememberAssignee(payload)
-    if (mergeLiveUpdate(payload.uuid, payload)) {
-      if (conversation.data?.uuid === payload.uuid) {
-        deepMerge(conversation.data, payload)
-      }
-      return
-    }
+    // The open conversation can outlive its row in the list.
+    if (conversation.data?.uuid === payload.uuid) deepMerge(conversation.data, payload)
+    if (mergeLiveUpdate(payload.uuid, payload)) return
     if (!canPushInsert(payload)) return
     if (conversations.status !== '' && payload.status !== conversations.status) return
     if (!conversations.data) conversations.data = []
