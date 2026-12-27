@@ -594,6 +594,110 @@ func TestSessionValidationDoesNotCreateAnonymousSessions(t *testing.T) {
 	}
 }
 
+func TestSlidingSessionRefreshesTTLAndCookies(t *testing.T) {
+	a, _, mr := sessionAuthForTest(t, time.Hour)
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	a.now = func() time.Time { return now }
+
+	cookie := saveTestSession(t, a, 1)
+
+	// Immediately after login, validation should not re-issue cookies.
+	earlyReq := sessionRequest(cookie)
+	earlyReq.RequestCtx.Request.Header.SetCookie("csrf_token", "tok-123")
+	if user, err := a.ValidateSession(earlyReq); err != nil || user.ID != 1 {
+		t.Fatalf("early ValidateSession = (%d, %v), want (1, nil)", user.ID, err)
+	}
+	if len(earlyReq.RequestCtx.Response.Header.Peek("Set-Cookie")) != 0 {
+		t.Fatalf("unexpected Set-Cookie before refresh interval: %q", earlyReq.RequestCtx.Response.Header.Peek("Set-Cookie"))
+	}
+
+	// Advance past refresh interval (30m = lifetime/2).
+	now = now.Add(35 * time.Minute)
+	mr.FastForward(35 * time.Minute)
+	if ttl := mr.TTL(sessionKeyPrefix + cookie); ttl != 25*time.Minute {
+		t.Fatalf("pre-refresh TTL = %v, want 25m", ttl)
+	}
+
+	req := sessionRequest(cookie)
+	req.RequestCtx.Request.Header.SetCookie("csrf_token", "tok-123")
+	if user, err := a.ValidateSession(req); err != nil || user.ID != 1 {
+		t.Fatalf("ValidateSession after interval = (%d, %v), want (1, nil)", user.ID, err)
+	}
+
+	if ttl := mr.TTL(sessionKeyPrefix + cookie); ttl != time.Hour {
+		t.Fatalf("post-refresh session TTL = %v, want 1h", ttl)
+	}
+	if ttl := mr.TTL(userSessionKeyPrefix + "1"); ttl != time.Hour {
+		t.Fatalf("post-refresh index TTL = %v, want 1h", ttl)
+	}
+
+	var sessCookie fasthttp.Cookie
+	sessCookie.SetKey("libredesk_session")
+	if !req.RequestCtx.Response.Header.Cookie(&sessCookie) {
+		t.Fatal("expected refreshed libredesk_session Set-Cookie")
+	}
+	if sessCookie.MaxAge() != 3600 || string(sessCookie.Value()) != cookie {
+		t.Fatalf("refreshed session cookie value=%q maxAge=%d, want (%q, 3600)", sessCookie.Value(), sessCookie.MaxAge(), cookie)
+	}
+
+	var csrfCookie fasthttp.Cookie
+	csrfCookie.SetKey("csrf_token")
+	if !req.RequestCtx.Response.Header.Cookie(&csrfCookie) {
+		t.Fatal("expected refreshed csrf_token Set-Cookie")
+	}
+	if csrfCookie.MaxAge() != 3600 || string(csrfCookie.Value()) != "tok-123" {
+		t.Fatalf("refreshed csrf cookie value=%q maxAge=%d, want (tok-123, 3600)", csrfCookie.Value(), csrfCookie.MaxAge())
+	}
+
+	// Explicit logout still destroys the session immediately and clears cookie at path=/
+	logoutReq := sessionRequest(cookie)
+	if err := a.DestroySession(logoutReq); err != nil {
+		t.Fatalf("DestroySession failed: %v", err)
+	}
+	requireSession(t, a, cookie, 0 /** wantID **/)
+	var cleared fasthttp.Cookie
+	cleared.SetKey("libredesk_session")
+	if !logoutReq.RequestCtx.Response.Header.Cookie(&cleared) {
+		t.Fatal("expected clearing Set-Cookie on logout")
+	}
+	if string(cleared.Path()) != "/" {
+		t.Fatalf("cleared cookie path = %q, want /", cleared.Path())
+	}
+}
+
+func TestSetCSRFCookieIsPersistent(t *testing.T) {
+	a, _, _ := sessionAuthForTest(t, 9600*time.Hour)
+	r := sessionRequest("" /** cookie **/)
+	if err := a.SetCSRFCookie(r); err != nil {
+		t.Fatalf("SetCSRFCookie failed: %v", err)
+	}
+	var c fasthttp.Cookie
+	c.SetKey("csrf_token")
+	if !r.RequestCtx.Response.Header.Cookie(&c) {
+		t.Fatal("missing csrf_token cookie")
+	}
+	wantMaxAge := int((9600 * time.Hour).Seconds())
+	if c.MaxAge() != wantMaxAge || string(c.Path()) != "/" {
+		t.Fatalf("csrf cookie maxAge=%d path=%q, want (%d, /)", c.MaxAge(), c.Path(), wantMaxAge)
+	}
+}
+
+func TestLegacySessionWithoutRefreshedAtUpgradesOnValidate(t *testing.T) {
+	a, rd, mr := sessionAuthForTest(t, time.Hour)
+	cookie := saveTestSession(t, a, 1)
+	if err := rd.HDel(t.Context(), sessionKeyPrefix+cookie, "refreshed_at").Err(); err != nil {
+		t.Fatal(err)
+	}
+	mr.FastForward(40 * time.Minute)
+	req := sessionRequest(cookie)
+	if user, err := a.ValidateSession(req); err != nil || user.ID != 1 {
+		t.Fatalf("legacy ValidateSession = (%d, %v), want (1, nil)", user.ID, err)
+	}
+	if ttl := mr.TTL(sessionKeyPrefix + cookie); ttl != time.Hour {
+		t.Fatalf("upgraded session TTL = %v, want 1h", ttl)
+	}
+}
+
 func sessionAuthForTest(t *testing.T, lifetime time.Duration) (*Auth, *redis.Client, *miniredis.Miniredis) {
 	t.Helper()
 	mr := miniredis.RunT(t)

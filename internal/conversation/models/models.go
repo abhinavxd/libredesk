@@ -277,8 +277,21 @@ type ConversationContact struct {
 	LastActiveAt           null.Time       `db:"last_active_at" json:"last_active_at"`
 	LastLoginAt            null.Time       `db:"last_login_at" json:"last_login_at"`
 	ExternalUserID         null.String     `db:"external_user_id" json:"external_user_id"`
+	IsSilenced             bool            `db:"is_silenced" json:"is_silenced"`
 
 	ChannelIdentities umodels.ChannelIdentities `db:"channel_identities" json:"channel_identities,omitempty"`
+}
+
+type SilencedEmail struct {
+	Email     string    `db:"email" json:"email"`
+	CreatedBy null.Int  `db:"created_by" json:"created_by"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+}
+
+type SilenceResult struct {
+	Email       string `json:"email"`
+	Silenced    bool   `json:"silenced"`
+	ClosedCount int    `json:"closed_count"`
 }
 
 func (c *ConversationContact) FullName() string {

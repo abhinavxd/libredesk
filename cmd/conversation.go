@@ -1085,6 +1085,106 @@ func handleGetWhatsAppOpenConversation(r *fastglue.Request) error {
 	return r.SendEnvelope(resp)
 }
 
+type silenceEmailReq struct {
+	Email string `json:"email"`
+}
+
+func handleSilenceConversationSender(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		uuid  = r.RequestCtx.UserValue("uuid").(string)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+	)
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	conversation, err := enforceConversationAccess(app, uuid, user)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	email := strings.TrimSpace(conversation.Contact.Email.String)
+	if email == "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Contact has no email address to silence.", nil, envelope.InputError)
+	}
+	res, err := app.conversation.SilenceEmail(email, user)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(res)
+}
+
+func handleUnsilenceConversationSender(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		uuid  = r.RequestCtx.UserValue("uuid").(string)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+	)
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	conversation, err := enforceConversationAccess(app, uuid, user)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	email := strings.TrimSpace(conversation.Contact.Email.String)
+	if email == "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Contact has no email address to unsilence.", nil, envelope.InputError)
+	}
+	res, err := app.conversation.UnsilenceEmail(email)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(res)
+}
+
+func handleListSilencedEmails(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	items, err := app.conversation.ListSilencedEmails()
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(items)
+}
+
+func handleSilenceEmail(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+		req   silenceEmailReq
+	)
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	res, err := app.conversation.SilenceEmail(req.Email, user)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(res)
+}
+
+func handleUnsilenceEmail(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	email := strings.TrimSpace(string(r.RequestCtx.QueryArgs().Peek("email")))
+	if email == "" && len(r.RequestCtx.PostBody()) > 0 {
+		var req silenceEmailReq
+		if err := json.Unmarshal(r.RequestCtx.PostBody(), &req); err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+		}
+		email = req.Email
+	}
+	res, err := app.conversation.UnsilenceEmail(email)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(res)
+}
+
 func validateCreateConversationRequest(req createConversationRequest, app *App) (string, error) {
 	if req.InboxID <= 0 {
 		return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`inbox_id`"), nil)

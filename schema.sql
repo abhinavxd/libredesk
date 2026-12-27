@@ -1473,3 +1473,10 @@ CREATE TABLE user_two_factor (
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until TIMESTAMPTZ
 );
+
+DROP TABLE IF EXISTS silenced_emails CASCADE;
+CREATE TABLE silenced_emails (
+    email TEXT PRIMARY KEY,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

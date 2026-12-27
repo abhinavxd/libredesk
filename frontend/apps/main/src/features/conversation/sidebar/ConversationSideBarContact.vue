@@ -69,6 +69,32 @@
         {{ t('conversation.sidebar.notAvailable') }}
       </span>
     </div>
+    <div v-if="canSilenceSender" class="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <template v-if="isSenderSilenced">
+        <Badge variant="secondary" class="gap-1 text-xs shrink-0">
+          <BellOff size="12" />
+          {{ t('conversation.silencedBadge') }}
+        </Badge>
+        <button
+          type="button"
+          class="text-xs text-muted-foreground hover:text-foreground hover:underline cursor-pointer"
+          :disabled="isSilencing"
+          @click="confirmUnsilence"
+        >
+          {{ t('conversation.unsilenceShort') }}
+        </button>
+      </template>
+      <button
+        v-else
+        type="button"
+        class="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground hover:underline cursor-pointer text-left"
+        :disabled="isSilencing"
+        @click="silenceDialogOpen = true"
+      >
+        <BellOff size="14" class="flex-shrink-0" />
+        <span>{{ t('conversation.silenceSender') }}</span>
+      </button>
+    </div>
     <div class="flex gap-2 items-center">
       <Phone size="16" class="text-muted-foreground flex-shrink-0" />
       <span class="sidebar-value min-w-0 [overflow-wrap:anywhere]">
@@ -133,6 +159,25 @@
         </span>
       </div>
     </template>
+
+    <AlertDialog :open="silenceDialogOpen" @update:open="silenceDialogOpen = $event">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {{ t('conversation.silenceConfirmationTitle', { email: senderEmail }) }}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {{ t('conversation.silenceConfirmation', { email: senderEmail }) }}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{{ t('globals.messages.cancel') }}</AlertDialogCancel>
+          <AlertDialogAction :disabled="isSilencing" @click="confirmSilence">
+            {{ t('conversation.silenceConfirmAction') }}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>
 </template>
 
@@ -140,6 +185,17 @@
 import { computed, ref, onMounted } from 'vue'
 import { ViewVerticalIcon } from '@radix-icons/vue'
 import { Button } from '@shared-ui/components/ui/button'
+import { Badge } from '@shared-ui/components/ui/badge'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '@shared-ui/components/ui/alert-dialog'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar'
 import StatusDot from '@shared-ui/components/StatusDot.vue'
 import CopyButton from '@/components/button/CopyButton.vue'
@@ -152,7 +208,8 @@ import {
   Monitor,
   Smartphone,
   ShieldCheck,
-  ShieldQuestion
+  ShieldQuestion,
+  BellOff
 } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
@@ -163,11 +220,60 @@ import { useConversationStore } from '@/stores/conversation'
 import { useUserStore } from '@/stores/user'
 import { useI18n } from 'vue-i18n'
 import api from '@/api'
+import { permissions as perms } from '@main/constants/permissions.js'
+import { handleHTTPError } from '@shared-ui/utils/http.js'
 const conversationStore = useConversationStore()
 const emitter = useEmitter()
 const conversation = computed(() => conversationStore.current)
 const { t } = useI18n()
 const userStore = useUserStore()
+
+const silenceDialogOpen = ref(false)
+const isSilencing = ref(false)
+const senderEmail = computed(() => conversation.value?.contact?.email || '')
+const isSenderSilenced = computed(() => Boolean(conversation.value?.contact?.is_silenced))
+const canSilenceSender = computed(
+  () => Boolean(senderEmail.value) && userStore.can(perms.CONVERSATIONS_UPDATE_STATUS)
+)
+
+const confirmSilence = async () => {
+  const uuid = conversation.value?.uuid
+  if (!uuid || isSilencing.value) return
+  try {
+    isSilencing.value = true
+    const result = await conversationStore.silenceSender(uuid)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('conversation.silencedSuccess', { email: result?.email || senderEmail.value })
+    })
+    silenceDialogOpen.value = false
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isSilencing.value = false
+  }
+}
+
+const confirmUnsilence = async () => {
+  const uuid = conversation.value?.uuid
+  if (!uuid || isSilencing.value) return
+  try {
+    isSilencing.value = true
+    const result = await conversationStore.unsilenceSender(uuid)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('conversation.unsilencedSuccess', { email: result?.email || senderEmail.value })
+    })
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isSilencing.value = false
+  }
+}
 
 const phoneNumber = computed(() => {
   const countryCodeValue = conversation.value?.contact?.phone_number_country_code || ''
