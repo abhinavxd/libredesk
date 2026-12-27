@@ -1,0 +1,58 @@
+{{ define "portal-tickets" }}
+{{ template "portal-header" . }}
+<div class="pt-wrap pt-tickets">
+    <div class="pt-page-head">
+        <h1>{{ .L.Tc "globals.terms.myTicket" 2 }}</h1>
+        {{ if and .Data.CanCreate .Data.Tickets }}<a class="pt-btn" href="/portal/tickets/new">{{ LucideIcon "plus" }}{{ .L.T "globals.messages.newTicket" }}</a>{{ end }}
+    </div>
+    <div class="pt-toolbar">
+        <nav class="pt-filters" aria-label="{{ .L.Tc "globals.terms.status" 1 }}">
+            <a href="/portal{{ if .Data.Query }}?q={{ .Data.Query }}{{ end }}"{{ if eq .Data.StatusFilter "" }} aria-current="page"{{ end }}>{{ .L.T "globals.messages.all" }}</a>
+            <a href="/portal?status=open{{ if .Data.Query }}&amp;q={{ .Data.Query }}{{ end }}"{{ if eq .Data.StatusFilter "open" }} aria-current="page"{{ end }}>{{ .L.T "globals.terms.open" }}</a>
+            <a href="/portal?status=resolved{{ if .Data.Query }}&amp;q={{ .Data.Query }}{{ end }}"{{ if eq .Data.StatusFilter "resolved" }} aria-current="page"{{ end }}>{{ .L.T "globals.terms.resolved" }}</a>
+        </nav>
+        {{ if or .Data.Tickets .Data.StatusFilter .Data.Query }}
+        <form class="pt-search" action="/portal" method="GET" role="search">
+            {{ if .Data.StatusFilter }}<input type="hidden" name="status" value="{{ .Data.StatusFilter }}" />{{ end }}
+            {{ LucideIcon "search" }}
+            <input type="text" name="q" value="{{ .Data.Query }}" maxlength="255" enterkeyhint="search" autocomplete="off" placeholder="{{ .L.T "globals.messages.searchBySubjectOrTicketNumber" }}" aria-label="{{ .L.T "globals.messages.searchBySubjectOrTicketNumber" }}" />
+        </form>
+        {{ end }}
+    </div>
+    {{ if .Data.Tickets }}
+    <ul class="pt-ticket-list" aria-label="{{ .L.Tc "globals.terms.myTicket" 2 }}">
+        {{ range .Data.Tickets }}
+        <li>
+            <a class="pt-ticket-link{{ if gt .UnreadCount 0 }} pt-ticket-unread{{ end }}" href="/portal/tickets/{{ .ReferenceNumber }}">
+                <span class="pt-ref">#{{ .ReferenceNumber }}</span>
+                <span class="pt-row-heading">
+                    <span class="pt-row-subject">{{ .Subject }}</span>
+                    {{ if gt .UnreadCount 0 }}<span class="pt-unread">{{ .UnreadLabel }}</span>{{ end }}
+                </span>
+                {{ template "portal-status-badge" . }}
+                <span class="pt-replies">{{ .ReplyLabel }}</span>
+                <span class="pt-row-updated">
+                    <span class="hc-sr-only">{{ $.L.T "globals.terms.lastActivity" }} </span>
+                    <time datetime="{{ .LastActivityAtISO }}" title="{{ .LastActivityAt }}">{{ .LastActivityDate }}</time>
+                </span>
+                {{ template "hc-arrow-icon" }}
+            </a>
+        </li>
+        {{ end }}
+    </ul>
+    {{ if gt .Data.TotalPages 1 }}
+    <nav class="pt-pager" aria-label="{{ .L.T "globals.terms.pagination" }}">
+        {{ if gt .Data.Page 1 }}<a href="/portal?status={{ .Data.StatusFilter }}&amp;q={{ .Data.Query }}&amp;page={{ .Data.PrevPage }}">{{ .L.T "globals.messages.previousPage" }}</a>{{ end }}
+        <span>{{ .Data.Page }} / {{ .Data.TotalPages }}</span>
+        {{ if lt .Data.Page .Data.TotalPages }}<a href="/portal?status={{ .Data.StatusFilter }}&amp;q={{ .Data.Query }}&amp;page={{ .Data.NextPage }}">{{ .L.T "globals.messages.nextPage" }}</a>{{ end }}
+    </nav>
+    {{ end }}
+    {{ else }}
+    <div class="pt-empty">
+        <p>{{ if or .Data.StatusFilter .Data.Query }}{{ .L.T "globals.messages.noResultsFound" }}{{ else }}{{ .L.T "portal.noTickets" }}{{ end }}</p>
+        {{ if .Data.CanCreate }}<a class="pt-btn" href="/portal/tickets/new">{{ LucideIcon "plus" }}{{ .L.T "globals.messages.newTicket" }}</a>{{ end }}
+    </div>
+    {{ end }}
+</div>
+{{ template "portal-footer" . }}
+{{ end }}

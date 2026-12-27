@@ -232,3 +232,81 @@ describe('opening proactive messages', () => {
     expect(widget.postToIframe).toHaveBeenCalledExactlyOnceWith({ type: 'WIDGET_OPENED' })
   })
 })
+
+
+describe('portal session lookup', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  test('initializes an ordinary visitor without a contact cookie', async () => {
+    vi.spyOn(widget, 'getCookie').mockReturnValue(null)
+    await widget.handleVueAppReady()
+    expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: '', visitorToken: '' }))
+  })
+
+  test.each(['unchanged', 'logout', 'setUser', 'destroy'])('only installs the current identity after %s', async (action) => {
+    const response = Promise.withResolvers()
+    vi.stubGlobal('fetch', vi.fn(() => response.promise))
+    widget.config.sessionPath = '/portal/widget-session'
+    const writeCookie = vi.spyOn(widget, 'setCookie')
+    const pending = widget.handleVueAppReady()
+    if (action === 'setUser') widget.setUser('new-user-jwt')
+    if (action === 'logout') widget.logout()
+    if (action === 'destroy') widget.destroy()
+    writeCookie.mockClear()
+    widget.postToIframe.mockClear()
+    response.resolve({ ok: true, json: async () => ({ data: { session_token: 'portal-token' } }) })
+    await pending
+    expect(writeCookie).not.toHaveBeenCalled()
+    if (action === 'unchanged') {
+      expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: 'portal-token' }))
+    } else {
+      expect(widget.postToIframe).not.toHaveBeenCalled()
+    }
+  })
+
+  test.each([true, false])('stops portal initialization after a stalled body with native timeout support: %s', async (nativeTimeout) => {
+    const body = Promise.withResolvers()
+    if (!nativeTimeout) vi.stubGlobal('AbortSignal', {})
+    else vi.spyOn(window.AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(), ms)
+      return controller.signal
+    })
+    vi.stubGlobal('fetch', vi.fn((url, { signal }) => {
+      signal.addEventListener('abort', () => body.reject(signal.reason), { once: true })
+      return Promise.resolve({ ok: true, json: () => body.promise })
+    }))
+    widget.config.sessionPath = '/portal/widget-session'
+    vi.spyOn(widget, 'getCookie').mockImplementation((name) => name === widget.getCookieName('session') ? 'cookie-token' : null)
+    const pending = widget.handleVueAppReady()
+    await vi.advanceTimersByTimeAsync(5000)
+    await pending
+    expect(widget.postToIframe).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA' }))
+  })
+
+  test.each(['http', 'network'])('does not install another contact cookie after a portal lookup failure: %s', async (failure) => {
+    widget.config.sessionPath = '/portal/widget-session'
+    vi.spyOn(widget, 'getCookie').mockImplementation((name) => name === widget.getCookieName('session') ? 'other-contact-token' : null)
+    vi.stubGlobal('fetch', vi.fn(() => failure === 'network'
+      ? Promise.reject(new Error('offline'))
+      : Promise.resolve({ ok: false, json: async () => ({ data: { session_token: '' } }) })))
+    const writeCookie = vi.spyOn(widget, 'setCookie')
+    await widget.handleVueAppReady()
+    expect(widget.postToIframe).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA' }))
+    expect(writeCookie).not.toHaveBeenCalled()
+  })
+
+  test.each(['visitor-token', null])('loads the visitor session when nobody is signed in to the portal: %s', async (visitorToken) => {
+    widget.config.sessionPath = '/portal/widget-session'
+    vi.spyOn(widget, 'getCookie').mockImplementation((name) => {
+      if (name === widget.getCookieName('session')) return 'other-contact-token'
+      return name === widget.getCookieName('visitor') ? visitorToken : null
+    })
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ data: { session_token: '' } }) })))
+    const writeCookie = vi.spyOn(widget, 'setCookie')
+    await widget.handleVueAppReady()
+    expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: visitorToken || '', visitorToken: visitorToken || '' }))
+    expect(writeCookie).not.toHaveBeenCalled()
+  })
+
+})

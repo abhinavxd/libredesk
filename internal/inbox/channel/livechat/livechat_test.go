@@ -104,13 +104,16 @@ func TestResolveHandoffFormCustomAttributes(t *testing.T) {
 			{Key: "consent", Enabled: true, CustomAttributeID: 3},
 			{Key: "topic", Enabled: true, CustomAttributeID: 4},
 			{Key: "disabled", Enabled: false, CustomAttributeID: 5},
+			{Key: "internal", Enabled: true, Required: true, CustomAttributeID: 6},
+			{Key: "old_key", Enabled: true, Required: true, CustomAttributeID: 7},
 		},
 	}}
 	getAttribute := func(id int) (camodels.CustomAttribute, error) {
+		keys := map[int]string{1: "plan", 2: "count", 3: "consent", 5: "disabled", 6: "internal", 7: "renamed"}
 		if id == 4 {
-			return camodels.CustomAttribute{AppliesTo: "conversation", Name: "Topic", DataType: "text"}, nil
+			return camodels.CustomAttribute{AppliesTo: "conversation", Key: "topic", Name: "Topic", DataType: "text", CustomerWritable: true}, nil
 		}
-		return camodels.CustomAttribute{AppliesTo: "contact"}, nil
+		return camodels.CustomAttribute{AppliesTo: "contact", Key: keys[id], CustomerWritable: id != 6}, nil
 	}
 	conv := models.Conversation{CustomAttributes: json.RawMessage(`{"topic":"  "}`)}
 	conv.Contact.Type = "visitor"

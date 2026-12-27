@@ -105,8 +105,9 @@ func widgetAuth(next func(*fastglue.Request) error) func(*fastglue.Request) erro
 		}
 		r.RequestCtx.SetUserValue(ctxWidgetContact, contact)
 
+		// Any signed-in contact, including portal logins without an external ID, can claim a visitor session from the same inbox.
 		visitorToken := string(r.RequestCtx.Request.Header.Peek(hdrWidgetVisitorToken))
-		if visitorToken != "" && contact.ExternalUserID.String != "" {
+		if visitorToken != "" && contact.Type == umodels.UserTypeContact {
 			visitor, err := loadSession(app, visitorToken, inbox.ID, config)
 			if err == nil && visitor.Type == umodels.UserTypeVisitor && visitor.ID != contact.ID {
 				merged, err := app.user.MergeVisitorToContact(visitor.ID, contact.ID)

@@ -288,6 +288,22 @@ func (c *ConversationContact) FullName() string {
 	return c.FirstName + " " + c.LastName
 }
 
+type PortalConversation struct {
+	Total                 int         `db:"total" json:"-"`
+	CreatedAt             time.Time   `db:"created_at" json:"created_at"`
+	UUID                  string      `db:"uuid" json:"uuid"`
+	ReferenceNumber       string      `db:"reference_number" json:"reference_number"`
+	Subject               null.String `db:"subject" json:"subject"`
+	LastInteraction       null.String `db:"last_interaction" json:"last_interaction"`
+	LastInteractionAt     null.Time   `db:"last_interaction_at" json:"last_interaction_at"`
+	LastInteractionSender null.String `db:"last_interaction_sender" json:"last_interaction_sender"`
+	WaitingSince          null.Time   `db:"waiting_since" json:"waiting_since"`
+	Status                null.String `db:"status" json:"status"`
+	StatusCategory        string      `db:"status_category" json:"status_category"`
+	ReplyCount            int         `db:"reply_count" json:"reply_count"`
+	UnreadMessageCount    int         `db:"unread_message_count" json:"unread_message_count"`
+}
+
 type PreviousConversation struct {
 	ID            int                         `db:"id" json:"id"`
 	CreatedAt     time.Time                   `db:"created_at" json:"created_at"`
@@ -476,6 +492,15 @@ func (m *Message) CensorCSATContentWithStatus(csatSubmitted bool, csatUUID strin
 	if updatedMeta, err := json.Marshal(meta); err == nil {
 		m.Meta = json.RawMessage(updatedMeta)
 	}
+}
+
+// ProactiveSender returns the display name a campaign message was sent under, empty for other messages.
+func (m *Message) ProactiveSender() string {
+	var snapshot struct {
+		Sender string `json:"proactive_sender"`
+	}
+	_ = json.Unmarshal(m.Meta, &snapshot)
+	return snapshot.Sender
 }
 
 func (m *Message) StripCSATUUID() {

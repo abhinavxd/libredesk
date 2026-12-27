@@ -71,6 +71,7 @@
             this.hideLauncher = config.hideLauncher || false;
             this.language = config.language || '';
             this.widgetLoaded = false;
+            this.identityGeneration = 0;
             this._onShowCallback = null;
             this._onHideCallback = null;
             this._onUnreadCountChangeCallback = null;
@@ -601,14 +602,44 @@
                 return;
             }
 
-            var sessionToken = this.getCookie(this.getCookieName('session'));
-            this.postToIframe({
-                type: 'SESSION_DATA',
-                sessionToken: sessionToken || '',
-                visitorToken: visitorToken || '',
-                    campaignBrowserKey: this.campaignBrowserKey,
-                    campaignSessionKey: this.campaignSessionKey
+            var self = this;
+            var generation = this.identityGeneration;
+            return this.resolveSessionToken(generation, visitorToken).then(function (sessionToken) {
+                if (generation !== self.identityGeneration || (self.config.sessionPath && sessionToken === null)) return;
+                self.postToIframe({
+                    type: 'SESSION_DATA',
+                    sessionToken: sessionToken || '',
+                    visitorToken: visitorToken || '',
+                    campaignBrowserKey: self.campaignBrowserKey,
+                    campaignSessionKey: self.campaignSessionKey
+                });
             });
+        }
+
+        // With sessionPath set, resolveSessionToken returns the portal contact's token, the visitor's own token when nobody is signed in to the portal, or null when the lookup fails.
+        resolveSessionToken (generation, visitorToken) {
+            if (!this.config.sessionPath) {
+                return Promise.resolve(this.getCookie(this.getCookieName('session')));
+            }
+            var self = this;
+            var timer;
+            var signal;
+            if (typeof AbortSignal.timeout === 'function') {
+                signal = AbortSignal.timeout(5000);
+            } else {
+                var controller = new AbortController();
+                signal = controller.signal;
+                timer = setTimeout(function () { controller.abort(); }, 5000);
+            }
+            return fetch(new URL(this.config.sessionPath, window.location.origin).href, { credentials: 'same-origin', signal: signal })
+                .then(function (resp) { return resp.ok ? resp.json() : null; })
+                .then(function (body) {
+                    if (generation !== self.identityGeneration || signal.aborted || !body || !body.data) return null;
+                    // Kept out of the session cookie, which every subdomain can read.
+                    return body.data.session_token || visitorToken || '';
+                })
+                .catch(function () { return null; })
+                .finally(function () { clearTimeout(timer); });
         }
 
         handleWidgetLoaded () {
@@ -966,6 +997,7 @@
         }
 
         setUser (jwt) {
+            this.identityGeneration++;
             this.clearPreviews();
             this.postToIframe({ type: 'SET_JWT_TOKEN', jwt: jwt });
         }
@@ -978,6 +1010,7 @@
         }
 
         logout () {
+            this.identityGeneration++;
             this.clearPreviews();
             this.deleteCookie(this.getCookieName('session'));
             this.deleteCookie(this.getCookieName('visitor'));
@@ -987,6 +1020,7 @@
         }
 
         destroy () {
+            this.identityGeneration++;
             this.clearPreviews();
             clearInterval(this.campaignInterval);
             this.stopPageTracking();

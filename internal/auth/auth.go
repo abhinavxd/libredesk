@@ -276,8 +276,8 @@ func (a *Auth) ensureProvider(id int) {
 	a.logger.Info("initialized oidc provider on first use", "provider", current.Provider, "provider_id", id)
 }
 
-// LoginURL returns the login URL for the given provider.
-func (a *Auth) LoginURL(providerID int, state string) (string, error) {
+// LoginURL binds the flow to the nonce and PKCE verifier.
+func (a *Auth) LoginURL(providerID int, state, nonce, codeVerifier string) (string, error) {
 	a.ensureProvider(providerID)
 	a.providerMu.RLock()
 	defer a.providerMu.RUnlock()
@@ -291,9 +291,21 @@ func (a *Auth) LoginURL(providerID int, state string) (string, error) {
 		return "", envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	oauthCfg.RedirectURL = redirectURL
-	return oauthCfg.AuthCodeURL(state), nil
+	return oauthCfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(codeVerifier)), nil
 }
-func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code string) (string, OIDCclaim, error) {
+
+// ExchangeOIDCToken validates the code against the flow's PKCE verifier and nonce.
+func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code, codeVerifier, nonce string) (string, OIDCclaim, error) {
+	return a.exchangeOIDCToken(ctx, providerID, code, codeVerifier, nonce, false /** require_verified_email **/)
+}
+
+// ExchangePortalOIDCToken requires verified email claims even when agent sign-in allows unverified emails.
+func (a *Auth) ExchangePortalOIDCToken(ctx context.Context, providerID int, code, codeVerifier, nonce string) (string, OIDCclaim, error) {
+	return a.exchangeOIDCToken(ctx, providerID, code, codeVerifier, nonce, true /** require_verified_email **/)
+}
+
+// exchangeOIDCToken binds token and UserInfo claims to the requested nonce, subject and email verification policy.
+func (a *Auth) exchangeOIDCToken(ctx context.Context, providerID int, code, codeVerifier, nonce string, requireVerifiedEmail bool) (string, OIDCclaim, error) {
 	a.ensureProvider(providerID)
 	a.providerMu.RLock()
 	defer a.providerMu.RUnlock()
@@ -319,7 +331,7 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code strin
 	// Otherwise the token exchange and JWKS fetch use http.DefaultClient, which has no SSRF guard and no timeout.
 	ctx = oidc.ClientContext(ctx, a.oidcClient)
 
-	tk, err := oauthCfg.Exchange(ctx, code)
+	tk, err := oauthCfg.Exchange(ctx, code, oauth2.VerifierOption(codeVerifier))
 	if err != nil {
 		a.logger.Error("error exchanging oidc authorization code for token, check the provider client ID / client secret (it may have expired) and redirect URL", "provider_id", providerID, "error", err)
 		var retrieveErr *oauth2.RetrieveError
@@ -343,12 +355,17 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code strin
 		return "", OIDCclaim{}, fmt.Errorf("error verifying ID token: %v", err)
 	}
 
+	if idTk.Nonce != nonce {
+		a.logger.Error("oidc id_token nonce mismatch", "provider_id", providerID)
+		return "", OIDCclaim{}, errors.New("nonce mismatch")
+	}
+
 	var claims OIDCclaim
 	if err := idTk.Claims(&claims); err != nil {
 		a.logger.Error("error parsing claims from oidc id_token", "provider_id", providerID, "error", err)
 		return "", OIDCclaim{}, errors.New("error getting user from OIDC")
 	}
-	if strings.TrimSpace(claims.Email) == "" || (provider.verifyEmail && claims.EmailVerified == nil) {
+	if strings.TrimSpace(claims.Email) == "" || ((provider.verifyEmail || requireVerifiedEmail) && claims.EmailVerified == nil) {
 		userInfo, err := provider.provider.UserInfo(ctx, oauth2.StaticTokenSource(tk))
 		if err != nil {
 			a.logger.Error("error fetching oidc user info", "provider_id", providerID, "error", err)
@@ -367,7 +384,7 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code strin
 		a.logger.Error("oidc id_token has no email, check that the provider sends the email claim", "provider_id", providerID)
 		return "", OIDCclaim{}, errors.New("oidc id_token has no email")
 	}
-	if provider.verifyEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
+	if (provider.verifyEmail || requireVerifiedEmail) && (claims.EmailVerified == nil || !*claims.EmailVerified) {
 		a.logger.Warn("oidc login rejected because email is not verified", "provider_id", providerID)
 		return "", OIDCclaim{}, ErrOIDCEmailNotVerified
 	}

@@ -8,18 +8,10 @@
     >
       <Tabs v-model="messageType" class="rounded-lg">
         <TabsList>
-          <TabsTrigger
-            v-if="canSendReply"
-            value="reply"
-            class="max-md:py-2.5"
-          >
+          <TabsTrigger v-if="canSendReply" value="reply" class="max-md:py-2.5">
             {{ $t('globals.terms.reply') }}
           </TabsTrigger>
-          <TabsTrigger
-            v-if="canSendPrivateNote"
-            value="private_note"
-            class="max-md:py-2.5"
-          >
+          <TabsTrigger v-if="canSendPrivateNote" value="private_note" class="max-md:py-2.5">
             {{ $t('globals.terms.privateNote') }}
           </TabsTrigger>
         </TabsList>
@@ -48,16 +40,27 @@
     <!-- To, CC, and BCC fields -->
     <div v-if="conversationStore.current.inbox_channel === 'email'">
       <div
-        :class="['grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-3', isFullscreen ? 'border-b border-border p-4' : 'mb-3']"
+        :class="[
+          'grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-3',
+          isFullscreen ? 'border-b border-border p-4' : 'mb-3'
+        ]"
         v-if="messageType === 'reply'"
       >
         <div v-if="conversationStore.currentFromOptions.length > 1" :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-from`" :class="RECIPIENT_LABEL_CLASS">{{ $t('globals.terms.from') }}</label>
+          <label :for="`${recipientId}-from`" :class="RECIPIENT_LABEL_CLASS">{{
+            $t('globals.terms.from')
+          }}</label>
           <div class="flex min-w-0 items-center gap-2">
             <Select v-model="sendFrom">
-              <SelectTrigger :id="`${recipientId}-from`" :class="RECIPIENT_INPUT_CLASS"><SelectValue /></SelectTrigger>
+              <SelectTrigger :id="`${recipientId}-from`" :class="RECIPIENT_INPUT_CLASS"
+                ><SelectValue
+              /></SelectTrigger>
               <SelectContent>
-                <SelectItem v-for="address in conversationStore.currentFromOptions" :key="address" :value="address">
+                <SelectItem
+                  v-for="address in conversationStore.currentFromOptions"
+                  :key="address"
+                  :value="address"
+                >
                   {{ address }}
                 </SelectItem>
               </SelectContent>
@@ -65,7 +68,9 @@
           </div>
         </div>
         <div :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-to`" :class="RECIPIENT_LABEL_CLASS">{{ $t('globals.terms.to') }}</label>
+          <label :for="`${recipientId}-to`" :class="RECIPIENT_LABEL_CLASS">{{
+            $t('globals.terms.to')
+          }}</label>
           <div class="flex min-w-0 items-center gap-2">
             <Input
               :id="`${recipientId}-to`"
@@ -98,7 +103,9 @@
           </div>
         </div>
         <div v-if="showCc" :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-cc`" :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.cc') }}</label>
+          <label :for="`${recipientId}-cc`" :class="RECIPIENT_LABEL_CLASS">{{
+            $t('replyBox.cc')
+          }}</label>
           <div class="flex min-w-0 items-center gap-2">
             <Input
               ref="ccInputRef"
@@ -122,7 +129,9 @@
           </div>
         </div>
         <div v-if="showBcc" :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-bcc`" :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.bcc') }}</label>
+          <label :for="`${recipientId}-bcc`" :class="RECIPIENT_LABEL_CLASS">{{
+            $t('replyBox.bcc')
+          }}</label>
           <div class="flex min-w-0 items-center gap-2">
             <Input
               ref="bccInputRef"
@@ -236,7 +245,13 @@ import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
 import { Input } from '@shared-ui/components/ui/input'
 import { Button } from '@shared-ui/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@shared-ui/components/ui/select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@shared-ui/components/ui/select'
 import { useEmitter } from '@main/composables/useEmitter'
 import ReplyBoxAttachmentPreview from '@/features/conversation/message/attachment/ReplyBoxAttachmentPreview.vue'
 import MacroActionsPreview from '@/features/conversation/MacroActionsPreview.vue'
@@ -274,13 +289,12 @@ const fetchSuggestions = async (query) => {
     api.getTeamsCompact({ q: query, page_size: MENTION_LIMIT })
   ])
 
-  const users = (agentsResponse?.data?.data || [])
-    .map((u) => ({
-      id: u.id,
-      type: 'agent',
-      label: `${u.first_name} ${u.last_name}`.trim(),
-      avatar_url: u.avatar_url
-    }))
+  const users = (agentsResponse?.data?.data || []).map((u) => ({
+    id: u.id,
+    type: 'agent',
+    label: `${u.first_name} ${u.last_name}`.trim(),
+    avatar_url: u.avatar_url
+  }))
 
   const teams = (teamsResponse?.data?.data || []).map((t) => ({
     id: t.id,
@@ -299,7 +313,10 @@ const getSuggestions = async (query) => {
   return (await debouncedFetchSuggestions(query)) || []
 }
 
-const debouncedFetchConversationSuggestions = useDebounceFn(fetchConversationSuggestions, MENTION_DEBOUNCE_MS)
+const debouncedFetchConversationSuggestions = useDebounceFn(
+  fetchConversationSuggestions,
+  MENTION_DEBOUNCE_MS
+)
 const fetchLatestConversationSuggestions = createLatestConversationSuggestionFetcher(
   debouncedFetchConversationSuggestions
 )

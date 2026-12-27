@@ -66,6 +66,7 @@
                     <div class="flex-1 flex flex-col min-h-0">
                       <Editor
                         ref="editorRef"
+                        @ai-generation-change="isArticleGenerating = $event"
                         :auto-focus="false"
                         v-model:textContent="editorText"
                         :htmlContent="componentField.modelValue"
@@ -110,6 +111,7 @@
                     size="sm"
                     @click="onSubmit"
                     :isLoading="isLoading"
+                    :disabled="isArticleGenerating"
                     class="flex-1"
                   >
                     {{ submitLabel }}
@@ -280,6 +282,30 @@
                   </FormItem>
                 </FormField>
               </div>
+
+              <FormField v-slot="{ componentField }" name="portal_form_id">
+                <FormItem>
+                  <FormLabel>{{ t('globals.terms.ticketForm') }}</FormLabel>
+                  <FormControl>
+                    <Select v-bind="componentField">
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="0">{{
+                            t('admin.portalForm.usePortalDefault')
+                          }}</SelectItem>
+                          <SelectItem v-for="f in portalForms" :key="f.id" :value="f.id.toString()">
+                            {{ f.name }}
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              </FormField>
 
               <FormField v-slot="{ componentField, handleChange }" name="ai_enabled">
                 <FormItem>
@@ -479,6 +505,7 @@ import SwitchField from '@shared-ui/components/SwitchField.vue'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue
@@ -608,7 +635,9 @@ const isLoadingLinkable = ref(false)
 const linkArticleID = ref('')
 const linkableArticles = ref([])
 const availableCollections = ref([])
+const portalForms = ref([])
 const editorText = ref('')
+const isArticleGenerating = ref(false)
 const toolbarSlot = ref(null)
 const titleInput = ref(null)
 const editorRef = ref(null)
@@ -681,6 +710,7 @@ const toFormValues = () => {
     collection_id: String(article?.collection_id || props.collectionId || ''),
     sort_order: article?.sort_order || 0,
     ai_enabled: article?.ai_enabled || false,
+    portal_form_id: String(article?.portal_form_id || 0),
     author_id: String(article?.author_id || (props.article ? '' : userStore.userID) || ''),
     locale:
       article?.locale ||
@@ -733,27 +763,17 @@ const metaTitlePlaceholder = computed(() => {
 
 const metaDescriptionPlaceholder = computed(() => (form.values.excerpt || '').trim())
 
-// loadSeq drops stale fetches so a slow response for a previously opened article
-// can't fill the form after another article was opened.
+// loadSeq prevents responses for an earlier article from replacing the current form.
 let loadSeq = 0
-watch(
-  () => [props.article, props.collectionId, props.translationSource, props.isOpen],
-  async () => {
-    if (!props.isOpen) return
-    const seq = ++loadSeq
-    loadedArticle.value = null
-    isLoadingArticle.value = Boolean(props.article)
-    const [, article] = await Promise.all([fetchAvailableCollections(), fetchArticle()])
-    if (seq !== loadSeq) return
-    loadedArticle.value = article
-    isLoadingArticle.value = false
-    form.resetForm({ values: toFormValues() })
-    await nextTick()
-    if (form.values.content) editorRef.value?.focus('end')
-    else titleInput.value?.$el?.focus()
-  },
-  { immediate: true }
-)
+
+const fetchPortalForms = async () => {
+  try {
+    const { data } = await api.getHelpCenterFormOptions()
+    portalForms.value = data.data || []
+  } catch {
+    portalForms.value = []
+  }
+}
 
 watch(
   () => props.createdCollection,
@@ -875,11 +895,40 @@ const selectTranslationLocale = (locale) => {
 }
 
 const onSubmit = form.handleSubmit(async (values) => {
+  if (isArticleGenerating.value) return
   props.submitForm({
     ...values,
     content: highlightCodeBlocks(values.content),
     author_id: values.author_id ? Number(values.author_id) : null,
+    portal_form_id: Number(values.portal_form_id) || null,
     translation_of_id: props.translationSource?.id || undefined
   })
 })
+
+watch(
+  () => [props.article, props.collectionId, props.translationSource, props.isOpen],
+  async () => {
+    if (!props.isOpen) {
+      isArticleGenerating.value = false
+      return
+    }
+    const seq = ++loadSeq
+    loadedArticle.value = null
+    isLoadingArticle.value = Boolean(props.article)
+    if (isLoadingArticle.value) isArticleGenerating.value = false
+    const [, article] = await Promise.all([
+      fetchAvailableCollections(),
+      fetchArticle(),
+      fetchPortalForms()
+    ])
+    if (seq !== loadSeq) return
+    loadedArticle.value = article
+    isLoadingArticle.value = false
+    form.resetForm({ values: toFormValues() })
+    await nextTick()
+    if (form.values.content) editorRef.value?.focus('end')
+    else titleInput.value?.$el?.focus()
+  },
+  { immediate: true }
+)
 </script>

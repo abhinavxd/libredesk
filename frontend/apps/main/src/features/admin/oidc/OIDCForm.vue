@@ -16,6 +16,18 @@
       </FormItem>
     </FormField>
 
+    <FormField name="enabled_for_portal" v-slot="{ value, handleChange }">
+      <FormItem>
+        <FormControl>
+          <div class="flex items-center space-x-2">
+            <Checkbox id="enabled-for-portal" :checked="value" @update:checked="handleChange" />
+            <Label for="enabled-for-portal">{{ $t('admin.sso.enabledForPortal') }}</Label>
+          </div>
+        </FormControl>
+        <FormMessage />
+      </FormItem>
+    </FormField>
+
     <FormGrid>
       <FormField v-slot="{ componentField }" name="provider">
         <FormItem>

@@ -163,6 +163,7 @@ type Article struct {
 	Status             string    `db:"status" json:"status"`
 	ViewCount          int       `db:"view_count" json:"view_count"`
 	AIEnabled          bool      `db:"ai_enabled" json:"ai_enabled"`
+	PortalFormID       null.Int  `db:"portal_form_id" json:"portal_form_id"`
 	// EmbeddedFingerprint is internal AI-index state; mapped so RETURNING * scans in
 	// safe-mode transactions don't fail, but never exposed in API responses.
 	EmbeddedFingerprint string `db:"embedded_fingerprint" json:"-"`

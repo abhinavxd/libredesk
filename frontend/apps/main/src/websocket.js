@@ -91,7 +91,7 @@ export class WebSocketClient {
         [WS_EVENT.NEW_MESSAGE]: () => {
           const uuid = data.data.conversation_uuid
           const isOpen = this.convStore.conversation.data?.uuid === uuid
-          const isFromContact = data.data.sender_type === 'contact'
+          const isFromContact = data.data.sender_type === 'contact' && data.data.type !== 'activity'
           const isOwnMessage = data.data.sender_type === 'agent' &&
             Number(data.data.sender_id) > 0 &&
             Number(data.data.sender_id) === Number(this.userStore.userID)

@@ -5,6 +5,7 @@
 
 .hc-prose { font-size: 1.02rem; line-height: 1.75; }
 .hc-prose > :first-child { margin-top: 0; }
+.hc-prose > :last-child { margin-block-end: 0; }
 .hc-prose h1 { font-size: 1.7rem; font-weight: 700; letter-spacing: -.022em; line-height: 1.25; margin: 2.75rem 0 .85rem; }
 .hc-prose h2 { font-size: 1.4rem; font-weight: 650; letter-spacing: -.015em; margin: 2.5rem 0 .75rem; }
 .hc-prose h3 { font-size: 1.15rem; font-weight: 650; margin: 2rem 0 .5rem; }
