@@ -1,0 +1,328 @@
+const stamp = Date.now()
+const agentLastName = `Mention${stamp}`
+const agentName = `Composer ${agentLastName}`
+const conversations = ['first', 'second', 'third'].map((name) => ({
+  name, message: `Composer ${name} question ${stamp}`
+}))
+const [first, second, third] = conversations
+const failure = {
+  statusCode: 500, body: { status: 'error', message: 'Reply failed', error_type: 'GeneralException' }
+}
+const ctrlEnter = { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true }
+
+const onMac = {
+  onBeforeLoad(win) {
+    Object.defineProperty(win.navigator, 'platform', { value: 'MacIntel' })
+  }
+}
+
+// The editor is read-only while its draft loads.
+const editor = () => cy.get('.tiptap.ProseMirror[contenteditable="true"]').first()
+const sendButton = () => cy.contains('button', /^Send$/)
+const removeButtons = () => cy.get('button[title="Remove attachment"]')
+const row = ({ uuid }) => cy.get(`a[href$="/conversation/${uuid}"]`)
+const messageTab = (name) => cy.contains('[role="tab"]', name)
+
+// dispatchEvent returns false when a handler cancels the browser's default action.
+const keydown = (target, options) => {
+  const { KeyboardEvent } = target.ownerDocument.defaultView
+  return target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options }))
+}
+const press = (options) => cy.document().then((doc) => { keydown(doc.activeElement, options) })
+const pressSend = (options = {}) =>
+  editor().then(([target]) => { keydown(target, { ...ctrlEnter, ...options }) })
+
+const waitForConversation = ({ message }) => {
+  cy.contains('[data-message-uuid]', message).should('be.visible')
+  editor().should('be.visible')
+}
+const open = (conversation, options = {}) => {
+  cy.visit(`/inboxes/all/conversation/${conversation.uuid}`, options)
+  waitForConversation(conversation)
+}
+const switchTo = (conversation) => {
+  row(conversation).click()
+  waitForConversation(conversation)
+}
+// The recipient comes from the loaded thread, and sending without one is rejected.
+const waitForRecipient = () =>
+  cy.get('input[placeholder="Email addresses separated by comma"]').first().should('not.have.value', '')
+
+const attach = (...names) =>
+  cy.get('input[type="file"]').first().selectFile(
+    names.map((name) => ({ contents: Cypress.Buffer.from(name), fileName: name, mimeType: 'text/plain' })),
+    { force: true }
+  )
+
+// Keeps a request open until finish() is called. Without a response it continues to the server.
+const hold = (path, alias, response) => {
+  const held = {}
+  cy.intercept('POST', path, (req) =>
+    new Cypress.Promise((resolve) => {
+      held.finish = () => {
+        if (response) req.reply(response)
+        resolve()
+      }
+    })
+  ).as(alias)
+  return held
+}
+const waitUntilHeld = (held) => cy.wrap(held).should('have.property', 'finish')
+const finish = (held) => cy.then(() => { held.finish() })
+
+const captureSend = () =>
+  cy.intercept('POST', '**/conversations/*/messages', { body: { data: null } }).as('captureSend')
+
+describe('Reply composer', () => {
+  let inboxId
+  let agentId
+
+  before(() => {
+    cy.login()
+    cy.api('POST', '/api/v1/agents', {
+      first_name: 'Composer', last_name: agentLastName, email: `composer.agent.${stamp}@example.com`,
+      roles: ['Agent'], enabled: true, send_welcome_email: false
+    }).then(({ body }) => { agentId = body.data.id })
+    cy.api('POST', '/api/v1/inboxes', {
+      name: `Composer Inbox ${stamp}`, channel: 'email', enabled: true,
+      from: `Composer <composer+${stamp}@cypress.test>`,
+      config: {
+        auth_type: 'password',
+        imap: [],
+        smtp: [{
+          host: Cypress.env('SMTP_HOST') || '127.0.0.1', port: Number(Cypress.env('SMTP_PORT') || 1025),
+          auth_protocol: 'none', max_conns: 2, idle_timeout: '5s', pool_wait_timeout: '5s',
+          max_msg_retries: 1, tls_type: 'none'
+        }]
+      }
+    }).then(({ body }) => {
+      inboxId = body.data.id
+      for (const conversation of conversations) {
+        cy.api('POST', '/api/v1/conversations', {
+          inbox_id: inboxId, contact_email: `composer.${conversation.name}.${stamp}@example.com`,
+          first_name: 'Composer', last_name: conversation.name, subject: `Composer ${conversation.name} ${stamp}`,
+          content: `<p>${conversation.message}</p>`, initiator: 'contact'
+        }).then((res) => { conversation.uuid = res.body.data.uuid })
+      }
+    })
+  })
+
+  // Teardown never asserts: a failed cleanup must not mask the real failure.
+  after(() => {
+    cy.login()
+    const drop = (path) => cy.api('DELETE', path, null, { failOnStatusCode: false })
+    if (agentId) drop(`/api/v1/agents/${agentId}`)
+    if (inboxId) drop(`/api/v1/inboxes/${inboxId}`)
+  })
+
+  beforeEach(() => {
+    cy.viewport(1440, 900)
+    cy.login()
+    for (const { uuid } of conversations) {
+      for (const type of ['reply', 'private_note']) {
+        cy.api('DELETE', `/api/v1/conversations/${uuid}/draft?type=${type}`)
+      }
+    }
+  })
+
+  describe('shortcuts', () => {
+    it('steps through several conversations with Option+K and Option+J on a Mac', () => {
+      open(third, onMac)
+      row(first).should('exist')
+      editor().should('be.focused').blur()
+      for (const [step, conversation] of [
+        [{ key: '˚', code: 'KeyK' }, second],
+        [{ key: '˚', code: 'KeyK' }, first],
+        [{ key: '∆', code: 'KeyJ' }, second]
+      ]) {
+        press({ ...step, altKey: true })
+        waitForConversation(conversation)
+        editor().should('not.be.focused').and('have.text', '')
+      }
+    })
+
+    it('opens the command bar with ⌘+K and explains Option shortcuts on a Mac', () => {
+      open(first, onMac)
+      editor().click()
+      editor().then(([target]) => {
+        expect(keydown(target, { key: 'k', code: 'KeyK', ctrlKey: true }), 'native Ctrl+K').to.be.true
+      })
+      cy.get('[cmdk-input-wrapper] input').should('not.exist')
+      editor().then(([target]) => { keydown(target, { key: 'k', code: 'KeyK', metaKey: true }) })
+      cy.get('[cmdk-input-wrapper] input').should('be.visible').type('{esc}')
+      cy.get('[cmdk-input-wrapper] input').should('not.exist')
+      press({ key: '/', code: 'Slash', metaKey: true })
+      cy.contains('[role="dialog"]', 'Click outside the text field to use Option shortcuts.').should('be.visible')
+    })
+
+    it('leaves the conversation behind an open dialog alone', () => {
+      const altN = { key: 'n', code: 'KeyN', altKey: true }
+      open(first)
+      press({ key: '/', code: 'Slash', metaKey: true })
+      cy.contains('[role="dialog"]', 'Keyboard shortcuts').should('be.visible')
+      press(altN)
+      messageTab('Reply').should('have.attr', 'aria-selected', 'true')
+      cy.get('[role="dialog"]').trigger('keydown', { key: 'Escape' })
+      cy.get('[role="dialog"]').should('not.exist')
+      press(altN)
+      messageTab('Private note').should('have.attr', 'aria-selected', 'true')
+    })
+
+    it('uses conversation shortcuts again once the new conversation panel is minimized', () => {
+      const panel = () => cy.get('section[role="dialog"]')
+      const altN = { key: 'n', code: 'KeyN', altKey: true }
+      open(first)
+      press({ key: 'c', code: 'KeyC', altKey: true })
+      panel().find('input:visible').first().then(([input]) => { keydown(input, altN) })
+      messageTab('Reply').should('have.attr', 'aria-selected', 'true')
+      panel().find('header button[aria-label="Collapse"]').first().click()
+      panel().should('have.attr', 'data-minimized')
+      panel().find('header button').first().then(([button]) => { keydown(button, altN) })
+      messageTab('Private note').should('have.attr', 'aria-selected', 'true')
+    })
+
+    it('opens a conversation link with an uppercase ID', () => {
+      cy.visit(`/inboxes/all/conversation/${first.uuid.toUpperCase()}`)
+      cy.location('pathname').should('eq', `/inboxes/all/conversation/${first.uuid}`)
+      waitForConversation(first)
+    })
+  })
+
+  describe('sending', () => {
+    it('returns a failed reply to its own conversation after switching', () => {
+      const send = hold('**/conversations/*/messages', 'failedReply', failure)
+      open(first)
+      waitForRecipient()
+      editor().type('Failed reply')
+      pressSend()
+      waitUntilHeld(send)
+      switchTo(second)
+      finish(send)
+      cy.wait('@failedReply')
+      cy.contains('Reply failed').should('be.visible')
+      editor().should('have.text', '')
+      switchTo(first)
+      editor().should('have.text', 'Failed reply')
+    })
+
+    it('keeps new text when a send fails and does not resend while the key is held', () => {
+      const send = hold('**/conversations/*/messages', 'failedReply', failure)
+      open(first)
+      waitForRecipient()
+      editor().type('Failed reply')
+      pressSend()
+      waitUntilHeld(send)
+      editor().should('have.text', '')
+      editor().type('Newer text')
+      finish(send)
+      cy.wait('@failedReply')
+      editor().find('p').should(($lines) => {
+        expect([...$lines].map((line) => line.textContent)).to.deep.eq(['Failed reply', 'Newer text'])
+      })
+      sendButton().should('be.enabled')
+      pressSend({ repeat: true })
+      editor().should('contain.text', 'Failed reply')
+      cy.get('@failedReply.all').should('have.length', 1)
+    })
+
+    it('clears the composer after sending from fullscreen', () => {
+      captureSend()
+      open(first)
+      waitForRecipient()
+      cy.get('.box button[aria-label="Collapse"]').next('button').click()
+      cy.get('[role="dialog"]').should('be.visible')
+      editor().type('Fullscreen reply')
+      cy.get('[role="dialog"]').contains('button', /^Send$/).click()
+      cy.wait('@captureSend').its('request.body.message').should('contain', 'Fullscreen reply')
+      cy.get('[role="dialog"]').should('not.exist')
+      editor().should('have.text', '')
+      sendButton().should('be.disabled')
+    })
+
+    it('retries only the WhatsApp files that failed', () => {
+      const sent = []
+      cy.intercept('GET', `**/api/v1/conversations/${first.uuid}`, (req) => {
+        req.continue((res) => {
+          res.body.data.inbox_channel = 'whatsapp'
+          res.body.data.contact_last_inbound_at = new Date().toISOString()
+        })
+      })
+      cy.intercept('POST', '**/conversations/*/messages', (req) => {
+        sent.push(req.body)
+        req.reply(sent.length === 2 ? failure : { body: { data: null } })
+      })
+      open(first)
+      attach('one.txt', 'two.txt', 'three.txt')
+      removeButtons().should('have.length', 3)
+      editor().type('Order details')
+      pressSend()
+      cy.contains('Reply failed').should('be.visible')
+      removeButtons().should('have.length', 2)
+      sendButton().should('be.enabled')
+      pressSend()
+      removeButtons().should('not.exist')
+      cy.then(() => {
+        const [one, two, retried, three] = sent.map(({ attachments }) => attachments)
+        expect(sent).to.have.length(4)
+        expect(retried, 'failed file').to.deep.eq(two)
+        expect(new Set([...one, ...two, ...three]).size, 'different files').to.eq(3)
+        expect(sent[0].message).to.contain('Order details')
+        expect(sent[2].message, 'retry text').not.to.contain('Order details')
+      })
+    })
+  })
+
+  describe('drafts', () => {
+    it('keeps a file with its conversation when the upload finishes after switching', () => {
+      const upload = hold('**/api/v1/media', 'upload')
+      open(first)
+      attach('report.txt')
+      waitUntilHeld(upload)
+      switchTo(second)
+      finish(upload)
+      cy.wait('@upload').its('response.statusCode').should('eq', 200)
+      cy.contains('report.txt').should('not.exist')
+      switchTo(first)
+      cy.contains('report.txt').should('be.visible')
+      removeButtons().should('have.length', 1)
+      sendButton().should('be.enabled')
+    })
+
+    it('notifies an agent mentioned in a saved private note', () => {
+      captureSend()
+      cy.intercept('POST', '**/conversations/*/draft', (req) => {
+        if (req.body.content?.includes('data-type="agent"')) req.alias = 'savedMention'
+      })
+      open(first)
+      messageTab('Private note').click()
+      editor().type(`Please check @${agentLastName}`)
+      cy.contains('.mention-item', agentName).click()
+      cy.wait('@savedMention').its('response.statusCode').should('eq', 200)
+      cy.reload()
+      waitForConversation(first)
+      messageTab('Private note').click()
+      editor().find('.ld-mention').should('contain.text', agentName)
+      pressSend()
+      cy.wait('@captureSend').then(({ request }) => {
+        expect(request.body.private).to.eq(true)
+        expect(request.body.mentions).to.deep.eq([{ id: agentId, type: 'agent' }])
+      })
+    })
+  })
+
+  it('saves a contact note only when it has content', () => {
+    cy.intercept('POST', '**/contacts/*/notes').as('saveNote')
+    cy.api('GET', `/api/v1/conversations/${first.uuid}`).then(({ body }) => {
+      cy.visit(`/contacts/${body.data.contact_id}`)
+    })
+    cy.contains('button', /^Add note$/).click()
+    editor().type('   ')
+    pressSend()
+    cy.contains('button', 'Save note').should('be.disabled')
+    cy.get('@saveNote.all').should('have.length', 0)
+    editor().type('Prefers email')
+    cy.contains('button', 'Save note').should('be.enabled').click()
+    cy.wait('@saveNote').its('response.statusCode').should('eq', 200)
+    cy.contains('Prefers email').should('be.visible')
+  })
+})

@@ -117,6 +117,33 @@ describe('Composer drafts', () => {
     checkSaved('Email', (draft) => expect(draft).to.eq(null))
   })
 
+  it('waits for both uploads when two files share a name', () => {
+    const uploads = {}
+    cy.intercept('POST', '**/api/v1/media', (req) =>
+      new Cypress.Promise((resolve) => {
+        const id = Cypress.Buffer.from(req.body).includes('first file') ? 801 : 802
+        uploads[id] = () => {
+          req.reply({ body: { data: {
+            id, uuid: `same-name-${id}`, filename: 'note.txt', size: 10, content_type: 'text/plain'
+          } } })
+          resolve()
+        }
+      })
+    )
+    visitDraft()
+    panel().find('input[type="file"]:first').selectFile(['first file', 'second file'].map((text) => ({
+      contents: Cypress.Buffer.from(text), fileName: 'note.txt', mimeType: 'text/plain'
+    })), { force: true })
+    cy.wrap(uploads).should('have.keys', ['801', '802'])
+    cy.then(() => { uploads[801]() })
+    checkSaved('Email', (draft) => expect(draft.attachments).to.have.length(1))
+    panel().find('button[type="submit"]:visible').should('be.disabled')
+    cy.then(() => { uploads[802]() })
+    panel().find('button[type="submit"]:visible').should('be.enabled')
+    submit()
+    cy.wait('@send').its('request.body.attachments').should('deep.eq', [801, 802])
+  })
+
   it('persists an attachment-only draft and its removal', () => {
     const media = { id: 801, uuid: 'draft-attachment', filename: 'note.txt', size: 16 }
     visitDraft('email', { values: { ...emailDraft.values, contact_email: '', subject: '', content: '', first_name: '' }, attachments: [media] })
