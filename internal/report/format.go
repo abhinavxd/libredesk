@@ -58,7 +58,7 @@ func (m *Manager) Describe(q models.Query, r models.Report, lowestFirst bool) st
 		metric := r.Metrics[name]
 		fmt.Fprintf(&b, "- %s (%s): %s", m.i18n.T("report.metric."+name), name, describeStat(name, metric.Stat, q.BusinessHours))
 		if metric.Previous != nil {
-			fmt.Fprintf(&b, "; earlier period: %s%s", describeStat(name, *metric.Previous, q.BusinessHours), describeChange(name, metric.Value, metric.Previous.Value))
+			fmt.Fprintf(&b, "; earlier period: %s%s", describeStat(name, *metric.Previous, q.BusinessHours), describeChange(name, StatValue(metric.Stat, q.Statistic), StatValue(*metric.Previous, q.Statistic)))
 		}
 		b.WriteByte('\n')
 	}
