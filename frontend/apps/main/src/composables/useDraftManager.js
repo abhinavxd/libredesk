@@ -1,4 +1,4 @@
-import { hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
+import { hasPendingInlineUpload, removePendingInlineUploads } from '@main/composables/useInlineImageUpload'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { useFileUpload } from '@main/composables/useFileUpload'
@@ -87,8 +87,9 @@ export function useDraftManager (conversationUUID, messageType) {
   }
 
   const applyDraft = (draft) => {
-    htmlContent.value = draft?.content || ''
-    textContent.value = ''
+    // The editor drops unfinished image uploads on load, and a leftover marker would keep Send disabled.
+    htmlContent.value = removePendingInlineUploads(draft?.content)
+    textContent.value = getTextFromHTML(htmlContent.value)
     mediaFiles.value = validateAttachments(draft?.meta?.attachments)
     loadedMacroActions.value = validateMacroActions(draft?.meta?.macro_actions)
     loadedMacroID.value = Number(draft?.meta?.macro_id) > 0 ? Number(draft.meta.macro_id) : 0
@@ -119,6 +120,10 @@ export function useDraftManager (conversationUUID, messageType) {
       conversationStore.queueDraftSync(() => api.saveDraft(uuid, type, draft).catch(() => {}))
     }
   }
+
+  // Replaces the text of a draft that is not open in the editor.
+  const saveContent = (uuid, type, content) =>
+    save(uuid, type, { content, meta: { ...conversationStore.getDraft(uuid, type)?.meta } })
 
   onScopeDispose(() => {
     // A channel switch can change the route before the previous editor unmounts.
@@ -178,12 +183,13 @@ export function useDraftManager (conversationUUID, messageType) {
   }, 500)
 
   // A send can finish after the agent has started a new draft or changed conversations.
-  const finishSend = (uuid, type, { sentIDs, success, restoreContent = '', restored = false }) => {
+  const finishSend = (uuid, type, { sentIDs, success, macroID = 0, restoreContent = '', restored = false }) => {
     const editor = sessions.get(draftKey(uuid, type))?.editor
     const current = editor?.read() || conversationStore.getDraft(uuid, type)
     const meta = { ...current?.meta }
     meta.attachments = (meta.attachments || []).filter(file => !sentIDs.has(file.id))
-    if (success) {
+    // Keep a macro the agent picked while the send was in flight.
+    if (success && (meta.macro_id || 0) === macroID) {
       delete meta.macro_id
       delete meta.macro_actions
       if (editor) conversationStore.resetMacro(MACRO_CONTEXT.REPLY)
@@ -247,6 +253,8 @@ export function useDraftManager (conversationUUID, messageType) {
     htmlContent,
     textContent,
     isLoading,
+    loadedKey,
+    saveContent,
     finishSend,
     mediaFiles,
     uploadingFiles,

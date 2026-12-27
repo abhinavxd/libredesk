@@ -83,6 +83,7 @@
           :isFullscreen="true"
           :isSending="isSending"
           :isDraftLoading="isDraftLoading"
+          :draftKey="loadedKey"
           :uploadingFiles="uploadingFiles"
           :uploadedFiles="mediaFiles"
           v-model:htmlContent="htmlContent"
@@ -153,6 +154,7 @@
         @update:messageType="skipReplyAutofocus = false"
         :isSending="isSending"
         :isDraftLoading="isDraftLoading"
+        :draftKey="loadedKey"
         :uploadingFiles="uploadingFiles"
         :uploadedFiles="mediaFiles"
         v-model:htmlContent="htmlContent"
@@ -325,6 +327,8 @@ const {
   htmlContent,
   textContent,
   isLoading: isDraftLoading,
+  loadedKey,
+  saveContent,
   finishSend,
   mediaFiles,
   uploadingFiles,
@@ -364,6 +368,12 @@ watch(currentConversationUUID, (uuid) => {
   }
 })
 
+// A reply can arrive while a private note is open, and the note must keep its own text.
+const setReplyContent = (html) => {
+  if (messageType.value === 'reply') htmlContent.value = html
+  else saveContent(currentConversationUUID.value, 'reply', html)
+}
+
 const runAiGeneration = async (requestFn) => {
   if (isGenerating.value || pendingToolApproval.value) return
   const uuid = currentConversationUUID.value
@@ -378,7 +388,7 @@ const runAiGeneration = async (requestFn) => {
       pendingToolConversationUUID.value = uuid
       return
     }
-    htmlContent.value = result.content || ''
+    setReplyContent(result.content || '')
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
@@ -412,7 +422,7 @@ const resolveGenerateToolApproval = async (approved) => {
     }
     pendingToolApproval.value = null
     pendingToolConversationUUID.value = ''
-    htmlContent.value = result.content || ''
+    setReplyContent(result.content || '')
   } catch (error) {
     if ([403, 404, 409].includes(error?.response?.status)) {
       pendingToolApproval.value = null
@@ -432,9 +442,9 @@ const resolveGenerateToolApproval = async (approved) => {
 const handleCopilotInsertReply = (html) => {
   if (!html || !canSendReply.value) return
   skipReplyAutofocus.value = false
-  if (messageType.value === 'private_note') messageType.value = 'reply'
   isMinimized.value = false
-  htmlContent.value = html
+  setReplyContent(html)
+  messageType.value = 'reply'
 }
 
 const setMessageTypeFromPalette = (type) => {
@@ -702,7 +712,7 @@ const processSend = async (
   }
 
   if (!hasMessageSendingErrored) {
-    finishSend(convUUID, sentType, { sentIDs, success: true })
+    finishSend(convUUID, sentType, { sentIDs, success: true, macroID })
     if (currentConversationUUID.value === convUUID && messageType.value === sentType) emailErrors.value = []
     if (statusToSet) conversationStore.updateStatus(convUUID, statusToSet)
   }

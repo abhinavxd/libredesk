@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { hasCommandModifier, isEditableTarget, isMac, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
+import { hasCommandModifier, isEditableTarget, isMac, shortcutKey, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -28,10 +28,13 @@ export function useGlobalShortcuts() {
   const shortcutsDialog = useKeyboardShortcutsDialog()
   const { canBulkAct } = useBulkActionPermissions()
 
-  const openMacros = () => {
-    const inNewConversation = palette.macroContext.value === MACRO_CONTEXT.NEW_CONVERSATION
-    if (!inNewConversation && !conversationStore.isConversationOpen) return false
-    palette.openPalette({ parent: MACROS_COMMAND })
+  // A macro picked while typing a reply belongs to that reply, even with the new conversation panel open.
+  const macroTarget = (event) =>
+    event.target.closest?.('[data-reply-composer]') ? MACRO_CONTEXT.REPLY : palette.defaultContext.value
+
+  const openMacros = (context) => {
+    if (context === MACRO_CONTEXT.REPLY && !conversationStore.isConversationOpen) return false
+    palette.openPalette({ parent: MACROS_COMMAND, context })
     return true
   }
 
@@ -114,12 +117,12 @@ export function useGlobalShortcuts() {
     if (shouldIgnoreShortcut(event) || event.repeat) return
     let handled = false
     if (hasCommandModifier(event)) {
-      const key = event.key.toLowerCase()
+      const key = shortcutKey(event)
       // Layouts like German put "/" on a shifted key, so it cannot require an unshifted event.
       if (event.key === '/') handled = showShortcuts()
       else if (event.shiftKey) handled = false
-      else if (key === 'k') handled = (palette.togglePalette(), true)
-      else if (key === 'm') handled = openMacros()
+      else if (key === 'k') handled = (palette.togglePalette(macroTarget(event)), true)
+      else if (key === 'm') handled = openMacros(macroTarget(event))
     } else if (onlyAlt(event) && altKeys[event.code] && !dialogHandlesKey(event)) {
       if (isEditableTarget(event.target)) {
         if (event.key === 'Dead' || event.getModifierState?.('AltGraph')) return

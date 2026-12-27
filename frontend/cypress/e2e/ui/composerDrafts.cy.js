@@ -252,8 +252,8 @@ describe('Composer drafts', () => {
     cy.intercept('GET', '**/api/v1/macros/search*', { body: { data: [{ id: 501, name: 'Draft test macro', actions: [], has_message_content: true }] } }).as('macros')
     cy.intercept('GET', '**/api/v1/macros/501', { body: { data: { id: 501, message_content: '<p>Macro target text</p>' } } })
     visitDraft('email', emailDraft, `/inboxes/all/conversation/${uuid}`)
-    const applyMacro = (view) => {
-      cy.get('body').trigger('keydown', { key: 'm', code: 'KeyM', ctrlKey: true })
+    const applyMacro = (view, target = 'body') => {
+      cy.get(target).trigger('keydown', { key: 'm', code: 'KeyM', ctrlKey: true, force: true })
       cy.wait('@macros').its('request.url').should('include', `view=${view}`)
       cy.contains('[role="option"]', 'Draft test macro').click()
     }
@@ -262,6 +262,8 @@ describe('Composer drafts', () => {
     cy.get('.tiptap:visible').should('contain.text', 'Macro target text')
     checkSaved('Email', (draft) => expect(draft.values.content).to.eq('<p>Draft message</p>'))
     expand()
+    applyMacro('replying', '[data-reply-composer] .tiptap')
+    panel().find('.tiptap:visible').should('have.text', 'Draft message')
     applyMacro('starting_conversation')
     panel().find('.tiptap:visible').should('contain.text', 'Macro target text')
     panel().contains('[role="tab"]', 'WhatsApp').click()

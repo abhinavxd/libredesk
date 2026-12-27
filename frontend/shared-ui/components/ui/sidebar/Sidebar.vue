@@ -1,7 +1,7 @@
 <script setup>
 import { useEventListener } from '@vueuse/core';
 import { cn } from '@shared-ui/lib/utils';
-import { hasCommandModifier, isEditableTarget, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard';
+import { hasCommandModifier, isEditableTarget, shortcutKey, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard';
 import { Sheet, SheetContent } from '@shared-ui/components/ui/sheet';
 import { SIDEBAR_KEYBOARD_SHORTCUT, SIDEBAR_WIDTH_MOBILE, useSidebar } from './utils';
 
@@ -21,7 +21,7 @@ const { isMobile, state, openMobile, setOpenMobile, toggleSidebar } = useSidebar
 if (props.collapsible !== 'none') {
   useEventListener('keydown', (event) => {
     if (shouldIgnoreShortcut(event) || isEditableTarget(event.target)) return;
-    if (!hasCommandModifier(event) || event.shiftKey || event.key.toLowerCase() !== SIDEBAR_KEYBOARD_SHORTCUT) return;
+    if (!hasCommandModifier(event) || event.shiftKey || shortcutKey(event) !== SIDEBAR_KEYBOARD_SHORTCUT) return;
     event.preventDefault();
     if (!event.repeat) toggleSidebar();
   });

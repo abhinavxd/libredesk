@@ -6,6 +6,8 @@ const UPLOAD_PLACEHOLDER_MARKER = 'data-upload-placeholder'
 
 export const hasInlineImage = (html) => (html || '').includes(INLINE_IMAGE_MARKER)
 export const hasPendingInlineUpload = (html) => (html || '').includes(UPLOAD_PLACEHOLDER_MARKER)
+export const removePendingInlineUploads = (html) =>
+  (html || '').replace(/<span data-upload-placeholder[^>]*><\/span>/g, '')
 
 /**
  * `getEditor` is a function (not a ref) because the editor doesn't exist

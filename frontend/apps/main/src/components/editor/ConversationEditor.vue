@@ -12,6 +12,7 @@
     >
       <EditorToolbar
         :editor="editor"
+        :draftKey="draftKey"
         show-ai
         @open-link="linkDialog?.open()"
         @ai-generation-change="emit('aiGenerationChange', $event)"
@@ -27,7 +28,7 @@
 import { ref, watch } from 'vue'
 import { EditorContent, BubbleMenu } from '@tiptap/vue-3'
 import { useTypingIndicator } from '@shared-ui/composables'
-import { hasCommandModifier, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
+import { hasCommandModifier, shortcutKey, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
 import { useConversationStore } from '@main/stores/conversation'
 import EditorToolbar from './EditorToolbar.vue'
 import EditorLinkDialog from './EditorLinkDialog.vue'
@@ -41,6 +42,7 @@ const props = defineProps({
   placeholder: String,
   insertContent: String,
   messageType: String,
+  draftKey: { type: String, default: null },
   onSend: Function,
   onToggleMessageType: Function,
   autoFocus: { type: Boolean, default: true },
@@ -86,14 +88,14 @@ function handleKeyDown(view, event) {
     }
     return true
   }
-  if (props.onToggleMessageType && hasCommandModifier(event) && event.key.toLowerCase() === 'p') {
+  if (props.onToggleMessageType && hasCommandModifier(event) && shortcutKey(event) === 'p') {
     if (!event.repeat) props.onToggleMessageType()
     return true
   }
   return false
 }
 
-const { editor, extractMentions, focus, focusNow } = useTextEditor({
+const { editor, extractMentions, focus, focusNow, clearHistory } = useTextEditor({
   extensions: buildConversationExtensions({ getPlaceholder: () => props.placeholder }),
   htmlContent,
   textContent,
@@ -117,6 +119,9 @@ watch(
   () => props.disabled,
   (disabled) => editor.value?.setEditable(!disabled, false)
 )
+
+// Undo must not bring back text from the previous conversation or message type.
+watch(() => props.draftKey, clearHistory, { flush: 'post' })
 
 const getHTML = () => editor.value?.getHTML()
 defineExpose({ focus, focusNow, extractMentions, getHTML })

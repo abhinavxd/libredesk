@@ -12,6 +12,12 @@ export function shouldIgnoreShortcut(event) {
   return event.defaultPrevented || event.isComposing || event.keyCode === 229 || (event.ctrlKey && event.metaKey)
 }
 
+// Layouts without Latin letters, such as Russian, use the letter printed on the physical key.
+export function shortcutKey(event) {
+  const key = event.key.toLowerCase()
+  return /^[ -~]+$/.test(key) ? key : event.code.replace(/^Key/, '').toLowerCase()
+}
+
 // macOS text fields use Control for editing commands such as Ctrl+K and Ctrl+P.
 export function hasCommandModifier(event) {
   if (event.altKey) return false

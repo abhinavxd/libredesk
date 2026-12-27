@@ -375,6 +375,7 @@ import { codeBlockLanguages } from './codeLanguages'
 
 const props = defineProps({
   editor: { type: Object, default: null },
+  draftKey: { type: String, default: null },
   showArticleTools: { type: Boolean, default: false },
   showAi: { type: Boolean, default: false },
   enableInlineImages: { type: Boolean, default: false }
@@ -415,9 +416,11 @@ const complete = async (promptKey) => {
 
   isGenerating.value = true
   emit('aiGenerationChange', true)
+  const draftKey = props.draftKey
   try {
     const content = await aiPromptStore.complete(promptKey, props.editor.getHTML())
-    if (content !== null) props.editor.commands.setContent(content, true)
+    // The agent can open another draft while the rewrite runs.
+    if (content !== null && draftKey === props.draftKey) props.editor.commands.setContent(content, true)
   } finally {
     isGenerating.value = false
     emit('aiGenerationChange', false)

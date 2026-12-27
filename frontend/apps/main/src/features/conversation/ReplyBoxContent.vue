@@ -1,6 +1,7 @@
 <template>
   <!-- Set fixed width only when not in fullscreen. -->
   <div
+    data-reply-composer
     class="flex flex-col h-full"
     :class="{ 'max-h-[600px]': !isFullscreen }"
     :inert="!conversationStore.isConversationOpen"
@@ -167,6 +168,7 @@
         v-model:htmlContent="htmlContent"
         v-model:textContent="textContent"
         :message-type="messageType"
+        :draftKey="draftKey"
         :placeholder="isCramped ? t('globals.terms.typeMessage') : t(isMac ? 'editor.hint.fullMac' : 'editor.hint.full')"
         :insertContent="insertContent"
         :autoFocus="false"
@@ -322,6 +324,7 @@ const toggleMessageType = () => {
 
 const props = defineProps({
   skipAutofocus: Boolean,
+  draftKey: { type: String, default: null },
   isFullscreen: {
     type: Boolean,
     default: false
@@ -509,14 +512,21 @@ watch(
 )
 
 watch(
-  [messageType, () => props.isDraftLoading, () => conversationStore.current?.uuid, () => conversationStore.isConversationOpen],
+  [
+    messageType,
+    () => props.isDraftLoading,
+    () => conversationStore.current?.uuid,
+    () => conversationStore.isConversationOpen,
+    () => conversationStore.conversation.loading
+  ],
   () => requestAnimationFrame(autofocusEditor),
   { immediate: true, flush: 'post' }
 )
 
 // Check and focus in the same frame so a field the agent opens while the page loads keeps focus.
 function autofocusEditor() {
-  if (!conversationStore.isConversationOpen) return
+  // The panel cannot take focus until its loading state clears.
+  if (!conversationStore.isConversationOpen || conversationStore.conversation.loading) return
   if (props.skipAutofocus || props.isDraftLoading || document.activeElement?.matches('input, textarea')) return
   editorRef.value?.focusNow()
 }

@@ -9,6 +9,7 @@ const failure = {
   statusCode: 500, body: { status: 'error', message: 'Reply failed', error_type: 'GeneralException' }
 }
 const ctrlEnter = { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true }
+const ctrlZ = { key: 'z', code: 'KeyZ', keyCode: 90, ctrlKey: true }
 
 const onMac = {
   onBeforeLoad(win) {
@@ -31,6 +32,8 @@ const keydown = (target, options) => {
 const press = (options) => cy.document().then((doc) => { keydown(doc.activeElement, options) })
 const pressSend = (options = {}) =>
   editor().then(([target]) => { keydown(target, { ...ctrlEnter, ...options }) })
+
+const undo = () => editor().then(([target]) => { keydown(target, ctrlZ) })
 
 const waitForConversation = ({ message }) => {
   cy.contains('[data-message-uuid]', message).should('be.visible')
@@ -76,6 +79,7 @@ const captureSend = () =>
 describe('Reply composer', () => {
   let inboxId
   let agentId
+  let macroId
 
   before(() => {
     cy.login()
@@ -111,6 +115,7 @@ describe('Reply composer', () => {
   after(() => {
     cy.login()
     const drop = (path) => cy.api('DELETE', path, null, { failOnStatusCode: false })
+    if (macroId) drop(`/api/v1/macros/${macroId}`)
     if (agentId) drop(`/api/v1/agents/${agentId}`)
     if (inboxId) drop(`/api/v1/inboxes/${inboxId}`)
   })
@@ -179,6 +184,24 @@ describe('Reply composer', () => {
       panel().should('have.attr', 'data-minimized')
       panel().find('header button').first().then(([button]) => { keydown(button, altN) })
       messageTab('Private note').should('have.attr', 'aria-selected', 'true')
+    })
+
+    it('opens the command bar with Ctrl+K on a Cyrillic keyboard', () => {
+      open(first)
+      press({ key: 'л', code: 'KeyK', ctrlKey: true })
+      cy.get('[cmdk-input-wrapper] input').should('be.visible')
+    })
+
+    it('focuses the editor once a slow conversation finishes loading', () => {
+      let finishLoad
+      cy.intercept('GET', `**/api/v1/conversations/${first.uuid}`, () =>
+        new Cypress.Promise((resolve) => { finishLoad = resolve })
+      )
+      cy.visit(`/inboxes/all/conversation/${first.uuid}`)
+      cy.get('[data-panel-group][inert]').should('exist').then(() => { finishLoad() })
+      waitForConversation(first)
+      // Cypress reports focus() calls as focused even when the browser refuses them.
+      editor().should(([target]) => { expect(target.ownerDocument.activeElement).to.eq(target) })
     })
 
     it('opens a conversation link with an uppercase ID', () => {
@@ -272,7 +295,127 @@ describe('Reply composer', () => {
     })
   })
 
+  describe('AI and macros', () => {
+    it('keeps the private note when a Copilot answer goes into the reply', () => {
+      cy.intercept('GET', '**/api/v1/ai/copilot/messages*', {
+        body: { data: [{ role: 'assistant', content: '<p>Copilot answer</p>' }] }
+      })
+      open(first)
+      messageTab('Private note').click()
+      editor().type('Internal note')
+      messageTab('Juno').click()
+      cy.contains('[role="tabpanel"]', 'Copilot answer').find('button:has(svg[class*="lucide-reply"])').click()
+      messageTab('Reply').should('have.attr', 'aria-selected', 'true')
+      editor().should('have.text', 'Copilot answer')
+      messageTab('Private note').click()
+      editor().should('have.text', 'Internal note')
+    })
+
+    it('drops an AI rewrite that finishes in another conversation', () => {
+      cy.intercept('GET', '**/api/v1/ai/prompts', { body: { data: [{ key: 'friendly', title: 'Make friendly' }] } })
+      const rewrite = hold('**/api/v1/ai/completion', 'rewrite', { body: { data: '<p>Rewritten for first</p>' } })
+      open(first)
+      editor().type('Text for first{selectall}')
+      cy.contains('button', 'AI').click()
+      cy.contains('[role="menuitem"]', 'Make friendly').click()
+      waitUntilHeld(rewrite)
+      switchTo(second)
+      finish(rewrite)
+      cy.wait('@rewrite')
+      cy.get('.ai-generating').should('not.exist')
+      editor().should('have.text', '')
+    })
+
+    it('keeps the private note when a generated reply arrives late', () => {
+      const reply = hold('**/api/v1/ai/generate-reply', 'generate', {
+        body: { data: { status: 'completed', content: '<p>Generated reply</p>' } }
+      })
+      open(first)
+      cy.get('button[aria-label="Generate reply"]').click()
+      waitUntilHeld(reply)
+      messageTab('Private note').click()
+      editor().type('Internal note')
+      finish(reply)
+      cy.wait('@generate')
+      cy.get('.ai-generating').should('not.exist')
+      editor().should('have.text', 'Internal note')
+      messageTab('Reply').click()
+      editor().should('have.text', 'Generated reply')
+    })
+
+    it('keeps the actions of a macro picked during a send', () => {
+      const name = `Composer macro ${stamp}`
+      cy.api('POST', '/api/v1/macros', {
+        name, message_content: '', visibility: 'all', visible_when: ['replying'],
+        actions: [{ type: 'set_status', value: ['1'], display_value: ['Open'] }]
+      }).then(({ body }) => { macroId = body.data.id })
+      const send = hold('**/conversations/*/messages', 'slowSend', { body: { data: null } })
+      open(first)
+      waitForRecipient()
+      editor().type('First reply')
+      pressSend()
+      waitUntilHeld(send)
+      press({ key: 'm', code: 'KeyM', ctrlKey: true })
+      cy.get('[cmdk-input-wrapper] input').type(name)
+      cy.contains('[role="option"]', name).click()
+      sendButton().should('be.disabled')
+      finish(send)
+      cy.wait('@slowSend')
+      sendButton().should('be.enabled')
+    })
+  })
+
   describe('drafts', () => {
+    it('does not undo into a private note or another conversation', () => {
+      // Waiting for the save leaves enough time for the switch to become its own undo step.
+      cy.intercept('POST', '**/conversations/*/draft').as('saveDraft')
+      open(first)
+      messageTab('Private note').click()
+      editor().type('Internal only')
+      cy.wait('@saveDraft')
+      messageTab('Reply').click()
+      editor().should('have.text', '')
+      undo()
+      editor().should('have.text', '').type('Reply for first')
+      cy.wait('@saveDraft')
+      switchTo(second)
+      editor().should('have.text', '')
+      undo()
+      editor().should('have.text', '').type('Reply for second')
+      undo()
+      editor().should('have.text', '')
+    })
+
+    it('sends a saved draft from a phone without editing it first', () => {
+      cy.viewport(390, 844)
+      cy.api('POST', `/api/v1/conversations/${first.uuid}/draft`, {
+        type: 'reply', content: '<p>Saved draft</p>', meta: {}
+      })
+      cy.visit(`/inboxes/all/conversation/${first.uuid}`)
+      cy.contains('button', 'Saved draft').click()
+      editor().should('have.text', 'Saved draft')
+      cy.get('[role="dialog"]').contains('button', /^Send$/).should('be.enabled')
+    })
+
+    it('can send after leaving a conversation during an image upload', () => {
+      const upload = hold('**/api/v1/media', 'imageUpload', failure)
+      open(first)
+      waitForRecipient()
+      editor().type('See image').then(([target]) => {
+        const win = target.ownerDocument.defaultView
+        const clipboardData = new win.DataTransfer()
+        clipboardData.items.add(new win.File(['image'], 'image.png', { type: 'image/png' }))
+        target.dispatchEvent(new win.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+      })
+      waitUntilHeld(upload)
+      sendButton().should('be.disabled')
+      switchTo(second)
+      switchTo(first)
+      editor().should('contain.text', 'See image')
+      sendButton().should('be.enabled')
+      finish(upload)
+    })
+
     it('keeps a file with its conversation when the upload finishes after switching', () => {
       const upload = hold('**/api/v1/media', 'upload')
       open(first)

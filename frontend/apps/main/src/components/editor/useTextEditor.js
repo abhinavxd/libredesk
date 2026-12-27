@@ -69,6 +69,9 @@ export function useTextEditor({
       handleDOMEvents: { keydown: bypassEditorKeymap },
       handleKeyDown
     },
+    onCreate: ({ editor }) => {
+      textContent.value = editor.getText()
+    },
     onUpdate: ({ editor }) => {
       isInternalUpdate.value = true
       htmlContent.value = editor.getHTML()
@@ -111,5 +114,13 @@ export function useTextEditor({
   // Tiptap's focus command waits a frame, so it can take focus from a field opened in between.
   const focusNow = () => editor.value?.view.focus()
 
-  return { editor, insertImages, extractMentions, focus, focusNow }
+  // Adding the history plugin again starts it empty.
+  const clearHistory = () => {
+    const history = editor.value?.state.plugins.find((plugin) => plugin.key === 'history$')
+    if (!history) return
+    editor.value.unregisterPlugin('history')
+    editor.value.registerPlugin(history)
+  }
+
+  return { editor, insertImages, extractMentions, focus, focusNow, clearHistory }
 }
