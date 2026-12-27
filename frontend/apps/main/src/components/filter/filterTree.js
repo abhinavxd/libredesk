@@ -112,6 +112,24 @@ export const failsFilters = (filters, values) => {
   return node.logic?.trim().toUpperCase() === LOGIC.OR ? rules.length > 0 && rules.every(fails) : rules.some(fails)
 }
 
+const isStatusRule = (leaf) => leaf.model === 'conversations' && leaf.field === 'status_id'
+
+const requiredLeaves = (node) => {
+  if (!isGroupNode(node)) return [node]
+  const rules = node.rules || []
+  return node.logic?.trim().toUpperCase() === LOGIC.OR && rules.length > 1 ? [] : rules.flatMap(requiredLeaves)
+}
+
+// savedStatusID returns the one status every match must have, '' without a status rule, and null for any other rule.
+export const savedStatusID = (filters) => {
+  const root = Array.isArray(filters) ? { rules: filters } : filters
+  if (!isGroupNode(root)) return null
+  const rules = collectLeaves(root).filter(isStatusRule)
+  if (!rules.length) return ''
+  const isOneStatus = rules.length === 1 && rules[0].operator === OPERATOR.EQUALS && requiredLeaves(root).includes(rules[0])
+  return isOneStatus ? String(rules[0].value) : null
+}
+
 // serializeFilterTree drops UI-only __id and converts multi-select array values to JSON strings of numeric IDs.
 export const serializeFilterTree = (node) => {
   if (isGroupNode(node)) {

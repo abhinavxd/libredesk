@@ -43,6 +43,10 @@ var (
 	maxPassword     = 72
 	maxListPageSize = 500
 
+	maxListColumns     = 50
+	minListColumnWidth = 60
+	maxListColumnWidth = 1000
+
 	// undoSendSecondsOptions mirrors the choices on the account preferences page.
 	undoSendSecondsOptions = []int{0, 5, 10, 15, 20}
 
@@ -414,6 +418,9 @@ func (u *Manager) ResetPassword(token, password string) (models.User, error) {
 func (u *Manager) UpdatePreferences(id int, update models.PreferencesUpdate) (models.Preferences, error) {
 	var preferences models.Preferences
 	if update.UndoSendSeconds != nil && !slices.Contains(undoSendSecondsOptions, *update.UndoSendSeconds) {
+		return preferences, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidValue"), nil)
+	}
+	if update.ConversationList != nil && !validListDisplay(*update.ConversationList) {
 		return preferences, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidValue"), nil)
 	}
 	updateJSON, err := json.Marshal(update)
@@ -855,4 +862,54 @@ func (u *Manager) sendContactDeletedWebhook(contact models.User, mergedIntoID in
 		"merged_into_id": null.NewInt(mergedIntoID, mergedIntoID > 0),
 		"contact":        contact,
 	})
+}
+
+// validListDisplay accepts known layouts and unique columns, empty values mean the default.
+func validListDisplay(d models.ConversationListDisplay) bool {
+	if !slices.Contains([]string{"", "cards", "table"}, d.Layout) {
+		return false
+	}
+	if !slices.Contains([]string{"", "default", "compact", "simple", "details_below", "custom"}, d.CardStyle) {
+		return false
+	}
+	if d.CardStyle == "custom" && d.Card == nil {
+		return false
+	}
+	if d.Card != nil && !validListCard(*d.Card) {
+		return false
+	}
+	if !slices.Contains([]string{"", "beside", "full"}, d.OpenChat) {
+		return false
+	}
+	if len(d.Columns) > maxListColumns {
+		return false
+	}
+	seen := make(map[string]bool, len(d.Columns))
+	for _, column := range d.Columns {
+		if column.Key == "" || seen[column.Key] {
+			return false
+		}
+		if column.Width != 0 && (column.Width < minListColumnWidth || column.Width > maxListColumnWidth) {
+			return false
+		}
+		seen[column.Key] = true
+	}
+	return true
+}
+
+// validListCard accepts a known picture and fields that appear once on the card.
+func validListCard(card models.ListCard) bool {
+	if !slices.Contains([]string{"photo", "channel", "none"}, card.Picture) {
+		return false
+	}
+	// The frontend reads both lists without checking for null.
+	if card.Top == nil || card.Bottom == nil {
+		return false
+	}
+	keys := slices.Concat(card.Top, card.Bottom)
+	if len(keys) > maxListColumns || slices.Contains(keys, "") {
+		return false
+	}
+	slices.Sort(keys)
+	return len(slices.Compact(keys)) == len(card.Top)+len(card.Bottom)
 }

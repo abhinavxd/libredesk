@@ -1,13 +1,20 @@
 import { useRouter } from 'vue-router'
 import { useIsMobile } from '@shared-ui/composables'
 import { useConversationStore } from '@main/stores/conversation'
+import { useConversationListDisplay } from '@main/features/conversation/list/useConversationListDisplay'
 
 export function useInboxNavigation() {
   const router = useRouter()
   const isMobile = useIsMobile()
   const conversationStore = useConversationStore()
+  const { isTable, opensFullWidth } = useConversationListDisplay()
 
-  const lastConversationUUID = () => isMobile.value ? null : conversationStore.current?.uuid
+  // Cards bring back the last conversation. The table fills the page, so a closed one stays closed.
+  const lastConversationUUID = () => {
+    if (isMobile.value || opensFullWidth.value) return null
+    if (isTable.value && !conversationStore.isConversationOpen) return null
+    return conversationStore.current?.uuid
+  }
 
   const navigate = (listName, params) => {
     const uuid = lastConversationUUID()

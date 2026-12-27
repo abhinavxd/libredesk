@@ -49,12 +49,22 @@ SELECT
     conversations.uuid,
     conversations.reference_number,
     conversations.waiting_since,
+    conversations.snoozed_until,
     users.created_at as "contact.created_at",
     users.updated_at as "contact.updated_at",
     users.first_name as "contact.first_name",
     users.last_name as "contact.last_name",
     users.email as "contact.email",
     users.avatar_url as "contact.avatar_url",
+    users.custom_attributes as "contact.custom_attributes",
+    conversations.contact_id,
+    conversations.custom_attributes,
+    COALESCE((
+        SELECT json_agg(t.name ORDER BY t.name)
+        FROM conversation_tags ct
+        JOIN tags t ON t.id = ct.tag_id
+        WHERE ct.conversation_id = conversations.id
+    ), '[]'::json) AS tags,
     inboxes.channel as inbox_channel,
     inboxes.name as inbox_name,
     conversations.sla_policy_id,
@@ -155,12 +165,22 @@ SELECT
     conversations.uuid,
     conversations.reference_number,
     conversations.waiting_since,
+    conversations.snoozed_until,
     users.created_at as "contact.created_at",
     users.updated_at as "contact.updated_at",
     users.first_name as "contact.first_name",
     users.last_name as "contact.last_name",
     users.email as "contact.email",
     users.avatar_url as "contact.avatar_url",
+    users.custom_attributes as "contact.custom_attributes",
+    conversations.contact_id,
+    conversations.custom_attributes,
+    COALESCE((
+        SELECT json_agg(t.name ORDER BY t.name)
+        FROM conversation_tags ct
+        JOIN tags t ON t.id = ct.tag_id
+        WHERE ct.conversation_id = conversations.id
+    ), '[]'::json) AS tags,
     inboxes.channel as inbox_channel,
     inboxes.name as inbox_name,
     conversations.sla_policy_id,

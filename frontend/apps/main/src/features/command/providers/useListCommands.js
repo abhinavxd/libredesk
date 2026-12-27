@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { ArrowUpDown, CheckSquare, CircleDot, Filter } from 'lucide-vue-next'
 import { useConversationStore } from '@main/stores/conversation'
 import { useBulkActionPermissions } from '@main/composables/useBulkActionPermissions'
+import { useListStatus } from '@main/features/conversation/list/useListStatus'
 import { SECTIONS } from '../sections'
 
 const SORT_FIELDS = [
@@ -24,6 +25,7 @@ export function useListCommands() {
   const { t } = useI18n()
   const conversationStore = useConversationStore()
   const { canBulkAct } = useBulkActionPermissions()
+  const { canPickStatus, statusOptions, statusID, pickStatus } = useListStatus()
 
   const section = SECTIONS.LIST
 
@@ -31,8 +33,7 @@ export function useListCommands() {
     if (!isConversationListRoute(route)) return []
     const commands = []
 
-    // Views are pre-filtered, the list header hides the status filter there too.
-    if (!route.params.viewID) {
+    if (canPickStatus.value) {
       commands.push(
         {
           id: 'list.status',
@@ -42,14 +43,14 @@ export function useListCommands() {
           icon: Filter,
           group: true
         },
-        ...conversationStore.statusOptions
-          .filter((status) => status.label !== conversationStore.getListStatus)
+        ...statusOptions.value
+          .filter((status) => status.value !== statusID.value)
           .map((status) => ({
             id: `list.status.${status.value}`,
             label: status.label,
             parent: 'list.status',
             icon: CircleDot,
-            run: () => conversationStore.setListStatus(status.label)
+            run: () => pickStatus(status)
           }))
       )
     }

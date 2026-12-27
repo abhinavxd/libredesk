@@ -31,6 +31,13 @@ export function abortRouteScope () {
   routeAbort = new AbortController()
 }
 
+// Conversation lists have their own abort, because opening or closing a conversation changes the route and keeps the list.
+let listAbort = new AbortController()
+const abortConversationLists = () => {
+  listAbort.abort()
+  listAbort = new AbortController()
+}
+
 http.interceptors.request.use((request) => {
   const token = getCSRFToken()
   if (token) {
@@ -404,19 +411,19 @@ const applyMacro = (uuid, id, data) =>
     }
   })
 const getTeamUnassignedConversations = (teamID, params) =>
-  http.get(`/api/v1/teams/${teamID}/conversations/unassigned`, { params, abortOnRoute: true })
+  http.get(`/api/v1/teams/${teamID}/conversations/unassigned`, { params, signal: listAbort.signal })
 const getAssignedConversations = (params) =>
-  http.get('/api/v1/conversations/assigned', { params, abortOnRoute: true })
+  http.get('/api/v1/conversations/assigned', { params, signal: listAbort.signal })
 const getUnassignedConversations = (params) =>
-  http.get('/api/v1/conversations/unassigned', { params, abortOnRoute: true })
+  http.get('/api/v1/conversations/unassigned', { params, signal: listAbort.signal })
 const getAllConversations = (params) =>
-  http.get('/api/v1/conversations/all', { params, abortOnRoute: true })
+  http.get('/api/v1/conversations/all', { params, signal: listAbort.signal })
 const getMentionedConversations = (params) =>
-  http.get('/api/v1/conversations/mentioned', { params, abortOnRoute: true })
+  http.get('/api/v1/conversations/mentioned', { params, signal: listAbort.signal })
 const getSidebarCounts = () => http.get('/api/v1/conversations/sidebar-counts')
 const getViewCount = (id) => http.get(`/api/v1/views/${id}/count`)
 const getViewConversations = (id, params) =>
-  http.get(`/api/v1/views/${id}/conversations`, { params, abortOnRoute: true })
+  http.get(`/api/v1/views/${id}/conversations`, { params, signal: listAbort.signal })
 const uploadMedia = (data) =>
   http.post('/api/v1/media', data, {
     headers: {
@@ -737,6 +744,7 @@ export default {
   createSLA,
   updateSLA,
   deleteSLA,
+  abortConversationLists,
   getAssignedConversations,
   getUnassignedConversations,
   getAllConversations,

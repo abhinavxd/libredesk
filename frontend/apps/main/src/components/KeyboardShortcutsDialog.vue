@@ -67,6 +67,7 @@ const groups = computed(() => [
     items: [
       { label: t('shortcuts.previousConversation'), keys: [alt, 'J'] },
       { label: t('shortcuts.nextConversation'), keys: [alt, 'K'] },
+      { label: t('shortcuts.toggleListLayout'), keys: [alt, 'L'] },
       { label: t('globals.terms.snooze'), keys: [alt, 'Z'] },
       { label: t('actions.setPriority'), keys: [alt, 'P'] },
       { label: t('actions.assignAgent'), keys: [alt, 'A'] },

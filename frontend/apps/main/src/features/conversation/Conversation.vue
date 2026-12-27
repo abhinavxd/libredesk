@@ -4,13 +4,14 @@
     <div class="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
       <div class="flex items-center gap-1 min-w-0">
         <Button
-          v-if="isMobile"
+          v-if="isMobile || isTable"
           variant="ghost"
           class="w-11 h-11 lg:w-8 lg:h-8 p-0 shrink-0 -ml-2 lg:-ml-1"
-          :aria-label="t('globals.messages.back')"
+          :aria-label="closesPanel ? t('globals.messages.close') : t('globals.messages.back')"
           @click="goBackToList"
         >
-          <ChevronLeft class="w-4 h-4" />
+          <X v-if="closesPanel" class="w-4 h-4" />
+          <ChevronLeft v-else class="w-4 h-4" />
         </Button>
         <span class="truncate text-sm font-semibold" :title="conversationStore.currentContactName">
           {{ conversationStore.currentContactName }}
@@ -113,7 +114,7 @@ const MOBILE_ICON_BUTTON_CLASS = 'w-11 h-11 lg:w-8 lg:h-8 p-0'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
-import { Clock, MoreHorizontal, ChevronLeft, PanelRight, PanelRightClose } from 'lucide-vue-next'
+import { Clock, MoreHorizontal, ChevronLeft, PanelRight, PanelRightClose, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useIsMobile } from '@shared-ui/composables'
 import {
@@ -131,6 +132,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import MessageList from '@/features/conversation/message/MessageList.vue'
 import ReplyBox from './ReplyBox.vue'
 import WhatsAppComposer from './WhatsAppComposer.vue'
+import { useConversationListDisplay } from '@main/features/conversation/list/useConversationListDisplay'
 import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { EMITTER_EVENTS, CONVERSATION_ACTIONS } from '@main/constants/emitterEvents.js'
 import { useCommandPalette } from '@main/features/command/useCommandPalette'
@@ -152,6 +154,9 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const isMobile = useIsMobile()
+const { isTable, opensFullWidth } = useConversationListDisplay()
+// Beside the table, leaving the chat closes its panel. Elsewhere it goes back to the list.
+const closesPanel = computed(() => isTable.value && !opensFullWidth.value)
 const canCompose = computed(
   () => userStore.can(perms.MESSAGES_WRITE) || userStore.can(perms.MESSAGES_WRITE_PRIVATE)
 )

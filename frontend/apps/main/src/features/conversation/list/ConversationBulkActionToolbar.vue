@@ -4,7 +4,9 @@
     :aria-label="t('conversation.bulkActions.toolbar')"
     class="p-2 flex flex-wrap items-center gap-1 bg-muted/30"
   >
+    <!-- The table has this checkbox in its header. -->
     <Checkbox
+      v-if="!isTable"
       :checked="conversationStore.allSelected"
       @update:checked="toggleSelectAll"
       :aria-label="t('conversation.bulkActions.selectAll')"
@@ -101,6 +103,32 @@
       </DropdownMenuContent>
     </DropdownMenu>
 
+    <!-- Set Priority -->
+    <DropdownMenu v-if="canUpdatePriority">
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          :disabled="bulkLoading"
+          :title="t('actions.setPriority')"
+          :aria-label="t('actions.setPriority')"
+        >
+          <Flag class="w-4 h-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem
+          v-for="priority in conversationStore.priorityOptions"
+          :key="priority.value"
+          class="gap-2"
+          @click="bulkUpdatePriority(priority.label)"
+        >
+          <PriorityMarker :priority="priority.label" :tooltip="false" />
+          {{ priority.label }}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+
     <Loader2 v-if="bulkLoading" class="w-4 h-4 animate-spin text-muted-foreground ml-2" />
 
     <Button
@@ -117,7 +145,7 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
-import { UserPlus, Users, Tag, CircleDot, Loader2, X } from 'lucide-vue-next'
+import { UserPlus, Users, Tag, CircleDot, Flag, Loader2, X } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import {
@@ -126,18 +154,21 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger
 } from '@shared-ui/components/ui/dropdown-menu'
+import PriorityMarker from '@main/features/conversation/PriorityMarker.vue'
 import SelectAgentCombobox from '@main/components/combobox/SelectAgentCombobox.vue'
 import SelectTeamCombobox from '@main/components/combobox/SelectTeamCombobox.vue'
 import SelectTagCombobox from '@main/components/combobox/SelectTagCombobox.vue'
 import { useConversationStore } from '@/stores/conversation'
 import { useBulkActionPermissions } from '@/composables/useBulkActionPermissions'
 import { useBulkActions } from '@/composables/useBulkActions'
+import { useConversationListDisplay } from '@/features/conversation/list/useConversationListDisplay'
 
 const conversationStore = useConversationStore()
+const { isTable } = useConversationListDisplay()
 const { t } = useI18n()
-const { bulkLoading, bulkAssign, bulkAddTag, bulkUpdateStatus } = useBulkActions()
+const { bulkLoading, bulkAssign, bulkAddTag, bulkUpdateStatus, bulkUpdatePriority } = useBulkActions()
 
-const { canAssignAgent, canAssignTeam, canUpdateStatus, canUpdateTags } = useBulkActionPermissions()
+const { canAssignAgent, canAssignTeam, canUpdateStatus, canUpdatePriority, canUpdateTags } = useBulkActionPermissions()
 
 const toggleSelectAll = () => {
   if (conversationStore.allSelected) {

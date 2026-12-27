@@ -979,7 +979,7 @@ func TestViewTimestampFilters(t *testing.T) {
 						{"model":"conversations","field":%q,"operator":%q,"value":%q}]}]}`, field, tc.operator, tc.value)
 					require.NoError(t, m.ValidateListFilters(filter))
 					lists := []string{models.AllConversations}
-					rows, err := m.GetViewConversationsList(agent.ID, agent.ID, nil /** teamIDs **/, lists, "desc", "conversations.created_at", filter, 1 /** page **/, 25 /** pageSize **/)
+					rows, err := m.GetViewConversationsList(agent.ID, agent.ID, nil /** teamIDs **/, lists, "desc", "conversations.created_at", filter, 0 /** statusID **/, 1 /** page **/, 25 /** pageSize **/)
 					require.NoError(t, err)
 					var ids []int
 					for _, row := range rows {
@@ -1120,7 +1120,7 @@ func TestConversationListPaginationBeforeDetails(t *testing.T) {
 		{"no matches", models.AllConversations, "desc", "", `[{"model":"users","field":"email","operator":"equals","value":"missing@example.com"}]`, 1, 0, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			rows, err := m.GetConversations(agent, agent, []int{team}, []string{tt.listType}, tt.order, tt.orderBy, tt.filters, tt.page, 2 /** pageSize **/)
+			rows, err := m.GetConversations(agent, agent, []int{team}, []string{tt.listType}, tt.order, tt.orderBy, tt.filters, 0 /** statusID **/, tt.page, 2 /** pageSize **/)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1153,7 +1153,7 @@ func TestConversationListPaginationBeforeDetails(t *testing.T) {
 		{models.MentionedConversations, "desc", []string{"72", "67", "68"}},
 	} {
 		t.Run(tt.listType+" null activity "+tt.order, func(t *testing.T) {
-			rows, err := m.GetConversations(agent, agent, nil /** teamIDs **/, []string{tt.listType}, tt.order, "", openFilter, 1 /** page **/, 3 /** pageSize **/)
+			rows, err := m.GetConversations(agent, agent, nil /** teamIDs **/, []string{tt.listType}, tt.order, "", openFilter, 0 /** statusID **/, 1 /** page **/, 3 /** pageSize **/)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1176,7 +1176,7 @@ func TestConversationListPaginationBeforeDetails(t *testing.T) {
 	for _, orderBy := range []string{"users.email", "users.external_user_id", "inboxes.channel", "conversation_statuses.name", "conversations.next_sla_deadline_at"} {
 		for _, listType := range []string{models.AllConversations, models.AssignedConversations, models.MentionedConversations} {
 			t.Run(listType+" "+orderBy, func(t *testing.T) {
-				rows, err := m.GetConversations(agent, agent, nil /** teamIDs **/, []string{listType}, "desc", orderBy, closedFilter, 1 /** page **/, 2 /** pageSize **/)
+				rows, err := m.GetConversations(agent, agent, nil /** teamIDs **/, []string{listType}, "desc", orderBy, closedFilter, 0 /** statusID **/, 1 /** page **/, 2 /** pageSize **/)
 				wantTotal := 16
 				if listType == models.AllConversations {
 					wantTotal = 64
@@ -1188,7 +1188,7 @@ func TestConversationListPaginationBeforeDetails(t *testing.T) {
 		}
 	}
 	for _, orderBy := range []string{"conversations.id; SELECT 1", "missing.column"} {
-		if _, _, err := m.makeConversationsListQuery(agent, agent, nil /** teamIDs **/, []string{models.AllConversations}, m.q.GetConversations, "desc", orderBy, 1 /** page **/, 2 /** pageSize **/, closedFilter); err == nil {
+		if _, _, err := m.makeConversationsListQuery(agent, agent, nil /** teamIDs **/, []string{models.AllConversations}, m.q.GetConversations, "desc", orderBy, 0 /** statusID **/, 1 /** page **/, 2 /** pageSize **/, closedFilter); err == nil {
 			t.Fatalf("invalid ordering accepted: %s", orderBy)
 		}
 	}
@@ -1202,7 +1202,7 @@ func TestConversationListPaginationBeforeDetails(t *testing.T) {
 	}
 	for _, listType := range []string{models.AllConversations, models.AssignedConversations, models.MentionedConversations, models.UnassignedConversations, models.TeamUnassignedConversations, models.TeamAllConversations} {
 		t.Run(listType+" plan", func(t *testing.T) {
-			query, args, err := m.makeConversationsListQuery(agent, agent, []int{team}, []string{listType}, m.q.GetConversations, "desc", "", 1 /** page **/, 2 /** pageSize **/, closedFilter)
+			query, args, err := m.makeConversationsListQuery(agent, agent, []int{team}, []string{listType}, m.q.GetConversations, "desc", "", 0 /** statusID **/, 1 /** page **/, 2 /** pageSize **/, closedFilter)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1279,7 +1279,7 @@ func TestConversationListPaginationBeforeDetails(t *testing.T) {
 		{"overlapping view", []string{models.AssignedConversations, models.MentionedConversations}, []string{"4"}},
 	} {
 		t.Run("rare status "+tt.name, func(t *testing.T) {
-			rows, err := m.GetViewConversationsList(agent, agent, []int{team}, tt.lists, "desc", "", rareFilter, 1 /** page **/, 25 /** pageSize **/)
+			rows, err := m.GetViewConversationsList(agent, agent, []int{team}, tt.lists, "desc", "", rareFilter, 0 /** statusID **/, 1 /** page **/, 25 /** pageSize **/)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1303,7 +1303,7 @@ func TestConversationListPaginationBeforeDetails(t *testing.T) {
 		]},
 		{"model":"inboxes","field":"channel","operator":"equals","value":"email"}
 	]}`, tags[0], tags[0])
-	rows, err = m.GetViewConversationsList(agent, agent, []int{team}, []string{models.AllConversations}, "desc", "", viewFilter, 1 /** page **/, 25 /** pageSize **/)
+	rows, err = m.GetViewConversationsList(agent, agent, []int{team}, []string{models.AllConversations}, "desc", "", viewFilter, 0 /** statusID **/, 1 /** page **/, 25 /** pageSize **/)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ import { EMITTER_EVENTS } from '../constants/emitterEvents'
 import { adminNavItems, reportsNavItems } from '../constants/navigation'
 import { filterNavItems } from '../utils/nav-permissions'
 import api from '../api'
-import { useStorage } from '@vueuse/core'
+import { useDebounceFn, useStorage } from '@vueuse/core'
 
 export const useUserStore = defineStore('user', () => {
   const user = ref({
@@ -31,6 +31,7 @@ export const useUserStore = defineStore('user', () => {
   const email = computed(() => user.value.email)
   const teams = computed(() => user.value.teams || [])
   const undoSendSeconds = computed(() => user.value.preferences?.undo_send_seconds ?? 0)
+  const listDisplay = computed(() => user.value.preferences?.conversation_list ?? {})
 
   const getFullName = computed(() => {
     const first = user.value.first_name ?? ''
@@ -115,6 +116,24 @@ export const useUserStore = defineStore('user', () => {
     user.value.preferences = response.data.data
   }
 
+  // The save waits, because toggling and resizing change the display many times in a row.
+  const setListDisplay = (display) => {
+    // The whole display is saved, so a change before the saved one arrives would replace it with defaults.
+    if (!userID.value) return
+    user.value.preferences = { ...user.value.preferences, conversation_list: display }
+    saveListDisplay()
+  }
+  const saveListDisplay = useDebounceFn(async () => {
+    try {
+      await api.updateCurrentUserPreferences({ conversation_list: listDisplay.value })
+    } catch (error) {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        variant: 'destructive',
+        description: handleHTTPError(error).message
+      })
+    }
+  }, 500)
+
   const hasAdminRole = computed(() => {
     return hasRole('Admin')
   })
@@ -134,6 +153,7 @@ export const useUserStore = defineStore('user', () => {
     email,
     teams,
     undoSendSeconds,
+    listDisplay,
     permissions,
     roles,
     getFullName,
@@ -146,6 +166,7 @@ export const useUserStore = defineStore('user', () => {
     setAvatar,
     updateUserAvailability,
     updatePreferences,
+    setListDisplay,
     can
   }
 })

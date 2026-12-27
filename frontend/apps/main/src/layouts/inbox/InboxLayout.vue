@@ -9,10 +9,12 @@
     <!-- Conversation List Panel -->
     <ResizablePanel
       v-if="!isMobile"
+      v-show="showsList"
+      ref="listPanelRef"
       :order="1"
-      :default-size="panelSizes[0]"
+      :default-size="listSize"
       :min-size="listMinSize"
-      :max-size="45"
+      :max-size="isTable ? 75 : 45"
       class="min-w-0 overflow-hidden rounded-xl border border-border bg-background"
     >
       <ConversationList />
@@ -20,6 +22,7 @@
 
     <ResizableHandle
       v-if="!isMobile"
+      v-show="showsList && showsDetail"
       class="w-1 bg-transparent after:w-1 can-hover:hover:after:bg-border"
       :aria-label="$t('globals.terms.conversation', 2)"
     />
@@ -33,9 +36,9 @@
 
     <!-- Conversation Detail Panel -->
     <ResizablePanel
-      v-show="!isMobile || !isListRoute"
+      v-show="showsDetail"
       :order="2"
-      :min-size="isMobile ? 100 : 30"
+      :min-size="isMobile ? 100 : 25"
       class="min-w-0"
     >
       <router-view v-slot="{ Component }">
@@ -48,10 +51,11 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useElementSize, useStorage } from '@vueuse/core'
 import ConversationList from '@/features/conversation/list/ConversationList.vue'
+import { useConversationListDisplay } from '@/features/conversation/list/useConversationListDisplay'
 import { useIsMobile } from '@shared-ui/composables'
 import {
   ResizablePanelGroup,
@@ -64,7 +68,9 @@ defineOptions({ name: 'InboxLayout' })
 const route = useRoute()
 const isMobile = useIsMobile()
 const isSearchRoute = computed(() => route.name === 'search')
+const { isTable, opensFullWidth } = useConversationListDisplay()
 const panelGroupRef = ref(null)
+const listPanelRef = ref(null)
 const { width: panelGroupWidth } = useElementSize(panelGroupRef)
 const listMinSize = computed(() =>
   panelGroupWidth.value > 0 ? Math.min(45, (240 / panelGroupWidth.value) * 100) : 20
@@ -73,10 +79,27 @@ const listMinSize = computed(() =>
 // Every detail route is its list route's name plus `-conversation`.
 const isListRoute = computed(() => !String(route.name).endsWith('-conversation'))
 
+// The detail panel stays mounted while hidden, because the inbox view inside it loads the list.
+const showsDetail = computed(() => {
+  if (isMobile.value || isTable.value) return !isListRoute.value
+  return true
+})
+const showsList = computed(() => isListRoute.value || !opensFullWidth.value)
+
 // [conversationList, conversationDetail]
 const panelSizes = useStorage('inboxPanelSizes', [25, 75])
+const tablePanelSizes = useStorage('inboxTableSizes', [50, 50])
+const listSize = computed(() => (isTable.value ? tablePanelSizes.value[0] : panelSizes.value[0]))
 
 const onLayoutChange = (sizes) => {
-  if (sizes.length === 2) panelSizes.value = sizes
+  if (sizes.length !== 2) return
+  if (isTable.value) tablePanelSizes.value = sizes
+  else panelSizes.value = sizes
 }
+
+// Runs before the panel's new size limits apply, so the size is read first and set after them.
+watch(isTable, () => {
+  const size = listSize.value
+  requestAnimationFrame(() => listPanelRef.value?.resize(size))
+})
 </script>

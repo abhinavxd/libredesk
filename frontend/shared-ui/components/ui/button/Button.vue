@@ -22,7 +22,9 @@ const props = defineProps({
     :disabled="isLoading || disabled"
     :aria-busy="isLoading || undefined"
   >
-    <span class="contents" :class="{ invisible: isLoading }"><slot /></span>
+    <!-- The styles go to the first element here, which must be the link itself. -->
+    <slot v-if="asChild" />
+    <span v-else class="contents" :class="{ invisible: isLoading }"><slot /></span>
     <span
       v-if="isLoading"
       class="absolute inset-0 flex items-center justify-center pointer-events-none"

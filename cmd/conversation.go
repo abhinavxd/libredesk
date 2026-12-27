@@ -11,6 +11,7 @@ import (
 	"time"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/authz"
 	"github.com/abhinavxd/libredesk/internal/automation/models"
 	"github.com/abhinavxd/libredesk/internal/conversation"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
@@ -86,13 +87,18 @@ type whatsAppOpenConversationResponse struct {
 func handleGetAllConversations(r *fastglue.Request) error {
 	var (
 		app     = r.Context.(*App)
-		user    = r.RequestCtx.UserValue("user").(amodels.User)
+		auser   = r.RequestCtx.UserValue("user").(amodels.User)
 		order   = string(r.RequestCtx.QueryArgs().Peek("order"))
 		orderBy = string(r.RequestCtx.QueryArgs().Peek("order_by"))
 		filters = string(r.RequestCtx.QueryArgs().Peek("filters"))
 		total   = 0
 	)
 	page, pageSize := getPagination(r)
+
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 
 	conversations, err := app.conversation.GetAllConversationsList(user.ID, order, orderBy, filters, page, pageSize)
 	if err != nil {
@@ -102,6 +108,8 @@ func handleGetAllConversations(r *fastglue.Request) error {
 	if len(conversations) > 0 {
 		total = conversations[0].Total
 	}
+
+	hideUnreadableDetails(user, conversations)
 
 	return r.SendEnvelope(envelope.PageResults{
 		Results:    conversations,
@@ -116,13 +124,19 @@ func handleGetAllConversations(r *fastglue.Request) error {
 func handleGetAssignedConversations(r *fastglue.Request) error {
 	var (
 		app     = r.Context.(*App)
-		user    = r.RequestCtx.UserValue("user").(amodels.User)
+		auser   = r.RequestCtx.UserValue("user").(amodels.User)
 		order   = string(r.RequestCtx.QueryArgs().Peek("order"))
 		orderBy = string(r.RequestCtx.QueryArgs().Peek("order_by"))
 		filters = string(r.RequestCtx.QueryArgs().Peek("filters"))
 		total   = 0
 	)
 	page, pageSize := getPagination(r)
+
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	conversations, err := app.conversation.GetAssignedConversationsList(user.ID, user.ID, order, orderBy, filters, page, pageSize)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
@@ -130,6 +144,8 @@ func handleGetAssignedConversations(r *fastglue.Request) error {
 	if len(conversations) > 0 {
 		total = conversations[0].Total
 	}
+
+	hideUnreadableDetails(user, conversations)
 
 	return r.SendEnvelope(envelope.PageResults{
 		Results:    conversations,
@@ -144,13 +160,18 @@ func handleGetAssignedConversations(r *fastglue.Request) error {
 func handleGetUnassignedConversations(r *fastglue.Request) error {
 	var (
 		app     = r.Context.(*App)
-		user    = r.RequestCtx.UserValue("user").(amodels.User)
+		auser   = r.RequestCtx.UserValue("user").(amodels.User)
 		order   = string(r.RequestCtx.QueryArgs().Peek("order"))
 		orderBy = string(r.RequestCtx.QueryArgs().Peek("order_by"))
 		filters = string(r.RequestCtx.QueryArgs().Peek("filters"))
 		total   = 0
 	)
 	page, pageSize := getPagination(r)
+
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 
 	conversations, err := app.conversation.GetUnassignedConversationsList(user.ID, order, orderBy, filters, page, pageSize)
 	if err != nil {
@@ -159,6 +180,8 @@ func handleGetUnassignedConversations(r *fastglue.Request) error {
 	if len(conversations) > 0 {
 		total = conversations[0].Total
 	}
+
+	hideUnreadableDetails(user, conversations)
 
 	return r.SendEnvelope(envelope.PageResults{
 		Results:    conversations,
@@ -173,13 +196,18 @@ func handleGetUnassignedConversations(r *fastglue.Request) error {
 func handleGetMentionedConversations(r *fastglue.Request) error {
 	var (
 		app     = r.Context.(*App)
-		user    = r.RequestCtx.UserValue("user").(amodels.User)
+		auser   = r.RequestCtx.UserValue("user").(amodels.User)
 		order   = string(r.RequestCtx.QueryArgs().Peek("order"))
 		orderBy = string(r.RequestCtx.QueryArgs().Peek("order_by"))
 		filters = string(r.RequestCtx.QueryArgs().Peek("filters"))
 		total   = 0
 	)
 	page, pageSize := getPagination(r)
+
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 
 	conversations, err := app.conversation.GetMentionedConversationsList(user.ID, order, orderBy, filters, page, pageSize)
 	if err != nil {
@@ -188,6 +216,8 @@ func handleGetMentionedConversations(r *fastglue.Request) error {
 	if len(conversations) > 0 {
 		total = conversations[0].Total
 	}
+
+	hideUnreadableDetails(user, conversations)
 
 	return r.SendEnvelope(envelope.PageResults{
 		Results:    conversations,
@@ -204,6 +234,7 @@ func handleGetViewConversations(r *fastglue.Request) error {
 		app       = r.Context.(*App)
 		auser     = r.RequestCtx.UserValue("user").(amodels.User)
 		viewID, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+		statusID  = r.RequestCtx.QueryArgs().GetUintOrZero("status_id")
 		order     = string(r.RequestCtx.QueryArgs().Peek("order"))
 		orderBy   = string(r.RequestCtx.QueryArgs().Peek("order_by"))
 		total     = 0
@@ -234,7 +265,7 @@ func handleGetViewConversations(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("status.deniedPermission"), nil, envelope.PermissionError)
 	}
 
-	conversations, err := app.conversation.GetViewConversationsList(user.ID, user.ID, user.Teams.IDs(), lists, order, orderBy, string(view.Filters), page, pageSize)
+	conversations, err := app.conversation.GetViewConversationsList(user.ID, user.ID, user.Teams.IDs(), lists, order, orderBy, string(view.Filters), statusID, page, pageSize)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -345,6 +376,11 @@ func handleGetTeamUnassignedConversations(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("conversation.notMemberOfTeam"), nil))
 	}
 
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	conversations, err := app.conversation.GetTeamUnassignedConversationsList(auser.ID, teamID, order, orderBy, filters, page, pageSize)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
@@ -352,6 +388,8 @@ func handleGetTeamUnassignedConversations(r *fastglue.Request) error {
 	if len(conversations) > 0 {
 		total = conversations[0].Total
 	}
+
+	hideUnreadableDetails(user, conversations)
 
 	return r.SendEnvelope(envelope.PageResults{
 		Results:    conversations,
@@ -829,6 +867,16 @@ func enforceConversationAccess(app *App, uuid string, user umodels.User) (*cmode
 		return nil, envelope.NewError(envelope.PermissionError, "Permission denied", nil)
 	}
 	return &conversation, nil
+}
+
+// hideUnreadableDetails removes tags and attributes from listed conversations the agent has no access to open.
+func hideUnreadableDetails(user umodels.User, conversations []cmodels.ConversationListItem) {
+	for i := range conversations {
+		c := &conversations[i]
+		if !authz.CanReadAssignment(user, c.AssignedUserID, c.AssignedTeamID) {
+			c.Tags, c.CustomAttributes, c.Contact.CustomAttributes = nil, nil, nil
+		}
+	}
 }
 
 // handleRemoveUserAssignee removes the user assigned to a conversation.

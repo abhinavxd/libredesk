@@ -19,6 +19,9 @@ vi.mock('@main/stores/conversation', () => ({
     messages: { loading: false }
   })
 }))
+vi.mock('@main/features/conversation/list/useConversationListDisplay', () => ({
+  useConversationListDisplay: () => ({ isTable: ref(false) })
+}))
 vi.mock('@main/features/conversation/Conversation.vue', () => ({
   default: { props: ['detailsOpen'], setup: () => () => h('div') }
 }))

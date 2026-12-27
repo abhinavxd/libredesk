@@ -108,11 +108,39 @@ type ChannelIdentity struct {
 type Preferences struct {
 	// 0 sends replies immediately.
 	UndoSendSeconds int `json:"undo_send_seconds"`
+	// Fields left out of ConversationList use the frontend's defaults.
+	ConversationList ConversationListDisplay `json:"conversation_list,omitzero"`
 }
 
 // PreferencesUpdate holds the preferences to change, nil fields keep their saved value.
 type PreferencesUpdate struct {
-	UndoSendSeconds *int `json:"undo_send_seconds,omitempty"`
+	UndoSendSeconds  *int                     `json:"undo_send_seconds,omitempty"`
+	ConversationList *ConversationListDisplay `json:"conversation_list,omitempty"`
+}
+
+type ConversationListDisplay struct {
+	Layout    string `json:"layout,omitempty"`
+	CardStyle string `json:"card_style,omitempty"`
+	// Card is the agent's own card, shown when CardStyle is custom and kept while a template is picked.
+	Card     *ListCard    `json:"card,omitempty"`
+	OpenChat string       `json:"open_chat,omitempty"`
+	Compact  bool         `json:"compact,omitempty"`
+	Columns  []ListColumn `json:"columns,omitzero"`
+}
+
+type ListCard struct {
+	// Top fields show next to the contact name, and Bottom fields under the message.
+	Top          []string `json:"top"`
+	Bottom       []string `json:"bottom"`
+	Compact      bool     `json:"compact"`
+	HideSubject  bool     `json:"hide_subject"`
+	Picture      string   `json:"picture"`
+	HideAssignee bool     `json:"hide_assignee"`
+}
+
+type ListColumn struct {
+	Key   string `json:"key"`
+	Width int    `json:"width,omitempty"`
 }
 
 type ChannelIdentities []ChannelIdentity

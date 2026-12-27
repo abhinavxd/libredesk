@@ -3,12 +3,12 @@
     <!-- Header -->
     <div class="flex items-center justify-between px-3 py-2.5 border-b border-border">
       <h3 class="ui-heading">{{ t('globals.terms.notification', 2) }}</h3>
-      <div class="flex items-center gap-1">
+      <div class="flex items-center gap-1 max-lg:-my-2.5 max-lg:-mr-3">
         <Button
           v-if="notificationStore.unreadCount > 0"
           variant="ghost"
           size="sm"
-          class="h-6 px-1.5"
+          class="h-6 px-1.5 max-lg:size-11"
           :title="t('globals.messages.markAllAsRead')"
           :aria-label="t('globals.messages.markAllAsRead')"
           @click="handleMarkAllAsRead"
@@ -19,12 +19,22 @@
           v-if="notificationStore.notifications.length > 0"
           variant="ghost"
           size="sm"
-          class="h-6 px-1.5"
+          class="h-6 px-1.5 max-lg:size-11"
           :title="t('globals.messages.deleteAll')"
           :aria-label="t('globals.messages.deleteAll')"
           @click="handleDeleteAll"
         >
           <Trash2 class="h-3.5 w-3.5" />
+        </Button>
+        <Button variant="ghost" size="sm" class="h-6 px-1.5 max-lg:size-11" as-child>
+          <router-link
+            :to="{ name: 'account-notifications' }"
+            :title="t('notification.settings')"
+            :aria-label="t('notification.settings')"
+            @click="emit('close')"
+          >
+            <Settings class="h-3.5 w-3.5" />
+          </router-link>
         </Button>
       </div>
     </div>
@@ -119,17 +129,6 @@
         </Button>
       </div>
     </div>
-
-    <div class="flex justify-end border-t border-border p-1">
-      <router-link
-        :to="{ name: 'account-notifications' }"
-        :class="buttonVariants({ variant: 'ghost', size: 'sm' })"
-        @click="emit('close')"
-      >
-        <Settings aria-hidden="true" />
-        <span>{{ t('notification.settings') }}</span>
-      </router-link>
-    </div>
   </div>
 </template>
 
@@ -151,7 +150,7 @@ import {
   AlertTriangle,
   AlertCircle
 } from 'lucide-vue-next'
-import { Button, buttonVariants } from '@shared-ui/components/ui/button'
+import { Button } from '@shared-ui/components/ui/button'
 import { Skeleton } from '@shared-ui/components/ui/skeleton'
 import { useNotificationStore } from '@main/stores/notification'
 import { getRelativeTime } from '@shared-ui/utils/datetime.js'

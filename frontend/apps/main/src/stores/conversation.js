@@ -140,13 +140,14 @@ export const useConversationStore = defineStore('conversation', () => {
   })
 
   function toggleSelect (uuid, shiftKey = false) {
-    const next = new Set(selectedUUIDs.value)
-
     const list = conversationsList.value
     // The last clicked row can leave the list, and then there is no range to select.
     const lastIdx = list.findIndex(c => c.uuid === lastClickedUUID)
     const curIdx = list.findIndex(c => c.uuid === uuid)
-    if (shiftKey && lastClickedUUID !== uuid && lastIdx !== -1 && curIdx !== -1) {
+    // An open conversation can be missing from the list, and bulk actions would change it unseen.
+    if (curIdx === -1) return
+    const next = new Set(selectedUUIDs.value)
+    if (shiftKey && lastClickedUUID !== uuid && lastIdx !== -1) {
       const start = Math.min(lastIdx, curIdx)
       const end = Math.max(lastIdx, curIdx)
       for (let i = start; i <= end; i++) {
@@ -293,8 +294,8 @@ export const useConversationStore = defineStore('conversation', () => {
 
   function setListStatus (status, fetch = true) {
     conversations.status = status
-    // Views clear the status, so only a real selection updates the remembered one.
-    if (status) {
+    // Only a single status picked outside views is remembered. All, and a pick in a view, end when the agent leaves the list.
+    if (status && !router.currentRoute.value.params.viewID) {
       persistedListStatus.value = status
     }
     if (fetch) {
@@ -376,12 +377,18 @@ export const useConversationStore = defineStore('conversation', () => {
     return matched === null ? !conv.left_view : matched
   }
 
+  const currentView = computed(() => {
+    if (conversations.listType !== CONVERSATION_LIST_TYPE.VIEW) return undefined
+    return [...viewStore.views, ...sharedViewStore.sharedViewList].find(v => v.id === Number(conversations.viewID))
+  })
+
+  const statusID = (name) => statuses.value.find(s => s.name === name)?.id
+
   // Checks only the fields that agents change directly. A status, priority or view that is not loaded here never fails.
   function failsView (conv) {
-    if (conversations.listType !== CONVERSATION_LIST_TYPE.VIEW) return false
-    const view = [...viewStore.views, ...sharedViewStore.sharedViewList].find(v => v.id === Number(conversations.viewID))
-    return failsFilters(view?.filters, {
-      status_id: statuses.value.find(s => s.name === conv.status)?.id,
+    return failsFilters(currentView.value?.filters, {
+      // A picked status takes the place of the view's own, and the list checks it separately.
+      status_id: conversations.status ? undefined : statusID(conv.status),
       // Live updates change the priority name and leave the row's priority_id as it was.
       priority_id: conv.priority ? priorities.value.find(p => p.name === conv.priority)?.id : conv.priority,
       assigned_user_id: conv.assigned_user_id,
@@ -451,17 +458,11 @@ export const useConversationStore = defineStore('conversation', () => {
     return conversation.data?.contact.first_name + ' ' + conversation.data?.contact.last_name
   })
 
-  function getContactFullName (uuid) {
-    if (conversations?.data) {
-      const conv = conversations.data.find(conv => conv.uuid === uuid)
-      return conv ? `${conv.contact.first_name} ${conv.contact.last_name}` : ''
-    }
-  }
-
   const current = computed(() => {
     return conversation.data || {}
   })
 
+  // The last conversation stays loaded after it is closed, so the route decides.
   const isConversationOpen = computed(() => {
     return Boolean(conversation.data?.uuid) && isViewingConversation(conversation.data.uuid)
   })
@@ -768,8 +769,9 @@ export const useConversationStore = defineStore('conversation', () => {
     conversations.listType = listType
     if (teamID) conversations.teamID = teamID
     if (viewID) conversations.viewID = viewID
+    // An empty status lists every status, so the filter of the last one goes too.
+    filters = filters.filter(f => f.model !== 'conversation_statuses')
     if (conversations.status) {
-      filters = filters.filter(f => f.model !== 'conversation_statuses')
       filters.push({
         model: 'conversation_statuses',
         field: 'name',
@@ -796,7 +798,7 @@ export const useConversationStore = defineStore('conversation', () => {
       }
     } finally {
       if (guard) {
-        if (isStale()) guard.cancel()
+        if (isStale()) guard.drop()
         else guard.release()
       }
       if (!isStale()) {
@@ -846,7 +848,8 @@ export const useConversationStore = defineStore('conversation', () => {
           page: page,
           page_size: CONV_LIST_PAGE_SIZE,
           order_by: sortFieldMap[conversations.sortField].model + "." + sortFieldMap[conversations.sortField].field,
-          order: sortFieldMap[conversations.sortField].order
+          order: sortFieldMap[conversations.sortField].order,
+          status_id: statusID(conversations.status)
         })
       case CONVERSATION_LIST_TYPE.MENTIONED:
         return await api.getMentionedConversations({
@@ -864,7 +867,7 @@ export const useConversationStore = defineStore('conversation', () => {
   function trimListToCurrentPage () {
     const maxLen = conversations.page * CONV_LIST_PAGE_SIZE
     if (conversations.data.length > maxLen) {
-      conversations.data.splice(maxLen)
+      conversations.data.splice(maxLen).forEach(c => selectedUUIDs.value.delete(c.uuid))
     }
   }
 
@@ -1240,6 +1243,8 @@ export const useConversationStore = defineStore('conversation', () => {
       if (existing.left_view) selectedUUIDs.value.delete(uuid)
     }
     const isListed = isInCurrentList(existing)
+    // Bulk actions run on every selected row, so a row that left the list must not stay selected.
+    if (wasListed && !isListed) selectedUUIDs.value.delete(uuid)
     if (wasListed !== isListed) {
       conversations.total = Math.max(0, conversations.total + (isListed ? 1 : -1))
     }
@@ -1288,6 +1293,7 @@ export const useConversationStore = defineStore('conversation', () => {
     conversations.hasMore = false
     conversations.total = 0
     contextSeq++
+    api.abortConversationLists()
     pendingNotificationUUIDs.clear()
     clearSelection()
   }
@@ -1469,7 +1475,6 @@ export const useConversationStore = defineStore('conversation', () => {
     handleConvPush,
     mergeContactUpdate,
     addNewConversation,
-    getContactFullName,
     fetchNextMessages,
     fetchNextConversations,
     mergeMessageUpdate,
@@ -1504,6 +1509,7 @@ export const useConversationStore = defineStore('conversation', () => {
     getListSortField,
     sortFieldI18nKeys,
     getListStatus,
+    currentView,
     statuses,
     priorities,
     priorityOptions,

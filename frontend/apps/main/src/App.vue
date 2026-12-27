@@ -300,8 +300,9 @@ const refreshViews = async (data) => {
     else conversationStore.fetchSidebarCounts({ force: true })
     const openID = route.params.viewID
     // If the open view was edited its filters may have changed, refetch.
-    if (openID && viewStore.views.some((v) => String(v.id) === String(openID))) {
+    if (openID && String(data.id) === String(openID)) {
       // Reset list and fetch conversations.
+      conversationStore.setListStatus('', false)
       conversationStore.resetConversations()
       conversationStore.fetchConversationsList(true, CONVERSATION_LIST_TYPE.VIEW, 0, [], openID)
     }

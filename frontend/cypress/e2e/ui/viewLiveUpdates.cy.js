@@ -103,7 +103,7 @@ describe('Conversations leaving a view', () => {
     cy.get(ROWS).should(($rows) => {
       expect(listedUUIDs($rows).sort(), 'listed conversations').to.deep.eq([...uuids].sort())
     })
-    cy.get('button > .contents > span.tabular-nums').should('have.text', String(uuids.length))
+    cy.get('button > .contents span.tabular-nums').should('have.text', String(uuids.length))
   }
 
   const expectServerReturns = (viewID, uuids) =>

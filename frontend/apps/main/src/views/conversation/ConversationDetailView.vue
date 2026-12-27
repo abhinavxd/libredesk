@@ -74,6 +74,7 @@ import { useElementSize, useMediaQuery, useStorage } from '@vueuse/core'
 import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
+import { useConversationListDisplay } from '@main/features/conversation/list/useConversationListDisplay'
 import Conversation from '@main/features/conversation/Conversation.vue'
 import ConversationSideBar from '@main/features/conversation/sidebar/ConversationSideBar.vue'
 import { Sheet, SheetContent, SheetTitle } from '@shared-ui/components/ui/sheet'
@@ -85,11 +86,14 @@ const props = defineProps({
 
 const conversationStore = useConversationStore()
 const emitter = useEmitter()
+const { isTable } = useConversationListDisplay()
 const compactViewport = useMediaQuery('(max-width: 1279px)')
 const detailContainerRef = ref(null)
 const { width: panelGroupWidth } = useElementSize(detailContainerRef)
+// The table takes half the page, so the contact details move to a drawer sooner and the chat stays readable.
+const drawerBelow = computed(() => (isTable.value ? 760 : 640))
 const useDetailsDrawer = computed(
-  () => compactViewport.value || (panelGroupWidth.value > 0 && panelGroupWidth.value < 640)
+  () => compactViewport.value || (panelGroupWidth.value > 0 && panelGroupWidth.value < drawerBelow.value)
 )
 const sidebarPanelRef = ref(null)
 const sidebarOpen = useStorage('conversationSidebarOpen', true)

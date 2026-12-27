@@ -38,7 +38,9 @@ const fetchForCurrentRoute = () => {
 
   // List already loaded: soft-refresh in place. A full fetch resets the list first and blanks it.
   if (storeHasCurrentList()) {
-    conversationStore.refreshConversationList()
+    // Coming back to a view shows it as saved again.
+    if (viewID.value && conversationStore.getListStatus) conversationStore.setListStatus('')
+    else conversationStore.refreshConversationList()
     return
   }
 
@@ -48,7 +50,8 @@ const fetchForCurrentRoute = () => {
     return
   }
 
-  if (!conversationStore.getListStatus) {
+  // A status picked in a view stays with the view.
+  if (!conversationStore.getListStatus || conversationStore.conversations.listType === CONVERSATION_LIST_TYPE.VIEW) {
     conversationStore.setListStatus(CONVERSATION_DEFAULT_STATUSES.OPEN, false)
   }
   if (type.value) {
