@@ -60,13 +60,14 @@ describe('Conversations leaving a view', () => {
 
   const change = (uuid, { status, priority, agent, team, tags }) => {
     const url = `/api/v1/conversations/${uuid}`
+    // Changing the team removes the assigned agent, so the team goes first.
+    if (team) cy.api('PUT', `${url}/assignee/team`, { assignee_id: teams[team] })
     if (agent !== undefined) {
       if (agent) cy.api('PUT', `${url}/assignee/user`, { assignee_id: agents[agent] })
       else cy.api('PUT', `${url}/assignee/user/remove`)
     }
-    if (team) cy.api('PUT', `${url}/assignee/team`, { assignee_id: teams[team] })
-    if (priority) cy.api('PUT', `${url}/priority`, { priority })
     if (status) cy.api('PUT', `${url}/status`, { status })
+    if (priority) cy.api('PUT', `${url}/priority`, { priority })
     if (tags) cy.api('POST', `${url}/tags`, { tags })
   }
 
@@ -233,7 +234,7 @@ describe('Conversations leaving a view', () => {
     ).then((viewID) => {
       expectListed([leaving, edited, untouched])
 
-      // Only one of these still has the tag. The priority change shows that both updates arrived.
+      // Only one of these still has the tag. The priority changes last, so seeing it means the status update arrived too.
       for (const uuid of [edited, leaving]) {
         change(uuid, { status: 'Resolved', priority: 'Low' })
         row(uuid).find('[aria-label*="Low"]').should('exist')
