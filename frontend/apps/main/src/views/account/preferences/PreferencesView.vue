@@ -4,8 +4,8 @@
 
     <div class="flex items-center justify-between gap-4 rounded-md border border-border px-4 py-3">
       <div class="space-y-1">
-        <Label for="undo-send" class="font-normal">{{ t('account.undoSend') }}</Label>
-        <p class="text-xs text-muted-foreground">{{ t('account.undoSendDescription') }}</p>
+        <Label for="undo-send" class="font-normal">{{ t('account.emailSendDelay') }}</Label>
+        <p class="text-xs text-muted-foreground">{{ t('account.emailSendDelayDescription') }}</p>
       </div>
       <Select
         :modelValue="String(userStore.undoSendSeconds)"
