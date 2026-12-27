@@ -9,7 +9,7 @@
       </div>
       <Select
         :modelValue="String(userStore.undoSendSeconds)"
-        :disabled="isSaving"
+        :disabled="isSaving || !userStore.userID"
         @update:modelValue="saveUndoSend"
       >
         <SelectTrigger id="undo-send" class="w-24 shrink-0">

@@ -88,9 +88,12 @@
           :uploadedFiles="mediaFiles"
           v-model:htmlContent="htmlContent"
           v-model:textContent="textContent"
-          v-model:to="to"
-          v-model:cc="cc"
-          v-model:bcc="bcc"
+          :to="to"
+          @update:to="editRecipient('to', $event)"
+          :cc="cc"
+          @update:cc="editRecipient('cc', $event)"
+          :bcc="bcc"
+          @update:bcc="editRecipient('bcc', $event)"
           :sendFrom="sendFrom"
           @update:sendFrom="pickSender"
           v-model:emailErrors="emailErrors"
@@ -162,9 +165,12 @@
         :uploadedFiles="mediaFiles"
         v-model:htmlContent="htmlContent"
         v-model:textContent="textContent"
-        v-model:to="to"
-        v-model:cc="cc"
-        v-model:bcc="bcc"
+        :to="to"
+        @update:to="editRecipient('to', $event)"
+        :cc="cc"
+        @update:cc="editRecipient('cc', $event)"
+        :bcc="bcc"
+        @update:bcc="editRecipient('bcc', $event)"
         :sendFrom="sendFrom"
         @update:sendFrom="pickSender"
         v-model:emailErrors="emailErrors"
@@ -203,6 +209,7 @@ import api from '@main/api'
 import { useI18n } from 'vue-i18n'
 import { useConversationStore } from '@main/stores/conversation'
 import { useInboxStore } from '@main/stores/inbox'
+import { useMacroStore } from '@main/stores/macro'
 import { useNotificationStore } from '@main/stores/notification'
 import {
   AlertDialog,
@@ -230,6 +237,7 @@ const { t } = useI18n()
 const conversationStore = useConversationStore()
 const notificationStore = useNotificationStore()
 const inboxStore = useInboxStore()
+const macroStore = useMacroStore()
 const emitter = useEmitter()
 const userStore = useUserStore()
 const heldReplyStore = useHeldReplyStore()
@@ -324,6 +332,13 @@ watch(
     if (uuid !== currentConversationUUID.value || messageType.value !== initialType) return
     messageType.value = resolveAllowedDraftType(uuid)
   },
+  { immediate: true }
+)
+
+// Lives here because a minimized composer has no editor mounted.
+watch(
+  messageType,
+  (type) => macroStore.setCurrentView(type === 'private_note' ? 'adding_private_note' : 'replying'),
   { immediate: true }
 )
 
@@ -665,7 +680,9 @@ const processSend = async (
       isWhatsAppReply && mediaFiles.value.length
         ? buildWhatsAppReplyParts(savedContent, mediaFiles.value)
         : [{ content: savedContent, attachments: [...mediaFiles.value] }]
-    const recipients = { to: to.value, cc: cc.value, bcc: bcc.value, from: sendFrom.value }
+    const sentFrom = sendFrom.value
+    // Adding the pending message clears these edits.
+    const editedRecipients = conversationStore.getUnsentRecipients(convUUID)
 
     tempUUIDs = parts.map((part, i) =>
       conversationStore.addPendingMessage(
@@ -686,7 +703,7 @@ const processSend = async (
       saveDraft()
       const result = await heldReplyStore.hold(convUUID, undoSeconds)
       if (result !== HOLD_RESULT.SEND) {
-        conversationStore.keepUnsentRecipients(convUUID, recipients)
+        conversationStore.restoreUnsentRecipients(convUUID, editedRecipients)
         tempUUIDs.forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
         heldReplyStore.release(convUUID)
         await nextTick()
@@ -724,7 +741,7 @@ const processSend = async (
           bcc: parsedBCC,
           to: parsedTo,
           echo_id: isPrivate ? '' : tempUUIDs[i],
-          send_from: isPrivate ? '' : recipients.from
+          send_from: isPrivate ? '' : sentFrom
         })
 
         for (const file of part.attachments) sentIDs.add(file.id)
@@ -735,7 +752,7 @@ const processSend = async (
         hasMessageSendingErrored = true
         // Drop the bubbles for everything still unsent. Parts already accepted stay in the timeline.
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
-        if (!isPrivate) conversationStore.keepUnsentRecipients(convUUID, recipients)
+        if (!isPrivate) conversationStore.restoreUnsentRecipients(convUUID, editedRecipients)
         // Releasing a held reply brings its draft back.
         if (!isHeldReply) {
           finishSend(convUUID, sentType, {
@@ -806,6 +823,8 @@ watch(
 const pickSender = (value) => {
   sendFrom.value = value
   senderPickedFor.value = currentConversationUUID.value
+  const unsent = conversationStore.getUnsentRecipients(fieldsUUID)
+  conversationStore.keepUnsentRecipients(fieldsUUID, { ...unsent, from: value })
 }
 
 // Keep the agent's own sender pick while it is still allowed, since currentFrom changes whenever a new message arrives.
@@ -840,6 +859,17 @@ watch(
 let fieldsUUID = ''
 
 // Fills the recipient fields. What the agent put in them wins over the defaults until the reply is sent.
+const fillRecipients = () => {
+  fieldsUUID = conversationStore.recipientsUUID
+  const unsent = conversationStore.getUnsentRecipients(fieldsUUID)
+  to.value = unsent?.to ?? conversationStore.currentTo.join(', ')
+  cc.value = unsent?.cc ?? conversationStore.currentCC.join(', ')
+  bcc.value = unsent?.bcc ?? conversationStore.currentBCC.join(', ')
+  showCc.value = cc.value.length > 0
+  showBcc.value = bcc.value.length > 0
+  if (conversationStore.currentFromOptions.includes(unsent?.from)) pickSender(unsent.from)
+}
+
 watch(
   [
     () => conversationStore.currentTo,
@@ -847,27 +877,27 @@ watch(
     () => conversationStore.currentBCC,
     () => heldReplyStore.isHeld(currentConversationUUID.value)
   ],
-  ([newTo, newCC, newBCC]) => {
-    fieldsUUID = conversationStore.recipientsUUID
-    const unsent = conversationStore.getUnsentRecipients(fieldsUUID)
-    to.value = unsent ? unsent.to : newTo.join(', ')
-    cc.value = unsent ? unsent.cc : newCC.join(', ')
-    bcc.value = unsent ? unsent.bcc : newBCC.join(', ')
-    showCc.value = cc.value.length > 0
-    showBcc.value = bcc.value.length > 0
-    if (conversationStore.currentFromOptions.includes(unsent?.from)) pickSender(unsent.from)
-  },
+  fillRecipients,
   { immediate: true }
 )
 
-// Edits must survive a new message and opening another conversation.
-watch([to, cc, bcc, sendFrom], ([newTo, newCC, newBCC, from]) => {
-  const isEdited =
-    newTo !== conversationStore.currentTo.join(', ') ||
-    newCC !== conversationStore.currentCC.join(', ') ||
-    newBCC !== conversationStore.currentBCC.join(', ')
-  if (isEdited || conversationStore.getUnsentRecipients(fieldsUUID)) {
-    conversationStore.keepUnsentRecipients(fieldsUUID, { to: newTo, cc: newCC, bcc: newBCC, from })
+// Keeps only what the agent changed. To and CC stay together because a new message can move an address between them.
+const editRecipient = (field, value) => {
+  const fields = { to, cc, bcc }
+  const defaults = {
+    to: conversationStore.currentTo.join(', '),
+    cc: conversationStore.currentCC.join(', '),
+    bcc: conversationStore.currentBCC.join(', ')
   }
-})
+  fields[field].value = value
+  const group = field === 'bcc' ? ['bcc'] : ['to', 'cc']
+  const isEdited = group.some((name) => fields[name].value !== defaults[name])
+  const unsent = { ...conversationStore.getUnsentRecipients(fieldsUUID) }
+  for (const name of group) {
+    if (!isEdited) delete unsent[name]
+    // An untouched blank field may still be waiting for its messages to load.
+    else if (name === field || fields[name].value) unsent[name] = fields[name].value
+  }
+  conversationStore.keepUnsentRecipients(fieldsUUID, unsent)
+}
 </script>

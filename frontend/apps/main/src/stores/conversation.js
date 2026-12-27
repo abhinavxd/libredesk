@@ -33,7 +33,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const currentCC = ref([])
   const currentFrom = ref('')
   const currentFromOptions = ref([])
-  // Recipient fields the agent has edited, kept until the next send.
+  // Recipients and sender the agent has changed, kept until the next send.
   const unsentRecipients = new Map()
   let recipientsSource = ''
   const macros = ref({})
@@ -43,6 +43,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const selectedDraftType = ref(new Map())
   let resolveDraftsReady
   const draftsReady = new Promise((resolve) => { resolveDraftsReady = resolve })
+  const areDraftsLoaded = ref(false)
   const userStore = useUserStore()
   const usersStore = useUsersStore()
   const notificationStore = useNotificationStore()
@@ -523,6 +524,13 @@ export const useConversationStore = defineStore('conversation', () => {
 
   const keepUnsentRecipients = (uuid, recipients) => unsentRecipients.set(uuid, recipients)
   const getUnsentRecipients = (uuid) => unsentRecipients.get(uuid)
+  // Brings back the edits of a reply that was not sent. Edits made after Send win over them.
+  const restoreUnsentRecipients = (uuid, edited) => {
+    if (!edited) return
+    unsentRecipients.set(uuid, { ...edited, ...unsentRecipients.get(uuid) })
+    // A new array makes the open composer fill its fields again.
+    if (recipientsUUID.value === uuid) currentTo.value = [...currentTo.value]
+  }
 
   function resetTypingState () {
     conversation.isTyping = false
@@ -1371,6 +1379,7 @@ export const useConversationStore = defineStore('conversation', () => {
         description: handleHTTPError(e).message
       })
     } finally {
+      areDraftsLoaded.value = true
       resolveDraftsReady()
     }
   }
@@ -1453,6 +1462,7 @@ export const useConversationStore = defineStore('conversation', () => {
     currentFromOptions,
     keepUnsentRecipients,
     getUnsentRecipients,
+    restoreUnsentRecipients,
     isConversationInList,
     addPendingNotification,
     mergeConversationUpdate,
@@ -1506,6 +1516,7 @@ export const useConversationStore = defineStore('conversation', () => {
     draftSessions,
     queueDraftSync,
     draftsReady,
+    areDraftsLoaded,
     fetchAllDrafts,
     getDraft,
     setDraft,

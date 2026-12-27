@@ -418,7 +418,7 @@ describe('Reply composer', () => {
       cy.get('@captureSend.all').should('have.length', 0)
     })
 
-    it('keeps a macro out of the previous conversation when drafts load late', () => {
+    it('allows a macro only after drafts load and keeps it in its own conversation', () => {
       const name = `Composer text macro ${stamp}`
       cy.api('POST', '/api/v1/macros', {
         name, message_content: '<p>Macro text</p>', visibility: 'all', visible_when: ['replying'], actions: []
@@ -433,12 +433,43 @@ describe('Reply composer', () => {
       cy.contains('[data-message-uuid]', second.message).should('be.visible')
       press({ key: 'm', code: 'KeyM', ctrlKey: true })
       cy.get('[cmdk-input-wrapper] input').type(name)
-      cy.contains('[role="option"]', name).click()
+      cy.contains('[role="option"]', name).should('have.attr', 'data-disabled')
       waitUntilHeld(drafts)
       finish(drafts)
       cy.wait('@drafts')
+      cy.contains('[role="option"]', name).should('not.have.attr', 'data-disabled')
+      cy.contains('[role="option"]', name).click()
+      editor().should('have.text', 'Macro text')
       switchTo(first)
       editor().should('have.text', '')
+    })
+
+    it('drops a private note macro that loads after switching to Reply', () => {
+      const name = `Composer note macro ${stamp}`
+      const content = {}
+      cy.api('POST', '/api/v1/macros', {
+        name, message_content: '<p>Internal text</p>', visibility: 'all',
+        visible_when: ['adding_private_note'], actions: []
+      }).then(({ body }) => {
+        macroIds.push(body.data.id)
+        cy.intercept('GET', `**/api/v1/macros/${body.data.id}`, () =>
+          new Cypress.Promise((resolve) => { content.finish = resolve })
+        ).as('macroContent')
+      })
+      open(first)
+      messageTab('Private note').click()
+      messageTab('Private note').should('have.attr', 'aria-selected', 'true')
+      press({ key: 'm', code: 'KeyM', ctrlKey: true })
+      cy.get('[cmdk-input-wrapper] input').type(name)
+      cy.contains('[role="option"]', name).click()
+      waitUntilHeld(content)
+      cy.get('[cmdk-input-wrapper] input').type('{esc}')
+      cy.get('[cmdk-input-wrapper]').should('not.exist')
+      messageTab('Reply').click()
+      finish(content)
+      cy.wait('@macroContent')
+      editor().type('Public reply')
+      editor().should('have.text', 'Public reply')
     })
 
     it('keeps the actions of a macro picked during a send', () => {

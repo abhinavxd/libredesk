@@ -249,7 +249,6 @@ import ReplyBoxMenuBar from '@/features/conversation/ReplyBoxMenuBar.vue'
 import { useI18n } from 'vue-i18n'
 import { validateEmail } from '@shared-ui/utils/string'
 import { isMac } from '@shared-ui/utils/keyboard'
-import { useMacroStore } from '@main/stores/macro'
 import api from '@main/api'
 import {
   createLatestConversationSuggestionFetcher,
@@ -269,7 +268,6 @@ const showBcc = defineModel('showBcc', { default: false })
 const emailErrors = defineModel('emailErrors', { default: () => [] })
 const htmlContent = defineModel('htmlContent', { default: '' })
 const textContent = defineModel('textContent', { default: '' })
-const macroStore = useMacroStore()
 
 // Get suggestions for the mention dropdown
 const fetchSuggestions = async (query) => {
@@ -501,19 +499,6 @@ const handleEmojiSelect = (emoji) => {
   // Force reactivity so the user can select the same emoji multiple times
   nextTick(() => (insertContent.value = emoji))
 }
-
-// Watch and update macro view based on message type this filters our macros.
-watch(
-  messageType,
-  (newType) => {
-    if (newType === 'reply') {
-      macroStore.setCurrentView('replying')
-    } else if (newType === 'private_note') {
-      macroStore.setCurrentView('adding_private_note')
-    }
-  },
-  { immediate: true }
-)
 
 watch(
   [

@@ -250,6 +250,33 @@ describe('Undo send', () => {
     })
   }
 
+  it('keeps a BCC typed during a send that then fails', () => {
+    setUndo(0)
+    cy.intercept('POST', messages, { ...failure, delay: 3000 }).as('failedSend')
+    open(first)
+    addRecipients('bcc', 'old@example.com')
+    editor().type('Try again')
+    send()
+    checkFields({ cc: '', bcc: '' })
+    addRecipients('bcc', 'new@example.com')
+    cy.wait('@failedSend')
+    editor().should('have.text', 'Try again')
+    checkFields({ cc: '', bcc: 'new@example.com' })
+  })
+
+  it('puts recipients back when the server does not answer', () => {
+    setUndo(0)
+    // The browser gives up after 10 seconds, right after the pending bubble is removed.
+    cy.intercept('POST', messages, { ...failure, delay: 12000 })
+    open(first)
+    addRecipients('cc', 'boss@example.com')
+    editor().type('Try again')
+    send()
+    editor().should('have.text', '')
+    cy.contains('.tiptap.ProseMirror', 'Try again', { timeout: 15000 }).should('be.visible')
+    checkFields({ cc: 'boss@example.com', bcc: '' })
+  })
+
   it('sends private notes immediately and keeps Undo when another popup closes', () => {
     setUndo(20)
     cy.intercept('POST', messages, (req) => req.reply(req.body.private ? failure : { body: { data: null } })).as('send')
@@ -265,5 +292,23 @@ describe('Undo send', () => {
     cy.contains('[data-sonner-toast]', 'Mail server is down').should('be.visible')
     cy.contains('[data-sonner-toast]', 'Mail server is down', { timeout: 12000 }).should('not.exist')
     popup().should('be.visible')
+  })
+
+  // Runs last because it changes the default CC of the conversation.
+  it('keeps an edited BCC and follows a new CC in the thread after undo', () => {
+    const update = `Adding a colleague ${stamp}`
+    setUndo(20)
+    open(second)
+    addRecipients('bcc', 'secret@example.com')
+    editor().type('Not yet')
+    send()
+    undo()
+    editor().should('have.text', 'Not yet')
+    cy.api('POST', `/api/v1/conversations/${second.uuid}/messages`, {
+      sender_type: 'agent', private: false, message: `<p>${update}</p>`,
+      attachments: [], mentions: [], to: [second.email], cc: ['colleague@example.com'], bcc: []
+    })
+    cy.contains('[data-message-uuid]', update).should('be.visible')
+    checkFields({ cc: 'colleague@example.com', bcc: 'secret@example.com' })
   })
 })

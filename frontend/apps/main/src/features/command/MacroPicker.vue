@@ -8,6 +8,7 @@
             v-for="macro in macros"
             :key="macro.value"
             :value="itemValue(macro)"
+            :disabled="isDraftLoading"
             @select="onSelect($event, macro)"
             class="cursor-pointer"
           >
@@ -122,6 +123,7 @@ const highlightedMacro = computed(() => {
 const search = () => macroStore.searchMacros(props.searchTerm.trim())
 const searchDebounced = useDebounceFn(search, 300)
 watch(() => props.searchTerm, searchDebounced)
+watch(() => macroStore.currentView, search)
 search()
 
 const failedContentIDs = ref(new Set())
@@ -164,6 +166,11 @@ const ACTION_LABEL_KEYS = {
   remove_tags: 'actions.removeTags'
 }
 
+// A saved draft would replace a macro picked before the drafts load.
+const isDraftLoading = computed(
+  () => props.macroContext === MACRO_CONTEXT.REPLY && !conversationStore.areDraftsLoaded
+)
+
 const actionLabel = (action) => {
   const values = action.display_value.length > 0 ? action.display_value : action.value
   return `${t(ACTION_LABEL_KEYS[action.type])}: ${values.join(', ')}`
@@ -172,6 +179,7 @@ const actionLabel = (action) => {
 const onSelect = async (event, macro) => {
   event.preventDefault()
   const uuid = conversationStore.current?.uuid
+  const view = macroStore.currentView
   let messageContent = ''
   if (macro.has_message_content) {
     try {
@@ -184,8 +192,11 @@ const onSelect = async (event, macro) => {
       return
     }
   }
-  // The agent can open another conversation while the macro loads.
-  if (props.macroContext === MACRO_CONTEXT.REPLY && conversationStore.current?.uuid !== uuid) {
+  // The agent can open another conversation or message type while the macro loads.
+  if (
+    macroStore.currentView !== view ||
+    (props.macroContext === MACRO_CONTEXT.REPLY && conversationStore.current?.uuid !== uuid)
+  ) {
     emit('applied')
     return
   }
