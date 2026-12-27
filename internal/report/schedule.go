@@ -11,6 +11,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/report/models"
+	smodels "github.com/abhinavxd/libredesk/internal/setting/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/lib/pq"
 )
@@ -29,6 +30,7 @@ type userStore interface {
 
 type settingsStore interface {
 	GetAppTimezone() string
+	GetEmailNotification() (smodels.EmailNotification, error)
 }
 
 type templateRenderer interface {
@@ -71,8 +73,8 @@ func (m *Manager) SaveSchedule(ctx context.Context, id int, schedule models.Sche
 		len(schedule.RecipientIDs) == 0 || len(schedule.RecipientIDs) > maxRecipients {
 		return report, invalid
 	}
-	if !m.emailEnabled {
-		return report, envelope.NewError(envelope.InputError, m.i18n.T("report.emailDisabled"), nil)
+	if err := m.checkEmail(); err != nil {
+		return report, err
 	}
 	var (
 		denied     []string
@@ -136,8 +138,8 @@ func (m *Manager) SendReport(ctx context.Context, id int, withSummary bool, user
 	if err != nil {
 		return err
 	}
-	if !m.emailEnabled {
-		return envelope.NewError(envelope.InputError, m.i18n.T("report.emailDisabled"), nil)
+	if err := m.checkEmail(); err != nil {
+		return err
 	}
 	return m.send(ctx, report, []umodels.User{user}, time.Now(), withSummary)
 }
@@ -177,8 +179,8 @@ func (m *Manager) sendDue(ctx context.Context) {
 func (m *Manager) sendSchedule(ctx context.Context, schedule models.Schedule, at time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	if !m.emailEnabled {
-		return errors.New(m.i18n.T("report.emailDisabled"))
+	if err := m.checkEmail(); err != nil {
+		return err
 	}
 	var reports []models.SavedReport
 	if err := m.db.SelectContext(ctx, &reports, m.q.GetScheduledReport, schedule.ReportID); err != nil {
@@ -270,6 +272,18 @@ func summaryPoints(summary string) []string {
 		}
 	}
 	return points
+}
+
+// checkEmail returns an error while email notifications are turned off.
+func (m *Manager) checkEmail() error {
+	email, err := m.settings.GetEmailNotification()
+	if err != nil {
+		return err
+	}
+	if !email.Enabled {
+		return envelope.NewError(envelope.InputError, m.i18n.T("report.emailDisabled"), nil)
+	}
+	return nil
 }
 
 // canReceive reports whether an agent can see the report's numbers.

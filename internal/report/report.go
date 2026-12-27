@@ -36,12 +36,11 @@ type Manager struct {
 	// slots caps the report queries running at once across all requests, so reports leave the database free for agents' work.
 	slots chan struct{}
 
-	users        userStore
-	settings     settingsStore
-	template     templateRenderer
-	mailer       mailer
-	summarizer   summarizer
-	emailEnabled bool
+	users      userStore
+	settings   settingsStore
+	template   templateRenderer
+	mailer     mailer
+	summarizer summarizer
 
 	// answers holds the AI answers being written, by chat.
 	answers   map[int]*answer
@@ -55,12 +54,11 @@ type Opts struct {
 	I18n *i18n.I18n
 
 	// These send scheduled reports.
-	Users        userStore
-	Settings     settingsStore
-	Template     templateRenderer
-	Mailer       mailer
-	Summarizer   summarizer
-	EmailEnabled bool
+	Users      userStore
+	Settings   settingsStore
+	Template   templateRenderer
+	Mailer     mailer
+	Summarizer summarizer
 }
 
 // queries contains prepared SQL queries.
@@ -126,18 +124,17 @@ func New(opts Opts) (*Manager, error) {
 		return nil, err
 	}
 	return &Manager{
-		q:            q,
-		lo:           opts.Lo,
-		i18n:         opts.I18n,
-		db:           opts.DB,
-		slots:        make(chan struct{}, parallelQueries),
-		users:        opts.Users,
-		settings:     opts.Settings,
-		template:     opts.Template,
-		mailer:       opts.Mailer,
-		summarizer:   opts.Summarizer,
-		emailEnabled: opts.EmailEnabled,
-		answers:      map[int]*answer{},
+		q:          q,
+		lo:         opts.Lo,
+		i18n:       opts.I18n,
+		db:         opts.DB,
+		slots:      make(chan struct{}, parallelQueries),
+		users:      opts.Users,
+		settings:   opts.Settings,
+		template:   opts.Template,
+		mailer:     opts.Mailer,
+		summarizer: opts.Summarizer,
+		answers:    map[int]*answer{},
 	}, nil
 }
 

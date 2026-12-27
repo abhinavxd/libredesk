@@ -10,6 +10,7 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/authz/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/report/models"
+	smodels "github.com/abhinavxd/libredesk/internal/setting/models"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -31,6 +32,10 @@ func (s stubUsers) GetAgent(id int, _ string) (umodels.User, error) {
 }
 
 func (stubSettings) GetAppTimezone() string { return "Asia/Kolkata" }
+
+func (stubSettings) GetEmailNotification() (smodels.EmailNotification, error) {
+	return smodels.EmailNotification{Enabled: true}, nil
+}
 
 func TestOverviewDatesUseWorkspaceTimezone(t *testing.T) {
 	db := testutil.NewDB(t, "report_timezone")
@@ -523,7 +528,7 @@ func TestSavedReports(t *testing.T) {
 	admin := agent("Admin", team, amodels.PermReportsManage)
 	lead, otherLead := agent("Lead", team, amodels.PermReportsReadTeam), agent("Other", otherTeam, amodels.PermReportsReadTeam)
 	plain := agent("Plain", team)
-	m, err := New(Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t), Users: users, Settings: stubSettings{}, EmailEnabled: true})
+	m, err := New(Opts{DB: db, Lo: &lo, I18n: testutil.NewI18n(t), Users: users, Settings: stubSettings{}})
 	require.NoError(t, err)
 
 	card := models.Card{Type: models.CardNumbers, Metrics: []string{"created"}}
