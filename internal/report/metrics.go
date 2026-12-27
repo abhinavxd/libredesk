@@ -229,12 +229,23 @@ func (m *Manager) OnlineSince(ctx context.Context) (time.Time, error) {
 	return since[0], nil
 }
 
+// CheckWords refuses a search in customer messages by a person who may not read messages.
+func (m *Manager) CheckWords(q models.Query, user umodels.User) error {
+	if len(q.Words) > 0 && !slices.Contains(user.Permissions, authzmodels.PermMessagesRead) {
+		return envelope.NewError(envelope.PermissionError, m.i18n.T("status.deniedPermission"), nil)
+	}
+	return nil
+}
+
 // Limit returns the query cut to what a person may see. Without access to every report it covers only their own teams.
 func (m *Manager) Limit(q models.Query, user umodels.User) (models.Query, error) {
 	denied := envelope.NewError(envelope.PermissionError, m.i18n.T("status.deniedPermission"), nil)
 	// This breakdown names contacts, including ones whose conversations the person may not open.
 	if q.Group == groupContact && !slices.Contains(user.Permissions, authzmodels.PermContactsReadAll) {
 		return q, denied
+	}
+	if err := m.CheckWords(q, user); err != nil {
+		return q, err
 	}
 	if slices.Contains(user.Permissions, authzmodels.PermReportsManage) {
 		return q, nil

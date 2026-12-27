@@ -58,7 +58,7 @@ func (m *Manager) Describe(q models.Query, r models.Report, lowestFirst bool) st
 		metric := r.Metrics[name]
 		fmt.Fprintf(&b, "- %s (%s): %s", m.i18n.T("report.metric."+name), name, describeStat(name, metric.Stat, q.BusinessHours))
 		if metric.Previous != nil {
-			fmt.Fprintf(&b, "; earlier period: %s%s", describeStat(name, *metric.Previous, q.BusinessHours), describeChange(name, metric.Stat, *metric.Previous))
+			fmt.Fprintf(&b, "; earlier period: %s%s", describeStat(name, *metric.Previous, q.BusinessHours), describeChange(name, metric.Value, metric.Previous.Value))
 		}
 		b.WriteByte('\n')
 	}
@@ -72,7 +72,7 @@ func (m *Manager) Describe(q models.Query, r models.Report, lowestFirst bool) st
 			}
 			points := make([]string, 0, len(series))
 			for i, stat := range series {
-				points = append(points, strings.TrimSuffix(r.Buckets[i], "T00:00")+" "+FormatValue(name, StatValue(stat, statisticMedian), q.BusinessHours))
+				points = append(points, strings.TrimSuffix(r.Buckets[i], "T00:00")+" "+FormatValue(name, StatValue(stat, q.Statistic), q.BusinessHours))
 			}
 			fmt.Fprintf(&b, "- %s: %s\n", name, strings.Join(points, ", "))
 		}
@@ -88,7 +88,7 @@ func (m *Manager) Describe(q models.Query, r models.Report, lowestFirst bool) st
 	}
 	rows := r.Groups
 	if q.Group != groupDuration && q.Group != groupRating {
-		rows = sortByValue(rows, q.Metrics[0], lowestFirst)
+		rows = sortByValue(rows, q.Metrics[0], q.Statistic, lowestFirst)
 	}
 	// A value from a few items would otherwise top every ranking by chance.
 	var main, small []models.Group
@@ -217,12 +217,12 @@ func (m *Manager) describeRows(b *strings.Builder, q models.Query, r models.Repo
 	for _, row := range rows[:min(limit, len(rows))] {
 		cells := []string{row.ID, m.RowLabel(q, row, r.Brackets)}
 		for _, name := range q.Metrics {
-			cell := FormatValue(name, StatValue(row.Values[name], statisticMedian), q.BusinessHours)
+			cell := FormatValue(name, StatValue(row.Values[name], q.Statistic), q.BusinessHours)
 			if count := row.Values[name].Count; count != nil {
 				cell += fmt.Sprintf(" (from %d)", *count)
 			}
 			if row.Previous != nil {
-				cell += describeChange(name, row.Values[name], row.Previous[name])
+				cell += describeChange(name, StatValue(row.Values[name], q.Statistic), StatValue(row.Previous[name], q.Statistic))
 			}
 			cells = append(cells, cell)
 		}
@@ -251,8 +251,8 @@ func describeStat(name string, stat models.Stat, businessHours bool) string {
 }
 
 // describeChange writes the difference from the earlier period, or nothing when they cannot be compared.
-func describeChange(name string, current, previous models.Stat) string {
-	diff, ok := change(name, current.Value, previous.Value)
+func describeChange(name string, current, previous *float64) string {
+	diff, ok := change(name, current, previous)
 	if !ok {
 		return ""
 	}
@@ -314,10 +314,10 @@ func isTime(name string) bool {
 }
 
 // sortByValue orders rows by a metric's value, with rows without one last. Reports order them by how many items they hold.
-func sortByValue(groups []models.Group, name string, lowestFirst bool) []models.Group {
+func sortByValue(groups []models.Group, name, statistic string, lowestFirst bool) []models.Group {
 	sorted := slices.Clone(groups)
 	slices.SortStableFunc(sorted, func(a, b models.Group) int {
-		x, y := StatValue(a.Values[name], statisticMedian), StatValue(b.Values[name], statisticMedian)
+		x, y := StatValue(a.Values[name], statistic), StatValue(b.Values[name], statistic)
 		switch {
 		case x == nil && y == nil:
 			return 0

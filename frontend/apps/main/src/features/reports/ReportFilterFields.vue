@@ -1,5 +1,5 @@
 <template>
-  <div v-for="name in filters" :key="name" role="group" :aria-label="labels[name]" class="space-y-1.5">
+  <div v-for="name in visible" :key="name" role="group" :aria-label="labels[name]" class="space-y-1.5">
     <Label>{{ labels[name] }}</Label>
     <SelectTeamCombobox v-if="name === 'teams' && canReadAll" v-model="values.teams" multiple />
     <SelectAgentCombobox v-else-if="name === 'agents'" v-model="values.agents" multiple include-disabled />
@@ -60,6 +60,11 @@ const userStore = useUserStore()
 
 // Team leads choose from their own teams.
 const canReadAll = computed(() => userStore.can('reports:manage'))
+
+// Searching customer messages needs the permission to read them. Words that are already set stay so they can be removed.
+const visible = computed(() =>
+  props.filters.filter((name) => name !== 'words' || userStore.can('messages:read') || values.value.words.length)
+)
 
 const labels = computed(() =>
   Object.fromEntries(props.filters.map((name) => [name, t(FILTER_LABELS[name], ['channels', 'words'].includes(name) ? 1 : 2)]))

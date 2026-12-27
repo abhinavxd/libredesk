@@ -19,6 +19,8 @@ type Query struct {
 	// At narrows a conversation list to one bucket of the trend, such as 2026-12-24T00:00.
 	At            string
 	BusinessHours bool
+	// Statistic is the value of time metrics that the AI reads, and empty means the median.
+	Statistic string
 
 	// An ID of 0 matches conversations where that field is empty.
 	AgentIDs    []int

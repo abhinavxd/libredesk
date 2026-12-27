@@ -45,6 +45,8 @@ const (
 		"from": {"type": "string", "description": "First day of a custom period, as YYYY-MM-DD."},
 		"to": {"type": "string", "description": "Last day of a custom period, as YYYY-MM-DD. This day is included."}`
 
+	reportStatisticParam = `"statistic": {"type": "string", "enum": ["median", "average", "p90"], "description": "Which value of a time metric to show, where p90 is the 90th percentile. The default is median."}`
+
 	reportPeriodParams = reportDateParams + `,
 		"business_hours": {"type": "boolean", "description": "Count only time inside business hours. Leave out unless asked."},
 		"filters": {
@@ -160,7 +162,8 @@ func (a *reportAsk) tools() []ai.Tool {
 				"metrics": {"type": "array", "items": {"type": "string"}, "description": "Metric keys, at most 8."},
 				"group": {"type": "string", "description": "How to break the numbers down. Leave out for totals and the trend."},
 				"order": {"type": "string", "enum": ["highest", "lowest"], "description": "Which rows come first, by the value of the first metric. Slowest means highest for times. The default is highest."},
-				"bucket": {"type": "string", "enum": ["day", "week", "month"], "description": "Step of the trend. Leave out to pick one that fits the period."},` + reportPeriodParams + `}}`,
+				"bucket": {"type": "string", "enum": ["day", "week", "month"], "description": "Step of the trend. Leave out to pick one that fits the period."},
+				` + reportStatisticParam + `,` + reportPeriodParams + `}}`,
 			run: a.getReport,
 		},
 		{
@@ -195,7 +198,7 @@ func (a *reportAsk) tools() []ai.Tool {
 				"title": {"type": "string", "description": "Short title in the language of the question."},
 				"metrics": {"type": "array", "items": {"type": "string"}},
 				"group": {"type": "string"},
-				"statistic": {"type": "string", "enum": ["median", "average", "p90"], "description": "Which value of a time metric to show, where p90 is the 90th percentile. The default is median."},` + reportPeriodParams + `}}`,
+				` + reportStatisticParam + `,` + reportPeriodParams + `}}`,
 			run: a.showChart,
 		},
 	}

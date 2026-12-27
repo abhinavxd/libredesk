@@ -631,6 +631,7 @@ func TestSavedReports(t *testing.T) {
 			"no team":      {models.Query{}, umodels.User{Permissions: []string{amodels.PermReportsReadTeam}}},
 			"plain agent":  {models.Query{}, plain},
 			"contacts":     {models.Query{Group: "contact"}, admin},
+			"words":        {models.Query{Words: []string{"refund"}}, admin},
 		} {
 			_, err := m.Limit(tc.query, tc.user)
 			require.Error(t, err, name)

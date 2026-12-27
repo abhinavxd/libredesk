@@ -161,7 +161,7 @@ func FilterQuery(filters models.Filters, timezone string, now time.Time) models.
 		return out
 	}
 	q := models.Query{
-		Timezone: timezone, Compare: filters["compare"] != "0", BusinessHours: filters["business_hours"] == "1",
+		Timezone: timezone, Compare: filters["compare"] != "0", BusinessHours: filters["business_hours"] == "1", Statistic: filters["statistic"],
 		AgentIDs: ids("agents"), TeamIDs: ids("teams"), InboxIDs: ids("inboxes"), TagIDs: ids("tags"), PriorityIDs: ids("priorities"),
 		Channels: list("channels"), Words: list("words"),
 	}

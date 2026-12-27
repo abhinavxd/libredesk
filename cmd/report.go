@@ -91,7 +91,14 @@ func handleMyReport(r *fastglue.Request) error {
 		app   = r.Context.(*App)
 		auser = r.RequestCtx.UserValue("user").(amodels.User)
 	)
+	user, err := app.user.GetAgent(auser.ID, "" /** email **/)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	query := reportQuery(r)
+	if err := app.report.CheckWords(query, user); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	query.TeamIDs = nil
 	report, err := app.report.Personal(r.RequestCtx, query, auser.ID)
 	if err != nil {
@@ -109,6 +116,9 @@ func handleMyReportConversations(r *fastglue.Request) error {
 	)
 	user, err := app.user.GetAgent(auser.ID, "" /** email **/)
 	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := app.report.CheckWords(query, user); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	query.AgentIDs, query.TeamIDs = []int{auser.ID}, nil
