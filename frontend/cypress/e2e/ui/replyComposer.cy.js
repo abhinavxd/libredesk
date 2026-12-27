@@ -165,7 +165,27 @@ describe('Reply composer', () => {
       cy.get('[cmdk-input-wrapper] input').should('be.visible').type('{esc}')
       cy.get('[cmdk-input-wrapper] input').should('not.exist')
       press({ key: '/', code: 'Slash', metaKey: true })
-      cy.contains('[role="dialog"]', 'Click outside the text field to use Option shortcuts.').should('be.visible')
+      cy.contains('[role="dialog"]', 'Option shortcuts work outside text fields. Press Esc to leave a reply.').should('be.visible')
+    })
+
+    it('leaves the reply with Esc so Option shortcuts work on a Mac', () => {
+      const hasFocus = (expected) =>
+        editor().should(([target]) => {
+          expect(target.ownerDocument.activeElement === target, 'editor has focus').to.eq(expected)
+        })
+      open(first, onMac)
+      editor().type('Thanks{esc}')
+      hasFocus(false)
+      editor().should('have.text', 'Thanks')
+      press({ key: 'Dead', code: 'KeyN', altKey: true })
+      messageTab('Private note').should('have.attr', 'aria-selected', 'true')
+      editor().type(`@${agentLastName}`)
+      cy.contains('.mention-item', agentName).should('be.visible')
+      editor().type('{esc}')
+      cy.contains('.mention-item', agentName).should('not.be.visible')
+      hasFocus(true)
+      editor().type('{esc}')
+      hasFocus(false)
     })
 
     it('leaves the conversation behind an open dialog alone', () => {

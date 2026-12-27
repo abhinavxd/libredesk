@@ -1,3 +1,4 @@
+import { Extension } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { createLowlight } from 'lowlight'
@@ -141,6 +142,15 @@ const CustomMention = Mention.extend({
   }
 })
 
+// The lowest priority lets an open mention list use Esc to close before the editor loses focus.
+const LeaveOnEscape = Extension.create({
+  name: 'leaveOnEscape',
+  priority: 1,
+  addKeyboardShortcuts() {
+    return { Escape: () => this.editor.commands.blur() }
+  }
+})
+
 const sharedExtensions = ({
   getPlaceholder,
   imageInline = false,
@@ -172,7 +182,8 @@ export function buildConversationExtensions({ getPlaceholder }) {
     CustomTable.configure({ resizable: false }),
     TableRow,
     CustomTableCell,
-    CustomTableHeader
+    CustomTableHeader,
+    LeaveOnEscape
   ]
 }
 

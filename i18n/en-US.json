@@ -1876,7 +1876,7 @@
   "shortcuts.minimizeReplyBox": "Minimize reply box",
   "shortcuts.nextConversation": "Next conversation",
   "shortcuts.openCommandBar": "Open command bar",
-  "shortcuts.optionHint": "Click outside the text field to use Option shortcuts.",
+  "shortcuts.optionHint": "Option shortcuts work outside text fields. Press Esc to leave a reply.",
   "shortcuts.previousConversation": "Previous conversation",
   "shortcuts.replyEditor": "Reply editor",
   "shortcuts.toggleReplyType": "Switch between reply and private note",
