@@ -1,6 +1,7 @@
 package notifier
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -10,10 +11,13 @@ import (
 	"github.com/zerodha/logf"
 )
 
-type emailSettingStub struct{ enabled bool }
+type emailSettingStub struct {
+	enabled bool
+	err     error
+}
 
 func (s *emailSettingStub) GetEmailNotification() (smodels.EmailNotification, error) {
-	return smodels.EmailNotification{Enabled: s.enabled}, nil
+	return smodels.EmailNotification{Enabled: s.enabled}, s.err
 }
 
 func TestEnabledChannelsFollowsEmailSetting(t *testing.T) {
@@ -40,6 +44,15 @@ func TestEnabledChannelsFollowsEmailSetting(t *testing.T) {
 		if !slices.Contains(channels[1], models.NotificationChannelInApp) {
 			t.Fatal("in-app channel must not depend on the email setting")
 		}
+	}
+
+	settings.err = errors.New("settings unavailable")
+	channels, err := manager.EnabledChannels([]int{1}, models.NotificationTypeAssignment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(channels[1]) != len(models.NotificationChannels) {
+		t.Fatalf("channels after a failed settings read = %v, want all", channels[1])
 	}
 }
 

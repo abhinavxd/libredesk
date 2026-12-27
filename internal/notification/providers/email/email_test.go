@@ -2,11 +2,15 @@ package email
 
 import (
 	"bytes"
+	"errors"
+	"net"
 	"testing"
+	"time"
 
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	smodels "github.com/abhinavxd/libredesk/internal/setting/models"
 	"github.com/jhillyerd/enmime/v2"
+	"github.com/knadh/smtppool/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -14,32 +18,57 @@ type settingStub struct{ cfg smodels.EmailNotification }
 
 func (s *settingStub) GetEmailNotification() (smodels.EmailNotification, error) { return s.cfg, nil }
 
-func TestSMTPPoolFollowsSavedSettings(t *testing.T) {
+func TestServerFollowsSavedSettings(t *testing.T) {
 	settings := &settingStub{cfg: smodels.EmailNotification{Host: "old.example.com", Port: 587, MaxConns: 2, EmailAddress: "old@example.com"}}
 	sender := New(settings)
 
-	first, from, err := sender.smtpPool()
+	first, err := sender.acquireServer()
 	require.NoError(t, err)
-	require.Equal(t, "old@example.com", from)
+	require.Equal(t, "old@example.com", first.cfg.EmailAddress)
 
-	same, _, err := sender.smtpPool()
+	same, err := sender.acquireServer()
 	require.NoError(t, err)
 	require.Same(t, first, same, "unchanged settings must keep the open connections")
 
 	settings.cfg.Host = "new.example.com"
 	settings.cfg.EmailAddress = "new@example.com"
-	changed, from, err := sender.smtpPool()
+	changed, err := sender.acquireServer()
 	require.NoError(t, err)
 	require.NotSame(t, first, changed)
-	require.Equal(t, "new@example.com", from)
+	require.Equal(t, "new@example.com", changed.cfg.EmailAddress)
 
 	settings.cfg.AuthProtocol = "unknown"
-	_, _, err = sender.smtpPool()
+	_, err = sender.acquireServer()
 	require.Error(t, err)
 
 	settings.cfg.AuthProtocol = "none"
-	_, _, err = sender.smtpPool()
+	_, err = sender.acquireServer()
 	require.NoError(t, err, "fixing bad settings must work without a restart")
+}
+
+func TestOldServerStaysOpenUntilItsSendsFinish(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	// With nothing listening, an open pool fails to connect and a closed pool returns ErrPoolClosed.
+	require.NoError(t, listener.Close())
+
+	settings := &settingStub{cfg: smodels.EmailNotification{Host: "127.0.0.1", Port: port, TLSType: "none", MaxConns: 1, EmailAddress: "old@example.com"}}
+	sender := New(settings)
+	old, err := sender.acquireServer()
+	require.NoError(t, err)
+
+	settings.cfg.EmailAddress = "new@example.com"
+	_, err = sender.acquireServer()
+	require.NoError(t, err)
+
+	send := func() error {
+		return old.pool.Send(sender.prepareEmail("old@example.com", "Hello", "Hello", []string{"agent@example.com"}, notifier.Message{ContentType: "plain"}))
+	}
+	require.Never(t, func() bool { return errors.Is(send(), smtppool.ErrPoolClosed) }, 200*time.Millisecond, 20*time.Millisecond)
+
+	old.sends.Done()
+	require.Eventually(t, func() bool { return errors.Is(send(), smtppool.ErrPoolClosed) }, 5*time.Second, 20*time.Millisecond)
 }
 
 func TestEmailSubjectWhitespace(t *testing.T) {

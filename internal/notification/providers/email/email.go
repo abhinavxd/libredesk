@@ -17,12 +17,18 @@ type settingStore interface {
 	GetEmailNotification() (smodels.EmailNotification, error)
 }
 
+// smtpServer is an SMTP pool with the settings it was made from and the sends still using it.
+type smtpServer struct {
+	cfg   smodels.EmailNotification
+	pool  *smtppool.Pool
+	sends sync.WaitGroup
+}
+
 // Email implements the MessageSender interface for sending emails.
 type Email struct {
 	settings settingStore
 	mu       sync.Mutex
-	cfg      smodels.EmailNotification
-	pool     *smtppool.Pool
+	server   *smtpServer
 }
 
 // New initializes a new Email sender.
@@ -32,11 +38,12 @@ func New(settings settingStore) *Email {
 
 // Send sends a notification message via email.
 func (e *Email) Send(msg notifier.Message) error {
-	pool, from, err := e.smtpPool()
+	server, err := e.acquireServer()
 	if err != nil {
 		return err
 	}
-	return pool.Send(e.prepareEmail(from, msg.Subject, msg.Content, msg.RecipientEmails, msg))
+	defer server.sends.Done()
+	return server.pool.Send(e.prepareEmail(server.cfg.EmailAddress, msg.Subject, msg.Content, msg.RecipientEmails, msg))
 }
 
 // Name returns the name of the provider.
@@ -44,17 +51,18 @@ func (e *Email) Name() string {
 	return notifier.ProviderEmail
 }
 
-// smtpPool returns the SMTP pool and from address for the saved settings. A new pool is made only when the settings changed.
-func (e *Email) smtpPool() (*smtppool.Pool, string, error) {
+// acquireServer returns the SMTP server for the saved settings, replacing it when they changed. The caller must call sends.Done after sending.
+func (e *Email) acquireServer() (*smtpServer, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	cfg, err := e.settings.GetEmailNotification()
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	if e.pool != nil && cfg == e.cfg {
-		return e.pool, cfg.EmailAddress, nil
+	if e.server != nil && cfg == e.server.cfg {
+		e.server.sends.Add(1)
+		return e.server, nil
 	}
 
 	pools, err := email.NewSmtpPool([]models.SMTPConfig{{
@@ -72,14 +80,18 @@ func (e *Email) smtpPool() (*smtppool.Pool, string, error) {
 		PoolWaitTimeout:   cfg.WaitTimeout,
 	}}, "" /** xoauth2Token **/, false /** useXOAUTH2 **/)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	if e.pool != nil {
-		// Close can wait for an email that is still being sent.
-		go e.pool.Close()
+	if old := e.server; old != nil {
+		// Emails still using the old server must finish first, because closing its pool fails them.
+		go func() {
+			old.sends.Wait()
+			old.pool.Close()
+		}()
 	}
-	e.pool, e.cfg = pools[0], cfg
-	return e.pool, cfg.EmailAddress, nil
+	e.server = &smtpServer{cfg: cfg, pool: pools[0]}
+	e.server.sends.Add(1)
+	return e.server, nil
 }
 
 // prepareEmail prepares the email message with attachments and headers.

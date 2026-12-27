@@ -65,10 +65,9 @@ func (m *PreferenceManager) EnabledChannels(userIDs []int, nType models.Notifica
 	if err := m.q.GetPreferencesType.Select(&rows, pq.Array(userIDs), nType); err != nil {
 		return nil, err
 	}
+	// A failed read must not stop in-app and push, so email stays in and the sender reads the settings again.
 	email, err := m.settings.GetEmailNotification()
-	if err != nil {
-		return nil, err
-	}
+	emailOff := err == nil && !email.Enabled
 
 	stored := make(map[[2]any]bool, len(rows))
 	for _, r := range rows {
@@ -78,7 +77,7 @@ func (m *PreferenceManager) EnabledChannels(userIDs []int, nType models.Notifica
 	enabled := make(map[int][]models.NotificationChannel, len(userIDs))
 	for _, userID := range userIDs {
 		for _, channel := range models.NotificationChannels {
-			if channel == models.NotificationChannelEmail && !email.Enabled {
+			if channel == models.NotificationChannelEmail && emailOff {
 				continue
 			}
 			on, ok := stored[[2]any{userID, channel}]
