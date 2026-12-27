@@ -90,13 +90,15 @@ const closeNew = () => {
 
 watch(
   () => props.card,
-  async (card) => {
+  async (card, _, onCleanup) => {
+    let isCurrent = true
+    onCleanup(() => (isCurrent = false))
     if (!card) return
-    // Saving replaces all cards of a report, so an old list would undo the last addition.
+    // Saving replaces all cards of a report, so a list from an earlier opening would undo the last addition.
     reports.value = []
     try {
       const { data } = await api.getSavedReports()
-      if (props.card === card) reports.value = data.data.filter((report) => report.can_edit)
+      if (isCurrent) reports.value = data.data.filter((report) => report.can_edit)
     } catch (error) {
       showError(error)
     }
