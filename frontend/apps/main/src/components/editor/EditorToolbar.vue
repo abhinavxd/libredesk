@@ -337,7 +337,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import {
   ChevronDown,
   Bold,
@@ -411,6 +411,11 @@ const getCurrentHeadingText = () => {
   return 'P'
 }
 
+// Opening or closing fullscreen replaces the editor, and an unmounted toolbar can no longer report the end.
+onBeforeUnmount(() => {
+  if (isGenerating.value) emit('aiGenerationChange', false)
+})
+
 const complete = async (promptKey) => {
   if (!props.editor || isGenerating.value) return
 
@@ -418,9 +423,11 @@ const complete = async (promptKey) => {
   emit('aiGenerationChange', true)
   const draftKey = props.draftKey
   try {
-    const content = await aiPromptStore.complete(promptKey, props.editor.getHTML())
-    // The agent can open another draft while the rewrite runs.
-    if (content !== null && draftKey === props.draftKey) props.editor.commands.setContent(content, true)
+    const original = props.editor.getHTML()
+    const content = await aiPromptStore.complete(promptKey, original)
+    // The agent can send, edit or open another draft while the rewrite runs.
+    if (content === null || draftKey !== props.draftKey || props.editor.getHTML() !== original) return
+    props.editor.commands.setContent(content, true)
   } finally {
     isGenerating.value = false
     emit('aiGenerationChange', false)

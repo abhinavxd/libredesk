@@ -57,6 +57,14 @@ const attach = (...names) =>
     { force: true }
   )
 
+const pasteImage = () => editor().then(([target]) => {
+  const win = target.ownerDocument.defaultView
+  const clipboardData = new win.DataTransfer()
+  clipboardData.items.add(new win.File(['image'], 'image.png', { type: 'image/png' }))
+  target.dispatchEvent(new win.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+})
+const openFullscreen = () => cy.get('.box button[aria-label="Collapse"]').next('button').click()
+
 // Keeps a request open until finish() is called. Without a response it continues to the server.
 const hold = (path, alias, response) => {
   const held = {}
@@ -180,8 +188,11 @@ describe('Reply composer', () => {
       press({ key: 'c', code: 'KeyC', altKey: true })
       panel().find('input:visible').first().then(([input]) => { keydown(input, altN) })
       messageTab('Reply').should('have.attr', 'aria-selected', 'true')
+      panel().find('header button[aria-label="Expand"]').click()
+      cy.document().then((doc) => { keydown(doc.body, altN) })
       panel().find('header button[aria-label="Collapse"]').first().click()
       panel().should('have.attr', 'data-minimized')
+      messageTab('Reply').should('have.attr', 'aria-selected', 'true')
       panel().find('header button').first().then(([button]) => { keydown(button, altN) })
       messageTab('Private note').should('have.attr', 'aria-selected', 'true')
     })
@@ -252,7 +263,7 @@ describe('Reply composer', () => {
       captureSend()
       open(first)
       waitForRecipient()
-      cy.get('.box button[aria-label="Collapse"]').next('button').click()
+      openFullscreen()
       cy.get('[role="dialog"]').should('be.visible')
       editor().type('Fullscreen reply')
       cy.get('[role="dialog"]').contains('button', /^Send$/).click()
@@ -311,19 +322,45 @@ describe('Reply composer', () => {
       editor().should('have.text', 'Internal note')
     })
 
-    it('drops an AI rewrite that finishes in another conversation', () => {
+    const startRewrite = () => {
       cy.intercept('GET', '**/api/v1/ai/prompts', { body: { data: [{ key: 'friendly', title: 'Make friendly' }] } })
       const rewrite = hold('**/api/v1/ai/completion', 'rewrite', { body: { data: '<p>Rewritten for first</p>' } })
       open(first)
+      waitForRecipient()
       editor().type('Text for first{selectall}')
       cy.contains('button', 'AI').click()
       cy.contains('[role="menuitem"]', 'Make friendly').click()
       waitUntilHeld(rewrite)
+      return rewrite
+    }
+
+    it('drops an AI rewrite that finishes in another conversation', () => {
+      const rewrite = startRewrite()
       switchTo(second)
       finish(rewrite)
       cy.wait('@rewrite')
       cy.get('.ai-generating').should('not.exist')
       editor().should('have.text', '')
+    })
+
+    it('keeps new text when an AI rewrite finishes after sending', () => {
+      captureSend()
+      const rewrite = startRewrite()
+      pressSend()
+      cy.wait('@captureSend')
+      editor().should('have.text', '').type('Newer text')
+      finish(rewrite)
+      cy.wait('@rewrite')
+      cy.get('.ai-generating').should('not.exist')
+      editor().should('have.text', 'Newer text')
+    })
+
+    it('keeps the composer usable when fullscreen opens during an AI rewrite', () => {
+      const rewrite = startRewrite()
+      openFullscreen()
+      cy.get('[role="dialog"] .tiptap').should('have.text', 'Text for first')
+      cy.get('.ai-generating').should('not.exist')
+      finish(rewrite)
     })
 
     it('keeps the private note when a generated reply arrives late', () => {
@@ -401,18 +438,26 @@ describe('Reply composer', () => {
       const upload = hold('**/api/v1/media', 'imageUpload', failure)
       open(first)
       waitForRecipient()
-      editor().type('See image').then(([target]) => {
-        const win = target.ownerDocument.defaultView
-        const clipboardData = new win.DataTransfer()
-        clipboardData.items.add(new win.File(['image'], 'image.png', { type: 'image/png' }))
-        target.dispatchEvent(new win.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
-      })
+      editor().type('See image')
+      pasteImage()
       waitUntilHeld(upload)
       sendButton().should('be.disabled')
       switchTo(second)
       switchTo(first)
       editor().should('contain.text', 'See image')
       sendButton().should('be.enabled')
+      finish(upload)
+    })
+
+    it('can send after opening fullscreen during an image upload', () => {
+      const upload = hold('**/api/v1/media', 'imageUpload', failure)
+      open(first)
+      waitForRecipient()
+      editor().type('See image')
+      pasteImage()
+      waitUntilHeld(upload)
+      openFullscreen()
+      cy.get('[role="dialog"]').contains('button', /^Send$/).should('be.enabled')
       finish(upload)
     })
 

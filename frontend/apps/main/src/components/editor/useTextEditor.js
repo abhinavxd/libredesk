@@ -71,6 +71,8 @@ export function useTextEditor({
     },
     onCreate: ({ editor }) => {
       textContent.value = editor.getText()
+      // A new editor drops unfinished image uploads, and a leftover marker would keep Send disabled.
+      if (hasPendingInlineUpload(htmlContent.value)) htmlContent.value = editor.getHTML()
     },
     onUpdate: ({ editor }) => {
       isInternalUpdate.value = true
