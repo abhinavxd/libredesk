@@ -186,6 +186,7 @@ const onSelect = async (event, macro) => {
   // Applying a macro would replace the text of the reply that is waiting to be sent.
   if (
     props.macroContext === MACRO_CONTEXT.REPLY &&
+    macroStore.currentView !== 'adding_private_note' &&
     heldReplyStore.isHeld(conversationStore.current?.uuid)
   ) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { description: t('replyBox.heldReplyMacro') })

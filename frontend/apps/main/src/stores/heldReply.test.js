@@ -19,7 +19,7 @@ afterEach(() => vi.useRealTimers())
 
 it('sends once the wait is over and stays held until released', async () => {
   const store = useHeldReplyStore()
-  const sent = store.hold('conversation-a', 'Jordan Lee', 5)
+  const sent = store.hold('conversation-a', 5)
 
   await vi.advanceTimersByTimeAsync(5000)
 
@@ -31,8 +31,8 @@ it('sends once the wait is over and stays held until released', async () => {
 
 it('undo cancels only its own reply', async () => {
   const store = useHeldReplyStore()
-  const first = store.hold('conversation-a', 'Jordan Lee', 5)
-  const second = store.hold('conversation-b', 'Sam Rivera', 5)
+  const first = store.hold('conversation-a', 5)
+  const second = store.hold('conversation-b', 5)
 
   toast.mock.calls[0][1].componentProps.onUndo()
 
@@ -41,9 +41,9 @@ it('undo cancels only its own reply', async () => {
   expect(await second).toBe(HOLD_RESULT.SEND)
 })
 
-it('does not send a reply that was paused past its countdown', async () => {
+it('does not send a reply that was paused past its wait', async () => {
   const store = useHeldReplyStore()
-  const held = store.hold('conversation-a', 'Jordan Lee', 5)
+  const held = store.hold('conversation-a', 5)
 
   vi.setSystemTime(Date.now() + 60 * 60 * 1000)
   await vi.advanceTimersByTimeAsync(5000)

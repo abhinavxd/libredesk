@@ -20,7 +20,7 @@ export const useHeldReplyStore = defineStore('heldReply', () => {
   const release = (uuid) => heldUUIDs.value.delete(uuid)
 
   // Resolves to a HOLD_RESULT, the reply stays held until the sender calls release.
-  const hold = (uuid, contactName, seconds) => {
+  const hold = (uuid, seconds) => {
     heldUUIDs.value.add(uuid)
     const sendAt = Date.now() + seconds * 1000
     return new Promise((resolve) => {
@@ -34,10 +34,8 @@ export const useHeldReplyStore = defineStore('heldReply', () => {
       toast(markRaw(UndoSendToast), {
         id: toastID,
         duration: Infinity,
-        classes: { content: 'flex-1 min-w-0' },
+        classes: { content: 'flex-1' },
         componentProps: {
-          contactName,
-          sendAt,
           onUndo: () => {
             clearTimeout(timer)
             toast.dismiss(toastID)

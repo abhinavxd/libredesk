@@ -4,7 +4,7 @@
     data-reply-composer
     class="flex flex-col h-full"
     :class="{ 'max-h-[600px]': !isFullscreen }"
-    :inert="!conversationStore.isConversationOpen"
+    :inert="isHeld || !conversationStore.isConversationOpen"
   >
     <!-- Message type toggle -->
     <div
@@ -345,6 +345,10 @@ const props = defineProps({
   isDraftLoading: {
     type: Boolean,
     required: false,
+    default: false
+  },
+  isHeld: {
+    type: Boolean,
     default: false
   },
   isGenerating: {

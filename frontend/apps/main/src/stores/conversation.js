@@ -33,6 +33,9 @@ export const useConversationStore = defineStore('conversation', () => {
   const currentCC = ref([])
   const currentFrom = ref('')
   const currentFromOptions = ref([])
+  // Recipients of replies that were undone or failed, kept until the reply is sent again or its draft is removed.
+  const unsentRecipients = new Map()
+  let recipientsKey = ''
   const macros = ref({})
   const drafts = ref(new Map())
   const draftSessions = reactive(new Map())
@@ -462,6 +465,16 @@ export const useConversationStore = defineStore('conversation', () => {
     return Boolean(conversation.data?.uuid) && isViewingConversation(conversation.data.uuid)
   })
 
+  // Setting the same recipients again would reset the ones the agent has edited.
+  const setRecipients = (uuid, { to = [], cc = [], bcc = [] } = {}) => {
+    const key = JSON.stringify([uuid, to, cc, bcc])
+    if (key === recipientsKey) return
+    recipientsKey = key
+    currentTo.value = to
+    currentCC.value = cc
+    currentBCC.value = bcc
+  }
+
   watchEffect(async () => {
     const _ = messages.version // eslint-disable-line no-unused-vars
     const conv = conversation.data
@@ -470,9 +483,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
     // Recipients only exist for email conversations.
     if (conv && conv.inbox_channel !== 'email') {
-      currentTo.value = []
-      currentCC.value = []
-      currentBCC.value = []
+      setRecipients(conv.uuid)
       currentFrom.value = ''
       currentFromOptions.value = []
       return
@@ -489,27 +500,32 @@ export const useConversationStore = defineStore('conversation', () => {
     const senders = sendableAddresses(conv.inbox_mail, aliases)
     currentFromOptions.value = senders
 
+    const unsent = unsentRecipients.get(conv.uuid)
+    if (unsent) {
+      currentFrom.value = resolveEmailSender({ meta: { send_from: unsent.from } }, senders)
+      setRecipients(conv.uuid, unsent)
+      return
+    }
+
     // Skip automated messages (auto-replies, CSAT) so the prefill reflects the last human-driven recipients.
     const latestMessage = msgData.getLatestMessage(conv.uuid, ['incoming', 'outgoing'], true, true)
     if (!latestMessage) {
-      currentTo.value = []
-      currentCC.value = []
-      currentBCC.value = []
+      setRecipients(conv.uuid)
       currentFrom.value = senders[0] || ''
       return
     }
 
     const lastSent = msgData.getLatestMessage(conv.uuid, ['outgoing'], true, false)
     currentFrom.value = resolveEmailSender(lastSent || latestMessage, senders)
-    const { to, cc, bcc } = computeRecipientsFromMessage(
+    const recipients = computeRecipientsFromMessage(
       latestMessage,
       conv.contact?.email || '',
       [...receivingAddresses, conv?.inbox_reply_to].filter(Boolean)
     )
-    currentTo.value = to
-    currentCC.value = cc
-    currentBCC.value = bcc
+    setRecipients(conv.uuid, recipients)
   })
+
+  const keepUnsentRecipients = (uuid, recipients) => unsentRecipients.set(uuid, recipients)
 
   function resetTypingState () {
     conversation.isTyping = false
@@ -1124,6 +1140,7 @@ export const useConversationStore = defineStore('conversation', () => {
       })),
       meta
     }
+    if (!isPrivate) unsentRecipients.delete(conversationUUID)
     messages.data.addMessage(conversationUUID, pendingMessage)
     incrementMessageVersion()
     setTimeout(() => {
@@ -1173,8 +1190,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   function removePendingMessage (conversationUUID, tempUUID) {
     messages.data.removeMessage(conversationUUID, tempUUID)
-    // Bumped right away so the reply box can restore edited recipients after they are recalculated.
-    messages.version++
+    incrementMessageVersion()
   }
 
   function addNewConversation (conversation) {
@@ -1372,6 +1388,7 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   function removeDraft (uuid, type) {
+    if (type === 'reply') unsentRecipients.delete(uuid)
     drafts.value.delete(draftMapKey(uuid, type))
     drafts.value = new Map(drafts.value)
   }
@@ -1437,6 +1454,7 @@ export const useConversationStore = defineStore('conversation', () => {
     currentCC,
     currentFrom,
     currentFromOptions,
+    keepUnsentRecipients,
     isConversationInList,
     addPendingNotification,
     mergeConversationUpdate,

@@ -150,7 +150,7 @@
     >
       <ReplyBoxContent
         ref="replyBoxContentRef"
-        :inert="isReplyHeld"
+        :isHeld="isReplyHeld"
         :class="{ 'opacity-50': isReplyHeld }"
         :isFullscreen="false"
         :skipAutofocus="skipReplyAutofocus"
@@ -608,17 +608,6 @@ const processSend = async (
     !isPrivate &&
     conversationStore.current.inbox_channel === 'email' &&
     undoSeconds > 0
-  const savedRecipients = { to: to.value, cc: cc.value, bcc: bcc.value }
-  // Removing the pending message resets the recipients to the ones of the last message.
-  const restoreRecipients = async () => {
-    await nextTick()
-    if (currentConversationUUID.value !== convUUID) return
-    to.value = savedRecipients.to
-    cc.value = savedRecipients.cc
-    bcc.value = savedRecipients.bcc
-    showCc.value = cc.value.length > 0
-    showBcc.value = bcc.value.length > 0
-  }
   // A held reply locks only its own conversation, isSending would block the others too.
   if (!isHeldReply) isSending.value = true
   const sentIDs = new Set()
@@ -670,6 +659,13 @@ const processSend = async (
         ? buildWhatsAppReplyParts(savedContent, mediaFiles.value)
         : [{ content: savedContent, attachments: [...mediaFiles.value] }]
     const savedSendFrom = sendFrom.value
+    const keepRecipients = () =>
+      conversationStore.keepUnsentRecipients(convUUID, {
+        to: parsedTo,
+        cc: parsedCC,
+        bcc: parsedBCC,
+        from: savedSendFrom
+      })
 
     tempUUIDs = parts.map((part, i) =>
       conversationStore.addPendingMessage(
@@ -688,11 +684,12 @@ const processSend = async (
     let stopTrackingRestore = null
     if (isHeldReply) {
       saveDraft()
-      const result = await heldReplyStore.hold(convUUID, contactName, undoSeconds)
+      const result = await heldReplyStore.hold(convUUID, undoSeconds)
       if (result !== HOLD_RESULT.SEND) {
+        keepRecipients()
         tempUUIDs.forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
         heldReplyStore.release(convUUID)
-        await restoreRecipients()
+        await nextTick()
         if (result === HOLD_RESULT.LATE) {
           emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
             variant: 'destructive',
@@ -739,7 +736,9 @@ const processSend = async (
         // Drop the bubbles for everything still unsent. Parts already accepted stay in the timeline.
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
         // A held reply is still in its draft, releasing it brings it back.
-        if (!isHeldReply) {
+        if (isHeldReply) {
+          keepRecipients()
+        } else {
           finishSend(convUUID, sentType, {
             sentIDs, success: false, restoreContent: i === 0 ? savedContent : '', restored
           })
@@ -782,12 +781,8 @@ const processSend = async (
     if (currentConversationUUID.value === convUUID && messageType.value === sentType) emailErrors.value = []
     if (statusToSet) conversationStore.updateStatus(convUUID, statusToSet)
   }
-  if (isHeldReply) {
-    heldReplyStore.release(convUUID)
-    if (hasMessageSendingErrored) restoreRecipients()
-  } else {
-    isSending.value = false
-  }
+  if (isHeldReply) heldReplyStore.release(convUUID)
+  else isSending.value = false
 }
 
 const processSendAndSetStatus = (status) => processSend(false, false, status)
