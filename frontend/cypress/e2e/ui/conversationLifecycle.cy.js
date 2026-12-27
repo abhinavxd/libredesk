@@ -356,7 +356,8 @@ describe('Conversation lifecycle', () => {
       new Cypress.Promise((resolve) => { finishUpload = resolve })
     ).as('upload')
     openConversation()
-    const toggle = () => cy.get('.tiptap.ProseMirror').first().then(([target]) => {
+    // The editor ignores keys while its draft loads.
+    const toggle = () => cy.get('.tiptap.ProseMirror[contenteditable="true"]').first().then(([target]) => {
       keydown(target, { key: 'p', code: 'KeyP', metaKey: true })
     })
     toggle()
@@ -559,6 +560,8 @@ describe('Conversation lifecycle', () => {
     recipientRow(/^CC$/).find('input').should('have.value', ccAddress)
     recipientRow(/^From$/).find('[role="combobox"]').click()
     cy.contains('[role="option"]', sender).trigger('keydown', { key: 'Enter' })
+    // The closing list takes focus back, which would cut off the next typed address.
+    cy.get('[role="option"]').should('not.exist')
     recipientRow(/^To$/).find('input').clear()
     recipientRow(/^To$/).find('input').type(to)
     recipientRow(/^CC$/).find('input').clear()
@@ -750,6 +753,8 @@ describe('Conversation lifecycle', () => {
     openConversation(ccConversationUuid)
     recipientRow(/^From$/).find('[role="combobox"]').click()
     cy.contains('[role="option"]', sender).trigger('keydown', { key: 'Enter' })
+    // The closing list takes focus back, which would cut off the next typed address.
+    cy.get('[role="option"]').should('not.exist')
     recipientRow(/^To$/).find('input').clear()
     recipientRow(/^To$/).find('input').type(`${ccCustomerEmail}, ${extraRecipient}`)
     recipientRow(/^CC$/).find('input').clear()
