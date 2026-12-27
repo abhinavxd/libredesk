@@ -1,6 +1,14 @@
 import { ref, watch, onUnmounted } from 'vue'
 import { useEditor } from '@tiptap/vue-3'
-import { useInlineImageUpload } from '@main/composables/useInlineImageUpload'
+import { hasPendingInlineUpload, useInlineImageUpload } from '@main/composables/useInlineImageUpload'
+import { hasCommandModifier, isMac } from '@shared-ui/utils/keyboard'
+
+// Skip the editor keymap without cancelling native text input or the global shortcut.
+function bypassEditorKeymap(view, event) {
+  if (event.key === '/' && hasCommandModifier(event)) return true
+  if (!isMac || !event.altKey || event.ctrlKey || event.metaKey) return false
+  return event.key === 'Dead' || event.key.length === 1
+}
 
 export function useTextEditor({
   extensions,
@@ -58,6 +66,7 @@ export function useTextEditor({
       conversationReferencesEnabled,
       handlePaste,
       handleDrop,
+      handleDOMEvents: { keydown: bypassEditorKeymap },
       handleKeyDown
     },
     onUpdate: ({ editor }) => {
@@ -73,10 +82,16 @@ export function useTextEditor({
   watch(
     htmlContent,
     (newContent) => {
-      if (!isInternalUpdate.value && editor.value && newContent !== editor.value.getHTML()) {
-        editor.value.commands.setContent(newContent || '', false)
-        textContent.value = editor.value.getText()
+      if (isInternalUpdate.value || !editor.value) return
+      const current = editor.value.getHTML()
+      if (newContent === current) return
+      // Restoring a failed reply must keep the pending image nodes and their in-memory upload IDs.
+      if (hasPendingInlineUpload(current) && newContent?.endsWith(current)) {
+        editor.value.commands.insertContentAt(0, newContent.slice(0, -current.length), { updateSelection: false })
+        return
       }
+      editor.value.commands.setContent(newContent || '', false)
+      textContent.value = editor.value.getText()
     },
     { immediate: true }
   )

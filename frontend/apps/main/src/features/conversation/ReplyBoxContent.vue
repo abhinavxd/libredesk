@@ -1,6 +1,10 @@
 <template>
   <!-- Set fixed width only when not in fullscreen. -->
-  <div class="flex flex-col h-full" :class="{ 'max-h-[600px]': !isFullscreen }">
+  <div
+    class="flex flex-col h-full"
+    :class="{ 'max-h-[600px]': !isFullscreen }"
+    :inert="!conversationStore.isConversationOpen"
+  >
     <!-- Message type toggle -->
     <div
       class="flex items-center justify-between"
@@ -163,7 +167,7 @@
         v-model:htmlContent="htmlContent"
         v-model:textContent="textContent"
         :message-type="messageType"
-        :placeholder="isCramped ? t('globals.terms.typeMessage') : t('editor.hint.full')"
+        :placeholder="isCramped ? t('globals.terms.typeMessage') : t(isMac ? 'editor.hint.fullMac' : 'editor.hint.full')"
         :insertContent="insertContent"
         :autoFocus="false"
         :disabled="isDraftLoading"
@@ -174,9 +178,8 @@
         :getConversationSuggestions="getConversationSuggestions"
         @aiGenerationChange="emit('aiGenerationChange', $event)"
         @send="handleSend"
-        @mentionsChanged="handleMentionsChanged"
         @filesDropped="handleFilesDropped"
-        @toggleMessageType="toggleMessageType"
+        :onToggleMessageType="canToggleMessageType ? toggleMessageType : undefined"
       />
     </div>
 
@@ -243,6 +246,7 @@ import MacroActionsPreview from '@/features/conversation/MacroActionsPreview.vue
 import ReplyBoxMenuBar from '@/features/conversation/ReplyBoxMenuBar.vue'
 import { useI18n } from 'vue-i18n'
 import { validateEmail } from '@shared-ui/utils/string'
+import { isMac } from '@shared-ui/utils/keyboard'
 import { useMacroStore } from '@main/stores/macro'
 import api from '@main/api'
 import {
@@ -263,7 +267,6 @@ const showBcc = defineModel('showBcc', { default: false })
 const emailErrors = defineModel('emailErrors', { default: () => [] })
 const htmlContent = defineModel('htmlContent', { default: '' })
 const textContent = defineModel('textContent', { default: '' })
-const mentions = defineModel('mentions', { default: () => [] })
 const macroStore = useMacroStore()
 
 // Get suggestions for the mention dropdown
@@ -311,17 +314,14 @@ const getConversationSuggestions = async (query) => {
   return messageType.value === messageTypeAtRequest ? suggestions : []
 }
 
-// Handle mentions changed from editor
-const handleMentionsChanged = (newMentions) => {
-  mentions.value = newMentions
-}
-
+const canToggleMessageType = computed(() => props.canSendReply && props.canSendPrivateNote)
 const toggleMessageType = () => {
-  if (props.isGenerating || !props.canSendReply || !props.canSendPrivateNote) return
+  if (props.isGenerating) return
   messageType.value = messageType.value === 'private_note' ? 'reply' : 'private_note'
 }
 
 const props = defineProps({
+  skipAutofocus: Boolean,
   isFullscreen: {
     type: Boolean,
     default: false
@@ -414,6 +414,8 @@ const toggleFullscreen = () => {
 const enableSend = computed(() => {
   const html = htmlContent.value
   return (
+    conversationStore.isConversationOpen &&
+    !props.isSending &&
     !hasPendingInlineUpload(html) &&
     (textContent.value.trim().length > 0 ||
       hasInlineImage(html) ||
@@ -456,7 +458,7 @@ const validateBeforeSend = async () => {
     })
     return false
   }
-  return true
+  return enableSend.value
 }
 
 /**
@@ -507,10 +509,11 @@ watch(
 )
 
 watch(
-  [messageType, () => props.isDraftLoading, () => conversationStore.current?.uuid],
+  [messageType, () => props.isDraftLoading, () => conversationStore.current?.uuid, () => conversationStore.isConversationOpen],
   async () => {
     await nextTick()
-    if (props.isDraftLoading || document.activeElement?.matches('input, textarea')) return
+    if (!conversationStore.isConversationOpen) return
+    if (props.skipAutofocus || props.isDraftLoading || document.activeElement?.matches('input, textarea')) return
     editorRef.value?.focus()
   },
   { immediate: true, flush: 'post' }
@@ -520,5 +523,7 @@ watch(
 const focus = () => {
   editorRef.value?.focus()
 }
-defineExpose({ focus })
+const extractMentions = () => editorRef.value?.extractMentions() || []
+const getHTML = () => editorRef.value?.getHTML()
+defineExpose({ focus, extractMentions, getHTML })
 </script>

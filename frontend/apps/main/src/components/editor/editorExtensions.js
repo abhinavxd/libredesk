@@ -114,9 +114,21 @@ const CustomYoutube = Youtube.extend({
 
 // Carry a 'type' attribute to distinguish agent from team mentions.
 const CustomMention = Mention.extend({
+  // Saved mentions use the recipient type in place of Tiptap's default mention marker.
+  parseHTML() {
+    return ['agent', 'team'].map(type => ({
+      tag: `span.ld-mention[data-type="${type}"][data-id]`,
+      getAttrs: element => /^[1-9]\d*$/.test(element.dataset.id) ? {} : false
+    }))
+  },
   addAttributes() {
+    const attributes = this.parent()
     return {
-      ...this.parent?.(),
+      ...attributes,
+      id: {
+        ...attributes.id,
+        parseHTML: element => Number(element.dataset.id)
+      },
       type: {
         default: null,
         parseHTML: (element) => element.getAttribute('data-type'),

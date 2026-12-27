@@ -7,13 +7,10 @@ export function useInboxNavigation() {
   const isMobile = useIsMobile()
   const conversationStore = useConversationStore()
 
-  const openConversationUUID = () =>
-    !isMobile.value && conversationStore.isConversationOpen
-      ? conversationStore.conversation.data?.uuid
-      : null
+  const lastConversationUUID = () => isMobile.value ? null : conversationStore.current?.uuid
 
   const navigate = (listName, params) => {
-    const uuid = openConversationUUID()
+    const uuid = lastConversationUUID()
     if (uuid) {
       return router.push({ name: `${listName}-conversation`, params: { ...params, uuid } })
     }

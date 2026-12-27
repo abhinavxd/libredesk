@@ -20,10 +20,10 @@ const { isMobile, state, openMobile, setOpenMobile, toggleSidebar } = useSidebar
 
 if (props.collapsible !== 'none') {
   useEventListener('keydown', (event) => {
-    if (shouldIgnoreShortcut(event) || event.repeat || isEditableTarget(event.target)) return;
+    if (shouldIgnoreShortcut(event) || isEditableTarget(event.target)) return;
     if (!hasCommandModifier(event) || event.shiftKey || event.key.toLowerCase() !== SIDEBAR_KEYBOARD_SHORTCUT) return;
     event.preventDefault();
-    toggleSidebar();
+    if (!event.repeat) toggleSidebar();
   });
 }
 

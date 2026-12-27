@@ -32,6 +32,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const currentFromOptions = ref([])
   const macros = ref({})
   const drafts = ref(new Map())
+  const draftSessions = reactive(new Map())
   // In-memory, resets on reload.
   const selectedDraftType = ref(new Map())
   let resolveDraftsReady
@@ -441,7 +442,7 @@ export const useConversationStore = defineStore('conversation', () => {
   })
 
   const isConversationOpen = computed(() => {
-    return Object.keys(conversation.data || {}).length > 0
+    return Boolean(conversation.data?.uuid) && isViewingConversation(conversation.data.uuid)
   })
 
   watchEffect(async () => {
@@ -517,12 +518,14 @@ export const useConversationStore = defineStore('conversation', () => {
     const guard = delayedLoading(conversation, 'loading')
     try {
       const resp = await api.getConversation(uuid)
+      if (!isViewingConversation(uuid)) return
       rememberAssignee(resp.data.data)
       conversation.data = resp.data.data
       resetTypingState()
       subscribeToConversation(uuid)
       cacheConversationData(uuid, conversation.data)
     } catch (error) {
+      if (!isViewingConversation(uuid)) return
       conversation.errorMessage = handleHTTPError(error).message
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
@@ -1297,6 +1300,12 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  // Order draft saves and deletes across composer remounts.
+  let draftSync = Promise.resolve()
+  function queueDraftSync (write) {
+    draftSync = draftSync.then(write, write)
+  }
+
   function draftMapKey (uuid, type) {
     return `${uuid}::${type}`
   }
@@ -1446,6 +1455,8 @@ export const useConversationStore = defineStore('conversation', () => {
     typingByUUID,
     sendTyping,
     drafts,
+    draftSessions,
+    queueDraftSync,
     draftsReady,
     fetchAllDrafts,
     getDraft,

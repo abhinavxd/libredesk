@@ -1,8 +1,9 @@
 <template>
   <Dialog :open="open" @update:open="$emit('update:open', $event)">
-    <DialogContent class="sm:max-w-lg">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>{{ t('navigation.keyboardShortcuts') }}</DialogTitle>
+        <DialogDescription v-if="isMac">{{ t('shortcuts.optionHint') }}</DialogDescription>
       </DialogHeader>
       <div class="mt-2 space-y-6">
         <div v-for="group in groups" :key="group.title" class="space-y-3">
@@ -37,7 +38,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isMac } from '@shared-ui/utils/keyboard'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@shared-ui/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@shared-ui/components/ui/dialog'
 
 defineProps({
   open: {

@@ -7,6 +7,7 @@
   <section
     v-if="dialogOpen"
     role="dialog"
+    :data-minimized="minimized || undefined"
     :aria-label="$t('conversation.newConversation')"
     :class="panelClass"
   >

@@ -53,7 +53,7 @@ const props = defineProps({
   linkedModel: { type: String, default: 'messages' }
 })
 
-const emit = defineEmits(['aiGenerationChange', 'mentionsChanged', 'filesDropped'])
+const emit = defineEmits(['aiGenerationChange', 'filesDropped'])
 
 const linkDialog = ref(null)
 
@@ -107,10 +107,7 @@ const { editor, extractMentions, focus } = useTextEditor({
   getConversationSuggestions: props.getConversationSuggestions,
   conversationReferencesEnabled: () => props.enableConversationReferences,
   handleKeyDown,
-  onUpdate: () => {
-    startTyping()
-    if (props.enableMentions) emit('mentionsChanged', extractMentions())
-  },
+  onUpdate: startTyping,
   onBlur: stopTyping,
   onOtherFiles: (files) => emit('filesDropped', files)
 })
@@ -121,7 +118,8 @@ watch(
   (disabled) => editor.value?.setEditable(!disabled, false)
 )
 
-defineExpose({ focus, extractMentions })
+const getHTML = () => editor.value?.getHTML()
+defineExpose({ focus, extractMentions, getHTML })
 </script>
 
 <style lang="scss" src="./editorStyles.scss"></style>

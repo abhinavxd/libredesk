@@ -1,7 +1,10 @@
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
+const nonTextInputs = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'])
+
 export function isEditableTarget(target) {
-  return target?.isContentEditable || target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA'
+  if (target?.tagName === 'INPUT') return !nonTextInputs.has(target.type)
+  return target?.isContentEditable || target?.tagName === 'TEXTAREA'
 }
 
 // Some input methods send key code 229 before the browser sets isComposing.

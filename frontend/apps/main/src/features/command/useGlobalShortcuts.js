@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { hasCommandModifier, isEditableTarget, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
+import { hasCommandModifier, isEditableTarget, isMac, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -13,7 +13,10 @@ import { MACROS_COMMAND, useCommandPalette } from './useCommandPalette'
 import { SNOOZE_COMMAND } from './providers/useConversationCommands'
 
 const onlyAlt = (event) => event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
-const dialogIsOpen = () => Boolean(document.querySelector(':is([role="dialog"], [role="alertdialog"])[data-state="open"]'))
+// The docked new conversation panel only owns keystrokes inside it.
+const dialogHandlesKey = (event) =>
+  event.target.closest?.('[role="dialog"]:not([data-minimized])') ||
+  document.querySelector(':is([role="dialog"], [role="alertdialog"])[data-state="open"]')
 
 export function useGlobalShortcuts() {
   const route = useRoute()
@@ -25,53 +28,56 @@ export function useGlobalShortcuts() {
   const shortcutsDialog = useKeyboardShortcutsDialog()
   const { canBulkAct } = useBulkActionPermissions()
 
-  const conversationOpen = () => conversationStore.isConversationOpen && conversationStore.current
-
   const openMacros = () => {
     const inNewConversation = palette.macroContext.value === MACRO_CONTEXT.NEW_CONVERSATION
-    if (!inNewConversation && !conversationOpen()) return false
+    if (!inNewConversation && !conversationStore.isConversationOpen) return false
     palette.openPalette({ parent: MACROS_COMMAND })
     return true
   }
 
   const openGroup = (parent, permission) => () => {
-    if (!conversationOpen() || !userStore.can(permission)) return false
+    if (!conversationStore.isConversationOpen || !userStore.can(permission)) return false
     palette.openPalette({ parent })
     return true
   }
 
   const stepConversation = (step) => () => {
-    if (!conversationOpen() || !String(route.name).endsWith('-conversation')) return false
+    if (!String(route.name).endsWith('-conversation')) return false
     const list = conversationStore.conversationsList
     const index = list.findIndex((c) => c.uuid === route.params.uuid)
     if (index === -1) return false
     const next = list[index + step]
     if (!next) return false
-    router.push({ name: route.name, params: { ...route.params, uuid: next.uuid } })
+    // Keep Option+J and Option+K available when stepping through several conversations.
+    router.push({
+      name: route.name,
+      params: { ...route.params, uuid: next.uuid },
+      state: { skipReplyAutofocus: isMac }
+    })
     return true
   }
 
   const setStatus = (status) => () => {
-    if (!conversationOpen() || !userStore.can(perms.CONVERSATIONS_UPDATE_STATUS)) return false
+    if (!conversationStore.isConversationOpen || !userStore.can(perms.CONVERSATIONS_UPDATE_STATUS)) return false
     if (conversationStore.current.status !== status) conversationStore.updateStatus(conversationStore.current.uuid, status)
     return true
   }
 
   const compose = (type, permission) => () => {
-    if (!conversationOpen() || !userStore.can(permission)) return false
+    if (!conversationStore.isConversationOpen || !userStore.can(permission)) return false
     emitter.emit(EMITTER_EVENTS.REPLY_BOX_SET_TYPE, type)
     emitter.emit(EMITTER_EVENTS.REPLY_BOX_FOCUS)
     return true
   }
 
   const toggleComposerMinimize = () => {
-    if (!conversationOpen()) return false
+    if (!conversationStore.isConversationOpen) return false
     emitter.emit(EMITTER_EVENTS.REPLY_BOX_TOGGLE_MINIMIZE)
     return true
   }
 
   const toggleSelectCurrent = () => {
-    if (!conversationOpen() || !canBulkAct.value) return false
+    if (!conversationStore.isConversationOpen || !canBulkAct.value) return false
     conversationStore.toggleSelect(conversationStore.current.uuid, false)
     return true
   }
@@ -114,10 +120,11 @@ export function useGlobalShortcuts() {
       else if (event.shiftKey) handled = false
       else if (key === 'k') handled = (palette.togglePalette(), true)
       else if (key === 'm') handled = openMacros()
-    } else if (onlyAlt(event) && altKeys[event.code] && !dialogIsOpen()) {
-      // In text fields, Option can produce a symbol or start an accent with a dead key.
+    } else if (onlyAlt(event) && altKeys[event.code] && !dialogHandlesKey(event)) {
       if (isEditableTarget(event.target)) {
-        if (event.getModifierState?.('AltGraph') || event.code !== `Key${event.key.toUpperCase()}`) return
+        if (event.key === 'Dead' || event.getModifierState?.('AltGraph')) return
+        // Option produces symbols on Mac. Other layouts can map ordinary Alt shortcuts to non-Latin letters.
+        if (isMac && event.code !== `Key${event.key.toUpperCase()}`) return
       }
       handled = altKeys[event.code]()
     }

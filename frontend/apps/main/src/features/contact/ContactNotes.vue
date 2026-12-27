@@ -42,7 +42,7 @@
             <Button type="button" variant="outline" @click="cancelAddNote">
               {{ $t('globals.messages.cancel') }}
             </Button>
-            <Button type="submit" :disabled="!newNote.trim() || isSaving" :isLoading="isSaving">
+            <Button type="submit" :disabled="!canSaveNote" :isLoading="isSaving">
               {{ $t('contact.saveNote') }}
             </Button>
           </div>
@@ -208,11 +208,12 @@ import {
 } from '@shared-ui/components/ui/alert-dialog'
 import { PlusIcon, MoreVerticalIcon, TrashIcon, ClockIcon } from 'lucide-vue-next'
 import Editor from '@main/components/editor/ConversationEditor.vue'
+import { hasInlineImage } from '@main/composables/useInlineImageUpload'
 import { useI18n } from 'vue-i18n'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS, CONTACT_ACTIONS } from '@main/constants/emitterEvents.js'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { getInitials } from '@shared-ui/utils/string'
+import { getInitials, getTextFromHTML } from '@shared-ui/utils/string'
 import { useUserStore } from '@main/stores/user'
 import { Letter } from 'vue-letter'
 import api from '@main/api'
@@ -228,6 +229,9 @@ const isAddingNote = ref(false)
 const newNote = ref('')
 const isLoading = ref(false)
 const isSaving = ref(false)
+const canSaveNote = computed(() =>
+  !isSaving.value && (hasInlineImage(newNote.value) || getTextFromHTML(newNote.value).length > 0)
+)
 const noteToDelete = ref(null)
 const deleteDialogOpen = ref(false)
 const NOTES_LIMIT = 10
@@ -284,7 +288,7 @@ const cancelAddNote = () => {
 
 const addOrUpdateNote = async () => {
   const targetId = props.contactId
-  if (!targetId || isSaving.value) return
+  if (!targetId || !canSaveNote.value) return
   isSaving.value = true
   try {
     await api.createContactNote(targetId, { note: newNote.value })
