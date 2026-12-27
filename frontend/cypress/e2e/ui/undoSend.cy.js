@@ -1,0 +1,221 @@
+const stamp = Date.now()
+const conversations = ['first', 'second'].map((name) => ({
+  name, email: `undo.${name}.${stamp}@example.com`, message: `Undo ${name} question ${stamp}`
+}))
+const [first, second] = conversations
+const messages = '**/conversations/*/messages'
+const failure = {
+  statusCode: 500, body: { status: 'error', message: 'Mail server is down', error_type: 'GeneralException' }
+}
+
+const composer = () => cy.get('[data-reply-composer]')
+const editor = () => cy.get('.tiptap.ProseMirror').first()
+const field = (name) => cy.get(`input[id$="-${name}"]`)
+const send = () => cy.contains('button', /^Send$/).click()
+const popup = () => cy.contains('[data-sonner-toast]', 'Reply sent')
+const undo = () => popup().contains('button', 'Undo').click()
+
+const setUndo = (seconds) =>
+  cy.api('PUT', '/api/v1/agents/me/preferences', { undo_send_seconds: seconds })
+
+const waitForConversation = ({ email, message }) => {
+  cy.contains('[data-message-uuid]', message).should('be.visible')
+  field('to').should('have.value', email)
+}
+const open = (conversation) => {
+  cy.visit(`/inboxes/all/conversation/${conversation.uuid}`)
+  waitForConversation(conversation)
+}
+const switchTo = (conversation) => {
+  cy.get(`a[href$="/conversation/${conversation.uuid}"]`).click()
+  waitForConversation(conversation)
+}
+
+const addRecipients = (name, value) => {
+  cy.contains('button', new RegExp(`^${name.toUpperCase()}$`)).click()
+  field(name).type(value)
+}
+const checkFields = ({ cc, bcc }) => {
+  for (const [name, value] of Object.entries({ cc, bcc })) {
+    if (value) field(name).should('have.value', value)
+    else field(name).should('not.exist')
+  }
+}
+const captureSend = () => cy.intercept('POST', messages, { body: { data: null } }).as('send')
+const checkSent = (recipients) =>
+  cy.wait('@send', { requestTimeout: 15000 }).its('request.body').should('deep.include', recipients)
+
+describe('Undo send', () => {
+  let inboxId
+
+  before(() => {
+    cy.login()
+    cy.api('POST', '/api/v1/inboxes', {
+      name: `Undo Inbox ${stamp}`, channel: 'email', enabled: true,
+      from: `Undo <undo+${stamp}@cypress.test>`,
+      config: {
+        auth_type: 'password',
+        imap: [],
+        smtp: [{
+          host: Cypress.env('SMTP_HOST') || '127.0.0.1', port: Number(Cypress.env('SMTP_PORT') || 1025),
+          auth_protocol: 'none', max_conns: 2, idle_timeout: '5s', pool_wait_timeout: '5s',
+          max_msg_retries: 1, tls_type: 'none'
+        }]
+      }
+    }).then(({ body }) => {
+      inboxId = body.data.id
+      for (const conversation of conversations) {
+        cy.api('POST', '/api/v1/conversations', {
+          inbox_id: inboxId, contact_email: conversation.email, first_name: 'Undo', last_name: conversation.name,
+          subject: `Undo ${conversation.name} ${stamp}`, content: `<p>${conversation.message}</p>`, initiator: 'contact'
+        }).then((res) => { conversation.uuid = res.body.data.uuid })
+      }
+    })
+  })
+
+  after(() => {
+    cy.login()
+    setUndo(0)
+    if (inboxId) cy.api('DELETE', `/api/v1/inboxes/${inboxId}`, null, { failOnStatusCode: false })
+  })
+
+  beforeEach(() => {
+    cy.viewport(1440, 900)
+    cy.login()
+    for (const { uuid } of conversations) {
+      for (const type of ['reply', 'private_note']) {
+        cy.api('DELETE', `/api/v1/conversations/${uuid}/draft?type=${type}`)
+      }
+    }
+  })
+
+  it('saves the chosen wait', () => {
+    setUndo(0)
+    cy.intercept('PUT', '**/agents/me/preferences').as('save')
+    cy.visit('/account/preferences')
+    cy.get('#undo-send').click()
+    cy.contains('[role="option"]', '10s').click()
+    cy.wait('@save').its('request.body').should('deep.eq', { undo_send_seconds: 10 })
+    cy.reload()
+    cy.get('#undo-send').should('contain', '10s')
+  })
+
+  it('sends to the recipients shown at Send, even from another conversation', () => {
+    setUndo(5)
+    captureSend()
+    open(first)
+    addRecipients('cc', 'boss@example.com')
+    addRecipients('bcc', 'secret@example.com')
+    editor().type('Reply to everyone')
+    send()
+    popup().should('be.visible')
+    switchTo(second)
+    checkFields({ cc: '', bcc: '' })
+    checkSent({ to: [first.email], cc: ['boss@example.com'], bcc: ['secret@example.com'] })
+    popup().should('not.exist')
+    checkFields({ cc: '', bcc: '' })
+  })
+
+  it('puts the text and recipients back on undo and sends nothing', () => {
+    setUndo(20)
+    captureSend()
+    open(first)
+    addRecipients('cc', 'boss@example.com')
+    addRecipients('bcc', 'secret@example.com')
+    editor().type('Not yet')
+    send()
+    editor().should('have.text', '')
+    composer().should('have.attr', 'inert')
+    undo()
+    editor().should('have.text', 'Not yet')
+    composer().should('not.have.attr', 'inert')
+    checkFields({ cc: 'boss@example.com', bcc: 'secret@example.com' })
+    cy.get('@send.all').should('have.length', 0)
+  })
+
+  it('keeps recipients in their own conversation when undo is clicked from another one', () => {
+    setUndo(20)
+    captureSend()
+    open(first)
+    addRecipients('cc', 'boss@example.com')
+    editor().type('Reply to first')
+    send()
+    popup().should('be.visible')
+    switchTo(second)
+    addRecipients('cc', 'keep@example.com')
+    undo()
+    popup().should('not.exist')
+    checkFields({ cc: 'keep@example.com', bcc: '' })
+    switchTo(first)
+    editor().should('have.text', 'Reply to first')
+    checkFields({ cc: 'boss@example.com', bcc: '' })
+    cy.get('@send.all').should('have.length', 0)
+  })
+
+  it('does not bring back a recipient removed after undo', () => {
+    setUndo(20)
+    captureSend()
+    open(first)
+    addRecipients('cc', 'wrong@example.com, right@example.com')
+    editor().type('Wrong person')
+    send()
+    undo()
+    checkFields({ cc: 'wrong@example.com, right@example.com', bcc: '' })
+    field('cc').clear().type('right@example.com')
+    switchTo(second)
+    checkFields({ cc: '', bcc: '' })
+    switchTo(first)
+    checkFields({ cc: 'right@example.com', bcc: '' })
+  })
+
+  for (const seconds of [0, 5]) {
+    it(`uses a BCC for one reply only with a ${seconds}s wait`, () => {
+      setUndo(seconds)
+      captureSend()
+      open(first)
+      addRecipients('bcc', 'secret@example.com')
+      editor().type('First reply')
+      send()
+      checkSent({ bcc: ['secret@example.com'] })
+      composer().should('not.have.attr', 'inert')
+      checkFields({ cc: '', bcc: '' })
+      editor().type('Second reply')
+      send()
+      checkSent({ to: [first.email], cc: [], bcc: [] })
+    })
+
+    it(`puts recipients back when a send fails with a ${seconds}s wait`, () => {
+      setUndo(seconds)
+      cy.intercept('POST', messages, failure).as('failedSend')
+      open(first)
+      addRecipients('cc', 'boss@example.com')
+      addRecipients('bcc', 'secret@example.com')
+      editor().type('Try again')
+      send()
+      cy.wait('@failedSend', { requestTimeout: 15000 })
+      cy.contains('[data-sonner-toast]', 'Mail server is down').should('be.visible')
+      editor().should('have.text', 'Try again')
+      checkFields({ cc: 'boss@example.com', bcc: 'secret@example.com' })
+      captureSend()
+      send()
+      checkSent({ to: [first.email], cc: ['boss@example.com'], bcc: ['secret@example.com'] })
+    })
+  }
+
+  it('sends private notes immediately and keeps Undo when another popup closes', () => {
+    setUndo(20)
+    cy.intercept('POST', messages, (req) => req.reply(req.body.private ? failure : { body: { data: null } })).as('send')
+    open(first)
+    editor().type('Held reply')
+    send()
+    popup().should('be.visible')
+    cy.get('body').trigger('keydown', { key: 'n', code: 'KeyN', altKey: true })
+    cy.contains('[role="tab"]', 'Private note').should('have.attr', 'aria-selected', 'true')
+    editor().type('Note to the team')
+    send()
+    cy.wait('@send').its('request.body.private').should('eq', true)
+    cy.contains('[data-sonner-toast]', 'Mail server is down').should('be.visible')
+    cy.contains('[data-sonner-toast]', 'Mail server is down', { timeout: 12000 }).should('not.exist')
+    popup().should('be.visible')
+  })
+})

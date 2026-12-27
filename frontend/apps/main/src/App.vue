@@ -269,17 +269,20 @@ const deleteView = async (view) => {
   }
 }
 
+let toastID = 0
 const initToaster = () => {
   emitter.on(EMITTER_EVENTS.SHOW_TOAST, (message) => {
     if (!message.description) return
+    // The library numbers toasts from 0, and closing 0 closes all of them.
+    const options = { id: ++toastID }
     if (message.variant === 'destructive') {
-      sooner.error(message.description)
+      sooner.error(message.description, options)
     } else if (message.variant === 'warning') {
-      sooner.warning(message.description)
+      sooner.warning(message.description, options)
     } else if (message.variant === 'info') {
-      sooner.info(message.description)
+      sooner.info(message.description, options)
     } else {
-      sooner.success(message.description)
+      sooner.success(message.description, options)
     }
   })
 }

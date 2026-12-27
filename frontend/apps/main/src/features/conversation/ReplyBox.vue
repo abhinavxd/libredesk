@@ -658,14 +658,7 @@ const processSend = async (
       isWhatsAppReply && mediaFiles.value.length
         ? buildWhatsAppReplyParts(savedContent, mediaFiles.value)
         : [{ content: savedContent, attachments: [...mediaFiles.value] }]
-    const savedSendFrom = sendFrom.value
-    const keepRecipients = () =>
-      conversationStore.keepUnsentRecipients(convUUID, {
-        to: parsedTo,
-        cc: parsedCC,
-        bcc: parsedBCC,
-        from: savedSendFrom
-      })
+    const recipients = { to: to.value, cc: cc.value, bcc: bcc.value, from: sendFrom.value }
 
     tempUUIDs = parts.map((part, i) =>
       conversationStore.addPendingMessage(
@@ -686,14 +679,14 @@ const processSend = async (
       saveDraft()
       const result = await heldReplyStore.hold(convUUID, undoSeconds)
       if (result !== HOLD_RESULT.SEND) {
-        keepRecipients()
+        conversationStore.keepUnsentRecipients(convUUID, recipients)
         tempUUIDs.forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
         heldReplyStore.release(convUUID)
         await nextTick()
         if (result === HOLD_RESULT.LATE) {
           emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
             variant: 'destructive',
-            description: t('replyBox.heldReplyLate', { name: contactName })
+            description: t('replyBox.heldReplyFailed', { name: contactName, reason: '' })
           })
         } else if (currentConversationUUID.value === convUUID && messageType.value === sentType) {
           activeContentRef()?.focus()
@@ -724,7 +717,7 @@ const processSend = async (
           bcc: parsedBCC,
           to: parsedTo,
           echo_id: isPrivate ? '' : tempUUIDs[i],
-          send_from: isPrivate ? '' : savedSendFrom
+          send_from: isPrivate ? '' : recipients.from
         })
 
         for (const file of part.attachments) sentIDs.add(file.id)
@@ -735,10 +728,9 @@ const processSend = async (
         hasMessageSendingErrored = true
         // Drop the bubbles for everything still unsent. Parts already accepted stay in the timeline.
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
+        if (!isPrivate) conversationStore.keepUnsentRecipients(convUUID, recipients)
         // Releasing a held reply brings its draft back.
-        if (isHeldReply) {
-          keepRecipients()
-        } else {
+        if (!isHeldReply) {
           finishSend(convUUID, sentType, {
             sentIDs, success: false, restoreContent: i === 0 ? savedContent : '', restored
           })
@@ -817,7 +809,9 @@ watch(
     const picked =
       senderPickedFor.value === uuid &&
       conversationStore.currentFromOptions.includes(sendFrom.value)
-    if (!picked) sendFrom.value = value || ''
+    if (picked) return
+    const unsentFrom = conversationStore.getUnsentRecipients(uuid)?.from
+    sendFrom.value = conversationStore.currentFromOptions.includes(unsentFrom) ? unsentFrom : value || ''
   },
   { immediate: true }
 )
@@ -835,30 +829,29 @@ watch(
   { deep: true }
 )
 
-// Initialize to, cc, and bcc fields with the current conversation's values.
+// Fills the recipient fields. An undone or failed reply gets back what the agent had in them.
 watch(
-  () => conversationStore.currentCC,
-  (newVal) => {
-    cc.value = newVal?.join(', ') || ''
+  [
+    () => conversationStore.currentTo,
+    () => conversationStore.currentCC,
+    () => conversationStore.currentBCC,
+    () => heldReplyStore.isHeld(currentConversationUUID.value)
+  ],
+  ([newTo, newCC, newBCC]) => {
+    const unsent = conversationStore.getUnsentRecipients(currentConversationUUID.value)
+    to.value = unsent ? unsent.to : newTo.join(', ')
+    cc.value = unsent ? unsent.cc : newCC.join(', ')
+    bcc.value = unsent ? unsent.bcc : newBCC.join(', ')
     showCc.value = cc.value.length > 0
-  },
-  { deep: true, immediate: true }
-)
-
-watch(
-  () => conversationStore.currentTo,
-  (newVal) => {
-    to.value = newVal?.join(', ') || ''
+    showBcc.value = bcc.value.length > 0
+    if (conversationStore.currentFromOptions.includes(unsent?.from)) pickSender(unsent.from)
   },
   { immediate: true }
 )
 
-watch(
-  () => conversationStore.currentBCC,
-  (newVal) => {
-    bcc.value = newVal?.join(', ') || ''
-    showBcc.value = bcc.value.length > 0
-  },
-  { deep: true, immediate: true }
-)
+// Edits after an undo must also survive opening another conversation.
+watch([to, cc, bcc, sendFrom], ([newTo, newCC, newBCC, from]) => {
+  const unsent = conversationStore.getUnsentRecipients(currentConversationUUID.value)
+  if (unsent) Object.assign(unsent, { to: newTo, cc: newCC, bcc: newBCC, from })
+})
 </script>

@@ -33,9 +33,9 @@ export const useConversationStore = defineStore('conversation', () => {
   const currentCC = ref([])
   const currentFrom = ref('')
   const currentFromOptions = ref([])
-  // Recipients of undone or failed replies, kept until the next send or until the draft is removed.
+  // Recipient fields of undone or failed replies, kept until the next send or until the draft is removed.
   const unsentRecipients = new Map()
-  let recipientsKey = ''
+  let recipientsSource = ''
   const macros = ref({})
   const drafts = ref(new Map())
   const draftSessions = reactive(new Map())
@@ -465,11 +465,11 @@ export const useConversationStore = defineStore('conversation', () => {
     return Boolean(conversation.data?.uuid) && isViewingConversation(conversation.data.uuid)
   })
 
-  // Setting the same recipients again would reset the ones the agent has edited.
-  const setRecipients = (uuid, { to = [], cc = [], bcc = [] } = {}) => {
-    const key = JSON.stringify([uuid, to, cc, bcc])
-    if (key === recipientsKey) return
-    recipientsKey = key
+  // Updates in other conversations must not reset fields the agent has edited. A new last message does reset them.
+  const setRecipients = (uuid, lastMessageUUID, { to = [], cc = [], bcc = [] } = {}) => {
+    const source = JSON.stringify([uuid, lastMessageUUID, to, cc, bcc])
+    if (source === recipientsSource) return
+    recipientsSource = source
     currentTo.value = to
     currentCC.value = cc
     currentBCC.value = bcc
@@ -490,6 +490,7 @@ export const useConversationStore = defineStore('conversation', () => {
     }
 
     if (!conv || !msgData || !inboxEmail) {
+      if (conv) setRecipients(conv.uuid)
       currentFrom.value = ''
       currentFromOptions.value = []
       return
@@ -499,13 +500,6 @@ export const useConversationStore = defineStore('conversation', () => {
     const receivingAddresses = [inboxEmail, ...aliases.map(alias => alias.email)].filter(Boolean)
     const senders = sendableAddresses(conv.inbox_mail, aliases)
     currentFromOptions.value = senders
-
-    const unsent = unsentRecipients.get(conv.uuid)
-    if (unsent) {
-      currentFrom.value = resolveEmailSender({ meta: { send_from: unsent.from } }, senders)
-      setRecipients(conv.uuid, unsent)
-      return
-    }
 
     // Skip automated messages (auto-replies, CSAT) so the prefill reflects the last human-driven recipients.
     const latestMessage = msgData.getLatestMessage(conv.uuid, ['incoming', 'outgoing'], true, true)
@@ -522,10 +516,11 @@ export const useConversationStore = defineStore('conversation', () => {
       conv.contact?.email || '',
       [...receivingAddresses, conv?.inbox_reply_to].filter(Boolean)
     )
-    setRecipients(conv.uuid, recipients)
+    setRecipients(conv.uuid, latestMessage.uuid, recipients)
   })
 
   const keepUnsentRecipients = (uuid, recipients) => unsentRecipients.set(uuid, recipients)
+  const getUnsentRecipients = (uuid) => unsentRecipients.get(uuid)
 
   function resetTypingState () {
     conversation.isTyping = false
@@ -1455,6 +1450,7 @@ export const useConversationStore = defineStore('conversation', () => {
     currentFrom,
     currentFromOptions,
     keepUnsentRecipients,
+    getUnsentRecipients,
     isConversationInList,
     addPendingNotification,
     mergeConversationUpdate,
