@@ -11,6 +11,13 @@ describe('createSuggestionRenderer', () => {
     expect(renderer.onKeyDown({ event: { key: 'Enter' } })).toBe(false)
   })
 
+  it('can be closed before the items load', () => {
+    const renderer = createSuggestionRenderer({})
+
+    renderer.onBeforeStart()
+    expect(() => renderer.onExit()).not.toThrow()
+  })
+
   it('stays closed when Esc is pressed while the items load', () => {
     const renderer = createSuggestionRenderer({})
     const pressEsc = () => renderer.onKeyDown({ event: { key: 'Escape' } })

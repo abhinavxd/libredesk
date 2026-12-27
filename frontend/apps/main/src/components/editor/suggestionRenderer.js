@@ -50,7 +50,7 @@ export function createSuggestionRenderer(ListComponent) {
 
     onExit: () => {
       close()
-      component.destroy()
+      component?.destroy()
     }
   }
 }
