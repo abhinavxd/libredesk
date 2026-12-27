@@ -33,7 +33,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const currentCC = ref([])
   const currentFrom = ref('')
   const currentFromOptions = ref([])
-  // Recipient fields of undone or failed replies, kept until the next send or until the draft is removed.
+  // Recipient fields the agent has edited, kept until the next send.
   const unsentRecipients = new Map()
   let recipientsSource = ''
   const macros = ref({})
@@ -467,7 +467,6 @@ export const useConversationStore = defineStore('conversation', () => {
 
   // The conversation that the current recipients belong to.
   const recipientsUUID = ref('')
-  // Updates in other conversations must not reset fields the agent has edited. A new last message does reset them.
   const setRecipients = (uuid, lastMessageUUID, { to = [], cc = [], bcc = [] } = {}) => {
     const source = JSON.stringify([uuid, lastMessageUUID, to, cc, bcc])
     if (source === recipientsSource) return
@@ -1386,7 +1385,6 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   function removeDraft (uuid, type) {
-    if (type === 'reply') unsentRecipients.delete(uuid)
     drafts.value.delete(draftMapKey(uuid, type))
     drafts.value = new Map(drafts.value)
   }

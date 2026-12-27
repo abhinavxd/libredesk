@@ -192,6 +192,30 @@ describe('Undo send', () => {
     checkFields({ cc: 'right@example.com', bcc: '' })
   })
 
+  it('keeps typed recipients when the customer writes and after switching', () => {
+    const message = `Any news ${stamp}`
+    setUndo(0)
+    captureSend()
+    open(first)
+    field('to').clear()
+    field('to').type(`${first.email}, vendor@example.com`)
+    addRecipients('cc', 'boss@example.com')
+    cy.api('POST', `/api/v1/conversations/${first.uuid}/messages`, {
+      sender_type: 'contact', private: false, message: `<p>${message}</p>`,
+      attachments: [], mentions: [], to: [], cc: [], bcc: []
+    })
+    cy.contains('[data-message-uuid]', message).should('be.visible')
+    field('to').should('have.value', `${first.email}, vendor@example.com`)
+    checkFields({ cc: 'boss@example.com', bcc: '' })
+    switchTo(second)
+    checkFields({ cc: '', bcc: '' })
+    cy.get(`a[href$="/conversation/${first.uuid}"]`).click()
+    field('to').should('have.value', `${first.email}, vendor@example.com`)
+    editor().type('For both of you')
+    send()
+    checkSent({ to: [first.email, 'vendor@example.com'], cc: ['boss@example.com'], bcc: [] })
+  })
+
   for (const seconds of [0, 5]) {
     it(`uses a BCC for one reply only with a ${seconds}s wait`, () => {
       setUndo(seconds)

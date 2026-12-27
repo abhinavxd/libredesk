@@ -839,7 +839,7 @@ watch(
 // The conversation that the recipient fields belong to.
 let fieldsUUID = ''
 
-// Fills the recipient fields. An undone or failed reply gets back what the agent had in them.
+// Fills the recipient fields. What the agent put in them wins over the defaults until the reply is sent.
 watch(
   [
     () => conversationStore.currentTo,
@@ -860,9 +860,14 @@ watch(
   { immediate: true }
 )
 
-// Edits after an undo must also survive opening another conversation.
+// Edits must survive a new message and opening another conversation.
 watch([to, cc, bcc, sendFrom], ([newTo, newCC, newBCC, from]) => {
-  const unsent = conversationStore.getUnsentRecipients(fieldsUUID)
-  if (unsent) Object.assign(unsent, { to: newTo, cc: newCC, bcc: newBCC, from })
+  const isEdited =
+    newTo !== conversationStore.currentTo.join(', ') ||
+    newCC !== conversationStore.currentCC.join(', ') ||
+    newBCC !== conversationStore.currentBCC.join(', ')
+  if (isEdited || conversationStore.getUnsentRecipients(fieldsUUID)) {
+    conversationStore.keepUnsentRecipients(fieldsUUID, { to: newTo, cc: newCC, bcc: newBCC, from })
+  }
 })
 </script>

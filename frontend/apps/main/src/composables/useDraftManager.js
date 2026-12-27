@@ -102,12 +102,16 @@ export function useDraftManager (conversationUUID, messageType) {
   const applyStoredDraft = (uuid, type) =>
     applyDraft(isHeld(uuid, type) ? null : conversationStore.getDraft(uuid, type))
 
+  let switchCount = 0
   const load = async (uuid, type) => {
+    const startedAt = switchCount
     isLoading.value = true
     loadedDraft.value = null
     // Prefetch may still be in flight on a fresh page load; reading the store now would apply an empty draft.
     const before = htmlContent.value
     await conversationStore.draftsReady
+    // The editor may already hold text for the draft that is open now, which has its own load queued.
+    if (startedAt !== switchCount) return
     // If the user typed while drafts were still loading, keep their input instead of clobbering it.
     if (htmlContent.value === before) {
       applyStoredDraft(uuid, type)
@@ -254,6 +258,7 @@ export function useDraftManager (conversationUUID, messageType) {
     [conversationUUID, messageType],
     ([uuid, type], oldVals) => {
       const [prevUuid, prevType] = oldVals || []
+      switchCount++
       chain = chain.then(async () => {
         if (prevUuid && loadedKey.value === draftKey(prevUuid, prevType)) save(prevUuid, prevType)
         if (uuid) await load(uuid, type)

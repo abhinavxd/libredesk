@@ -87,7 +87,7 @@ const captureSend = () =>
 describe('Reply composer', () => {
   let inboxId
   let agentId
-  let macroId
+  const macroIds = []
 
   before(() => {
     cy.login()
@@ -123,7 +123,7 @@ describe('Reply composer', () => {
   after(() => {
     cy.login()
     const drop = (path) => cy.api('DELETE', path, null, { failOnStatusCode: false })
-    if (macroId) drop(`/api/v1/macros/${macroId}`)
+    for (const id of macroIds) drop(`/api/v1/macros/${id}`)
     if (agentId) drop(`/api/v1/agents/${agentId}`)
     if (inboxId) drop(`/api/v1/inboxes/${inboxId}`)
   })
@@ -418,12 +418,35 @@ describe('Reply composer', () => {
       cy.get('@captureSend.all').should('have.length', 0)
     })
 
+    it('keeps a macro out of the previous conversation when drafts load late', () => {
+      const name = `Composer text macro ${stamp}`
+      cy.api('POST', '/api/v1/macros', {
+        name, message_content: '<p>Macro text</p>', visibility: 'all', visible_when: ['replying'], actions: []
+      }).then(({ body }) => { macroIds.push(body.data.id) })
+      const drafts = {}
+      cy.intercept('GET', '**/api/v1/drafts', () =>
+        new Cypress.Promise((resolve) => { drafts.finish = resolve })
+      ).as('drafts')
+      cy.visit(`/inboxes/all/conversation/${first.uuid}`)
+      cy.contains('[data-message-uuid]', first.message).should('be.visible')
+      row(second).click()
+      cy.contains('[data-message-uuid]', second.message).should('be.visible')
+      press({ key: 'm', code: 'KeyM', ctrlKey: true })
+      cy.get('[cmdk-input-wrapper] input').type(name)
+      cy.contains('[role="option"]', name).click()
+      waitUntilHeld(drafts)
+      finish(drafts)
+      cy.wait('@drafts')
+      switchTo(first)
+      editor().should('have.text', '')
+    })
+
     it('keeps the actions of a macro picked during a send', () => {
       const name = `Composer macro ${stamp}`
       cy.api('POST', '/api/v1/macros', {
         name, message_content: '', visibility: 'all', visible_when: ['replying'],
         actions: [{ type: 'set_status', value: ['1'], display_value: ['Open'] }]
-      }).then(({ body }) => { macroId = body.data.id })
+      }).then(({ body }) => { macroIds.push(body.data.id) })
       const send = hold('**/conversations/*/messages', 'slowSend', { body: { data: null } })
       open(first)
       waitForRecipient()
