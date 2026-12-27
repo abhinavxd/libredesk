@@ -383,7 +383,8 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.DELETE("/api/v1/notifications", auth(handleDeleteAllNotifications))
 	g.GET("/api/v1/notifications/preferences", auth(handleGetNotificationPreferences))
 	g.PUT("/api/v1/notifications/preferences", auth(handleUpdateNotificationPreferences))
-	g.POST("/api/v1/notifications/push-subscriptions", auth(handleCreatePushSubscription))
+	// The lock also covers the login check, so a password reset waits for this save and then deletes it.
+	g.POST("/api/v1/notifications/push-subscriptions", sessionLogin(auth(handleCreatePushSubscription)))
 	g.DELETE("/api/v1/notifications/push-subscriptions", auth(handleDeletePushSubscription))
 
 	// WebSocket.
