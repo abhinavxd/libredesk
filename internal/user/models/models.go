@@ -80,6 +80,7 @@ type User struct {
 	Country                null.String          `db:"country" json:"country"`
 	Meta                   json.RawMessage      `db:"meta" json:"meta"`
 	CustomAttributes       json.RawMessage      `db:"custom_attributes" json:"custom_attributes"`
+	Preferences            Preferences          `db:"preferences" json:"preferences,omitzero"`
 	ExternalUserID         null.String          `db:"external_user_id" json:"external_user_id"`
 	Teams                  tmodels.TeamsCompact `db:"teams" json:"teams"`
 	ContactChannelID       int                  `db:"contact_channel_id" json:"contact_channel_id,omitempty"`
@@ -104,6 +105,17 @@ type ChannelIdentity struct {
 	ChannelAccountIDs pq.StringArray `db:"channel_account_ids" json:"channel_account_ids,omitempty"`
 }
 
+// Preferences are the settings agents pick for their own account.
+type Preferences struct {
+	// UndoSendSeconds is how long a reply waits before it is sent, 0 sends it immediately.
+	UndoSendSeconds int `json:"undo_send_seconds"`
+}
+
+// PreferencesUpdate holds the preferences to change, nil fields keep their saved value.
+type PreferencesUpdate struct {
+	UndoSendSeconds *int `json:"undo_send_seconds,omitempty"`
+}
+
 type ChannelIdentities []ChannelIdentity
 
 func (c *ChannelIdentities) Scan(src interface{}) error {
@@ -117,6 +129,14 @@ func (c *ChannelIdentities) Scan(src interface{}) error {
 	default:
 		return fmt.Errorf("unsupported type for ChannelIdentities: %T", src)
 	}
+}
+
+func (p *Preferences) Scan(src any) error {
+	b, ok := src.([]byte)
+	if !ok {
+		return fmt.Errorf("unsupported type for Preferences: %T", src)
+	}
+	return json.Unmarshal(b, p)
 }
 
 // ChatUser is a user with limited fields for live chat.

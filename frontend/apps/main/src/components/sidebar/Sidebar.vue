@@ -308,7 +308,7 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
                 <SidebarMenuButton :isActive="isActiveParent(item.href)" asChild>
                   <router-link :to="item.href">
                     <component :is="navIconMap[item.icon]" v-if="item.icon" />
-                    <span>{{ t(item.titleKey) }}</span>
+                    <span>{{ t(item.titleKey, item.isTitleKeyPlural === true ? 2 : 1) }}</span>
                   </router-link>
                 </SidebarMenuButton>
                 <SidebarMenuAction>
