@@ -54,9 +54,9 @@ const { t } = useI18n()
 const cards = computed(() => PAGE_CARDS.overview(t))
 
 const store = useReportFiltersStore()
-const load = (extra) => useReport(api.getReportMetrics, () => ({ ...store.params, ...extra }))
+const load = (extra, options) => useReport(api.getReportMetrics, () => ({ ...store.params, ...extra }), options)
 
-const now = load({ metrics: metrics.now.join(',') })
+const now = load({ metrics: metrics.now.join(',') }, { live: true })
 const report = load({ metrics: metrics.numbers.join(',') })
 const hours = load({ metrics: 'created', group: 'hour_of_week' })
 const teams = load({ metrics: metrics.teams.join(','), group: 'team' })

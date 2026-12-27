@@ -70,10 +70,9 @@ import ConversationList from '@main/features/reports/ConversationList.vue'
 import MetricCard from '@main/features/reports/MetricCard.vue'
 import ReportPage from '@main/features/reports/ReportPage.vue'
 import ReportSection from '@main/features/reports/ReportSection.vue'
-import { useReport } from '@main/features/reports/useReport'
+import { REFRESH_MS, useReport } from '@main/features/reports/useReport'
 import { useReportFiltersStore } from '@main/stores/reportFilters'
 
-const REFRESH_MS = 30000
 const TILES = ['open', 'waiting', 'longest_wait', 'unassigned', 'overdue', 'due_soon']
 const TODAY = ['created', 'replies', 'resolved']
 const AGENT_METRICS = ['open', 'waiting', 'longest_wait', 'overdue', 'replies', 'resolved']

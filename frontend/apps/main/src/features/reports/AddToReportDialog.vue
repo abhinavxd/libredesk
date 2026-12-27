@@ -96,7 +96,7 @@ watch(
     reports.value = []
     try {
       const { data } = await api.getSavedReports()
-      reports.value = data.data.filter((report) => report.can_edit)
+      if (props.card === card) reports.value = data.data.filter((report) => report.can_edit)
     } catch (error) {
       showError(error)
     }

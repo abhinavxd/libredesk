@@ -103,6 +103,7 @@ type reportToolArgs struct {
 	From          string   `json:"from"`
 	To            string   `json:"to"`
 	BusinessHours bool     `json:"business_hours"`
+	Statistic     string   `json:"statistic"`
 	Filters       struct {
 		AgentIDs    []int    `json:"agent_ids"`
 		TeamIDs     []int    `json:"team_ids"`
@@ -193,7 +194,8 @@ func (a *reportAsk) tools() []ai.Tool {
 				"type": {"type": "string", "enum": ["line", "bars", "table", "heatmap", "numbers"], "description": "line: 1 or 2 metrics of the same kind over time, no group. bars: 1 metric with a group. table: up to 12 metrics with a group. heatmap: 1 metric with group hour_of_week. numbers: totals, no group."},
 				"title": {"type": "string", "description": "Short title in the language of the question."},
 				"metrics": {"type": "array", "items": {"type": "string"}},
-				"group": {"type": "string"},` + reportPeriodParams + `}}`,
+				"group": {"type": "string"},
+				"statistic": {"type": "string", "enum": ["median", "average", "p90"], "description": "Which value of a time metric to show, where p90 is the 90th percentile. The default is median."},` + reportPeriodParams + `}}`,
 			run: a.showChart,
 		},
 	}
@@ -589,6 +591,7 @@ func (args reportToolArgs) filters() rmodels.Filters {
 	}
 	set("from", args.From)
 	set("to", args.To)
+	set("statistic", args.Statistic)
 	if args.BusinessHours {
 		set("business_hours", "1")
 	}

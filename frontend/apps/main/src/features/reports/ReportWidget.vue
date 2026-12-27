@@ -114,7 +114,7 @@ const report = useReport(api.getReportMetrics, () => {
   if (props.card.type === 'list') return null
   const { metrics, group } = props.card
   return { ...params.value, metrics: metrics.join(','), ...(group && { group }) }
-})
+}, { live: props.card.metrics.every((name) => METRICS[name].now) })
 
 const rowLink = (row) => {
   if (props.standalone) return null

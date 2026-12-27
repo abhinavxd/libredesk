@@ -1,10 +1,13 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { useTimeoutFn } from '@vueuse/core'
+import { useDocumentVisibility, useIntervalFn, useTimeoutFn } from '@vueuse/core'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 
+export const REFRESH_MS = 30000
+
 // Loads a report again when its parameters change, after a delay that lets someone pick several filters first.
+// With live it also loads again every 30 seconds while the page is visible, for numbers about this moment.
 // A background reload neither counts as loading nor replaces the numbers with an error.
-export function useReport(load, getParams, { delay = 300 } = {}) {
+export function useReport(load, getParams, { delay = 300, live = false } = {}) {
   const data = shallowRef(null)
   const loading = ref(false)
   const error = ref('')
@@ -49,6 +52,10 @@ export function useReport(load, getParams, { delay = 300 } = {}) {
     },
     { immediate: true }
   )
+  if (live) {
+    const visibility = useDocumentVisibility()
+    useIntervalFn(() => visibility.value === 'visible' && reload({ background: true }), REFRESH_MS)
+  }
   onScopeDispose(() => controller?.abort())
 
   return { data, loading, error, reload }

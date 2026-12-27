@@ -734,7 +734,8 @@ SELECT report_id, frequency, weekday, month_day, hour, recipient_ids, with_summa
 FROM report_schedules WHERE next_run_at > NOW()
 
 -- name: move-report-schedule
-UPDATE report_schedules SET next_run_at = $2 WHERE report_id = $1 AND next_run_at = $3
+-- One that became due meanwhile is left for the scheduler to send.
+UPDATE report_schedules SET next_run_at = $2 WHERE report_id = $1 AND next_run_at = $3 AND next_run_at > NOW()
 
 -- name: upsert-report-schedule
 INSERT INTO report_schedules (report_id, frequency, weekday, month_day, hour, recipient_ids, with_summary, next_run_at)
