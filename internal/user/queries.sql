@@ -116,6 +116,10 @@ new_roles AS (
  INSERT INTO user_roles (user_id, role_id)
  SELECT $1, r.id FROM not_removed_roles r
  ON CONFLICT (user_id, role_id) DO NOTHING
+),
+event AS (
+ INSERT INTO agent_availability_events (user_id, status)
+ SELECT id, $9 FROM users WHERE id = $1 AND type = 'agent' AND availability_status != $9
 )
 UPDATE users
 SET first_name = COALESCE($2, first_name),
@@ -165,6 +169,11 @@ WHERE id = $1
 RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-availability
+-- The event reads users as they were before the update, so an unchanged status records nothing.
+WITH event AS (
+    INSERT INTO agent_availability_events (user_id, status)
+    SELECT id, $2 FROM users WHERE id = $1 AND type = 'agent' AND availability_status != $2
+)
 UPDATE users
 SET availability_status = $2
 WHERE id = $1;
@@ -172,6 +181,10 @@ WHERE id = $1;
 -- name: update-last-active-at
 WITH prev AS (
     SELECT availability_status AS old_status FROM users WHERE id = $1
+),
+event AS (
+    INSERT INTO agent_availability_events (user_id, status)
+    SELECT id, 'online' FROM users WHERE id = $1 AND type = 'agent' AND availability_status = 'offline'
 )
 UPDATE users
 SET last_active_at = now(),
@@ -196,15 +209,26 @@ WHERE users.id = prev.id
 RETURNING prev.was_offline;
 
 -- name: update-inactive-offline
-UPDATE users
-SET availability_status = 'offline'
-WHERE
-  type IN ('agent', 'contact', 'visitor')
-  AND (last_active_at IS NULL OR last_active_at < NOW() - INTERVAL '5 minutes')
-  AND availability_status NOT IN ('offline', 'away_and_reassigning', 'away_manual')
-RETURNING id, type;
+WITH inactive AS (
+    UPDATE users
+    SET availability_status = 'offline'
+    WHERE
+      type IN ('agent', 'contact', 'visitor')
+      AND (last_active_at IS NULL OR last_active_at < NOW() - INTERVAL '5 minutes')
+      AND availability_status NOT IN ('offline', 'away_and_reassigning', 'away_manual')
+    RETURNING id, type
+),
+event AS (
+    INSERT INTO agent_availability_events (user_id, status)
+    SELECT id, 'offline' FROM inactive WHERE type = 'agent'
+)
+SELECT id, type FROM inactive;
 
 -- name: set-agent-offline
+WITH event AS (
+    INSERT INTO agent_availability_events (user_id, status)
+    SELECT id, 'offline' FROM users WHERE id = $1 AND type = 'agent' AND availability_status IN ('online', 'away')
+)
 UPDATE users
 SET availability_status = 'offline'
 WHERE id = $1

@@ -1,7 +1,7 @@
 -- name: insert
-INSERT INTO csat_responses (conversation_id)
-SELECT $1
-WHERE NOT EXISTS (SELECT 1 FROM csat_responses WHERE conversation_id = $1)
+INSERT INTO csat_responses (conversation_id, assigned_user_id, assigned_team_id)
+SELECT id, assigned_user_id, assigned_team_id FROM conversations
+WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM csat_responses WHERE conversation_id = $1)
 RETURNING uuid;
 
 -- name: get

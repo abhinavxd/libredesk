@@ -266,14 +266,21 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 		nowStr := now.Format(time.RFC3339)
 		wsData := map[string]any{"last_reply_at": nowStr, "waiting_since": nil}
 
-		var isFirstReply bool
-		if err := m.q.UpdateConversationReplyTimestamps.QueryRow(message.ConversationID, now).Scan(&isFirstReply); err != nil {
+		var (
+			isFirstReply  bool
+			waitStartedAt null.Time
+			teamID        int
+		)
+		if err := m.q.UpdateConversationReplyTimestamps.QueryRow(message.ConversationID, now, message.CreatedAt).Scan(&isFirstReply, &waitStartedAt, &teamID); err != nil {
 			m.lo.Error("error updating conversation reply timestamps", "error", err)
-		} else if isFirstReply {
-			wsData["first_reply_at"] = nowStr
-			// Stamp the first-response SLA immediately.
-			if err := m.slaStore.EvaluateConversationSLA(message.ConversationID); err != nil {
-				m.lo.Error("error evaluating SLA after first reply", "conversation_id", message.ConversationID, "error", err)
+		} else {
+			m.recordReplyEvent(message, waitStartedAt, teamID)
+			if isFirstReply {
+				wsData["first_reply_at"] = nowStr
+				// Stamp the first-response SLA immediately.
+				if err := m.slaStore.EvaluateConversationSLA(message.ConversationID); err != nil {
+					m.lo.Error("error evaluating SLA after first reply", "conversation_id", message.ConversationID, "error", err)
+				}
 			}
 		}
 
@@ -291,6 +298,40 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 			m.automation.EvaluateConversationUpdateRulesByID(message.ConversationID, "", amodels.EventConversationMessageOutgoing, umodels.User{ID: message.SenderID})
 		}
 	}
+}
+
+// recordReplyEvent stores an agent's own reply for reports, timed from when they sent it. Automated messages and AI replies are left out.
+func (m *Manager) recordReplyEvent(message models.Message, waitStartedAt null.Time, teamID int) {
+	if message.IsAutomated() || message.IsContinuityMessage() {
+		return
+	}
+	sender, err := m.userStore.GetAgentCachedOrLoad(message.SenderID)
+	if err != nil {
+		m.lo.Error("error fetching sender for reply event", "message_uuid", message.UUID, "sender_id", message.SenderID, "error", err)
+		return
+	}
+	if sender.Type != umodels.UserTypeAgent {
+		return
+	}
+	var seconds, businessSeconds, held, heldBusiness null.Int
+	if waitStartedAt.Valid && !waitStartedAt.Time.After(message.CreatedAt) {
+		seconds = null.IntFrom(int(message.CreatedAt.Sub(waitStartedAt.Time).Seconds()))
+		businessSeconds = m.businessSeconds(teamID, waitStartedAt.Time, message.CreatedAt)
+		held, heldBusiness = m.heldSeconds(message.ConversationID, message.SenderID, teamID, waitStartedAt.Time, message.CreatedAt)
+	}
+	if _, err := m.q.InsertReplyEvent.Exec(message.CreatedAt, message.ConversationID, message.SenderID, teamID, seconds, businessSeconds, held, heldBusiness); err != nil {
+		m.lo.Error("error recording reply event", "message_uuid", message.UUID, "conversation_id", message.ConversationID, "error", err)
+	}
+}
+
+// businessSeconds returns the working seconds between two times, or NULL when no working schedule is set up.
+func (m *Manager) businessSeconds(teamID int, start, end time.Time) null.Int {
+	elapsed, err := m.slaStore.BusinessDuration(teamID, start, end)
+	if err != nil {
+		m.lo.Debug("skipping business hours for reports", "team_id", teamID, "error", err)
+		return null.Int{}
+	}
+	return null.IntFrom(int(elapsed.Seconds()))
 }
 
 // BuildTemplateData builds the common template data map for rendering message content variables.
@@ -1973,11 +2014,11 @@ func (m *Manager) getConversationMessages(conversationUUID string, page, pageSiz
 	tx, err := m.db.BeginTxx(context.Background(), &sql.TxOptions{
 		ReadOnly: true,
 	})
-	defer tx.Rollback()
 	if err != nil {
 		m.lo.Error("error preparing get messages query", "error", err)
 		return messages, pageSize, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+	defer tx.Rollback()
 
 	if err := tx.Select(&messages, query, qArgs...); err != nil {
 		m.lo.Error("error fetching conversations", "error", err)

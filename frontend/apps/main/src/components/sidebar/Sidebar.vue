@@ -1,5 +1,6 @@
 <script setup>
 import {
+  REPORT_READERS,
   adminNavItems,
   reportsNavItems,
   accountNavItems,
@@ -64,6 +65,7 @@ import { useDocumentVisibility, useIntervalFn, useStorage } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '@main/stores/user'
+import { useReportChatStore } from '@main/stores/reportChats'
 import { useConversationStore } from '@main/stores/conversation'
 import { navIconMap } from '@main/constants/navIcons'
 import { useInboxNavigation } from '@main/composables/useInboxNavigation'
@@ -116,10 +118,20 @@ const handleDeleteView = () => {
   }
 }
 
+const reportChatStore = useReportChatStore()
 const { navigateToInbox, navigateToTeamInbox, navigateToViewInbox } = useInboxNavigation()
 
 const filteredAdminNavItems = computed(() => filterNavItems(adminNavItems, userStore.can))
-const filteredReportsNavItems = computed(() => filterNavItems(reportsNavItems, userStore.can))
+const filteredReportsNavItems = computed(() =>
+  filterNavItems(reportsNavItems, userStore.can).filter((item) => !item.needsAI || reportChatStore.enabled)
+)
+const isReportsRoute = computed(() => route.matched.some((record) => record.name && record.name.startsWith('reports')))
+// Ask Juno shows only when an AI provider is set up.
+watch(
+  () => isReportsRoute.value && userStore.can(REPORT_READERS),
+  (readsReports) => readsReports && reportChatStore.ensureChats(),
+  { immediate: true }
+)
 const filteredContactsNavItems = computed(() => filterNavItems(contactNavItems, userStore.can))
 
 // For auto opening admin collapsibles when a child route is active
@@ -206,12 +218,7 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
     </template>
 
     <!-- Reports sidebar -->
-    <template
-      v-if="
-        userStore.hasReportTabPermissions &&
-        route.matched.some((record) => record.name && record.name.startsWith('reports'))
-      "
-    >
+    <template v-if="userStore.hasReportTabPermissions && isReportsRoute">
       <Sidebar collapsible="offcanvas" class="sidebar-secondary">
         <SidebarSectionHeader :title="t('globals.terms.report', 2)" />
         <SidebarContent>
@@ -222,7 +229,7 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
                 <SidebarMenuButton :isActive="isActiveParent(item.href)" asChild>
                   <router-link :to="item.href">
                     <component :is="navIconMap[item.icon]" v-if="item.icon" />
-                    <span>{{ t(item.titleKey) }}</span>
+                    <span>{{ t(item.titleKey, item.isTitleKeyPlural === true ? 2 : 1) }}</span>
                   </router-link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

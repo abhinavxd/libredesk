@@ -91,15 +91,16 @@ const markBlocked = (options) =>
       )
     : options
 
+const withoutExcluded = (options) =>
+  props.excludeAiAssistants ? options.filter((option) => option.type !== 'ai_assistant') : options
+
 const search = computed(() => {
   const searchUsers = props.includeDisabled ? usersStore.searchUsers : usersStore.searchEnabledUsers
-  return async (query) => markBlocked(await searchUsers(query))
+  return async (query) => markBlocked(withoutExcluded(await searchUsers(query)))
 })
 
 const items = computed(() => {
-  let options = props.excludeAiAssistants
-    ? usersStore.options.filter((option) => option.type !== 'ai_assistant')
-    : usersStore.options
+  let options = withoutExcluded(usersStore.options)
   if (!props.includeDisabled) {
     // A disabled agent that is already selected stays so its name still renders.
     const selected = [props.modelValue].flat().map(String)

@@ -50,10 +50,97 @@ const routes = [
         redirect: '/reports/overview',
         children: [
           {
+            path: 'me',
+            name: 'reports-me',
+            component: () => import('@main/views/reports/MyPerformanceView.vue'),
+            meta: { titleKey: 'report.page.me' }
+          },
+          {
+            path: 'ask/:id?',
+            name: 'reports-ask',
+            props: true,
+            component: () => import('@main/views/reports/AskView.vue'),
+            meta: { titleKey: 'globals.messages.askJuno' }
+          },
+          {
+            path: 'saved',
+            name: 'reports-saved',
+            component: () => import('@main/views/reports/SavedReportsView.vue'),
+            meta: { titleKey: 'globals.terms.savedReport', titleCount: 2 }
+          },
+          {
+            path: 'saved/:id',
+            name: 'reports-saved-report',
+            props: true,
+            component: () => import('@main/views/reports/SavedReportView.vue'),
+            meta: { titleKey: 'globals.terms.savedReport', titleCount: 2 }
+          },
+          {
+            path: 'live',
+            name: 'reports-live',
+            component: () => import('@main/views/reports/LiveView.vue'),
+            meta: { titleKey: 'globals.terms.live' }
+          },
+          {
             path: 'overview',
-            name: 'overview',
+            name: 'reports-overview',
             component: () => import('@main/views/reports/OverviewView.vue'),
             meta: { titleKey: 'globals.terms.overview' }
+          },
+          {
+            path: 'conversations',
+            name: 'reports-conversations',
+            component: () => import('@main/views/reports/ConversationsView.vue'),
+            meta: { titleKey: 'globals.terms.conversation', titleCount: 2 }
+          },
+          {
+            path: 'response-times',
+            name: 'reports-response-times',
+            component: () => import('@main/views/reports/ResponseTimesView.vue'),
+            meta: { titleKey: 'report.metric.response_time', titleCount: 2 }
+          },
+          {
+            path: 'sla',
+            name: 'reports-sla',
+            component: () => import('@main/views/reports/SLAView.vue'),
+            meta: { titleKey: 'globals.terms.sla' }
+          },
+          {
+            path: 'csat',
+            name: 'reports-csat',
+            component: () => import('@main/views/reports/CSATView.vue'),
+            meta: { titleKey: 'report.metric.csat_score' }
+          },
+          {
+            path: 'agents',
+            name: 'reports-agents',
+            component: () => import('@main/views/reports/AgentsView.vue'),
+            meta: { titleKey: 'globals.terms.agent', titleCount: 2 }
+          },
+          {
+            path: 'agents/:id',
+            name: 'reports-agent',
+            props: true,
+            component: () => import('@main/views/reports/AgentView.vue'),
+            meta: { titleKey: 'report.page.agent' }
+          },
+          {
+            path: 'teams',
+            name: 'reports-teams',
+            component: () => import('@main/views/reports/TeamsView.vue'),
+            meta: { titleKey: 'globals.terms.team', titleCount: 2 }
+          },
+          {
+            path: 'ai-assistant',
+            name: 'reports-ai-assistant',
+            component: () => import('@main/views/reports/AIAssistantView.vue'),
+            meta: { titleKey: 'globals.terms.aiAssistant' }
+          },
+          {
+            path: 'help-center',
+            name: 'reports-help-center',
+            component: () => import('@main/views/reports/HelpCenterView.vue'),
+            meta: { titleKey: 'globals.terms.helpCenter' }
           }
         ]
       },

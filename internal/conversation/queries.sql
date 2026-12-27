@@ -1,9 +1,16 @@
 -- name: unsnooze-all
-UPDATE conversations
-SET snoozed_until = NULL, status_id = (SELECT id FROM conversation_statuses WHERE name = 'Open')
-WHERE snoozed_until <= NOW()
-  AND status_id = (SELECT id FROM conversation_statuses WHERE name = 'Snoozed')
-RETURNING uuid;
+WITH updated AS (
+    UPDATE conversations
+    SET snoozed_until = NULL, status_id = (SELECT id FROM conversation_statuses WHERE name = 'Open')
+    WHERE snoozed_until <= NOW()
+      AND status_id = (SELECT id FROM conversation_statuses WHERE name = 'Snoozed')
+    RETURNING id, uuid, assigned_user_id, assigned_team_id
+),
+events AS (
+    INSERT INTO conversation_events (conversation_id, type, user_id, team_id)
+    SELECT id, 'resumed', assigned_user_id, assigned_team_id FROM updated
+)
+SELECT uuid FROM updated;
 
 -- name: insert-conversation
 -- $11 = rate limit window start (timestamptz), $12 = max conversations (0 = unlimited)
@@ -628,17 +635,53 @@ WHERE uuid = $1;
 
 
 -- name: update-conversation-status
+-- $4 = user making the change, credited with a resolution when nobody is assigned
+-- $5 to $9 describe a resolution: working seconds since creation, seconds and working seconds the assignee held it, seconds and working seconds it was paused
 WITH new_status AS (
     SELECT id, category FROM conversation_statuses WHERE name = $2
+),
+old AS (
+    SELECT id, status_id FROM conversations WHERE uuid = $1 FOR UPDATE
+),
+updated AS (
+    UPDATE conversations
+    SET status_id        = (SELECT id FROM new_status),
+        resolved_at      = COALESCE(conversations.resolved_at, CASE WHEN (SELECT category FROM new_status) = 'resolved' THEN NOW() END),
+        last_resolved_at = CASE WHEN (SELECT category FROM new_status) = 'resolved' THEN NOW() ELSE last_resolved_at END,
+        closed_at        = COALESCE(closed_at,   CASE WHEN $2 = 'Closed'                                  THEN NOW() END),
+        snoozed_until    = CASE WHEN $2 = 'Snoozed' THEN $3::timestamptz ELSE NULL END,
+        updated_at       = NOW()
+    FROM old
+    WHERE conversations.id = old.id
+    RETURNING conversations.id, conversations.created_at, assigned_user_id, assigned_team_id,
+        (SELECT category FROM conversation_statuses WHERE id = old.status_id) AS old_category
 )
-UPDATE conversations
-SET status_id        = (SELECT id FROM new_status),
-    resolved_at      = COALESCE(resolved_at, CASE WHEN (SELECT category FROM new_status) = 'resolved' THEN NOW() END),
-    last_resolved_at = CASE WHEN (SELECT category FROM new_status) = 'resolved' THEN NOW() ELSE last_resolved_at END,
-    closed_at        = COALESCE(closed_at,   CASE WHEN $2 = 'Closed'                                  THEN NOW() END),
-    snoozed_until    = CASE WHEN $2 = 'Snoozed' THEN $3::timestamptz ELSE NULL END,
-    updated_at       = NOW()
-WHERE uuid = $1;
+-- Moving between two statuses of one category, such as Resolved and Closed, changes nothing for reports.
+INSERT INTO conversation_events (conversation_id, type, user_id, team_id, actor_id, is_first, seconds, business_seconds, held_seconds, held_business_seconds, paused_seconds, paused_business_seconds)
+SELECT u.id,
+    change.type,
+    COALESCE(u.assigned_user_id, (SELECT id FROM users WHERE id = $4 AND n.category = 'resolved' AND type IN ('agent', 'ai_assistant') AND email IS DISTINCT FROM 'System')),
+    u.assigned_team_id,
+    $4,
+    n.category = 'resolved' AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = u.id AND e.type = 'resolved'),
+    CASE WHEN n.category = 'resolved' THEN EXTRACT(EPOCH FROM NOW() - u.created_at)::INT END,
+    CASE WHEN n.category = 'resolved' THEN $5::INT END,
+    CASE WHEN n.category = 'resolved' THEN $6::INT END,
+    CASE WHEN n.category = 'resolved' THEN $7::INT END,
+    CASE WHEN n.category = 'resolved' THEN $8::INT END,
+    CASE WHEN n.category = 'resolved' THEN $9::INT END
+FROM updated u
+CROSS JOIN new_status n
+-- Snoozing a resolved conversation reopens it and then starts a pause.
+CROSS JOIN LATERAL UNNEST(CASE
+    WHEN n.category = 'resolved' THEN ARRAY['resolved']
+    WHEN u.old_category = 'resolved' AND n.category = 'waiting' THEN ARRAY['reopened', 'paused']
+    WHEN u.old_category = 'resolved' THEN ARRAY['reopened']
+    WHEN n.category = 'waiting' THEN ARRAY['paused']
+    ELSE ARRAY['resumed']
+END) WITH ORDINALITY AS change(type, position)
+WHERE n.category != u.old_category
+ORDER BY change.position;
 
 -- name: get-user-active-conversations-count
 SELECT COUNT(*) FROM conversations WHERE status_id IN (SELECT id FROM conversation_statuses WHERE category = 'open') AND assigned_user_id = $1;
@@ -842,16 +885,90 @@ SET waiting_since = $2,
 WHERE uuid = $1 AND waiting_since IS NULL;
 
 -- name: update-conversation-reply-timestamps
+-- wait_started_at is when the customer began waiting, from their message or from an AI handoff that no agent answered and no assistant took back.
+-- It moves up to the last reopen, since a resolve without a reply keeps the old waiting_since. report-unresolved in internal/report follows the same rule.
 WITH old AS (
-    SELECT first_reply_at IS NULL AS is_first FROM conversations WHERE id = $1
+    SELECT c.id, c.first_reply_at IS NULL AS is_first,
+        -- $3 = when the agent wrote the reply. A failed reply sent again counts for the team that had the conversation then.
+        CASE WHEN EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = $1 AND e.type = 'assigned') THEN (
+            SELECT e.team_id FROM conversation_events e
+            WHERE e.conversation_id = $1 AND e.type = 'assigned' AND e.created_at <= $3 ORDER BY e.created_at DESC, e.id DESC LIMIT 1
+        ) ELSE c.assigned_team_id END AS team_id,
+        CASE WHEN wait.started_at IS NOT NULL THEN GREATEST(wait.started_at, (
+            SELECT MAX(e.created_at) FROM conversation_events e WHERE e.conversation_id = $1 AND e.type = 'reopened' AND e.created_at <= $3
+        )) END AS wait_started_at
+    FROM conversations c
+    CROSS JOIN LATERAL (
+        SELECT LEAST(c.waiting_since, (
+            SELECT MAX(h.created_at) FROM ai_agent_events h
+            WHERE h.conversation_id = $1 AND h.type = 'handoff'
+              AND h.created_at > COALESCE((SELECT MAX(e.created_at) FROM conversation_events e WHERE e.conversation_id = $1 AND e.type = 'replied'), '-infinity')
+              AND NOT EXISTS (
+                SELECT 1 FROM conversation_events a JOIN users u ON u.id = a.user_id
+                WHERE a.conversation_id = $1 AND a.type = 'assigned' AND u.type = 'ai_assistant' AND a.created_at > h.created_at
+              )
+        )) AS started_at
+    ) wait
+    WHERE c.id = $1
 )
 UPDATE conversations SET
     first_reply_at = COALESCE(conversations.first_reply_at, $2),
     last_reply_at = $2,
     waiting_since = NULL,
     updated_at = NOW()
-FROM old WHERE conversations.id = $1
-RETURNING old.is_first AS is_first_reply;
+FROM old WHERE conversations.id = old.id
+RETURNING old.is_first AS is_first_reply, old.wait_started_at, COALESCE(old.team_id, 0) AS team_id;
+
+-- name: get-new-assignment
+-- Returns the current assignee when the last recorded one differs. wait_started_at is set for the first agent, and starts at the AI handoff if there was one.
+SELECT c.id AS conversation_id, c.assigned_user_id, c.assigned_team_id,
+    CASE WHEN u.type = 'agent' AND NOT EXISTS (
+        SELECT 1 FROM conversation_events e JOIN users a ON a.id = e.user_id
+        WHERE e.conversation_id = c.id AND e.type = 'assigned' AND a.type = 'agent'
+    ) THEN GREATEST(c.created_at, (
+        SELECT MAX(h.created_at) FROM ai_agent_events h WHERE h.conversation_id = c.id AND h.type = 'handoff'
+    )) END AS wait_started_at
+FROM conversations c
+LEFT JOIN users u ON u.id = c.assigned_user_id
+LEFT JOIN LATERAL (
+    SELECT e.user_id, e.team_id FROM conversation_events e
+    WHERE e.conversation_id = c.id AND e.type = 'assigned' ORDER BY e.created_at DESC, e.id DESC LIMIT 1
+) last ON TRUE
+WHERE c.uuid = $1 AND (c.assigned_user_id, c.assigned_team_id) IS DISTINCT FROM (last.user_id, last.team_id);
+
+-- name: insert-assignment-event
+-- $4 = user making the change, $5 and $6 = wait for the first agent, NULL for later ones
+-- When the conversation got another assignee in the meantime, only that later change is recorded.
+INSERT INTO conversation_events (conversation_id, type, user_id, team_id, actor_id, is_first, seconds, business_seconds)
+SELECT c.id, 'assigned', $2::BIGINT, $3::INT, NULLIF($4::INT, 0), $5::INT IS NOT NULL, $5, $6
+FROM conversations c
+WHERE c.id = $1 AND c.assigned_user_id IS NOT DISTINCT FROM $2::BIGINT AND c.assigned_team_id IS NOT DISTINCT FROM $3::INT;
+
+-- name: insert-reply-event
+-- The first reply is the first one a customer waited for, so a message that opens a conversation does not count.
+INSERT INTO conversation_events (created_at, conversation_id, type, user_id, team_id, is_first, seconds, business_seconds, held_seconds, held_business_seconds)
+SELECT $1, $2, 'replied', $3, NULLIF($4::INT, 0),
+    $5::INT IS NOT NULL AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = $2 AND e.type = 'replied' AND e.seconds IS NOT NULL),
+    $5, $6, $7, $8
+-- A failed message sent again keeps its time, and it is still one reply.
+WHERE NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = $2 AND e.type = 'replied' AND e.user_id = $3 AND e.created_at = $1);
+
+-- name: get-held-since
+-- $3 = the moment to look at. Returns when the agent got the conversation they held then, or NULL when someone else or nobody held it.
+SELECT MIN(e.created_at) FROM conversation_events e
+WHERE e.conversation_id = $1 AND e.type = 'assigned' AND e.user_id = $2 AND e.created_at <= $3 AND NOT EXISTS (
+    SELECT 1 FROM conversation_events o
+    WHERE o.conversation_id = $1 AND o.type = 'assigned' AND o.user_id IS DISTINCT FROM $2 AND o.created_at <= $3 AND (o.created_at, o.id) > (e.created_at, e.id)
+);
+
+-- name: get-pauses
+-- Every stretch the conversation spent snoozed or in another waiting status, up to now.
+SELECT p.created_at AS started_at, COALESCE((
+    SELECT MIN(n.created_at) FROM conversation_events n
+    WHERE n.conversation_id = $1 AND n.type IN ('resumed', 'resolved', 'reopened') AND (n.created_at, n.id) > (p.created_at, p.id)
+), NOW()) AS ended_at
+FROM conversation_events p
+WHERE p.conversation_id = $1 AND p.type = 'paused';
 
 -- name: remove-conversation-assignee
 UPDATE conversations
@@ -864,26 +981,41 @@ WHERE uuid = $1
 
 -- name: re-open-conversation
 -- Open conversation if it is not already open and unset the assigned user if they are away and reassigning, disabled or deleted.
-UPDATE conversations
-SET 
-  status_id = (SELECT id FROM conversation_statuses WHERE name = 'Open'),
-  snoozed_until = NULL,
-  updated_at = NOW(),
-  assigned_user_id = CASE
-    WHEN EXISTS (
-      SELECT 1 FROM users 
-      WHERE users.id = conversations.assigned_user_id 
-        AND (users.availability_status = 'away_and_reassigning' OR users.enabled = false OR users.deleted_at IS NOT NULL)
-    ) THEN NULL
-    ELSE assigned_user_id
-  END
-WHERE 
-  uuid = $1
-  AND status_id IN (
-    SELECT id FROM conversation_statuses WHERE name NOT IN ('Open')
-  )
--- The subquery reads the row from before this statement.
-RETURNING id, (SELECT s.name FROM conversations old JOIN conversation_statuses s ON s.id = old.status_id WHERE old.id = conversations.id) AS previous_status;
+WITH old AS (
+    SELECT id, status_id, assigned_user_id, assigned_team_id
+    FROM conversations
+    WHERE uuid = $1
+      AND status_id IN (SELECT id FROM conversation_statuses WHERE name NOT IN ('Open'))
+    FOR UPDATE
+),
+updated AS (
+    UPDATE conversations
+    SET
+      status_id = (SELECT id FROM conversation_statuses WHERE name = 'Open'),
+      snoozed_until = NULL,
+      updated_at = NOW(),
+      assigned_user_id = CASE
+        WHEN EXISTS (
+          SELECT 1 FROM users
+          WHERE users.id = conversations.assigned_user_id
+            AND (users.availability_status = 'away_and_reassigning' OR users.enabled = false OR users.deleted_at IS NOT NULL)
+        ) THEN NULL
+        ELSE conversations.assigned_user_id
+      END
+    FROM old
+    WHERE conversations.id = old.id
+    RETURNING conversations.id
+),
+event AS (
+    INSERT INTO conversation_events (conversation_id, type, user_id, team_id, actor_id)
+    SELECT old.id, CASE WHEN s.category = 'resolved' THEN 'reopened' ELSE 'resumed' END, old.assigned_user_id, old.assigned_team_id, $2::BIGINT
+    FROM old JOIN conversation_statuses s ON s.id = old.status_id
+    WHERE s.category != 'open'
+)
+SELECT updated.id, s.name AS previous_status
+FROM updated
+JOIN old ON old.id = updated.id
+JOIN conversation_statuses s ON s.id = old.status_id;
 
 -- name: get-conversation-by-message-id
 SELECT

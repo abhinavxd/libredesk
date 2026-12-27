@@ -1,0 +1,126 @@
+{{ define "report" }}
+{{ template "header" . }}
+
+<h1>{{ .Name }}</h1>
+<p class="text-muted" style="color: #71717a; font-size: 14px;">
+    {{ .Dates }}{{ if .Earlier }}<br>{{ L.Ts "report.email.comparedWith" "dates" .Earlier }}{{ end }}
+</p>
+
+{{ if .Summary }}
+<div style="background-color: #f4f4f5; border-radius: 6px; padding: 14px 16px 2px; margin: 0 0 24px;">
+    <p style="margin: 0 0 6px; font-weight: 600;">{{ L.T "globals.terms.summary" }}</p>
+    <ul style="margin: 0 0 12px; padding-left: 20px;">
+        {{ range .Summary }}<li>{{ . }}</li>{{ end }}
+    </ul>
+</div>
+{{ end }}
+
+{{ range .Cards }}
+{{ if .Title }}<h2 style="font-size: 15px; font-weight: 600; margin: 28px 0 10px; line-height: 1.3;">{{ .Title }}</h2>{{ end }}
+
+{{ if .Error }}
+<p class="text-muted" style="color: #71717a; font-size: 14px;">{{ .Error }}</p>
+{{ else if .Numbers }}
+<table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; font-size: 14px;">
+    {{ range .Numbers }}
+    <tr>
+        <td style="padding: 8px 0; border-bottom: 1px solid #e4e4e7;">{{ .Label }}</td>
+        <td align="right" style="padding: 8px 0; border-bottom: 1px solid #e4e4e7; font-weight: 600; white-space: nowrap;">{{ .Value }}</td>
+        <td align="right" width="80" style="padding: 8px 0 8px 12px; border-bottom: 1px solid #e4e4e7; color: #71717a; font-size: 12px; white-space: nowrap;">{{ .Change }}</td>
+    </tr>
+    {{ end }}
+</table>
+{{ else if .Strips }}
+{{ range .Strips }}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; margin-bottom: 16px; font-size: 12px;">
+    <tr>
+        <td style="padding-bottom: 6px;">{{ .Label }}</td>
+        <td align="right" style="padding-bottom: 6px; font-weight: 600;">{{ .Value }}</td>
+    </tr>
+    <tr>
+        <td colspan="2" style="border-bottom: 1px solid #e4e4e7;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; table-layout: fixed;">
+                <tr>
+                    {{ range .Heights }}<td height="56" valign="bottom" style="height: 56px; padding: 0 1px; vertical-align: bottom; line-height: 0; font-size: 0;">{{ if . }}<div style="height: {{ . }}px; background-color: #18181b;"></div>{{ end }}</td>{{ end }}
+                </tr>
+            </table>
+        </td>
+    </tr>
+    <tr>
+        <td style="padding-top: 4px; color: #71717a;">{{ .First }}</td>
+        <td align="right" style="padding-top: 4px; color: #71717a;">{{ .Last }}</td>
+    </tr>
+</table>
+{{ end }}
+{{ else if .Rows }}
+<table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; font-size: 12px;">
+    <tr>
+        {{ range $i, $column := .Columns }}<th align="{{ if $i }}right{{ else }}left{{ end }}" valign="bottom" style="padding: 6px 0 6px {{ if $i }}8{{ else }}0{{ end }}px; border-bottom: 1px solid #e4e4e7; color: #71717a; font-weight: 500;">{{ $column }}</th>{{ end }}
+    </tr>
+    {{ range .Rows }}
+    <tr>
+        <td valign="top" style="padding: 7px 0; border-bottom: 1px solid #e4e4e7;">{{ .Name }}</td>
+        {{ range .Cells }}<td align="right" valign="top" style="padding: 7px 0 7px 8px; border-bottom: 1px solid #e4e4e7; white-space: nowrap;">{{ .Value }}{{ if .Change }}<br><span style="color: #71717a; font-size: 11px;">{{ .Change }}</span>{{ end }}</td>{{ end }}
+    </tr>
+    {{ end }}
+</table>
+{{ else if .Bars }}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; font-size: 13px;">
+    {{ range .Bars }}
+    <tr>
+        <td width="35%" style="padding: 5px 12px 5px 0;">{{ .Label }}</td>
+        <td style="padding: 5px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; background-color: #f4f4f5;">
+                <tr><td style="line-height: 0; font-size: 0;">{{ if .Percent }}<div style="width: {{ .Percent }}%; height: 10px; background-color: #18181b;"></div>{{ else }}<div style="height: 10px;"></div>{{ end }}</td></tr>
+            </table>
+        </td>
+        <td width="64" align="right" style="padding: 5px 0 5px 12px; font-weight: 600; white-space: nowrap;">{{ .Value }}</td>
+    </tr>
+    {{ end }}
+</table>
+{{ else if .Heat }}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="1" style="width: 100%; font-size: 11px; color: #71717a;">
+    {{ range .Heat }}
+    <tr>
+        <td width="32">{{ .Day }}</td>
+        {{ range .Shades }}<td height="16" bgcolor="{{ . }}" style="height: 16px; background-color: {{ . }}; font-size: 0; line-height: 0;">&nbsp;</td>{{ end }}
+    </tr>
+    {{ end }}
+    <tr>
+        <td></td>
+        <td colspan="6">00:00</td><td colspan="6">06:00</td><td colspan="6">12:00</td><td colspan="6">18:00</td>
+    </tr>
+</table>
+{{ else if .List }}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; font-size: 13px;">
+    {{ range .List }}
+    <tr>
+        <td valign="top" style="padding: 8px 12px 8px 0; border-bottom: 1px solid #e4e4e7;">
+            <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .UUID }}" style="color: #0066cc; text-decoration: none;">{{ .Subject }}</a>
+            <span style="color: #71717a;">{{ .Reference }}</span>
+            {{ if .Detail }}<br><span>{{ .Detail }}</span>{{ end }}
+        </td>
+        <td align="right" valign="top" style="padding: 8px 0; border-bottom: 1px solid #e4e4e7; white-space: nowrap;">{{ .Value }}</td>
+    </tr>
+    {{ end }}
+</table>
+{{ else }}
+<p class="text-muted" style="color: #71717a; font-size: 14px;">{{ L.T "globals.messages.noResultsFound" }}</p>
+{{ end }}
+{{ if .Limit }}
+<p class="text-muted" style="color: #71717a; font-size: 12px; margin: 8px 0 0;">{{ .Limit }}</p>
+{{ end }}
+{{ end }}
+
+<div style="margin: 28px 0 16px;">
+    <a href="{{ RootURL }}/reports/saved/{{ .ID }}" class="button"
+        style="background-color: #18181b; color: #fafafa; display: inline-block; border-radius: 6px; padding: 10px 20px; line-height: 20px; text-decoration: none; font-weight: 500; font-size: 14px;">
+        {{ L.T "report.email.open" }}
+    </a>
+</div>
+{{ if .HasFiles }}
+<p class="text-muted" style="color: #71717a; font-size: 12px;">{{ L.T "report.email.files" }}</p>
+{{ end }}
+
+{{ template "footer" . }}
+{{ end }}

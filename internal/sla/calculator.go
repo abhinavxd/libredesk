@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	businesshours "github.com/abhinavxd/libredesk/internal/business_hours"
 	"github.com/abhinavxd/libredesk/internal/business_hours/models"
 )
 
@@ -21,6 +22,19 @@ func (m *Manager) IsWithinBusinessHours(assignedTeamID int, at time.Time) (bool,
 		return false, err
 	}
 	return isWithinBusinessHours(hours, timezone, at)
+}
+
+// BusinessDuration returns the working time between start and end on the team's schedule, or on the default schedule when the team has none.
+func (m *Manager) BusinessDuration(assignedTeamID int, start, end time.Time) (time.Duration, error) {
+	hours, timezone, err := m.getBusinessHoursAndTimezone(assignedTeamID)
+	if err != nil {
+		return 0, err
+	}
+	schedule, err := businesshours.NewSchedule(hours, timezone)
+	if err != nil {
+		return 0, err
+	}
+	return schedule.Elapsed(start, end), nil
 }
 
 // CalculateDeadline computes the SLA deadline from a start time and SLA duration in minutes

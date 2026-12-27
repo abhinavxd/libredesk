@@ -108,6 +108,11 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 		go reconcileWhatsAppRootURL(app)
 	}
 
+	// Runs on every save, so saving again after an error also moves the schedules that still have the old timezone.
+	if err := app.report.MoveSchedules(r.RequestCtx); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
 	return r.SendEnvelope(true)
 }
 

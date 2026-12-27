@@ -364,6 +364,107 @@ CREATE INDEX index_conversation_messages_on_status ON conversation_messages (sta
 CREATE INDEX index_conversation_messages_on_conversation_id_and_created_at ON conversation_messages (conversation_id, created_at);
 CREATE INDEX index_conversation_messages_on_sender_id_and_created_at ON conversation_messages (sender_id, created_at);
 
+DROP TABLE IF EXISTS agent_availability_events CASCADE;
+CREATE TABLE agent_availability_events (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+	status user_availability_status NOT NULL
+);
+CREATE INDEX index_agent_availability_events_on_user_id_and_created_at ON agent_availability_events (user_id, created_at);
+
+-- What happened to a conversation and who gets the credit, written once and read by reports.
+DROP TABLE IF EXISTS conversation_events CASCADE;
+CREATE TABLE conversation_events (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    conversation_id BIGINT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    type TEXT NOT NULL,
+    user_id BIGINT REFERENCES users(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    -- Reports keep the work of a deleted team, so this has no foreign key.
+    team_id INT NULL,
+    -- Who made the change. NULL for replies, where user_id sent them, and for changes made by a timer.
+    actor_id BIGINT REFERENCES users(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    is_first BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Customer wait for a reply or a first agent, creation to resolution, NULL when nothing was timed.
+    seconds INT NULL,
+    business_seconds INT NULL,
+    -- How much of that time the agent held the conversation.
+    held_seconds INT NULL,
+    held_business_seconds INT NULL,
+    -- Time spent snoozed or in another waiting status before a resolution.
+    paused_seconds INT NULL,
+    paused_business_seconds INT NULL,
+    CONSTRAINT constraint_conversation_events_on_type CHECK (type IN ('replied', 'assigned', 'resolved', 'reopened', 'paused', 'resumed'))
+);
+CREATE INDEX index_conversation_events_on_type_and_created_at ON conversation_events (type, created_at);
+CREATE INDEX index_conversation_events_on_conversation_id_and_type ON conversation_events (conversation_id, type, created_at);
+CREATE INDEX index_conversation_events_on_user_id_and_created_at ON conversation_events (user_id, created_at);
+CREATE INDEX index_conversation_events_on_actor_id ON conversation_events (actor_id) WHERE actor_id IS NOT NULL;
+
+DROP TABLE IF EXISTS saved_reports CASCADE;
+CREATE TABLE saved_reports (
+    id SERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    name TEXT NOT NULL,
+    -- Written like the filters in a report page's link, such as {"range": "last7", "teams": "3"}.
+    filters JSONB NOT NULL DEFAULT '{}',
+    cards JSONB NOT NULL DEFAULT '[]',
+    visibility view_visibility NOT NULL DEFAULT 'user',
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    team_id INT REFERENCES teams(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT constraint_saved_reports_on_name CHECK (length(name) <= 140),
+    CONSTRAINT constraint_saved_reports_on_team_id CHECK (visibility != 'team' OR team_id IS NOT NULL)
+);
+CREATE INDEX index_saved_reports_on_user_id ON saved_reports (user_id);
+CREATE INDEX index_saved_reports_on_team_id ON saved_reports (team_id);
+
+DROP TABLE IF EXISTS report_schedules CASCADE;
+CREATE TABLE report_schedules (
+    id SERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    report_id INT NOT NULL REFERENCES saved_reports(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    frequency TEXT NOT NULL,
+    -- 1 is Monday. Weekly emails use weekday, and monthly ones month_day or the month's last day when it is shorter.
+    weekday INT NOT NULL DEFAULT 1,
+    month_day INT NOT NULL DEFAULT 1,
+    hour INT NOT NULL DEFAULT 9,
+    recipient_ids BIGINT[] NOT NULL DEFAULT '{}',
+    with_summary BOOLEAN NOT NULL DEFAULT FALSE,
+    next_run_at TIMESTAMPTZ NOT NULL,
+    last_run_at TIMESTAMPTZ NULL,
+    last_error TEXT NOT NULL DEFAULT '',
+    CONSTRAINT constraint_report_schedules_on_report_id UNIQUE (report_id),
+    CONSTRAINT constraint_report_schedules_on_frequency CHECK (frequency IN ('daily', 'weekly', 'monthly'))
+);
+CREATE INDEX index_report_schedules_on_next_run_at ON report_schedules (next_run_at);
+
+DROP TABLE IF EXISTS report_chats CASCADE;
+CREATE TABLE report_chats (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    title TEXT NOT NULL
+);
+CREATE INDEX index_report_chats_on_user_id_and_updated_at ON report_chats (user_id, updated_at);
+
+DROP TABLE IF EXISTS report_chat_messages CASCADE;
+CREATE TABLE report_chat_messages (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    chat_id BIGINT NOT NULL REFERENCES report_chats(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    -- Charts shown with an answer, and the reports it read its numbers from.
+    cards JSONB NOT NULL DEFAULT '[]',
+    sources JSONB NOT NULL DEFAULT '[]',
+    CONSTRAINT constraint_report_chat_messages_on_role CHECK (role IN ('user', 'assistant'))
+);
+CREATE INDEX index_report_chat_messages_on_chat_id ON report_chat_messages (chat_id, id);
+
 DROP TABLE IF EXISTS automation_rules CASCADE;
 CREATE TABLE automation_rules (
     id SERIAL PRIMARY KEY,
@@ -595,6 +696,11 @@ CREATE TABLE csat_responses (
 	-- Cascade deletes when conversation is deleted.
     conversation_id BIGINT REFERENCES conversations(id) ON DELETE CASCADE ON UPDATE CASCADE NOT NULL,
 
+    -- Agent and team that owned the conversation when the survey went out.
+    assigned_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    -- Has no foreign key, so reports keep the ratings of a deleted team.
+    assigned_team_id INT NULL,
+
     rating INT DEFAULT 0 NOT NULL,
     feedback TEXT NULL,
     meta JSONB DEFAULT '{}' NOT NULL,
@@ -605,6 +711,8 @@ CREATE TABLE csat_responses (
 CREATE INDEX index_csat_responses_on_uuid ON csat_responses(uuid);
 CREATE INDEX index_csat_responses_on_conversation_id ON csat_responses(conversation_id);
 CREATE INDEX index_csat_responses_on_created_at ON csat_responses(created_at);
+CREATE INDEX index_csat_responses_on_response_timestamp ON csat_responses(response_timestamp) WHERE response_timestamp IS NOT NULL;
+CREATE INDEX index_csat_responses_on_assigned_user_id ON csat_responses(assigned_user_id) WHERE assigned_user_id IS NOT NULL;
 
 DROP TABLE IF EXISTS views CASCADE;
 CREATE TABLE views (
@@ -897,7 +1005,8 @@ DROP TABLE IF EXISTS ai_agent_events CASCADE;
 CREATE TABLE ai_agent_events (
 	id BIGSERIAL PRIMARY KEY,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	assistant_id INTEGER NOT NULL REFERENCES ai_assistants(id) ON DELETE CASCADE,
+	-- Reports keep the events of a deleted assistant.
+	assistant_id INTEGER REFERENCES ai_assistants(id) ON DELETE SET NULL,
 	conversation_id BIGINT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
 	type TEXT NOT NULL,
 	CONSTRAINT constraint_ai_agent_events_on_type CHECK (type IN ('handoff', 'resolve'))

@@ -34,12 +34,12 @@ func (m *Manager) RunSearchLogCleaner(ctx context.Context) {
 
 // DeleteStaleSearchQueries removes search log rows older than the retention window.
 func (m *Manager) DeleteStaleSearchQueries() error {
-	res, err := m.q.DeleteStaleSearchQueries.Exec(searchLogRetentionDays)
+	res, err := m.q.DeleteStaleSearchQueries.Exec(SearchLogRetentionDays)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
-		m.lo.Info("cleaned stale help center search queries", "count", n, "retention_days", searchLogRetentionDays)
+		m.lo.Info("cleaned stale help center search queries", "count", n, "retention_days", SearchLogRetentionDays)
 	}
 	return nil
 }

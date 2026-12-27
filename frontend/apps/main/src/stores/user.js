@@ -44,8 +44,9 @@ export const useUserStore = defineStore('user', () => {
     return `${firstInitial}${lastInitial}`
   })
 
+  // Takes one permission, or a list of which any is enough.
   const can = (permission) => {
-    return user.value.permissions.includes(permission)
+    return [permission].flat().some((name) => user.value.permissions.includes(name))
   }
 
   const hasAdminTabPermissions = computed(() => {

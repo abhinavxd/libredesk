@@ -53,10 +53,15 @@ WHERE id = $1 AND type = 'ai_assistant';
 DELETE FROM ai_assistants WHERE id = $1;
 
 -- name: unassign-assistant-conversations
-UPDATE conversations
-SET assigned_user_id = NULL, assigned_team_id = COALESCE($2, assigned_team_id), updated_at = now()
-WHERE assigned_user_id = $1
-  AND status_id IN (SELECT id FROM conversation_statuses WHERE category <> 'resolved');
+WITH updated AS (
+    UPDATE conversations
+    SET assigned_user_id = NULL, assigned_team_id = COALESCE($2, assigned_team_id), updated_at = now()
+    WHERE assigned_user_id = $1
+      AND status_id IN (SELECT id FROM conversation_statuses WHERE category != 'resolved')
+    RETURNING id, assigned_team_id
+)
+INSERT INTO conversation_events (conversation_id, type, team_id)
+SELECT id, 'assigned', assigned_team_id FROM updated;
 
 -- name: get-assistant-tools
 SELECT tool_id FROM ai_assistant_tools WHERE assistant_id = $1 ORDER BY tool_id;

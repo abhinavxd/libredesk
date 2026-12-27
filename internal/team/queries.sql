@@ -49,6 +49,11 @@ insert_new_teams AS (
 SELECT id, name, emoji FROM selected_teams;
 
 -- name: delete-team
+-- Past events keep the deleted team, so every conversation it held needs one that says it has no team now.
+WITH unassigned AS (
+    INSERT INTO conversation_events (conversation_id, type, user_id)
+    SELECT id, 'assigned', assigned_user_id FROM conversations WHERE assigned_team_id = $1
+)
 DELETE FROM teams where id = $1;
 
 -- name: user-belongs-to-team
