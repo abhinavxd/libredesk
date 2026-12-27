@@ -304,8 +304,8 @@ describe('Undo send', () => {
   for (const leave of [false, true]) {
     it(`puts recipients back when the server does not answer${leave ? ' and the agent left the page' : ''}`, () => {
       setUndo(0)
-      // The browser gives up after 10 seconds, right after the pending bubble is removed.
-      cy.intercept('POST', messages, { ...failure, delay: 12000 })
+      // The browser gives up after 10 seconds, long before this answer arrives.
+      cy.intercept('POST', messages, { ...failure, delay: 60000 })
       open(first)
       addRecipients('cc', 'boss@example.com')
       editor().type('Try again')
@@ -347,7 +347,8 @@ describe('Undo send', () => {
   })
 
   it('keeps the picked address when undo is clicked from another conversation', () => {
-    setUndo(20)
+    setUndo(10)
+    captureSend()
     openAndPickSender(first)
     editor().type('From billing')
     send()
@@ -358,6 +359,8 @@ describe('Undo send', () => {
     switchTo(first)
     editor().should('have.text', 'From billing')
     sender().should('contain', alias)
+    send()
+    checkSent({ to: [first.email], send_from: alias })
   })
 
   it('keeps everyone on the reply when a new message moves people between To and CC', () => {

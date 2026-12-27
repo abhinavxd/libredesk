@@ -335,7 +335,7 @@ watch(
   { immediate: true }
 )
 
-// Lives here because a minimized composer has no editor mounted.
+// Set here because a minimized composer has no editor mounted.
 watch(
   messageType,
   (type) => macroStore.setCurrentView(type === 'private_note' ? 'adding_private_note' : 'replying'),
@@ -858,7 +858,7 @@ watch(
 // The conversation that the recipient fields belong to.
 let fieldsUUID = ''
 
-// Fills the recipient fields. What the agent put in them wins over the defaults until the reply is sent.
+// What the agent put in the fields wins over the defaults until the reply is sent.
 const fillRecipients = () => {
   fieldsUUID = conversationStore.recipientsUUID
   const unsent = conversationStore.getUnsentRecipients(fieldsUUID)
