@@ -5,14 +5,23 @@ export function createSuggestionRenderer(ListComponent) {
   let popup
   let dismissed = false
 
+  const close = () => {
+    popup?.remove()
+    popup = null
+  }
+
   return {
-    onStart: (props) => {
+    onBeforeStart: () => {
       dismissed = false
+      close()
+    },
+
+    onStart: (props) => {
       component = new VueRenderer(ListComponent, {
         props: { ...props, query: props.query },
         editor: props.editor
       })
-      if (!props.clientRect) return
+      if (dismissed || !props.clientRect) return
 
       popup = document.createElement('div')
       popup.style.position = 'fixed'
@@ -29,17 +38,18 @@ export function createSuggestionRenderer(ListComponent) {
     },
 
     onKeyDown: (props) => {
-      if (dismissed) return false
+      const isOpen = Boolean(popup)
       if (props.event.key === 'Escape') {
+        // Esc can arrive while the items load, and the list must then stay closed.
         dismissed = true
-        if (popup) popup.style.display = 'none'
-        return true
+        close()
+        return isOpen
       }
-      return component?.ref?.onKeyDown(props) ?? false
+      return isOpen ? (component?.ref?.onKeyDown(props) ?? false) : false
     },
 
     onExit: () => {
-      popup?.remove()
+      close()
       component.destroy()
     }
   }

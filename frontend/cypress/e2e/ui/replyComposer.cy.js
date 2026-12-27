@@ -182,7 +182,7 @@ describe('Reply composer', () => {
       editor().type(`@${agentLastName}`)
       cy.contains('.mention-item', agentName).should('be.visible')
       editor().type('{esc}')
-      cy.contains('.mention-item', agentName).should('not.be.visible')
+      cy.get('.mention-item').should('not.exist')
       hasFocus(true)
       editor().type('{esc}')
       hasFocus(false)
