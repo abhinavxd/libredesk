@@ -73,7 +73,7 @@ const options = computed(() => ({
 }))
 
 const setWords = (words) => {
-  values.value.words = words.flatMap((word) => word.split(',')).map((word) => word.trim()).filter((word) => word.length >= MIN_WORD_LENGTH)
+  values.value.words = words.flatMap((word) => word.split(',')).map((word) => word.trim()).filter((word) => [...word].length >= MIN_WORD_LENGTH)
 }
 
 onMounted(() => {

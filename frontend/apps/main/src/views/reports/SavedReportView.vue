@@ -226,9 +226,12 @@ const save = async () => {
   isSaving.value = true
   try {
     const { data } = await api.updateSavedReport(changed.id, changed)
-    report.value = data.data
-    // Changes made while this was being saved stay open for the next save.
-    if (draft.value === saving && !editing.value && sameFilters(store.query, changed.filters)) draft.value = null
+    // Another report can be open by now.
+    if (props.id === String(changed.id)) {
+      report.value = data.data
+      // Changes made while this was being saved stay open for the next save.
+      if (draft.value === saving && !editing.value && sameFilters(store.query, changed.filters)) draft.value = null
+    }
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { description: t('globals.messages.savedSuccessfully') })
   } catch (err) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { variant: 'destructive', description: handleHTTPError(err).message })
@@ -254,6 +257,9 @@ watch(
     const linked = Object.keys(route.query).length > 0
     report.value = null
     draft.value = null
+    editing.value = null
+    toSave.value = null
+    isScheduling.value = false
     error.value = ''
     if (id === 'new') {
       report.value = { filters: {}, cards: [] }

@@ -28,7 +28,7 @@
       :group-label="$t('globals.terms.team')"
       :metrics="metrics.teams"
       :searchable="false"
-      :row-link="(row) => teamLink(store, row)"
+      :row-link="(row) => teamLink(store.query, row)"
     />
   </ReportPage>
 </template>

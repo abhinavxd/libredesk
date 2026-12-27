@@ -636,6 +636,9 @@ SELECT DISTINCT t.user_id
 FROM team_members t
 WHERE t.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
 
+-- name: report-help-centers
+SELECT id, name FROM help_centers ORDER BY name, id;
+
 -- name: report-help-center-totals
 -- $1 = start, $2 = end, $3 = help center or 0 for all. Views have no dates, so they cover all time.
 -- The totals must count the same published articles that report-help-center-articles lists.

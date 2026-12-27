@@ -105,7 +105,7 @@ func (m *Manager) SaveSchedule(ctx context.Context, id int, schedule models.Sche
 	return m.SavedReport(ctx, id, user)
 }
 
-// MoveSchedules works out every schedule's next time again after the workspace timezone changed.
+// MoveSchedules works out every schedule's next time in the current workspace timezone.
 func (m *Manager) MoveSchedules(ctx context.Context) error {
 	var schedules []models.Schedule
 	if err := m.db.SelectContext(ctx, &schedules, m.q.GetWaitingReportSchedules); err != nil {

@@ -6,7 +6,7 @@
       group="team"
       :group-label="$t('globals.terms.team')"
       :metrics="metrics.results"
-      :row-link="(row) => teamLink(store, row)"
+      :row-link="(row) => teamLink(store.query, row)"
     />
     <BreakdownTable
       :title="$t('globals.terms.workload')"
@@ -15,7 +15,7 @@
       group="team"
       :group-label="$t('globals.terms.team')"
       :metrics="metrics.workload"
-      :row-link="(row) => teamLink(store, row)"
+      :row-link="(row) => teamLink(store.query, row)"
     />
   </ReportPage>
 </template>

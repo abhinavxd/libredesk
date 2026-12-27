@@ -29,9 +29,9 @@
     <DeleteDialog
       :open="isDeleting"
       :description="$t('report.ask.deleteConfirmation')"
-      :remove="() => store.deleteChat(toDelete.id)"
+      :remove="remove"
       @close="isDeleting = false"
-      @deleted="emit('deleted', toDelete.id)"
+      @deleted="(id) => emit('deleted', id)"
     />
   </nav>
 </template>
@@ -57,5 +57,10 @@ const toDelete = ref(null)
 const askToDelete = (chat) => {
   toDelete.value = chat
   isDeleting.value = true
+}
+const remove = async () => {
+  const { id } = toDelete.value
+  await store.deleteChat(id)
+  return id
 }
 </script>

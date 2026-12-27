@@ -133,11 +133,14 @@ func (m *Manager) Personal(ctx context.Context, q models.Query, agentID int) (mo
 
 // HelpCenter returns what visitors read, rated and searched for in a period. An ID of 0 covers every help center.
 func (m *Manager) HelpCenter(ctx context.Context, q models.Query, helpCenterID int) (models.HelpCenter, error) {
-	out := models.HelpCenter{Articles: []models.HelpCenterArticle{}, Searches: []models.HelpCenterSearch{}}
+	out := models.HelpCenter{HelpCenters: []models.HelpCenterOption{}, Articles: []models.HelpCenterArticle{}, Searches: []models.HelpCenterSearch{}}
 	q.Metrics = []string{"created"}
 	p, err := m.plan(q)
 	if err != nil {
 		return out, err
+	}
+	if err := m.read(ctx, &out.HelpCenters, m.q.HelpCenters); err != nil {
+		return out, m.queryError(err, "error fetching help centers")
 	}
 	var totals []models.HelpCenterTotals
 	if err := m.read(ctx, &totals, m.q.HelpCenterTotals, p.current.start, p.current.end, helpCenterID); err != nil {

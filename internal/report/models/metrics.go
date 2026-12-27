@@ -140,12 +140,19 @@ type Personal struct {
 
 // HelpCenter shows what visitors read, rate and search for.
 type HelpCenter struct {
-	Totals   HelpCenterTotals  `json:"totals"`
-	Previous *HelpCenterTotals `json:"previous"`
+	// HelpCenters lists every help center to choose from.
+	HelpCenters []HelpCenterOption `json:"help_centers"`
+	Totals      HelpCenterTotals   `json:"totals"`
+	Previous    *HelpCenterTotals  `json:"previous"`
 	// HasPreviousSearches is false when searches of the earlier period are already deleted.
 	HasPreviousSearches bool                `json:"has_previous_searches"`
 	Articles            []HelpCenterArticle `json:"articles"`
 	Searches            []HelpCenterSearch  `json:"searches"`
+}
+
+type HelpCenterOption struct {
+	ID   int    `db:"id" json:"id"`
+	Name string `db:"name" json:"name"`
 }
 
 type HelpCenterTotals struct {

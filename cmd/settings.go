@@ -105,14 +105,13 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 
-	if before.Timezone != req.Timezone {
-		if err := app.report.MoveSchedules(r.RequestCtx); err != nil {
-			return sendErrorEnvelope(r, err)
-		}
-	}
-
 	if strings.TrimRight(oldRootURL, "/") != req.RootURL {
 		go reconcileWhatsAppRootURL(app)
+	}
+
+	// Runs on every save, so saving again after an error also moves the schedules that still have the old timezone.
+	if err := app.report.MoveSchedules(r.RequestCtx); err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 
 	return r.SendEnvelope(true)

@@ -63,7 +63,7 @@ const duplicate = () => {
   toSave.value = { name: t('report.duplicateName', { name }).slice(0, 140), filters, cards }
 }
 const onSaved = (saved) => {
-  if (toSave.value.id) emit('saved', saved)
+  if (saved.id === props.report.id) emit('saved', saved)
   else router.push({ name: 'reports-saved-report', params: { id: saved.id } })
 }
 </script>

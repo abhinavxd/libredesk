@@ -29,8 +29,8 @@ export const metricColumns = (metrics, t) =>
   metrics.map((metric) => ({ metric, kind: METRICS[metric].kind, label: t(metricLabel(metric)) }))
 
 // Opens the agents report for the team, keeping the other filters.
-export const teamLink = (store, row) =>
-  row.id === '0' ? null : { name: 'reports-agents', query: { ...store.query, teams: row.id } }
+export const teamLink = (filters, row) =>
+  row.id === '0' ? null : { name: 'reports-agents', query: { ...filters, teams: row.id } }
 
 export const FILTER_LABELS = {
   teams: 'globals.terms.team',

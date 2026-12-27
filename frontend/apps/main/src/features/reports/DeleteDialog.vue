@@ -36,14 +36,12 @@ const props = defineProps({
 const emit = defineEmits(['close', 'deleted'])
 const emitter = useEmitter()
 
+// The button closes the dialog at once, so it can be open for another item when this one is deleted.
 const confirm = async () => {
   try {
-    await props.remove()
-    emit('deleted')
+    emit('deleted', await props.remove())
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { variant: 'destructive', description: handleHTTPError(error).message })
-  } finally {
-    emit('close')
   }
 }
 </script>

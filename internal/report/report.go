@@ -94,6 +94,7 @@ type queries struct {
 	SLAPolicyNames     string `query:"report-sla-policy-names"`
 	LiveAgents         string `query:"report-live-agents"`
 	Teammates          string `query:"report-teammates"`
+	HelpCenters        string `query:"report-help-centers"`
 	HelpCenterTotals   string `query:"report-help-center-totals"`
 	HelpCenterArticles string `query:"report-help-center-articles"`
 	HelpCenterSearches string `query:"report-help-center-searches"`

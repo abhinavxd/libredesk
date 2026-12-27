@@ -45,7 +45,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { Skeleton } from '@shared-ui/components/ui/skeleton'
@@ -64,7 +64,7 @@ const store = useReportFiltersStore()
 
 // A lookup of Ask Juno links here with the help center it read.
 const helpCenter = ref(String(useRoute().query.help_center || '0'))
-const centers = ref([])
+const centers = computed(() => report.data.value?.help_centers ?? [])
 const centerOptions = computed(() => [
   { value: '0', label: t('globals.messages.all') },
   ...centers.value.map(({ id, name }) => ({ value: String(id), label: name }))
@@ -127,12 +127,4 @@ const articleColumns = computed(() => [
   },
   { ...numberColumn('votes', t('globals.terms.vote', 2)), accessorFn: (row) => row.helpful + row.not_helpful }
 ])
-
-onMounted(async () => {
-  try {
-    centers.value = (await api.getHelpCenters()).data.data ?? []
-  } catch {
-    // Without the list the report still covers every help center.
-  }
-})
 </script>

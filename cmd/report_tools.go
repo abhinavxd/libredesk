@@ -248,7 +248,7 @@ func (a *reportAsk) details(ctx context.Context, req reportQuestionReq) (string,
 	if req.Page != "" {
 		q := report.FilterQuery(req.Filters, timezone, time.Now())
 		filters := make(rmodels.Filters, len(req.Filters))
-		for _, name := range []string{"agents", "teams", "inboxes", "tags", "priorities", "channels", "words", "business_hours", "help_center"} {
+		for _, name := range []string{"agents", "teams", "inboxes", "tags", "priorities", "channels", "words", "business_hours", "statistic", "help_center"} {
 			if req.Filters[name] != "" {
 				filters[name] = req.Filters[name]
 			}
@@ -312,7 +312,7 @@ func (a *reportAsk) getLiveDesk(ctx context.Context, args reportToolArgs) (strin
 	}
 	b.WriteString("\nTeams (id, name):\n")
 	for _, team := range live.Teams {
-		fmt.Fprintf(&b, "- %s, %s: %s\n", team.ID, a.app.report.RowLabel("team", team, nil /** brackets **/), row(team.Values, metrics...))
+		fmt.Fprintf(&b, "- %s, %s: %s\n", team.ID, a.app.report.RowLabel(rmodels.Query{Group: "team"}, team, nil /** brackets **/), row(team.Values, metrics...))
 	}
 	return b.String(), nil
 }

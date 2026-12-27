@@ -122,20 +122,23 @@ func (m *Manager) GroupLabel(group string) string {
 }
 
 // RowLabel names a row of a breakdown. Rows without a value have the ID 0, or an empty one for custom attributes.
-func (m *Manager) RowLabel(group string, row models.Group, brackets []int) string {
+func (m *Manager) RowLabel(q models.Query, row models.Group, brackets []int) string {
+	group := q.Group
 	if key, ok := rowLabels[group+":"+row.ID]; ok {
 		return m.i18n.T(key)
 	}
 	id, _ := strconv.Atoi(row.ID)
 	switch {
 	case group == groupDuration && len(brackets) > 0:
+		// How long a conversation has been unresolved is never counted in business hours.
+		businessHours := q.BusinessHours && catalog[q.Metrics[0]].fact != unresolvedFact
 		switch id {
 		case 0:
-			return m.i18n.Ts("report.under", "time", formatSpan(float64(brackets[0]), false /** businessHours **/))
+			return m.i18n.Ts("report.under", "time", formatSpan(float64(brackets[0]), businessHours))
 		case len(brackets):
-			return m.i18n.Ts("report.over", "time", formatSpan(float64(brackets[id-1]), false /** businessHours **/))
+			return m.i18n.Ts("report.over", "time", formatSpan(float64(brackets[id-1]), businessHours))
 		}
-		return m.i18n.Ts("report.between", "from", formatSpan(float64(brackets[id-1]), false /** businessHours **/), "to", formatSpan(float64(brackets[id]), false /** businessHours **/))
+		return m.i18n.Ts("report.between", "from", formatSpan(float64(brackets[id-1]), businessHours), "to", formatSpan(float64(brackets[id]), businessHours))
 	case group == groupHour || group == groupHourAsked:
 		return fmt.Sprintf("%s %02d:00", weekday(id/24), id%24)
 	case group == groupRating:
@@ -212,7 +215,7 @@ func change(name string, current, previous *float64) (float64, bool) {
 // describeRows writes the first rows of a breakdown.
 func (m *Manager) describeRows(b *strings.Builder, q models.Query, r models.Report, rows []models.Group, limit int) {
 	for _, row := range rows[:min(limit, len(rows))] {
-		cells := []string{row.ID, m.RowLabel(q.Group, row, r.Brackets)}
+		cells := []string{row.ID, m.RowLabel(q, row, r.Brackets)}
 		for _, name := range q.Metrics {
 			cell := FormatValue(name, StatValue(row.Values[name], statisticMedian), q.BusinessHours)
 			if count := row.Values[name].Count; count != nil {

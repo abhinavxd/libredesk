@@ -383,11 +383,17 @@ func (m *Manager) Metrics(ctx context.Context, q models.Query) (models.Report, e
 			report.Metrics[name] = result
 			continue
 		}
-		result.Series = series(totals[0], p.current.keys(), name)
+		// Online time and work per hour are measured for the whole period only.
+		hasTrend := name != metricOnline && kind != kindPerHour
+		if hasTrend {
+			result.Series = series(totals[0], p.current.keys(), name)
+		}
 		if len(periods) > 1 {
 			previous := statOf(totals[1], "", name)
 			result.Previous = &previous
-			result.PreviousSeries = series(totals[1], p.previous.keys(), name)
+			if hasTrend {
+				result.PreviousSeries = series(totals[1], p.previous.keys(), name)
+			}
 		}
 		report.Metrics[name] = result
 	}

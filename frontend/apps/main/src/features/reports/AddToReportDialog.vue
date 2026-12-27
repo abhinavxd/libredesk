@@ -92,6 +92,8 @@ watch(
   () => props.card,
   async (card) => {
     if (!card) return
+    // Saving replaces all cards of a report, so an old list would undo the last addition.
+    reports.value = []
     try {
       const { data } = await api.getSavedReports()
       reports.value = data.data.filter((report) => report.can_edit)

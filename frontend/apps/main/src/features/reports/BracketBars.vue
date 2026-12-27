@@ -33,6 +33,8 @@ import { Button } from '@shared-ui/components/ui/button'
 import ReportCard from './ReportCard.vue'
 import { useDrilldown } from './drilldown'
 import { barStyle, formatNumber, formatSpan } from './format'
+import { METRICS } from './metrics'
+import { useReportOptions } from './options'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -46,14 +48,18 @@ const props = defineProps({
 
 const { t } = useI18n()
 const open = useDrilldown()
+const state = useReportOptions()
+
+// How long a conversation has been unresolved is never counted in business hours.
+const write = (limit) => formatSpan(limit, { businessHours: state.businessHours && !METRICS[props.metric].now })
 
 const labels = computed(() => {
   if (props.group === 'rating') return [5, 4, 3, 2, 1].map((n) => [String(n), t('report.stars', { count: n }, n)])
   const limits = props.report.data.value?.brackets ?? []
   return [...limits, null].map((limit, i) => {
-    if (i === 0) return ['0', t('report.under', { time: formatSpan(limit) })]
-    if (limit === null) return [String(i), t('report.over', { time: formatSpan(limits[i - 1]) })]
-    return [String(i), t('report.between', { from: formatSpan(limits[i - 1]), to: formatSpan(limit) })]
+    if (i === 0) return ['0', t('report.under', { time: write(limit) })]
+    if (limit === null) return [String(i), t('report.over', { time: write(limits[i - 1]) })]
+    return [String(i), t('report.between', { from: write(limits[i - 1]), to: write(limit) })]
   })
 })
 

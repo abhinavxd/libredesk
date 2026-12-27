@@ -119,6 +119,6 @@ const report = useReport(api.getReportMetrics, () => {
 const rowLink = (row) => {
   if (props.standalone) return null
   if (props.card.group === 'agent' && row.type === 'agent') return { name: 'reports-agent', params: { id: row.id } }
-  return props.card.group === 'team' ? teamLink(store, row) : null
+  return props.card.group === 'team' ? teamLink(filters.value, row) : null
 }
 </script>

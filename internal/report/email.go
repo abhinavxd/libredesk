@@ -316,7 +316,7 @@ func (m *Manager) fillCard(view *emailCard, card models.Card, q models.Query, r 
 			if len(view.Bars) == maxEmailRows {
 				break
 			}
-			bar := emailBar{Label: m.RowLabel(card.Group, group, r.Brackets), Value: write(card.Metrics[0], group.Values[card.Metrics[0]])}
+			bar := emailBar{Label: m.RowLabel(q, group, r.Brackets), Value: write(card.Metrics[0], group.Values[card.Metrics[0]])}
 			if card.Group == groupDuration {
 				bar.Value = strconv.FormatFloat(value, 'f', 0, 64)
 			}
@@ -332,7 +332,7 @@ func (m *Manager) fillCard(view *emailCard, card models.Card, q models.Query, r 
 			view.Columns = append(view.Columns, m.i18n.T("report.metric."+name))
 		}
 		for _, group := range r.Groups[:min(len(r.Groups), maxEmailRows)] {
-			row := emailRow{Name: m.RowLabel(card.Group, group, r.Brackets)}
+			row := emailRow{Name: m.RowLabel(q, group, r.Brackets)}
 			for _, name := range shown {
 				var previous *models.Stat
 				if stat, ok := group.Previous[name]; ok {
@@ -353,7 +353,7 @@ func (m *Manager) fillCard(view *emailCard, card models.Card, q models.Query, r 
 	}
 	rows := [][]string{header}
 	for _, group := range r.Groups {
-		row := []string{m.RowLabel(card.Group, group, r.Brackets)}
+		row := []string{m.RowLabel(q, group, r.Brackets)}
 		if card.Group == groupDuration {
 			rows = append(rows, append(row, plainNumber(barValue(card, group.Values[card.Metrics[0]], statistic))))
 			continue

@@ -895,7 +895,7 @@ WITH old AS (
             WHERE e.conversation_id = $1 AND e.type = 'assigned' AND e.created_at <= $3 ORDER BY e.created_at DESC, e.id DESC LIMIT 1
         ) ELSE c.assigned_team_id END AS team_id,
         CASE WHEN wait.started_at IS NOT NULL THEN GREATEST(wait.started_at, (
-            SELECT MAX(e.created_at) FROM conversation_events e WHERE e.conversation_id = $1 AND e.type = 'reopened'
+            SELECT MAX(e.created_at) FROM conversation_events e WHERE e.conversation_id = $1 AND e.type = 'reopened' AND e.created_at <= $3
         )) END AS wait_started_at
     FROM conversations c
     CROSS JOIN LATERAL (
