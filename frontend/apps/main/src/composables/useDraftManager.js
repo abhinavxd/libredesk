@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { useFileUpload } from '@main/composables/useFileUpload'
 import { useConversationStore } from '@main/stores/conversation'
+import { useHeldReplyStore } from '@main/stores/heldReply'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
 import { getTextFromHTML } from '@shared-ui/utils/string.js'
 import api from '@main/api'
@@ -34,7 +35,7 @@ const isDraftEmpty = (draft) => {
   return !hasText && !hasInlineImage && !hasAttachments && !hasMacroActions
 }
 
-const draftKey = (uuid, type) => `${uuid}::${type}`
+export const draftKey = (uuid, type) => `${uuid}::${type}`
 
 const metaSignature = (meta) =>
   JSON.stringify({
@@ -50,6 +51,7 @@ const sameDraft = (a, b) => {
 
 export function useDraftManager (conversationUUID, messageType) {
   const conversationStore = useConversationStore()
+  const heldReplyStore = useHeldReplyStore()
   const htmlContent = ref('')
   const textContent = ref('')
   const isLoading = ref(false)
@@ -95,26 +97,40 @@ export function useDraftManager (conversationUUID, messageType) {
     loadedMacroID.value = Number(draft?.meta?.macro_id) > 0 ? Number(draft.meta.macro_id) : 0
   }
 
+  // A held reply stays in the store while the editor is empty, ready for undo or a failed send.
+  const isHeld = (uuid, type) => type === 'reply' && heldReplyStore.isHeld(uuid)
+  const applyStoredDraft = (uuid, type) =>
+    applyDraft(isHeld(uuid, type) ? null : conversationStore.getDraft(uuid, type))
+
+  let switchCount = 0
   const load = async (uuid, type) => {
+    const startedAt = switchCount
     isLoading.value = true
     loadedDraft.value = null
     // Prefetch may still be in flight on a fresh page load; reading the store now would apply an empty draft.
     const before = htmlContent.value
     await conversationStore.draftsReady
+    // The editor may already hold text for the draft that is open now, which has its own load queued.
+    if (startedAt !== switchCount) return
     // If the user typed while drafts were still loading, keep their input instead of clobbering it.
     if (htmlContent.value === before) {
-      applyDraft(conversationStore.getDraft(uuid, type))
+      applyStoredDraft(uuid, type)
     }
     loadedDraft.value = { uuid, type }
     isLoading.value = false
   }
 
   // Update the store synchronously; server sync runs in the background, never awaited.
+  const clearDraft = (uuid, type) => {
+    conversationStore.removeDraft(uuid, type)
+    conversationStore.queueDraftSync(() => api.deleteDraft(uuid, type).catch(() => {}))
+  }
+
   const save = (uuid, type, draft = buildDraft()) => {
+    if (isHeld(uuid, type)) return
     if (sameDraft(draft, conversationStore.getDraft(uuid, type))) return
     if (isDraftEmpty(draft)) {
-      conversationStore.removeDraft(uuid, type)
-      conversationStore.queueDraftSync(() => api.deleteDraft(uuid, type).catch(() => {}))
+      clearDraft(uuid, type)
     } else {
       conversationStore.setDraft(uuid, type, draft)
       conversationStore.queueDraftSync(() => api.saveDraft(uuid, type, draft).catch(() => {}))
@@ -178,9 +194,11 @@ export function useDraftManager (conversationUUID, messageType) {
     if (!target.editor && !target.pending.length) sessions.delete(key)
   }
 
-  const debouncedSave = useDebounceFn(() => {
+  const saveDraft = () => {
     if (loadedKey.value === currentKey()) save(conversationUUID.value, messageType.value)
-  }, 500)
+  }
+
+  const debouncedSave = useDebounceFn(saveDraft, 500)
 
   // A send can finish after the agent has started a new draft or changed conversations.
   const finishSend = (uuid, type, { sentIDs, success, macroID = 0, restoreContent = '', restored = false }) => {
@@ -203,8 +221,7 @@ export function useDraftManager (conversationUUID, messageType) {
     const draft = { content, meta }
     editor?.update(draft)
     if (success && isDraftEmpty(draft)) {
-      conversationStore.removeDraft(uuid, type)
-      conversationStore.queueDraftSync(() => api.deleteDraft(uuid, type).catch(() => {}))
+      clearDraft(uuid, type)
       return
     }
     save(uuid, type, draft)
@@ -225,12 +242,23 @@ export function useDraftManager (conversationUUID, messageType) {
     { deep: true }
   )
 
+  // Runs when a hold starts or ends in the open draft. Switching drafts goes through load.
+  watch(
+    [currentKey, () => isHeld(conversationUUID.value, messageType.value)],
+    ([key], [prevKey]) => {
+      if (key === prevKey && loadedKey.value === key) {
+        applyStoredDraft(conversationUUID.value, messageType.value)
+      }
+    }
+  )
+
   // Serialize switches: a rapid A->B->A must not interleave save and load.
   let chain = Promise.resolve()
   watch(
     [conversationUUID, messageType],
     ([uuid, type], oldVals) => {
       const [prevUuid, prevType] = oldVals || []
+      switchCount++
       chain = chain.then(async () => {
         if (prevUuid && loadedKey.value === draftKey(prevUuid, prevType)) save(prevUuid, prevType)
         if (uuid) await load(uuid, type)
@@ -254,7 +282,9 @@ export function useDraftManager (conversationUUID, messageType) {
     textContent,
     isLoading,
     loadedKey,
+    saveDraft,
     saveContent,
+    clearDraft,
     finishSend,
     mediaFiles,
     uploadingFiles,

@@ -160,6 +160,23 @@ func handleUpdateAgentAvailability(r *fastglue.Request) error {
 	return r.SendEnvelope(agent)
 }
 
+// handleUpdateCurrentAgentPreferences updates the preferences of the current agent.
+func handleUpdateCurrentAgentPreferences(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+		req   models.PreferencesUpdate
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	preferences, err := app.user.UpdatePreferences(auser.ID, req)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(preferences)
+}
+
 // handleGetCurrentAgentTeams returns the teams of current agent.
 func handleGetCurrentAgentTeams(r *fastglue.Request) error {
 	var (

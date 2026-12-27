@@ -806,7 +806,7 @@ describe('Conversation lifecycle', () => {
     cy.get('.tiptap.ProseMirror').first().should('have.text', '')
   })
 
-  it('restores conversation recipients when switching between conversations', () => {
+  it('keeps edited recipients in their own conversation when switching', () => {
     captureSend()
     openConversation(ccConversationUuid)
     recipientRow(/^CC$/).find('button[aria-label="Remove CC"]').click()
@@ -825,10 +825,10 @@ describe('Conversation lifecycle', () => {
     cy.contains(ccContactName).click()
     cy.location('pathname').should('include', ccConversationUuid)
     recipientRow(/^To$/).find('input').should('have.value', ccCustomerEmail)
-    recipientRow(/^CC$/).find('input').should('have.value', ccAddress)
-    cy.contains('label', /^BCC$/).should('not.exist')
+    cy.contains('label', /^CC$/).should('not.exist')
+    recipientRow(/^BCC$/).find('input').should('have.value', bccAddress)
     sendReply('Reply after switching back')
-    expectSentRecipients(ccConversationUuid, { cc: [ccAddress], bcc: [] })
+    expectSentRecipients(ccConversationUuid, { cc: [], bcc: [bccAddress] })
   })
 
   it('sends a reply that appears in the thread', () => {

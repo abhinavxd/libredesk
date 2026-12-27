@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { useEmitter } from '@/composables/useEmitter'
@@ -25,6 +25,13 @@ export const useMacroStore = defineStore('macroStore', () => {
             : replyView.value
     )
     let searchSeq = 0
+
+    // Results of one view must not be offered in another, such as note macros in a reply.
+    watch(currentView, () => {
+        searchSeq++
+        searchLoading.value = false
+        searchResults.value = []
+    }, { flush: 'sync' })
 
     // actionPermissions is a map of action names to their corresponding permissions that a user must have to perform the action.
     const actionPermissions = {

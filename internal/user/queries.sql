@@ -76,6 +76,7 @@ SELECT
     u.api_secret,
     u.meta,
     u.custom_attributes,
+    CASE WHEN u.type = 'agent' THEN u.preferences END AS preferences,
     array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL) AS roles,
     COALESCE(
         (SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'emoji', t.emoji))
@@ -163,6 +164,13 @@ UPDATE users
 SET avatar_url = $2, updated_at = now()
 WHERE id = $1
 RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
+
+-- name: update-preferences
+-- Preferences missing from $2 keep their saved value.
+UPDATE users
+SET preferences = preferences || $2, updated_at = now()
+WHERE id = $1
+RETURNING preferences;
 
 -- name: update-availability
 UPDATE users

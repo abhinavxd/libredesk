@@ -33,6 +33,9 @@ export const useConversationStore = defineStore('conversation', () => {
   const currentCC = ref([])
   const currentFrom = ref('')
   const currentFromOptions = ref([])
+  // Recipients and sender the agent has changed, kept until the next send.
+  const unsentRecipients = new Map()
+  let recipientsSource = ''
   const macros = ref({})
   const drafts = ref(new Map())
   const draftSessions = reactive(new Map())
@@ -40,6 +43,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const selectedDraftType = ref(new Map())
   let resolveDraftsReady
   const draftsReady = new Promise((resolve) => { resolveDraftsReady = resolve })
+  const areDraftsLoaded = ref(false)
   const userStore = useUserStore()
   const usersStore = useUsersStore()
   const notificationStore = useNotificationStore()
@@ -462,6 +466,18 @@ export const useConversationStore = defineStore('conversation', () => {
     return Boolean(conversation.data?.uuid) && isViewingConversation(conversation.data.uuid)
   })
 
+  // The conversation that the current recipients belong to.
+  const recipientsUUID = ref('')
+  const setRecipients = (uuid, lastMessageUUID, { to = [], cc = [], bcc = [] } = {}) => {
+    const source = JSON.stringify([uuid, lastMessageUUID, to, cc, bcc])
+    if (source === recipientsSource) return
+    recipientsSource = source
+    recipientsUUID.value = uuid
+    currentTo.value = to
+    currentCC.value = cc
+    currentBCC.value = bcc
+  }
+
   watchEffect(async () => {
     const _ = messages.version // eslint-disable-line no-unused-vars
     const conv = conversation.data
@@ -470,15 +486,14 @@ export const useConversationStore = defineStore('conversation', () => {
 
     // Recipients only exist for email conversations.
     if (conv && conv.inbox_channel !== 'email') {
-      currentTo.value = []
-      currentCC.value = []
-      currentBCC.value = []
+      setRecipients(conv.uuid)
       currentFrom.value = ''
       currentFromOptions.value = []
       return
     }
 
     if (!conv || !msgData || !inboxEmail) {
+      if (conv) setRecipients(conv.uuid)
       currentFrom.value = ''
       currentFromOptions.value = []
       return
@@ -492,24 +507,30 @@ export const useConversationStore = defineStore('conversation', () => {
     // Skip automated messages (auto-replies, CSAT) so the prefill reflects the last human-driven recipients.
     const latestMessage = msgData.getLatestMessage(conv.uuid, ['incoming', 'outgoing'], true, true)
     if (!latestMessage) {
-      currentTo.value = []
-      currentCC.value = []
-      currentBCC.value = []
+      setRecipients(conv.uuid)
       currentFrom.value = senders[0] || ''
       return
     }
 
     const lastSent = msgData.getLatestMessage(conv.uuid, ['outgoing'], true, false)
     currentFrom.value = resolveEmailSender(lastSent || latestMessage, senders)
-    const { to, cc, bcc } = computeRecipientsFromMessage(
+    const recipients = computeRecipientsFromMessage(
       latestMessage,
       conv.contact?.email || '',
       [...receivingAddresses, conv?.inbox_reply_to].filter(Boolean)
     )
-    currentTo.value = to
-    currentCC.value = cc
-    currentBCC.value = bcc
+    setRecipients(conv.uuid, latestMessage.uuid, recipients)
   })
+
+  const keepUnsentRecipients = (uuid, recipients) => unsentRecipients.set(uuid, recipients)
+  const getUnsentRecipients = (uuid) => unsentRecipients.get(uuid)
+  // Brings back the edits of a reply that was not sent. Edits made after Send win over them.
+  const restoreUnsentRecipients = (uuid, edited) => {
+    if (!edited) return
+    unsentRecipients.set(uuid, { ...edited, ...unsentRecipients.get(uuid) })
+    // A new array makes the open composer fill its fields again.
+    if (recipientsUUID.value === uuid) currentTo.value = [...currentTo.value]
+  }
 
   function resetTypingState () {
     conversation.isTyping = false
@@ -1097,7 +1118,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   let pendingMessageSeq = 0
 
-  function addPendingMessage (conversationUUID, content, isPrivate, author, attachments = [], textContent = '', meta = {}) {
+  function addPendingMessage (conversationUUID, content, isPrivate, author, attachments = [], textContent = '', meta = {}, waitSeconds = 0) {
     const tempUUID = `pending-${Date.now()}-${++pendingMessageSeq}`
     const pendingMessage = {
       uuid: tempUUID,
@@ -1124,6 +1145,7 @@ export const useConversationStore = defineStore('conversation', () => {
       })),
       meta
     }
+    if (!isPrivate) unsentRecipients.delete(conversationUUID)
     messages.data.addMessage(conversationUUID, pendingMessage)
     incrementMessageVersion()
     setTimeout(() => {
@@ -1133,14 +1155,14 @@ export const useConversationStore = defineStore('conversation', () => {
       })
     }, 0)
 
-    // Safety net: auto-remove after 10 seconds if still pending.
+    // Safety net: auto-remove if still pending 10 seconds after the send.
     const tempId = pendingMessage.uuid
     setTimeout(() => {
       if (messages.data.hasMessage(conversationUUID, tempId)) {
         messages.data.removeMessage(conversationUUID, tempId)
         incrementMessageVersion()
       }
-    }, 10000)
+    }, waitSeconds * 1000 + 10000)
 
     return pendingMessage.uuid
   }
@@ -1357,6 +1379,7 @@ export const useConversationStore = defineStore('conversation', () => {
         description: handleHTTPError(e).message
       })
     } finally {
+      areDraftsLoaded.value = true
       resolveDraftsReady()
     }
   }
@@ -1431,11 +1454,15 @@ export const useConversationStore = defineStore('conversation', () => {
     isConversationOpen,
     current,
     currentContactName,
+    recipientsUUID,
     currentTo,
     currentBCC,
     currentCC,
     currentFrom,
     currentFromOptions,
+    keepUnsentRecipients,
+    getUnsentRecipients,
+    restoreUnsentRecipients,
     isConversationInList,
     addPendingNotification,
     mergeConversationUpdate,
@@ -1489,6 +1516,7 @@ export const useConversationStore = defineStore('conversation', () => {
     draftSessions,
     queueDraftSync,
     draftsReady,
+    areDraftsLoaded,
     fetchAllDrafts,
     getDraft,
     setDraft,

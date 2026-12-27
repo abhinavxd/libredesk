@@ -177,6 +177,12 @@ const routes = [
             meta: { titleKey: 'globals.terms.notification', titleCount: 2 }
           },
           {
+            path: 'preferences',
+            name: 'account-preferences',
+            component: () => import('@main/views/account/preferences/PreferencesView.vue'),
+            meta: { titleKey: 'globals.terms.preference', titleCount: 2 }
+          },
+          {
             path: 'security',
             name: 'account-security',
             component: () => import('@main/views/account/security/SecurityView.vue'),
