@@ -1,7 +1,7 @@
 <template>
   <div class="flex w-full items-center justify-between gap-4">
     <span class="text-sm">{{ $t('replyBox.replySent') }}</span>
-    <Button type="button" size="sm" @click="emit('undo')">
+    <Button type="button" size="sm" class="h-7 px-2.5" @click="emit('undo')">
       {{ $t('globals.messages.undo') }}
     </Button>
   </div>
