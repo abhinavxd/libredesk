@@ -1,6 +1,7 @@
 <template>
   <div ref="box" class="min-w-full max-w-full overflow-hidden [contain:strict]">
     <iframe
+      v-if="built"
       ref="frame"
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
       class="block border-0"
@@ -11,7 +12,7 @@
 </template>
 
 <script setup>
-import { onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { inject, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { allowedCssProperties, sanitize } from 'lettersanitizer'
 import frameCss from '@shared-ui/assets/styles/email-frame.css?inline'
 
@@ -51,6 +52,15 @@ const FORWARDED_EVENTS = {
 const MEASURE_HEIGHT_PX = 600
 // Wider than any bubble, so the box shows how wide the bubble can get.
 const OVERSIZE_PX = 99999
+// Height of the box before its frame is built, kept below the height at which the bubble collapses an email.
+const PLACEHOLDER_HEIGHT_PX = 300
+// The frame is built once its box is this close to the visible part of the list.
+const BUILD_MARGIN = '300px 0px'
+
+// Each frame is a new document that blocks the page while it is built, so a scrolling list that provides its scroll element and holdPosition gets frames built only near its visible part.
+const lazy = inject('emailFrameLazy', null)
+const built = ref(!lazy)
+let nearObserver = null
 
 const box = ref(null)
 const frame = ref(null)
@@ -184,12 +194,38 @@ const refill = () => {
   if (row && frame.value?.contentDocument !== root?.ownerDocument) fill()
 }
 
+// The list keeps the first visible message in place, so an email built above it does not move what the agent is reading.
+const build = async () => {
+  const restorePosition = lazy.holdPosition()
+  built.value = true
+  await nextTick()
+  // The frame's load event can fill it first, when the browser fires it while the frame is added.
+  refill()
+  // The bubble collapses a long email after the resize event, and the position is restored once that is applied.
+  await nextTick()
+  restorePosition()
+}
+
 onMounted(() => {
   row = box.value.closest('[data-message-uuid]')
-  fill()
+  if (built.value) {
+    fill()
+    return
+  }
+  box.value.style.height = `${PLACEHOLDER_HEIGHT_PX}px`
+  nearObserver = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      nearObserver.disconnect()
+      build()
+    },
+    { root: lazy.root.value, rootMargin: BUILD_MARGIN }
+  )
+  nearObserver.observe(box.value)
 })
 onActivated(refill)
 onBeforeUnmount(() => {
+  nearObserver?.disconnect()
   observer.disconnect()
   cancelAnimationFrame(pendingMeasure)
 })

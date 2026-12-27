@@ -79,7 +79,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick, provide } from 'vue'
 import { useRoute } from 'vue-router'
 import { useColorMode, useElementSize } from '@vueuse/core'
 import { useConversationRead } from '@main/composables/useConversationRead'
@@ -211,6 +211,9 @@ const holdPosition = (thread) => {
     }
   }
 }
+
+// Incoming emails build their frames only near the visible part of the thread and keep the agent's place when they do.
+provide('emailFrameLazy', { root: threadEl, holdPosition: () => holdPosition(threadEl.value) })
 
 // Adds the messages still left out, a few emails per animation frame, so a long thread does not block the page.
 const fillThread = () => {
