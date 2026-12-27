@@ -1143,7 +1143,7 @@ describe('conversations leaving a view', () => {
 
     respond(rows(2, 26), 59)
     await store.fetchFirstPageConversations()
-    expect(listed(store)).toEqual(rows(2, 50).map(c => c.uuid))
+    expect(store.conversations.data.map(c => c.uuid)).toEqual(rows(2, 50).map(c => c.uuid))
     expect(store.conversations.total).toBe(59)
   })
 
