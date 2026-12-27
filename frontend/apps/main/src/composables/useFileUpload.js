@@ -1,8 +1,8 @@
-import { ref, readonly } from 'vue'
+import { computed, ref, readonly } from 'vue'
 import { useEmitter } from './useEmitter'
-import { EMITTER_EVENTS } from '../constants/emitterEvents.js'
+import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import api from '../api'
+import api from '@main/api'
 
 /**
  * Composable for handling file uploads
@@ -22,7 +22,7 @@ export function useFileUpload (options = {}) {
 
     const emitter = useEmitter()
     const uploadingFiles = ref([])
-    const isUploading = ref(false)
+    const isUploading = computed(() => uploadingFiles.value.length > 0)
     const internalMediaFiles = ref([])
 
     const mediaFiles = externalMediaFiles || internalMediaFiles
@@ -58,37 +58,33 @@ export function useFileUpload (options = {}) {
         }
     }
 
-    /**
-     * Handles the file upload process when files are selected.
-     * Uploads each file to the server and adds them to the mediaFiles array.
-     * @param {Event} event - The file input change event containing selected files
-     */
-    const handleFileUpload = (event) => {
-        const files = Array.from(event.target.files)
-        uploadingFiles.value = files
-        isUploading.value = true
+    const addMediaFile = (file) => {
+        if (Array.isArray(mediaFiles.value)) mediaFiles.value.push(file)
+        else mediaFiles.push(file)
+    }
+
+    const handleFileUpload = (event) => uploadFiles(Array.from(event.target.files))
+
+    const uploadFiles = (files, addFile = addMediaFile, pending = uploadingFiles.value) => {
+        pending.push(...files)
 
         // Uploads run in parallel but land in selection order. WhatsApp sends each file as its own message in list order.
         let previous = Promise.resolve()
         for (const file of files) {
             const uploading = upload(file)
-            previous = previous.then(() => uploading).then((uploadedFile) => {
+            previous = previous.then(() => uploading).then(async (uploadedFile) => {
                 if (uploadedFile) {
-                    if (Array.isArray(mediaFiles.value)) {
-                        mediaFiles.value.push(uploadedFile)
-                    } else {
-                        mediaFiles.push(uploadedFile)
-                    }
+                    await addFile(uploadedFile)
                     if (onFileUploadSuccess) {
                         onFileUploadSuccess(uploadedFile)
                     }
                 }
-                uploadingFiles.value = uploadingFiles.value.filter((f) => f.name !== file.name)
-                if (uploadingFiles.value.length === 0) {
-                    isUploading.value = false
-                }
+                // Each selection can include another file with the same name.
+                const index = pending.indexOf(file)
+                if (index !== -1) pending.splice(index, 1)
             })
         }
+        return previous
     }
 
     /**
@@ -107,15 +103,6 @@ export function useFileUpload (options = {}) {
                 mediaFiles.splice(index, 1)
             }
         }
-    }
-
-    /**
-     * Upload files programmatically (without event)
-     * @param {File[]} files - Array of files to upload
-     */
-    const uploadFiles = (files) => {
-        const mockEvent = { target: { files } }
-        handleFileUpload(mockEvent)
     }
 
     /**
