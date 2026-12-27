@@ -141,6 +141,8 @@ watch(
 const { canAssignAgent } = useBulkActionPermissions()
 let currentConversationUUID = ''
 let openScrollDone = false
+// The scrollTop last seen while the thread fills. Restoring the position shifts it too, so only the agent's own scrolling differs from it.
+let settledTop = 0
 
 useConversationRead({
   root: threadEl,
@@ -203,24 +205,30 @@ const holdPosition = (thread) => {
   const anchorTop = anchor?.getBoundingClientRect().top
   const prevHeight = thread.scrollHeight
   const prevTop = thread.scrollTop
+  const scrolledBy = prevTop - settledTop
   return () => {
     if (anchor?.isConnected) {
       scrollToOffset(thread.scrollTop + anchor.getBoundingClientRect().top - anchorTop)
     } else {
       scrollToOffset(thread.scrollHeight - prevHeight + prevTop)
     }
+    settledTop = thread.scrollTop - scrolledBy
   }
 }
 
-// Incoming emails build their frames only near the visible part of the thread and keep the agent's place when they do.
-provide('emailFrameLazy', { root: threadEl, holdPosition: () => holdPosition(threadEl.value) })
+// Emails added above the open thread build their frames only near its visible part and keep the agent's place. The others are built at once, because an empty box would show for a moment and then change its height.
+provide('emailFrameLazy', {
+  root: threadEl,
+  holdPosition: () => holdPosition(threadEl.value),
+  isLazy: () => (readReady.value ? addingRows.value || loadingOlder.value : !!route.query.scrollTo)
+})
 
 // Adds the messages still left out, a few emails per animation frame, so a long thread does not block the page.
 const fillThread = () => {
   addingRows.value = hiddenRows.value > 0
   if (!addingRows.value) return
   const conversationUUID = currentConversationUUID
-  let lastTop = threadEl.value.scrollTop
+  settledTop = threadEl.value.scrollTop
   let scrolledUp = false
   const addRows = async () => {
     const thread = threadEl.value
@@ -231,12 +239,12 @@ const fillThread = () => {
       if (readReady.value && thread.clientHeight > 0 && thread.scrollTop <= OLDER_MESSAGES_SCROLL_DISTANCE) loadMore()
       return
     }
-    const isMoving = thread.scrollTop !== lastTop
+    const isMoving = thread.scrollTop !== settledTop
     // useStickyScroll ignores scroll events right after it scrolls and small moves near the bottom, so an agent scrolling up is noticed here.
     if (thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1) scrolledUp = false
-    else if (thread.scrollTop < lastTop) scrolledUp = true
+    else if (thread.scrollTop < settledTop) scrolledUp = true
     if (scrolledUp) hasUserScrolled.value = true
-    lastTop = thread.scrollTop
+    settledTop = thread.scrollTop
     // Restoring the position would stop a smooth scroll, so adding waits for it, unless the agent is close to the first message.
     if (isMoving && thread.scrollTop > thread.clientHeight) {
       requestAnimationFrame(addRows)
@@ -245,7 +253,6 @@ const fillThread = () => {
     const restorePosition = holdPosition(thread)
     await showOlderRows(EMAILS_PER_FRAME)
     restorePosition()
-    lastTop = thread.scrollTop
     requestAnimationFrame(addRows)
   }
   requestAnimationFrame(addRows)
@@ -279,7 +286,8 @@ const applyOpenScroll = async () => {
   } else {
     hasUserScrolled.value = false
     const conversationUUID = currentConversationUUID
-    while (hiddenRows.value && thread.scrollHeight <= thread.clientHeight) {
+    // The first row's top margin counts towards the thread's scrollHeight, so the content's own height is compared.
+    while (hiddenRows.value && contentEl.value.offsetHeight <= thread.clientHeight) {
       await showOlderRows(EMAILS_BEFORE_FIRST_PAINT)
       if (conversationUUID !== currentConversationUUID) return
     }

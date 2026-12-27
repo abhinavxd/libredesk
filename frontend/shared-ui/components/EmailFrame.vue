@@ -57,9 +57,9 @@ const PLACEHOLDER_HEIGHT_PX = 300
 // The frame is built once its box is this close to the visible part of the list.
 const BUILD_MARGIN = '300px 0px'
 
-// Each frame is a new document that blocks the page while it is built, so a scrolling list that provides its scroll element and holdPosition gets frames built only near its visible part.
+// Each frame is a new document that blocks the page while it is built, so a scrolling list that provides its scroll element, holdPosition and isLazy gets the frames of its lazy emails built only near its visible part.
 const lazy = inject('emailFrameLazy', null)
-const built = ref(!lazy)
+const built = ref(!lazy?.isLazy())
 let nearObserver = null
 
 const box = ref(null)
@@ -174,6 +174,10 @@ const fill = () => {
   root.toggleAttribute('data-zoomable-images', props.zoomableImages && canClick)
   applyTheme()
   render()
+  // The panels around a new thread get their width later in the same update, so the email is measured again before the browser paints.
+  nextTick(() => {
+    if (row.clientWidth !== rowWidth) measure()
+  })
   observer.disconnect()
   cancelAnimationFrame(pendingMeasure)
   // The email can be added while the page is still handling a size change, and watching the frame at that moment raises an error event.
