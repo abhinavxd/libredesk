@@ -35,7 +35,7 @@ const isDraftEmpty = (draft) => {
   return !hasText && !hasInlineImage && !hasAttachments && !hasMacroActions
 }
 
-const draftKey = (uuid, type) => `${uuid}::${type}`
+export const draftKey = (uuid, type) => `${uuid}::${type}`
 
 const metaSignature = (meta) =>
   JSON.stringify({

@@ -198,7 +198,7 @@ import { MACRO_CONTEXT } from '@main/constants/conversation'
 import { WHATSAPP_CHANNEL, isWhatsAppWindowOpen } from '@main/features/conversation/whatsappTemplate'
 import { useUserStore } from '@main/stores/user'
 import { useHeldReplyStore, HOLD_RESULT } from '@main/stores/heldReply'
-import { useDraftManager } from '@main/composables/useDraftManager'
+import { draftKey, useDraftManager } from '@main/composables/useDraftManager'
 import api from '@main/api'
 import { useI18n } from 'vue-i18n'
 import { useConversationStore } from '@main/stores/conversation'
@@ -377,6 +377,9 @@ watch(isReplyHeld, (held) => {
 })
 
 watch(currentConversationUUID, (uuid) => {
+  // Send anyway must only send the reply it was opened for.
+  showContactEmailWarning.value = false
+  showMissingTagsWarning.value = false
   if (pendingToolApproval.value && pendingToolConversationUUID.value !== uuid) {
     pendingToolApproval.value = null
     pendingToolConversationUUID.value = ''
@@ -548,6 +551,10 @@ const processSend = async (
   const macroID = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.id
   const macroActions = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.actions || []
   const isPrivate = sentType === 'private_note'
+
+  // A reply must never leave with the text or recipients of another conversation.
+  if (loadedKey.value !== draftKey(convUUID, sentType)) return
+  if (!isPrivate && fieldsUUID !== convUUID) return
 
   if ((isPrivate && !canSendPrivateNote.value) || (!isPrivate && !canSendReply.value)) return
 
@@ -829,6 +836,9 @@ watch(
   { deep: true }
 )
 
+// The conversation that the recipient fields belong to.
+let fieldsUUID = ''
+
 // Fills the recipient fields. An undone or failed reply gets back what the agent had in them.
 watch(
   [
@@ -838,7 +848,8 @@ watch(
     () => heldReplyStore.isHeld(currentConversationUUID.value)
   ],
   ([newTo, newCC, newBCC]) => {
-    const unsent = conversationStore.getUnsentRecipients(currentConversationUUID.value)
+    fieldsUUID = conversationStore.recipientsUUID
+    const unsent = conversationStore.getUnsentRecipients(fieldsUUID)
     to.value = unsent ? unsent.to : newTo.join(', ')
     cc.value = unsent ? unsent.cc : newCC.join(', ')
     bcc.value = unsent ? unsent.bcc : newBCC.join(', ')
@@ -851,7 +862,7 @@ watch(
 
 // Edits after an undo must also survive opening another conversation.
 watch([to, cc, bcc, sendFrom], ([newTo, newCC, newBCC, from]) => {
-  const unsent = conversationStore.getUnsentRecipients(currentConversationUUID.value)
+  const unsent = conversationStore.getUnsentRecipients(fieldsUUID)
   if (unsent) Object.assign(unsent, { to: newTo, cc: newCC, bcc: newBCC, from })
 })
 </script>

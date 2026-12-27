@@ -400,6 +400,24 @@ describe('Reply composer', () => {
       editor().should('have.text', 'Generated reply')
     })
 
+    it('closes Send anyway when the agent goes back to another conversation', () => {
+      captureSend()
+      open(first)
+      editor().type('Unfinished reply to first')
+      switchTo(second)
+      waitForRecipient()
+      editor().type('Reply to second')
+      cy.get('input[id$="-to"]').clear()
+      cy.get('input[id$="-to"]').type('someone@example.com')
+      sendButton().click()
+      cy.contains('[role="alertdialog"] button', 'Send anyway').should('be.visible')
+      cy.go('back')
+      waitForConversation(first)
+      cy.get('[role="alertdialog"]').should('not.exist')
+      editor().should('have.text', 'Unfinished reply to first')
+      cy.get('@captureSend.all').should('have.length', 0)
+    })
+
     it('keeps the actions of a macro picked during a send', () => {
       const name = `Composer macro ${stamp}`
       cy.api('POST', '/api/v1/macros', {

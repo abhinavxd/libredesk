@@ -171,6 +171,7 @@ const actionLabel = (action) => {
 
 const onSelect = async (event, macro) => {
   event.preventDefault()
+  const uuid = conversationStore.current?.uuid
   let messageContent = ''
   if (macro.has_message_content) {
     try {
@@ -182,6 +183,11 @@ const onSelect = async (event, macro) => {
       })
       return
     }
+  }
+  // The agent can open another conversation while the macro loads.
+  if (props.macroContext === MACRO_CONTEXT.REPLY && conversationStore.current?.uuid !== uuid) {
+    emit('applied')
+    return
   }
   // A macro would replace the text of the waiting reply.
   if (

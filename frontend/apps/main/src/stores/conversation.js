@@ -465,11 +465,14 @@ export const useConversationStore = defineStore('conversation', () => {
     return Boolean(conversation.data?.uuid) && isViewingConversation(conversation.data.uuid)
   })
 
+  // The conversation that the current recipients belong to.
+  const recipientsUUID = ref('')
   // Updates in other conversations must not reset fields the agent has edited. A new last message does reset them.
   const setRecipients = (uuid, lastMessageUUID, { to = [], cc = [], bcc = [] } = {}) => {
     const source = JSON.stringify([uuid, lastMessageUUID, to, cc, bcc])
     if (source === recipientsSource) return
     recipientsSource = source
+    recipientsUUID.value = uuid
     currentTo.value = to
     currentCC.value = cc
     currentBCC.value = bcc
@@ -1444,6 +1447,7 @@ export const useConversationStore = defineStore('conversation', () => {
     isConversationOpen,
     current,
     currentContactName,
+    recipientsUUID,
     currentTo,
     currentBCC,
     currentCC,

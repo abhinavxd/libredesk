@@ -116,6 +116,29 @@ describe('Undo send', () => {
     checkFields({ cc: '', bcc: '' })
   })
 
+  it('sends two waiting replies to their own customers', () => {
+    setUndo(5)
+    captureSend()
+    for (const [index, conversation] of conversations.entries()) {
+      if (index === 0) open(conversation)
+      else switchTo(conversation)
+      addRecipients('cc', `${conversation.name}.cc@example.com`)
+      addRecipients('bcc', `${conversation.name}.bcc@example.com`)
+      editor().type(`Only for ${conversation.name}`)
+      send()
+      editor().should('have.text', '')
+    }
+    cy.wait(['@send', '@send'], { requestTimeout: 15000 }).then((sent) => {
+      for (const { name, email, uuid } of conversations) {
+        const replies = sent.filter(({ request }) => request.url.includes(uuid))
+        expect(replies, `replies sent to ${name}`).to.have.length(1)
+        expect(replies[0].request.body).to.deep.include({
+          message: `<p>Only for ${name}</p>`, to: [email], cc: [`${name}.cc@example.com`], bcc: [`${name}.bcc@example.com`]
+        })
+      }
+    })
+  })
+
   it('puts the text and recipients back on undo and sends nothing', () => {
     setUndo(20)
     captureSend()
@@ -161,7 +184,8 @@ describe('Undo send', () => {
     send()
     undo()
     checkFields({ cc: 'wrong@example.com, right@example.com', bcc: '' })
-    field('cc').clear().type('right@example.com')
+    field('cc').clear()
+    field('cc').type('right@example.com')
     switchTo(second)
     checkFields({ cc: '', bcc: '' })
     switchTo(first)
