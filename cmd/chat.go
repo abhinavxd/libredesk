@@ -1016,22 +1016,10 @@ func loadSession(app *App, token string, inboxID int, config livechat.Config) (u
 	}
 
 	userID, _ := strconv.Atoi(data["user_id"])
-	contact, err := sessionContact(app, userID, data["external_user_id"])
+	portalToken := data[widgetSessionPortalField]
+	contact, err := sessionContact(app, userID, data["external_user_id"], portalToken)
 	if err != nil {
 		return umodels.User{}, err
-	}
-
-	portalToken := data[widgetSessionPortalField]
-	if portalToken != "" {
-		// Chat opened from the portal ends with that portal login, or when the contact's email changes.
-		email, err := app.redis.HGet(ctx, portalSessionPrefix+portalToken, "email").Result()
-		if err != nil && !errors.Is(err, redis.Nil) {
-			app.lo.Error("error loading the portal login of a widget session", "error", err)
-			return umodels.User{}, fmt.Errorf("looking up portal login: %w", err)
-		}
-		if err != nil || email != contact.Email.String {
-			return umodels.User{}, errWidgetSessionInvalid
-		}
 	}
 
 	ttl := defaultSessionTTL
@@ -1044,13 +1032,25 @@ func loadSession(app *App, token string, inboxID int, config livechat.Config) (u
 	return contact, nil
 }
 
-// sessionContact allows a visitor upgrade but rejects a disabled contact or a different login.
-func sessionContact(app *App, userID int, externalUserID string) (umodels.User, error) {
+// sessionContact allows a visitor upgrade but rejects a disabled contact, a different login or a portal login that ended.
+func sessionContact(app *App, userID int, externalUserID, portalToken string) (umodels.User, error) {
 	contact, err := app.user.GetContactOrVisitor(userID, "" /** email **/)
 	if err != nil {
 		return umodels.User{}, fmt.Errorf("looking up session user: %w", err)
 	}
 	if !contact.Enabled || contact.ExternalUserID.String != externalUserID {
+		return umodels.User{}, errWidgetSessionInvalid
+	}
+	if portalToken == "" {
+		return contact, nil
+	}
+	// Chat opened from the portal ends with that portal login, or when the contact's email changes.
+	email, err := app.redis.HGet(context.Background(), portalSessionPrefix+portalToken, "email").Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		app.lo.Error("error loading the portal login of a widget session", "error", err)
+		return umodels.User{}, fmt.Errorf("looking up portal login: %w", err)
+	}
+	if err != nil || email != contact.Email.String {
 		return umodels.User{}, errWidgetSessionInvalid
 	}
 	return contact, nil
