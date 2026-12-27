@@ -1,7 +1,8 @@
 # Contributing to libredesk
 
 > [!IMPORTANT]
-> **December 2026**: libredesk no longer accepts code contributions. Pull requests that change code are closed automatically.
+> **December 2026.** libredesk now accepts pull requests for translations only.
+> libredesk no longer accepts code contributions through pull requests.
 
 ## Bug reports
 
