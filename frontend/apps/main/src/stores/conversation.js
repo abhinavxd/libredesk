@@ -137,16 +137,15 @@ export const useConversationStore = defineStore('conversation', () => {
   function toggleSelect (uuid, shiftKey = false) {
     const next = new Set(selectedUUIDs.value)
 
-    if (shiftKey && lastClickedUUID && lastClickedUUID !== uuid) {
-      const list = conversationsList.value
-      const lastIdx = list.findIndex(c => c.uuid === lastClickedUUID)
-      const curIdx = list.findIndex(c => c.uuid === uuid)
-      if (lastIdx !== -1 && curIdx !== -1) {
-        const start = Math.min(lastIdx, curIdx)
-        const end = Math.max(lastIdx, curIdx)
-        for (let i = start; i <= end; i++) {
-          next.add(list[i].uuid)
-        }
+    const list = conversationsList.value
+    // The last clicked row can leave the list, and then there is no range to select.
+    const lastIdx = list.findIndex(c => c.uuid === lastClickedUUID)
+    const curIdx = list.findIndex(c => c.uuid === uuid)
+    if (shiftKey && lastClickedUUID !== uuid && lastIdx !== -1 && curIdx !== -1) {
+      const start = Math.min(lastIdx, curIdx)
+      const end = Math.max(lastIdx, curIdx)
+      for (let i = start; i <= end; i++) {
+        next.add(list[i].uuid)
       }
     } else {
       if (next.has(uuid)) next.delete(uuid)

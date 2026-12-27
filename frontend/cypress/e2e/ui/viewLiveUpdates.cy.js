@@ -82,8 +82,13 @@ describe('Conversations leaving a view', () => {
       const id = res.body.data.id
       views.push(`${path}/${id}`)
       cy.intercept('GET', `**/api/v1/views/${id}/conversations*`).as('loadView')
+      // The browser needs these to check a view's filters.
+      cy.intercept('GET', '**/api/v1/statuses').as('loadStatuses')
+      cy.intercept('GET', '**/api/v1/priorities').as('loadPriorities')
+      cy.intercept('GET', '**/api/v1/views/me').as('loadViews')
+      cy.intercept('GET', '**/api/v1/views/shared').as('loadSharedViews')
       cy.visit(`/inboxes/views/${id}`)
-      cy.wait('@loadView')
+      cy.wait(['@loadView', '@loadStatuses', '@loadPriorities', '@loadViews', '@loadSharedViews'])
       return cy.wrap(id, { log: false })
     })
   }

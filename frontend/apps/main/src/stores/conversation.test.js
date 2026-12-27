@@ -1100,6 +1100,17 @@ describe('conversations leaving a view', () => {
     expect(store.conversations.total).toBe(2)
   })
 
+  it('selects the clicked conversation when the last clicked one left the view', async () => {
+    const store = await openView([condition('status_id', '1')], rows(1, 4))
+    store.toggleSelect('c1')
+    store.mergeConversationUpdate({ uuid: 'c1', status: 'Resolved' })
+
+    store.toggleSelect('c2', true)
+    expect([...store.selectedUUIDs]).toEqual(['c2'])
+    store.toggleSelect('c4', true)
+    expect([...store.selectedUUIDs]).toEqual(['c2', 'c3', 'c4'])
+  })
+
   it.each([
     ['priority', condition('priority_id', '3'), { priority: 'Low' }],
     ['agent', condition('assigned_user_id', '7'), { assigned_user_id: null }],
