@@ -1,9 +1,17 @@
 <template>
   <div class="flex w-full items-center justify-between gap-4">
-    <span class="text-sm tabular-nums">
-      {{ $t('replyBox.sendingIn', { name: contactName, seconds: secondsLeft }) }}
-    </span>
-    <Button type="button" size="sm" @click="emit('undo')">
+    <!-- One line, only the name gets shorter. -->
+    <i18n-t
+      keypath="replyBox.sendingIn"
+      tag="span"
+      class="flex min-w-0 whitespace-pre text-sm tabular-nums"
+    >
+      <template #name>
+        <span class="truncate">{{ contactName }}</span>
+      </template>
+      <template #seconds>{{ secondsLeft }}</template>
+    </i18n-t>
+    <Button type="button" size="sm" class="shrink-0" @click="emit('undo')">
       {{ $t('globals.messages.undo') }}
     </Button>
   </div>

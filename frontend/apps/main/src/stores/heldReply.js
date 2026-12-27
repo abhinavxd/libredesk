@@ -34,7 +34,7 @@ export const useHeldReplyStore = defineStore('heldReply', () => {
       toast(markRaw(UndoSendToast), {
         id: toastID,
         duration: Infinity,
-        classes: { content: 'flex-1' },
+        classes: { content: 'flex-1 min-w-0' },
         componentProps: {
           contactName,
           sendAt,
