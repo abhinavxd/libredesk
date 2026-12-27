@@ -108,5 +108,8 @@ export function useTextEditor({
     editor.value?.commands.focus(position)
   }
 
-  return { editor, insertImages, extractMentions, focus }
+  // Tiptap's focus command waits a frame, so it can take focus from a field opened in between.
+  const focusNow = () => editor.value?.view.focus()
+
+  return { editor, insertImages, extractMentions, focus, focusNow }
 }

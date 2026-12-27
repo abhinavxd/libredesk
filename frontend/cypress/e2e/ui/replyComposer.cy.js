@@ -315,7 +315,7 @@ describe('Reply composer', () => {
     cy.api('GET', `/api/v1/conversations/${first.uuid}`).then(({ body }) => {
       cy.visit(`/contacts/${body.data.contact_id}`)
     })
-    cy.contains('button', /^Add note$/).click()
+    cy.contains('button', 'Add note').click()
     editor().type('   ')
     pressSend()
     cy.contains('button', 'Save note').should('be.disabled')

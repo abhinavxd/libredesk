@@ -510,14 +510,16 @@ watch(
 
 watch(
   [messageType, () => props.isDraftLoading, () => conversationStore.current?.uuid, () => conversationStore.isConversationOpen],
-  async () => {
-    await nextTick()
-    if (!conversationStore.isConversationOpen) return
-    if (props.skipAutofocus || props.isDraftLoading || document.activeElement?.matches('input, textarea')) return
-    editorRef.value?.focus()
-  },
+  () => requestAnimationFrame(autofocusEditor),
   { immediate: true, flush: 'post' }
 )
+
+// Check and focus in the same frame so a field the agent opens while the page loads keeps focus.
+function autofocusEditor() {
+  if (!conversationStore.isConversationOpen) return
+  if (props.skipAutofocus || props.isDraftLoading || document.activeElement?.matches('input, textarea')) return
+  editorRef.value?.focusNow()
+}
 
 // Expose focus method for parent components
 const focus = () => {

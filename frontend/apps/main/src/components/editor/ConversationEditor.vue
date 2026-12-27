@@ -93,7 +93,7 @@ function handleKeyDown(view, event) {
   return false
 }
 
-const { editor, extractMentions, focus } = useTextEditor({
+const { editor, extractMentions, focus, focusNow } = useTextEditor({
   extensions: buildConversationExtensions({ getPlaceholder: () => props.placeholder }),
   htmlContent,
   textContent,
@@ -119,7 +119,7 @@ watch(
 )
 
 const getHTML = () => editor.value?.getHTML()
-defineExpose({ focus, extractMentions, getHTML })
+defineExpose({ focus, focusNow, extractMentions, getHTML })
 </script>
 
 <style lang="scss" src="./editorStyles.scss"></style>
