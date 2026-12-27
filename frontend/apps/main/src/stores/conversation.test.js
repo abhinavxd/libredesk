@@ -6,12 +6,14 @@ import { useConversationRead } from '@main/composables/useConversationRead'
 import { useConversationStore } from './conversation'
 import { useUsersStore } from '@main/stores/users'
 import { useNotificationStore } from '@main/stores/notification'
+import { useSharedViewStore } from '@main/stores/sharedView'
 import { WebSocketClient } from '@main/websocket'
 
 const { api, route } = vi.hoisted(() => ({ route: { value: { params: { uuid: 'conversation-a' } } }, api: {
   getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), updateAssigneeLastSeen: vi.fn(),
   markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getAllConversations: vi.fn(), getUsersCompact: vi.fn(),
-  updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(), getSidebarCounts: vi.fn(), deleteMessage: vi.fn()
+  updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(), getSidebarCounts: vi.fn(), deleteMessage: vi.fn(),
+  getViewConversations: vi.fn()
 } }))
 vi.mock('@main/api', () => ({ default: api }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: route }) }))
@@ -1056,5 +1058,114 @@ describe('conversation read state', () => {
     await store.fetchMessages('conversation-a')
     expect(api.getConversationMessages).toHaveBeenCalledWith('conversation-a', { page: 1, page_size: 30 })
     expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid])
+  })
+})
+
+describe('conversations leaving a view', () => {
+  const row = (n, extra = {}) => ({
+    uuid: `c${n}`, status: 'Open', priority: 'High', assigned_user_id: 7, assigned_team_id: 3,
+    last_message_at: new Date(Date.UTC(2026, 0, 1) - n * 1000).toISOString(), ...extra
+  })
+  const rows = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => row(from + i))
+  const respond = (results, total = results.length, page = 1) => api.getViewConversations.mockResolvedValueOnce({
+    data: { data: { results, total, page, total_pages: Math.ceil(total / 25) } }
+  })
+  const listed = store => store.conversationsList.map(c => c.uuid)
+  const condition = (field, value, operator = 'equals') => ({ model: 'conversations', field, operator, value })
+
+  const openView = async (filters, results, total) => {
+    const store = useConversationStore()
+    store.statuses = [{ id: '1', name: 'Open' }, { id: '3', name: 'Resolved' }]
+    store.priorities = [{ id: '1', name: 'Low' }, { id: '3', name: 'High' }]
+    useSharedViewStore().sharedViewList = [{ id: 5, filters: { logic: 'AND', rules: [{ logic: 'AND', rules: filters }] } }]
+    store.setListStatus('', false)
+    respond(results, total)
+    await store.fetchConversationsList(false, 'view', 0, [], '5')
+    return store
+  }
+
+  it('hides a resolved conversation and shows it again when it reopens', async () => {
+    const store = await openView([condition('status_id', '1')], [row(1), row(2)])
+    store.conversation.data = row(1)
+    store.selectAll()
+
+    store.mergeConversationUpdate({ uuid: 'c1', status: 'Resolved' })
+    expect(listed(store)).toEqual(['c2'])
+    expect(store.conversations.total).toBe(1)
+    expect([...store.selectedUUIDs]).toEqual(['c2'])
+    expect(store.conversation.data).toMatchObject({ uuid: 'c1', status: 'Resolved' })
+
+    store.mergeConversationUpdate({ uuid: 'c1', status: 'Open' })
+    expect(listed(store)).toEqual(['c1', 'c2'])
+    expect(store.conversations.total).toBe(2)
+  })
+
+  it('selects the clicked conversation when the last clicked one left the view', async () => {
+    const store = await openView([condition('status_id', '1')], rows(1, 4))
+    store.toggleSelect('c1')
+    store.mergeConversationUpdate({ uuid: 'c1', status: 'Resolved' })
+
+    store.toggleSelect('c2', true)
+    expect([...store.selectedUUIDs]).toEqual(['c2'])
+    store.toggleSelect('c4', true)
+    expect([...store.selectedUUIDs]).toEqual(['c2', 'c3', 'c4'])
+  })
+
+  it.each([
+    ['priority', condition('priority_id', '3'), { priority: 'Low' }],
+    ['agent', condition('assigned_user_id', '7'), { assigned_user_id: null }],
+    ['team', condition('assigned_team_id', '3'), { assigned_team_id: 4 }]
+  ])('hides a conversation when its %s stops matching', async (_, filter, change) => {
+    const store = await openView([filter], [row(1), row(2)])
+    store.handleConvPush(row(1, change))
+    expect(listed(store)).toEqual(['c2'])
+  })
+
+  it('keeps a conversation when the view only filters on fields it cannot check', async () => {
+    const store = await openView([condition('tags', '[3]', 'contains')], [row(1)])
+    store.handleConvPush(row(1, { status: 'Resolved', priority: 'Low', assigned_user_id: null }))
+    expect(listed(store)).toEqual(['c1'])
+  })
+
+  it('keeps returned rows when the view was edited after its filters were loaded', async () => {
+    const store = await openView([condition('status_id', '1')], [row(1, { status: 'Resolved' })])
+    store.mergeConversationUpdate({ uuid: 'c1', waiting_since: null })
+    expect(listed(store)).toEqual(['c1'])
+  })
+
+  it('removes rows the server no longer returns on a refresh', async () => {
+    const store = await openView([condition('tags', '[3]', 'contains')], [row(1), row(2)])
+    store.conversation.data = row(1)
+    store.selectAll()
+    respond([row(2), row(3)])
+    await store.fetchFirstPageConversations()
+    expect(listed(store)).toEqual(['c2', 'c3'])
+    expect([...store.selectedUUIDs]).toEqual(['c2'])
+
+    store.handleConvPush(row(1, { assigned_user_id: 12 }))
+    expect(store.conversation.data.assigned_user_id).toBe(12)
+  })
+
+  it('keeps lower rows on a refresh once more pages are loaded', async () => {
+    const store = await openView([condition('status_id', '1')], rows(1, 25), 60)
+    respond(rows(26, 50), 60, 2)
+    await store.fetchConversationsList(false, 'view', 0, [], '5', 2)
+    store.mergeConversationUpdate({ uuid: 'c1', status: 'Resolved' })
+
+    respond(rows(2, 26), 59)
+    await store.fetchFirstPageConversations()
+    expect(store.conversations.data.map(c => c.uuid)).toEqual(rows(2, 50).map(c => c.uuid))
+    expect(store.conversations.total).toBe(59)
+  })
+
+  it('leaves other lists as they are', async () => {
+    const store = useConversationStore()
+    store.setListStatus('Open', false)
+    const respondAll = results => api.getAllConversations.mockResolvedValueOnce({ data: { data: { results, total: results.length, page: 1, total_pages: 1 } } })
+    respondAll([row(1), row(2)])
+    await store.fetchConversationsList(false, 'all')
+    respondAll([row(2)])
+    await store.fetchFirstPageConversations()
+    expect(listed(store)).toEqual(['c1', 'c2'])
   })
 })
