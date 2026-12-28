@@ -12,21 +12,12 @@ export const ALL_STATUSES = 'all'
 export function useContactConversations(contactId) {
   const emitter = useEmitter()
   const conversations = ref([])
-  const statuses = ref([])
   const status = ref(ALL_STATUSES)
   const total = ref(0)
+  const allCount = ref(0)
   const isLoading = ref(false)
   const hasFailed = ref(false)
   let latestFetchId = 0
-
-  // The API leaves out statuses without conversations, but the filter still has to name the selected one.
-  const withSelectedStatus = (latest) => {
-    const selected = statuses.value.find(({ id }) => String(id) === status.value)
-    if (!selected || latest.some(({ id }) => id === selected.id)) return latest
-    return [...latest, { ...selected, count: 0 }]
-  }
-
-  const allCount = computed(() => statuses.value.reduce((sum, { count }) => sum + count, 0))
 
   // Every fetch starts at the newest row, so a conversation that moves up is never skipped.
   const fetchRows = async (limit, { isReload }) => {
@@ -39,8 +30,8 @@ export function useContactConversations(contactId) {
       const { data } = await api.getContactConversations(contactId, params)
       if (fetchId !== latestFetchId) return
       conversations.value = data.data.results
-      statuses.value = withSelectedStatus(data.data.statuses)
       total.value = data.data.total
+      if (status.value === ALL_STATUSES) allCount.value = data.data.total
     } catch (error) {
       if (fetchId !== latestFetchId) return
       if (isReload) hasFailed.value = true
@@ -65,5 +56,5 @@ export function useContactConversations(contactId) {
     reload()
   })
 
-  return { conversations, statuses, status, allCount, remaining, isLoading, hasFailed, reload, loadMore }
+  return { conversations, status, allCount, remaining, isLoading, hasFailed, reload, loadMore }
 }

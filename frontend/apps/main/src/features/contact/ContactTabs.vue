@@ -18,7 +18,6 @@
         <SelectContent align="end">
           <SelectItem v-for="option in statusOptions" :key="option.value" :value="option.value">
             {{ option.label }}
-            <span class="ml-1 text-xs tabular-nums text-muted-foreground">{{ option.count }}</span>
           </SelectItem>
         </SelectContent>
       </Select>
@@ -65,6 +64,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
 import { useEmitter } from '@main/composables/useEmitter'
 import { CONTACT_ACTIONS, EMITTER_EVENTS } from '@main/constants/emitterEvents'
+import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import ContactConversations from './ContactConversations.vue'
 import ContactNotes from './ContactNotes.vue'
@@ -77,7 +77,8 @@ const route = useRoute()
 const router = useRouter()
 const emitter = useEmitter()
 const userStore = useUserStore()
-const { conversations, statuses, status, allCount, remaining, isLoading, hasFailed, reload, loadMore } =
+const conversationStore = useConversationStore()
+const { conversations, status, allCount, remaining, isLoading, hasFailed, reload, loadMore } =
   useContactConversations(props.contactId)
 const notesCount = ref(0)
 
@@ -101,8 +102,8 @@ const tab = computed(
 const setTab = (value) => router.replace({ query: { ...route.query, tab: value } })
 
 const statusOptions = computed(() => [
-  { value: ALL_STATUSES, label: t('globals.messages.all'), count: allCount.value },
-  ...statuses.value.map(({ id, name, count }) => ({ value: String(id), label: name, count }))
+  { value: ALL_STATUSES, label: t('globals.messages.all') },
+  ...conversationStore.statusOptions
 ])
 const selectedStatusName = computed(
   () => statusOptions.value.find(({ value }) => value === status.value)?.label

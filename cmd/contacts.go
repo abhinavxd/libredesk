@@ -10,7 +10,6 @@ import (
 
 	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
-	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -20,11 +19,6 @@ import (
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 )
-
-type contactConversationsResp struct {
-	envelope.PageResults
-	Statuses []cmodels.ConversationStatusCount `json:"statuses"`
-}
 
 type createContactNoteReq struct {
 	Note string `json:"note"`
@@ -96,7 +90,7 @@ func handleGetContact(r *fastglue.Request) error {
 	return r.SendEnvelope(c)
 }
 
-// handleGetContactConversations returns a page of a contact's conversations the agent can read, with counts per status.
+// handleGetContactConversations returns a page of a contact's conversations the agent can read.
 func handleGetContactConversations(r *fastglue.Request) error {
 	var (
 		app          = r.Context.(*App)
@@ -117,22 +111,15 @@ func handleGetContactConversations(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	statuses, err := app.conversation.GetContactConversationStatusCounts(contactID, user)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
 	if len(conversations) > 0 {
 		total = conversations[0].Total
 	}
-	return r.SendEnvelope(contactConversationsResp{
-		PageResults: envelope.PageResults{
-			Results:    conversations,
-			Total:      total,
-			PerPage:    pageSize,
-			TotalPages: (total + pageSize - 1) / pageSize,
-			Page:       page,
-		},
-		Statuses: statuses,
+	return r.SendEnvelope(envelope.PageResults{
+		Results:    conversations,
+		Total:      total,
+		PerPage:    pageSize,
+		TotalPages: (total + pageSize - 1) / pageSize,
+		Page:       page,
 	})
 }
 

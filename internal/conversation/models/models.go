@@ -311,12 +311,6 @@ type PreviousConversationContact struct {
 	AvatarURL null.String `db:"avatar_url" json:"avatar_url"`
 }
 
-type ConversationStatusCount struct {
-	ID    int    `db:"id" json:"id"`
-	Name  string `db:"name" json:"name"`
-	Count int    `db:"count" json:"count"`
-}
-
 // AIConversationSummary is a bounded conversation row for agent-facing AI tools. AssignedUserID and
 // AssignedTeamID carry the fields EnforceConversationAccess reads so per-row access filtering runs in Go.
 type AIConversationSummary struct {

@@ -250,16 +250,8 @@ func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			counts, err := m.GetContactConversationStatusCounts(contact, u)
-			if err != nil {
-				t.Fatal(err)
-			}
-			total := 0
-			for _, c := range counts {
-				total += c.Count
-			}
-			if len(page) != tt.visible || total != tt.visible {
-				t.Fatalf("contact conversations = %d, counted %d, want %d", len(page), total, tt.visible)
+			if len(page) != tt.visible {
+				t.Fatalf("contact conversations = %d, want %d", len(page), tt.visible)
 			}
 			u.Permissions = []string{tt.permission}
 			got, err = m.GetContactPreviousConversations(contact, 1, u)

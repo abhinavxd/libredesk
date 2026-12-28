@@ -79,13 +79,11 @@ describe('API: contacts', () => {
     })
   })
 
-  it('lists the conversations of the contact with counts per status', () => {
+  it('lists the conversations of the contact', () => {
     cy.api('GET', `/api/v1/contacts/${contactId}/conversations`).then(({ status, body }) => {
       expect(status).to.eq(200)
       expect(body.data.total).to.eq(1)
       expect(body.data.results).to.have.length(1)
-      expect(body.data.statuses).to.have.length(1)
-      expect(body.data.statuses[0].count).to.eq(1)
     })
   })
 

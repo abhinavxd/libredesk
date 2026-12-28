@@ -393,25 +393,6 @@ WHERE c.contact_id = $1
 ORDER BY c.created_at DESC
 LIMIT $2;
 
--- name: get-contact-conversation-status-counts
-SELECT
-    cs.id,
-    cs.name,
-    COUNT(*) AS count
-FROM conversations c
-JOIN conversation_statuses cs ON cs.id = c.status_id
-WHERE c.contact_id = $1
-  AND $4
-  AND (
-       $5
-    OR ($6 AND c.assigned_user_id = $2)
-    OR ($7 AND c.assigned_team_id = ANY($3::int[]))
-    OR ($8 AND c.assigned_team_id = ANY($3::int[]) AND c.assigned_user_id IS NULL)
-    OR ($9 AND c.assigned_user_id IS NULL AND c.assigned_team_id IS NULL)
-  )
-GROUP BY cs.id, cs.name
-ORDER BY cs.id;
-
 -- name: get-contact-conversations-for-ai
 SELECT
     c.id,
