@@ -30,6 +30,7 @@ export const useUserStore = defineStore('user', () => {
   const roles = computed(() => user.value.roles || [])
   const email = computed(() => user.value.email)
   const teams = computed(() => user.value.teams || [])
+  const undoSendSeconds = computed(() => user.value.preferences?.undo_send_seconds ?? 0)
 
   const getFullName = computed(() => {
     const first = user.value.first_name ?? ''
@@ -109,6 +110,11 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
+  const updatePreferences = async (changes) => {
+    const response = await api.updateCurrentUserPreferences(changes)
+    user.value.preferences = response.data.data
+  }
+
   const hasAdminRole = computed(() => {
     return hasRole('Admin')
   })
@@ -127,6 +133,7 @@ export const useUserStore = defineStore('user', () => {
     hasRole,
     email,
     teams,
+    undoSendSeconds,
     permissions,
     roles,
     getFullName,
@@ -138,6 +145,7 @@ export const useUserStore = defineStore('user', () => {
     clearAvatar,
     setAvatar,
     updateUserAvailability,
+    updatePreferences,
     can
   }
 })

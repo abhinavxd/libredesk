@@ -29,9 +29,9 @@ describe('Conversation lifecycle', () => {
   let tagId
   const attributeIds = []
 
-  const openConversation = (uuid = conversationUuid) => {
+  const openConversation = (uuid = conversationUuid, options = {}) => {
     cy.intercept('GET', '**/messages?page=*').as('loadMessages')
-    cy.visit(`/inboxes/all/conversation/${uuid}`)
+    cy.visit(`/inboxes/all/conversation/${uuid}`, options)
     cy.wait('@loadMessages')
   }
 
@@ -42,6 +42,12 @@ describe('Conversation lifecycle', () => {
       .as('captureSend')
 
   const recipientRow = (label) => cy.contains('label', label).parent()
+
+  // dispatchEvent returns false when a handler cancels the browser's default action.
+  const keydown = (target, options) => {
+    const { KeyboardEvent } = target.ownerDocument.defaultView
+    return target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options }))
+  }
 
   const sendReply = (text) => {
     cy.get('.tiptap.ProseMirror').first().click()
@@ -270,6 +276,170 @@ describe('Conversation lifecycle', () => {
     cy.get('[role="dialog"] input').should('have.value', value)
   })
 
+  it('leaves accents, symbols and bold formatting to the editor', () => {
+    openConversation(conversationUuid, {
+      onBeforeLoad(win) {
+        Object.defineProperty(win.navigator, 'platform', { value: 'MacIntel' })
+      }
+    })
+    const sidebar = '[data-side="left"][data-collapsible]'
+    cy.get(sidebar).should('have.attr', 'data-state', 'expanded')
+    cy.get('.tiptap.ProseMirror [data-placeholder]').first().should('have.attr', 'data-placeholder').and('include', '⌘ + K')
+    cy.get('.tiptap.ProseMirror').first().click().then(([editor]) => {
+      const altE = { code: 'KeyE', altKey: true }
+      expect(keydown(editor, { ...altE, key: 'Dead' }), 'Option+E starts an accent').to.be.true
+      expect(keydown(editor, { ...altE, key: 'e', modifierAltGraph: true }), 'AltGr').to.be.true
+      expect(keydown(editor, { ...altE, key: 'e', keyCode: 229 }), 'input method').to.be.true
+      expect(keydown(editor, { key: '®', code: 'KeyR', altKey: true }), 'Option+R').to.be.true
+      expect(keydown(editor, { key: 'k', code: 'KeyK', ctrlKey: true }), 'native Ctrl+K').to.be.true
+      keydown(editor, { key: 'b', code: 'KeyB', metaKey: true })
+    })
+    cy.get('.tiptap.ProseMirror').first().type('Bold').find('strong').should('have.text', 'Bold')
+    cy.get('.tiptap.ProseMirror').first().type('{selectall}').then(([editor]) => {
+      expect(keydown(editor, { key: '∂', code: 'KeyD', keyCode: 68, altKey: true }), 'Option+D').to.be.true
+    })
+    cy.get('.tiptap.ProseMirror').first().should('have.text', 'Bold')
+    statusBadge().should('contain.text', 'Open')
+    cy.get(sidebar).should('have.attr', 'data-state', 'expanded')
+  })
+
+  it('opens shortcut help without creating an ordered list on a German keyboard', () => {
+    openConversation()
+    cy.get('.tiptap.ProseMirror').first().click().then(([editor]) => {
+      const mac = /Mac/.test(editor.ownerDocument.defaultView.navigator.platform)
+      keydown(editor, { key: '/', code: 'Digit7', keyCode: 55, shiftKey: true, ctrlKey: !mac, metaKey: mac })
+    })
+    cy.contains('[role="dialog"]', 'Keyboard shortcuts').should('be.visible')
+    cy.get('.tiptap.ProseMirror ol').should('not.exist')
+  })
+
+  it('keeps physical Alt shortcuts available with a Cyrillic keyboard', () => {
+    openConversation(conversationUuid, {
+      onBeforeLoad(win) {
+        Object.defineProperty(win.navigator, 'platform', { value: 'Linux x86_64' })
+      }
+    })
+    cy.get('.tiptap.ProseMirror').first().click().then(([editor]) => {
+      keydown(editor, { key: 'я', code: 'KeyZ', altKey: true })
+    })
+    cy.get('[cmdk-input-wrapper] input').should('be.visible')
+  })
+
+  it('waits for attachments before accepting Ctrl+Enter', () => {
+    let finishUpload
+    cy.intercept('POST', '**/api/v1/media', () =>
+      new Cypress.Promise((resolve) => { finishUpload = resolve })
+    ).as('upload')
+    captureSend()
+    openConversation()
+    const editor = () => cy.get('.tiptap.ProseMirror').first()
+    const send = (target) => keydown(target, { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true })
+    editor().type(replyBody)
+    cy.get('input[type="file"]').first().selectFile({
+      contents: Cypress.Buffer.from('Attachment'), fileName: 'file.txt', mimeType: 'text/plain'
+    }, { force: true })
+    cy.wrap(null).should(() => { expect(finishUpload).to.be.a('function') })
+    cy.contains('button', /^Send$/).should('be.disabled')
+    editor().then(([target]) => { send(target) })
+    editor().should('contain.text', replyBody)
+    cy.then(() => finishUpload())
+    cy.wait('@upload').then(({ response }) => {
+      cy.contains('button', /^Send$/).should('be.enabled')
+      editor().then(([target]) => { send(target) })
+      cy.wait('@captureSend').its('request.body.attachments').should('deep.equal', [response.body.data.id])
+    })
+  })
+
+  it('keeps a pending private attachment on the note after switching to a reply', () => {
+    let finishUpload
+    cy.intercept('POST', '**/api/v1/media', () =>
+      new Cypress.Promise((resolve) => { finishUpload = resolve })
+    ).as('upload')
+    openConversation()
+    // The editor ignores keys while its draft loads.
+    const toggle = () => cy.get('.tiptap.ProseMirror[contenteditable="true"]').first().then(([target]) => {
+      keydown(target, { key: 'p', code: 'KeyP', metaKey: true })
+    })
+    toggle()
+    cy.contains('[role="tab"]', 'Private note').should('have.attr', 'aria-selected', 'true')
+    cy.get('input[type="file"]').first().selectFile({
+      contents: Cypress.Buffer.from('Private'), fileName: 'private.txt', mimeType: 'text/plain'
+    }, { force: true })
+    cy.wrap(null).should(() => { expect(finishUpload).to.be.a('function') })
+    toggle()
+    cy.contains('[role="tab"]', 'Reply').should('have.attr', 'aria-selected', 'true')
+    cy.then(() => finishUpload())
+    cy.wait('@upload')
+    cy.contains('private.txt').should('not.exist')
+    toggle()
+    cy.contains('private.txt').should('be.visible')
+    cy.intercept('DELETE', `**/conversations/${conversationUuid}/draft?type=private_note`).as('deletePrivateDraft')
+    cy.get('button[title="Remove attachment"]').first().click()
+    cy.contains('private.txt').should('not.exist')
+    toggle()
+    cy.wait('@deletePrivateDraft')
+  })
+
+  it('keeps the next reply when Ctrl+Enter is pressed during a send', () => {
+    let finishSend
+    cy.intercept('POST', '**/conversations/*/messages', (req) =>
+      new Cypress.Promise((resolve) => {
+        finishSend = () => {
+          req.reply({ body: { data: null } })
+          resolve()
+        }
+      })
+    ).as('pendingSend')
+    openConversation()
+    const editor = () => cy.get('.tiptap.ProseMirror').first()
+    const send = (target) => keydown(target, { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true })
+    editor().type(replyBody).then(([target]) => { send(target) })
+    cy.wrap(null).should(() => { expect(finishSend).to.be.a('function') })
+    editor().should('have.text', '').type('Next reply').then(([target]) => { send(target) })
+    cy.then(() => finishSend())
+    cy.wait('@pendingSend')
+    cy.contains('button', /^Send$/).should('be.enabled')
+    editor().should('have.text', 'Next reply')
+    cy.get('@pendingSend.all').should('have.length', 1)
+  })
+
+  it('toggles the sidebar once per keypress outside the editor', () => {
+    openConversation()
+    const sidebar = '[data-side="left"][data-collapsible]'
+    const shortcut = { key: 'b', code: 'KeyB', ctrlKey: true }
+    cy.get('body').then(([body]) => {
+      keydown(body, shortcut)
+      expect(keydown(body, { ...shortcut, repeat: true })).to.be.false
+    })
+    cy.get(sidebar).should('have.attr', 'data-state', 'collapsed')
+    cy.get('body').trigger('keydown', shortcut)
+    cy.get(sidebar).should('have.attr', 'data-state', 'expanded')
+  })
+
+  it('keeps a held reply shortcut on the private note and sends only with Ctrl+Enter', () => {
+    captureSend()
+    openConversation()
+    const editor = () => cy.get('.tiptap.ProseMirror[contenteditable="true"]').first()
+    editor().click().then(([target]) => {
+      const toggle = { key: 'p', code: 'KeyP', metaKey: true }
+      keydown(target, toggle)
+      keydown(target, { ...toggle, repeat: true })
+    })
+    cy.contains('[role="tab"]', 'Private note').should('have.attr', 'aria-selected', 'true')
+    editor().type(noteBody)
+    editor().then(([target]) => {
+      const send = { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true }
+      keydown(target, { ...send, shiftKey: true })
+      keydown(target, { ...send, altKey: true })
+    })
+    editor().should('contain.text', noteBody)
+    cy.get('@captureSend.all').should('have.length', 0)
+    editor().then(([target]) => {
+      keydown(target, { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true })
+    })
+    cy.wait('@captureSend').its('request.body.private').should('eq', true)
+  })
+
   it('focuses the date button when the custom snooze picker opens', () => {
     openConversation()
     cy.get('body').trigger('keydown', { key: 'z', code: 'KeyZ', altKey: true })
@@ -390,6 +560,8 @@ describe('Conversation lifecycle', () => {
     recipientRow(/^CC$/).find('input').should('have.value', ccAddress)
     recipientRow(/^From$/).find('[role="combobox"]').click()
     cy.contains('[role="option"]', sender).trigger('keydown', { key: 'Enter' })
+    // The closing list takes focus back, which would cut off the next typed address.
+    cy.get('[role="option"]').should('not.exist')
     recipientRow(/^To$/).find('input').clear()
     recipientRow(/^To$/).find('input').type(to)
     recipientRow(/^CC$/).find('input').clear()
@@ -581,6 +753,8 @@ describe('Conversation lifecycle', () => {
     openConversation(ccConversationUuid)
     recipientRow(/^From$/).find('[role="combobox"]').click()
     cy.contains('[role="option"]', sender).trigger('keydown', { key: 'Enter' })
+    // The closing list takes focus back, which would cut off the next typed address.
+    cy.get('[role="option"]').should('not.exist')
     recipientRow(/^To$/).find('input').clear()
     recipientRow(/^To$/).find('input').type(`${ccCustomerEmail}, ${extraRecipient}`)
     recipientRow(/^CC$/).find('input').clear()
@@ -632,7 +806,7 @@ describe('Conversation lifecycle', () => {
     cy.get('.tiptap.ProseMirror').first().should('have.text', '')
   })
 
-  it('restores conversation recipients when switching between conversations', () => {
+  it('keeps edited recipients in their own conversation when switching', () => {
     captureSend()
     openConversation(ccConversationUuid)
     recipientRow(/^CC$/).find('button[aria-label="Remove CC"]').click()
@@ -651,10 +825,10 @@ describe('Conversation lifecycle', () => {
     cy.contains(ccContactName).click()
     cy.location('pathname').should('include', ccConversationUuid)
     recipientRow(/^To$/).find('input').should('have.value', ccCustomerEmail)
-    recipientRow(/^CC$/).find('input').should('have.value', ccAddress)
-    cy.contains('label', /^BCC$/).should('not.exist')
+    cy.contains('label', /^CC$/).should('not.exist')
+    recipientRow(/^BCC$/).find('input').should('have.value', bccAddress)
     sendReply('Reply after switching back')
-    expectSentRecipients(ccConversationUuid, { cc: [ccAddress], bcc: [] })
+    expectSentRecipients(ccConversationUuid, { cc: [], bcc: [bccAddress] })
   })
 
   it('updates untouched recipients on a new message and keeps edited ones', () => {

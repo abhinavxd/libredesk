@@ -7,6 +7,8 @@
   <section
     v-if="dialogOpen"
     role="dialog"
+    :data-minimized="minimized || undefined"
+    :data-state="expanded && !minimized ? 'open' : undefined"
     :aria-label="$t('conversation.newConversation')"
     :class="panelClass"
   >

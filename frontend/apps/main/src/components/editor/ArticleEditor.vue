@@ -67,7 +67,7 @@ const props = defineProps({
   accentColorDark: { type: String, default: '' }
 })
 
-const emit = defineEmits(['send', 'filesDropped'])
+const emit = defineEmits(['filesDropped'])
 
 const linkDialog = ref(null)
 const youtubeDialog = ref(null)
@@ -86,7 +86,6 @@ const { editor, insertImages, focus } = useTextEditor({
   insertContent: () => props.insertContent,
   isInlineEnabled: () => props.enableInlineImages,
   linkedModel: props.linkedModel,
-  onSend: () => emit('send'),
   onOtherFiles: (files) => emit('filesDropped', files)
 })
 

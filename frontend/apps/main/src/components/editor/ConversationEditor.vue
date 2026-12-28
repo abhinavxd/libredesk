@@ -12,8 +12,8 @@
     >
       <EditorToolbar
         :editor="editor"
+        :draftKey="draftKey"
         show-ai
-        :draft-key="`${conversationStore.current?.uuid}::${messageType}`"
         @open-link="linkDialog?.open()"
         @ai-generation-change="emit('aiGenerationChange', $event)"
       />
@@ -28,6 +28,7 @@
 import { ref, watch } from 'vue'
 import { EditorContent, BubbleMenu } from '@tiptap/vue-3'
 import { useTypingIndicator } from '@shared-ui/composables'
+import { hasCommandModifier, shortcutKey, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
 import { useConversationStore } from '@main/stores/conversation'
 import EditorToolbar from './EditorToolbar.vue'
 import EditorLinkDialog from './EditorLinkDialog.vue'
@@ -41,6 +42,9 @@ const props = defineProps({
   placeholder: String,
   insertContent: String,
   messageType: String,
+  draftKey: { type: String, default: null },
+  onSend: Function,
+  onToggleMessageType: Function,
   autoFocus: { type: Boolean, default: true },
   disabled: { type: Boolean, default: false },
   enableMentions: { type: Boolean, default: false },
@@ -51,13 +55,7 @@ const props = defineProps({
   linkedModel: { type: String, default: 'messages' }
 })
 
-const emit = defineEmits([
-  'send',
-  'aiGenerationChange',
-  'mentionsChanged',
-  'filesDropped',
-  'toggleMessageType'
-])
+const emit = defineEmits(['aiGenerationChange', 'filesDropped'])
 
 const linkDialog = ref(null)
 
@@ -80,7 +78,24 @@ const { startTyping, stopTyping } = useTypingIndicator(conversationStore.sendTyp
   }
 })
 
-const { editor, extractMentions, focus } = useTextEditor({
+// Consume repeats of a bound shortcut so holding the key cannot send again or switch reply type.
+function handleKeyDown(view, event) {
+  if (shouldIgnoreShortcut(event) || event.shiftKey || event.altKey) return false
+  if (props.onSend && event.ctrlKey && event.key === 'Enter') {
+    if (!event.repeat) {
+      props.onSend()
+      stopTyping()
+    }
+    return true
+  }
+  if (props.onToggleMessageType && hasCommandModifier(event) && shortcutKey(event) === 'p') {
+    if (!event.repeat) props.onToggleMessageType()
+    return true
+  }
+  return false
+}
+
+const { editor, extractMentions, focus, focusNow, clearHistory } = useTextEditor({
   extensions: buildConversationExtensions({ getPlaceholder: () => props.placeholder }),
   htmlContent,
   textContent,
@@ -93,15 +108,8 @@ const { editor, extractMentions, focus } = useTextEditor({
   enableMentions: () => props.enableMentions,
   getConversationSuggestions: props.getConversationSuggestions,
   conversationReferencesEnabled: () => props.enableConversationReferences,
-  onSend: () => {
-    emit('send')
-    stopTyping()
-  },
-  onToggleMessageType: () => emit('toggleMessageType'),
-  onUpdate: () => {
-    startTyping()
-    if (props.enableMentions) emit('mentionsChanged', extractMentions())
-  },
+  handleKeyDown,
+  onUpdate: startTyping,
   onBlur: stopTyping,
   onOtherFiles: (files) => emit('filesDropped', files)
 })
@@ -112,7 +120,11 @@ watch(
   (disabled) => editor.value?.setEditable(!disabled, false)
 )
 
-defineExpose({ focus, extractMentions })
+// Undo must not bring back text from the previous conversation or message type.
+watch(() => props.draftKey, clearHistory, { flush: 'post' })
+
+const getHTML = () => editor.value?.getHTML()
+defineExpose({ focus, focusNow, extractMentions, getHTML })
 </script>
 
 <style lang="scss" src="./editorStyles.scss"></style>

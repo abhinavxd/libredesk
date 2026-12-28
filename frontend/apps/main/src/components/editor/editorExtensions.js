@@ -1,3 +1,4 @@
+import { Extension } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { createLowlight } from 'lowlight'
@@ -114,9 +115,21 @@ const CustomYoutube = Youtube.extend({
 
 // Carry a 'type' attribute to distinguish agent from team mentions.
 const CustomMention = Mention.extend({
+  // Saved mentions use the recipient type in place of Tiptap's default mention marker.
+  parseHTML() {
+    return ['agent', 'team'].map(type => ({
+      tag: `span.ld-mention[data-type="${type}"][data-id]`,
+      getAttrs: element => /^[1-9]\d*$/.test(element.dataset.id) ? {} : false
+    }))
+  },
   addAttributes() {
+    const attributes = this.parent()
     return {
-      ...this.parent?.(),
+      ...attributes,
+      id: {
+        ...attributes.id,
+        parseHTML: element => Number(element.dataset.id)
+      },
       type: {
         default: null,
         parseHTML: (element) => element.getAttribute('data-type'),
@@ -126,6 +139,15 @@ const CustomMention = Mention.extend({
         }
       }
     }
+  }
+})
+
+// The lowest priority lets an open mention list use Esc to close before the editor loses focus.
+const LeaveOnEscape = Extension.create({
+  name: 'leaveOnEscape',
+  priority: 1,
+  addKeyboardShortcuts() {
+    return { Escape: () => this.editor.commands.blur() }
   }
 })
 
@@ -160,7 +182,8 @@ export function buildConversationExtensions({ getPlaceholder }) {
     CustomTable.configure({ resizable: false }),
     TableRow,
     CustomTableCell,
-    CustomTableHeader
+    CustomTableHeader,
+    LeaveOnEscape
   ]
 }
 

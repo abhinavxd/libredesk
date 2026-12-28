@@ -8,6 +8,7 @@
             v-for="macro in macros"
             :key="macro.value"
             :value="itemValue(macro)"
+            :disabled="isDraftLoading"
             @select="onSelect($event, macro)"
             class="cursor-pointer"
           >
@@ -82,9 +83,11 @@ import { CommandGroup, CommandItem } from '@shared-ui/components/ui/command'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { useConversationStore } from '@main/stores/conversation'
+import { useHeldReplyStore } from '@main/stores/heldReply'
 import { useMacroStore } from '@main/stores/macro'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
+import { MACRO_CONTEXT } from '@main/constants/conversation'
 
 const ACTION_ICONS = {
   assign_user: User,
@@ -104,6 +107,7 @@ const emit = defineEmits(['applied'])
 const { t } = useI18n()
 const emitter = useEmitter()
 const conversationStore = useConversationStore()
+const heldReplyStore = useHeldReplyStore()
 const macroStore = useMacroStore()
 
 const macros = computed(() => macroStore.macroOptions)
@@ -119,6 +123,7 @@ const highlightedMacro = computed(() => {
 const search = () => macroStore.searchMacros(props.searchTerm.trim())
 const searchDebounced = useDebounceFn(search, 300)
 watch(() => props.searchTerm, searchDebounced)
+watch(() => macroStore.currentView, search)
 search()
 
 const failedContentIDs = ref(new Set())
@@ -161,6 +166,11 @@ const ACTION_LABEL_KEYS = {
   remove_tags: 'actions.removeTags'
 }
 
+// A saved draft would replace a macro picked before the drafts load.
+const isDraftLoading = computed(
+  () => props.macroContext === MACRO_CONTEXT.REPLY && !conversationStore.areDraftsLoaded
+)
+
 const actionLabel = (action) => {
   const values = action.display_value.length > 0 ? action.display_value : action.value
   return `${t(ACTION_LABEL_KEYS[action.type])}: ${values.join(', ')}`
@@ -168,6 +178,8 @@ const actionLabel = (action) => {
 
 const onSelect = async (event, macro) => {
   event.preventDefault()
+  const uuid = conversationStore.current?.uuid
+  const view = macroStore.currentView
   let messageContent = ''
   if (macro.has_message_content) {
     try {
@@ -179,6 +191,24 @@ const onSelect = async (event, macro) => {
       })
       return
     }
+  }
+  // The agent can open another conversation or message type while the macro loads.
+  if (
+    macroStore.currentView !== view ||
+    (props.macroContext === MACRO_CONTEXT.REPLY && conversationStore.current?.uuid !== uuid)
+  ) {
+    emit('applied')
+    return
+  }
+  // A macro would replace the text of the waiting reply.
+  if (
+    props.macroContext === MACRO_CONTEXT.REPLY &&
+    macroStore.currentView !== 'adding_private_note' &&
+    heldReplyStore.isHeld(conversationStore.current?.uuid)
+  ) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { description: t('replyBox.heldReplyMacro') })
+    emit('applied')
+    return
   }
   const plainMacro = JSON.parse(JSON.stringify(macro))
   plainMacro.message_content = messageContent

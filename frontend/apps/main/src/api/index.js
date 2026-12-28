@@ -282,6 +282,11 @@ const updateCurrentUserAvailability = (data) => http.put('/api/v1/agents/me/avai
     'Content-Type': 'application/json'
   }
 })
+const updateCurrentUserPreferences = (data) => http.put('/api/v1/agents/me/preferences', data, {
+  headers: {
+    'Content-Type': 'application/json'
+  }
+})
 const resetPassword = (data) => http.post('/api/v1/agents/reset-password', data, {
   headers: {
     'Content-Type': 'application/json'
@@ -779,6 +784,7 @@ export default {
   markConversationAsUnread,
   updateUser,
   updateCurrentUserAvailability,
+  updateCurrentUserPreferences,
   updateAutomationRule,
   updateAutomationRuleWeights,
   updateAutomationRulesExecutionMode,

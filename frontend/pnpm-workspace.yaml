@@ -3,5 +3,5 @@ allowBuilds:
   cypress: true
   esbuild: true
   vue-demi: true
-minimumReleaseAgeExclude:
-  - vue-emoji-lite@0.1.0
+overrides:
+  '@tailwindcss/typography>postcss-selector-parser': ^6.1.6

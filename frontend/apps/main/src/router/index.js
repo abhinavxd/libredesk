@@ -177,6 +177,12 @@ const routes = [
             meta: { titleKey: 'globals.terms.notification', titleCount: 2 }
           },
           {
+            path: 'preferences',
+            name: 'account-preferences',
+            component: () => import('@main/views/account/preferences/PreferencesView.vue'),
+            meta: { titleKey: 'globals.terms.preference', titleCount: 2 }
+          },
+          {
             path: 'security',
             name: 'account-security',
             component: () => import('@main/views/account/security/SecurityView.vue'),
@@ -726,6 +732,18 @@ router.afterEach((to, from, failure) => {
 })
 
 router.beforeEach((to, from, next) => {
+  // Conversation data and messages are both keyed by the lowercase UUID returned by the API.
+  const uuid = to.params.uuid
+  if (uuid && uuid !== uuid.toLowerCase()) {
+    return next({
+      name: to.name,
+      params: { ...to.params, uuid: uuid.toLowerCase() },
+      query: to.query,
+      hash: to.hash,
+      replace: true
+    })
+  }
+
   // Cancel in-flight requests.
   if (to.fullPath !== from.fullPath) {
     abortRouteScope()

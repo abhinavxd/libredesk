@@ -337,7 +337,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import {
   ChevronDown,
   Bold,
@@ -375,9 +375,9 @@ import { codeBlockLanguages } from './codeLanguages'
 
 const props = defineProps({
   editor: { type: Object, default: null },
+  draftKey: { type: String, default: null },
   showArticleTools: { type: Boolean, default: false },
   showAi: { type: Boolean, default: false },
-  draftKey: { type: String, default: '' },
   enableInlineImages: { type: Boolean, default: false }
 })
 
@@ -411,17 +411,22 @@ const getCurrentHeadingText = () => {
   return 'P'
 }
 
+// Opening or closing fullscreen replaces the editor, and an unmounted toolbar can no longer report the end.
+onBeforeUnmount(() => {
+  if (isGenerating.value) emit('aiGenerationChange', false)
+})
+
 const complete = async (promptKey) => {
   if (!props.editor || isGenerating.value) return
 
   isGenerating.value = true
   emit('aiGenerationChange', true)
+  const draftKey = props.draftKey
   try {
-    const { draftKey } = props
     const original = props.editor.getHTML()
     const content = await aiPromptStore.complete(promptKey, original)
-    // Another draft may be open by now, or the agent may have typed more. Both must stay as they are.
-    if (content === null || draftKey !== props.draftKey || props.editor?.getHTML() !== original) return
+    // The agent can send, edit or open another draft while the rewrite runs.
+    if (content === null || draftKey !== props.draftKey || props.editor.getHTML() !== original) return
     props.editor.commands.setContent(content, true)
   } finally {
     isGenerating.value = false

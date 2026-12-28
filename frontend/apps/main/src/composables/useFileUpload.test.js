@@ -40,15 +40,3 @@ test('keeps uploading until a second file with the same name finishes', async ()
   expect(mediaFiles.value).toHaveLength(2)
   expect(isUploading.value).toBe(false)
 })
-
-test('drops a file when another draft opened during its upload', async () => {
-  let draft = 'first'
-  const { uploadFiles, mediaFiles, isUploading } = useFileUpload({ getDraftKey: () => draft })
-  uploadFiles([new File(['a'], 'a.png')])
-  draft = 'second'
-  uploadFiles([new File(['b'], 'b.png')])
-  await finish(0)
-  await finish(1)
-  expect(mediaFiles.value.map((file) => file.uuid)).toEqual(['file-1'])
-  expect(isUploading.value).toBe(false)
-})

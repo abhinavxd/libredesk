@@ -1,6 +1,11 @@
 <template>
   <!-- Set fixed width only when not in fullscreen. -->
-  <div class="flex flex-col h-full" :class="{ 'max-h-[600px]': !isFullscreen }">
+  <div
+    data-reply-composer
+    class="flex flex-col h-full"
+    :class="{ 'max-h-[600px]': !isFullscreen }"
+    :inert="isHeld || !conversationStore.isConversationOpen"
+  >
     <!-- Message type toggle -->
     <div
       class="flex items-center justify-between"
@@ -163,7 +168,8 @@
         v-model:htmlContent="htmlContent"
         v-model:textContent="textContent"
         :message-type="messageType"
-        :placeholder="isCramped ? t('globals.terms.typeMessage') : t('editor.hint.full')"
+        :draftKey="draftKey"
+        :placeholder="isCramped ? t('globals.terms.typeMessage') : t(isMac ? 'editor.hint.fullMac' : 'editor.hint.full')"
         :insertContent="insertContent"
         :autoFocus="false"
         :disabled="isDraftLoading"
@@ -174,9 +180,8 @@
         :getConversationSuggestions="getConversationSuggestions"
         @aiGenerationChange="emit('aiGenerationChange', $event)"
         @send="handleSend"
-        @mentionsChanged="handleMentionsChanged"
         @filesDropped="handleFilesDropped"
-        @toggleMessageType="toggleMessageType"
+        :onToggleMessageType="canToggleMessageType ? toggleMessageType : undefined"
       />
     </div>
 
@@ -243,7 +248,7 @@ import MacroActionsPreview from '@/features/conversation/MacroActionsPreview.vue
 import ReplyBoxMenuBar from '@/features/conversation/ReplyBoxMenuBar.vue'
 import { useI18n } from 'vue-i18n'
 import { validateEmail } from '@shared-ui/utils/string'
-import { useMacroStore } from '@main/stores/macro'
+import { isMac } from '@shared-ui/utils/keyboard'
 import api from '@main/api'
 import {
   createLatestConversationSuggestionFetcher,
@@ -263,8 +268,6 @@ const showBcc = defineModel('showBcc', { default: false })
 const emailErrors = defineModel('emailErrors', { default: () => [] })
 const htmlContent = defineModel('htmlContent', { default: '' })
 const textContent = defineModel('textContent', { default: '' })
-const mentions = defineModel('mentions', { default: () => [] })
-const macroStore = useMacroStore()
 
 // Get suggestions for the mention dropdown
 const fetchSuggestions = async (query) => {
@@ -311,17 +314,15 @@ const getConversationSuggestions = async (query) => {
   return messageType.value === messageTypeAtRequest ? suggestions : []
 }
 
-// Handle mentions changed from editor
-const handleMentionsChanged = (newMentions) => {
-  mentions.value = newMentions
-}
-
+const canToggleMessageType = computed(() => props.canSendReply && props.canSendPrivateNote)
 const toggleMessageType = () => {
-  if (props.isGenerating || !props.canSendReply || !props.canSendPrivateNote) return
+  if (props.isGenerating) return
   messageType.value = messageType.value === 'private_note' ? 'reply' : 'private_note'
 }
 
 const props = defineProps({
+  skipAutofocus: Boolean,
+  draftKey: { type: String, default: null },
   isFullscreen: {
     type: Boolean,
     default: false
@@ -342,6 +343,10 @@ const props = defineProps({
   isDraftLoading: {
     type: Boolean,
     required: false,
+    default: false
+  },
+  isHeld: {
+    type: Boolean,
     default: false
   },
   isGenerating: {
@@ -414,6 +419,8 @@ const toggleFullscreen = () => {
 const enableSend = computed(() => {
   const html = htmlContent.value
   return (
+    conversationStore.isConversationOpen &&
+    !props.isSending &&
     !hasPendingInlineUpload(html) &&
     (textContent.value.trim().length > 0 ||
       hasInlineImage(html) ||
@@ -456,7 +463,7 @@ const validateBeforeSend = async () => {
     })
     return false
   }
-  return true
+  return enableSend.value
 }
 
 /**
@@ -493,32 +500,31 @@ const handleEmojiSelect = (emoji) => {
   nextTick(() => (insertContent.value = emoji))
 }
 
-// Watch and update macro view based on message type this filters our macros.
 watch(
-  messageType,
-  (newType) => {
-    if (newType === 'reply') {
-      macroStore.setCurrentView('replying')
-    } else if (newType === 'private_note') {
-      macroStore.setCurrentView('adding_private_note')
-    }
-  },
-  { immediate: true }
-)
-
-watch(
-  [messageType, () => props.isDraftLoading, () => conversationStore.current?.uuid],
-  async () => {
-    await nextTick()
-    if (props.isDraftLoading || document.activeElement?.matches('input, textarea')) return
-    editorRef.value?.focus()
-  },
+  [
+    messageType,
+    () => props.isDraftLoading,
+    () => conversationStore.current?.uuid,
+    () => conversationStore.isConversationOpen,
+    () => conversationStore.conversation.loading
+  ],
+  () => requestAnimationFrame(autofocusEditor),
   { immediate: true, flush: 'post' }
 )
+
+// Check and focus in the same frame so a field the agent opens while the page loads keeps focus.
+function autofocusEditor() {
+  // The panel cannot take focus until its loading state clears.
+  if (!conversationStore.isConversationOpen || conversationStore.conversation.loading) return
+  if (props.skipAutofocus || props.isDraftLoading || document.activeElement?.matches('input, textarea')) return
+  editorRef.value?.focusNow()
+}
 
 // Expose focus method for parent components
 const focus = () => {
   editorRef.value?.focus()
 }
-defineExpose({ focus })
+const extractMentions = () => editorRef.value?.extractMentions() || []
+const getHTML = () => editorRef.value?.getHTML()
+defineExpose({ focus, extractMentions, getHTML })
 </script>

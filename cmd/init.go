@@ -688,19 +688,8 @@ func initAutoAssigner(teamManager *team.Manager, userManager *user.Manager, conv
 }
 
 // initNotifier initializes the notifier service with available providers.
-func initNotifier() *notifier.Service {
-	smtpCfg := imodels.SMTPConfig{}
-	if err := ko.UnmarshalWithConf("notification.email", &smtpCfg, koanf.UnmarshalConf{Tag: "json"}); err != nil {
-		log.Fatalf("error unmarshalling email notification provider config: %v", err)
-	}
-
-	emailNotifier, err := emailnotifier.New([]imodels.SMTPConfig{smtpCfg}, emailnotifier.Opts{
-		Lo:        initLogger("email-notifier"),
-		FromEmail: ko.String("notification.email.email_address"),
-	})
-	if err != nil {
-		log.Fatalf("error initializing email notifier: %v", err)
-	}
+func initNotifier(settings *setting.Manager) *notifier.Service {
+	emailNotifier := emailnotifier.New(settings)
 
 	notifierProviders := map[string]notifier.Notifier{
 		emailNotifier.Name(): emailNotifier,
@@ -1251,11 +1240,12 @@ func initUserNotification(db *sqlx.DB, i18n *i18n.I18n) *notifier.UserNotificati
 }
 
 // initNotificationPreference inits the notification preference manager.
-func initNotificationPreference(db *sqlx.DB, i18n *i18n.I18n) *notifier.PreferenceManager {
+func initNotificationPreference(db *sqlx.DB, settings *setting.Manager, i18n *i18n.I18n) *notifier.PreferenceManager {
 	m, err := notifier.NewPreferenceManager(notifier.PreferenceManagerOpts{
-		DB:   db,
-		Lo:   initLogger("notification-preference"),
-		I18n: i18n,
+		DB:       db,
+		Lo:       initLogger("notification-preference"),
+		I18n:     i18n,
+		Settings: settings,
 	})
 	if err != nil {
 		log.Fatalf("error initializing notification preference manager: %v", err)
@@ -1306,17 +1296,14 @@ func initPushNotification(db *sqlx.DB, settings *setting.Manager, i18n *i18n.I18
 }
 
 // initNotifDispatcher initializes the notification dispatcher.
-func initNotifDispatcher(userNotification *notifier.UserNotificationManager, prefs *notifier.PreferenceManager, push *notifier.PushManager, emailQueue *notifier.EmailQueue, wsHub *ws.Hub, emailEnabled bool) *notifier.Dispatcher {
-	providers := []notificationchannels.Provider{
-		notificationchannels.NewInApp(userNotification, wsHub, initLogger("notification-in-app")),
-	}
-	if emailEnabled {
-		providers = append(providers, notificationchannels.NewEmail(emailQueue))
-	}
-	providers = append(providers, notificationchannels.NewPush(push))
+func initNotifDispatcher(userNotification *notifier.UserNotificationManager, prefs *notifier.PreferenceManager, push *notifier.PushManager, emailQueue *notifier.EmailQueue, wsHub *ws.Hub) *notifier.Dispatcher {
 	return notifier.NewDispatcher(notifier.DispatcherOpts{
-		Pipeline: notificationchannels.NewPipeline(providers...),
-		Prefs:    prefs,
+		Pipeline: notificationchannels.NewPipeline(
+			notificationchannels.NewInApp(userNotification, wsHub, initLogger("notification-in-app")),
+			notificationchannels.NewEmail(emailQueue),
+			notificationchannels.NewPush(push),
+		),
+		Prefs: prefs,
 	})
 }
 
