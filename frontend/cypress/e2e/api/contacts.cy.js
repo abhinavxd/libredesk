@@ -79,6 +79,14 @@ describe('API: contacts', () => {
     })
   })
 
+  it('lists the conversations of the contact', () => {
+    cy.api('GET', `/api/v1/contacts/${contactId}/conversations`).then(({ status, body }) => {
+      expect(status).to.eq(200)
+      expect(body.data.total).to.eq(1)
+      expect(body.data.results).to.have.length(1)
+    })
+  })
+
   it('reads the contact back by id', () => {
     cy.api('GET', `/api/v1/contacts/${contactId}`).then(({ status, body }) => {
       expect(status).to.eq(200)
@@ -151,6 +159,28 @@ describe('API: contacts', () => {
       expect(body.data.phone_number_country_code).to.eq('+91')
       expect(body.data.country).to.eq('India')
     })
+  })
+
+  it('changes the photo without the other fields', () => {
+    // A 1x1 PNG.
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const form = new FormData()
+    form.append('files', Cypress.Blob.base64StringToBlob(png, 'image/png'), 'photo.png')
+    cy.getCookie('csrf_token').then((cookie) =>
+      cy.request({
+        method: 'PUT',
+        url: `/api/v1/contacts/${contactId}/avatar`,
+        body: form,
+        headers: { 'X-CSRFTOKEN': cookie.value }
+      }).its('status').should('eq', 200)
+    )
+    cy.api('GET', `/api/v1/contacts/${contactId}`).then(({ body }) => {
+      expect(body.data.avatar_url).to.match(/^\/uploads\//)
+      expect(body.data.phone_number).to.eq('9999999999')
+    })
+
+    cy.api('DELETE', `/api/v1/contacts/${contactId}/avatar`).its('status').should('eq', 200)
+    cy.api('GET', `/api/v1/contacts/${contactId}`).its('body.data.avatar_url').should('not.be.ok')
   })
 
   it('blocks and unblocks the contact', () => {

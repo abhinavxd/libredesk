@@ -13,4 +13,6 @@ export const countryOptions = countries.map((country) => ({
     emoji: country.emoji
 }))
 
+export const getCountryName = (code) => countries.find((country) => country.iso_2 === code)?.name || code || ''
+
 export default countries

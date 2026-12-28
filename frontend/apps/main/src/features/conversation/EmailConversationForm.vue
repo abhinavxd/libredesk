@@ -540,6 +540,7 @@ const createConversation = form.handleSubmit(async (values) => {
       }
     }
     draft.value = null
+    emitter.emit(EMITTER_EVENTS.REFRESH_LIST, { model: 'conversations' })
     emit('close')
     form.resetForm()
   } catch (error) {

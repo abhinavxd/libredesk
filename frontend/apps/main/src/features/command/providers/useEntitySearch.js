@@ -2,6 +2,7 @@ import { useRouter } from 'vue-router'
 import { Contact, MessageSquare } from 'lucide-vue-next'
 import { useUserStore } from '@main/stores/user'
 import { permissions as perms } from '@main/constants/permissions'
+import { getFullName } from '@shared-ui/utils/string'
 import api from '@main/api'
 import { SECTIONS } from '../sections'
 
@@ -9,8 +10,7 @@ export const ENTITY_SEARCH_MIN_LENGTH = 3
 
 const RESULT_LIMIT = 10
 
-const contactLabel = (contact) =>
-  [contact.first_name, contact.last_name].filter(Boolean).join(' ') || contact.email
+const contactLabel = (contact) => getFullName(contact) || contact.email
 
 // Root-level searches that turn typed text into matching records, alongside the static commands.
 export function useEntitySearch() {

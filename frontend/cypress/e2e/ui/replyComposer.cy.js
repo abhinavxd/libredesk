@@ -593,9 +593,9 @@ describe('Reply composer', () => {
   it('saves a contact note only when it has content', () => {
     cy.intercept('POST', '**/contacts/*/notes').as('saveNote')
     cy.api('GET', `/api/v1/conversations/${first.uuid}`).then(({ body }) => {
-      cy.visit(`/contacts/${body.data.contact_id}`)
+      cy.visit(`/contacts/${body.data.contact_id}?tab=notes`)
     })
-    cy.contains('button', 'Add note').click()
+    cy.contains('button', 'New note').click()
     editor().type('   ')
     pressSend()
     cy.contains('button', 'Save note').should('be.disabled')
