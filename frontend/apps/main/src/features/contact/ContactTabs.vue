@@ -1,17 +1,12 @@
 <template>
   <Tabs :model-value="tab" @update:model-value="setTab">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <SlidingTabsList :value="tab">
-        <TabsTrigger
-          v-for="item in tabs"
-          :key="item.value"
-          :value="item.value"
-          class="relative gap-1.5 data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-        >
+      <TabsList>
+        <TabsTrigger v-for="item in tabs" :key="item.value" :value="item.value" class="gap-1.5">
           {{ item.label }}
           <span v-if="item.count" class="text-xs tabular-nums text-muted-foreground">{{ item.count }}</span>
         </TabsTrigger>
-      </SlidingTabsList>
+      </TabsList>
 
       <Select v-if="tab === 'conversations' && allCount" v-model="status">
         <SelectTrigger class="w-auto min-w-36 max-w-full" :aria-label="t('globals.terms.status')">
@@ -67,8 +62,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Plus } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@shared-ui/components/ui/select'
-import { Tabs, TabsContent, TabsTrigger } from '@shared-ui/components/ui/tabs'
-import SlidingTabsList from '@main/components/SlidingTabsList.vue'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
 import { useEmitter } from '@main/composables/useEmitter'
 import { CONTACT_ACTIONS, EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import { useUserStore } from '@main/stores/user'
