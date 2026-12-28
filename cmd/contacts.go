@@ -121,10 +121,8 @@ func handleGetContactConversations(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	for _, s := range statuses {
-		if statusID == 0 || s.ID == statusID {
-			total += s.Count
-		}
+	if len(conversations) > 0 {
+		total = conversations[0].Total
 	}
 	return r.SendEnvelope(contactConversationsResp{
 		PageResults: envelope.PageResults{

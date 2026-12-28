@@ -311,28 +311,6 @@ type PreviousConversationContact struct {
 	AvatarURL null.String `db:"avatar_url" json:"avatar_url"`
 }
 
-type ContactConversation struct {
-	UUID              string                      `db:"uuid" json:"uuid"`
-	CreatedAt         time.Time                   `db:"created_at" json:"created_at"`
-	ReferenceNumber   string                      `db:"reference_number" json:"reference_number"`
-	Subject           null.String                 `db:"subject" json:"subject"`
-	LastMessage       null.String                 `db:"last_message" json:"last_message"`
-	LastMessageAt     null.Time                   `db:"last_message_at" json:"last_message_at"`
-	LastMessageSender null.String                 `db:"last_message_sender" json:"last_message_sender"`
-	Status            string                      `db:"status" json:"status"`
-	StatusCategory    string                      `db:"status_category" json:"status_category"`
-	Priority          null.String                 `db:"priority" json:"priority"`
-	InboxName         string                      `db:"inbox_name" json:"inbox_name"`
-	InboxChannel      string                      `db:"inbox_channel" json:"inbox_channel"`
-	Assignee          ContactConversationAssignee `db:"assignee" json:"assignee"`
-	TeamName          null.String                 `db:"team_name" json:"team_name"`
-}
-
-type ContactConversationAssignee struct {
-	FirstName null.String `db:"first_name" json:"first_name"`
-	LastName  null.String `db:"last_name" json:"last_name"`
-}
-
 type ConversationStatusCount struct {
 	ID    int    `db:"id" json:"id"`
 	Name  string `db:"name" json:"name"`

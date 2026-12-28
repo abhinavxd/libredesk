@@ -111,6 +111,7 @@
 </template>
 
 <script setup>
+import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Mail, Reply } from 'lucide-vue-next'
 import { Badge } from '@shared-ui/components/ui/badge'
@@ -119,9 +120,11 @@ import { Spinner } from '@shared-ui/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared-ui/components/ui/table'
 import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
 import PriorityMarker from '@main/features/conversation/PriorityMarker.vue'
+import { useConversationStore } from '@main/stores/conversation'
+import { useTeamStore } from '@main/stores/team'
 import ContactConversationTime from './ContactConversationTime.vue'
 
-defineProps({
+const props = defineProps({
   conversations: { type: Array, required: true },
   remaining: { type: Number, required: true },
   isLoading: { type: Boolean, required: true },
@@ -130,9 +133,23 @@ defineProps({
 const emit = defineEmits(['loadMore', 'reload'])
 
 const { t } = useI18n()
-const isDone = (conversation) => conversation.status_category === 'resolved'
+const conversationStore = useConversationStore()
+const teamStore = useTeamStore()
+
+watch(
+  () => props.conversations
+    .filter((conversation) => !conversation.assignee)
+    .map((conversation) => conversation.assigned_team_id),
+  teamStore.ensureTeamIDs,
+  { immediate: true }
+)
+
+const isDone = (conversation) =>
+  conversationStore.statuses.find(({ name }) => name === conversation.status)?.category === 'resolved'
 const title = (conversation) =>
   conversation.subject || conversation.last_message || `#${conversation.reference_number}`
-const assignee = ({ assignee: agent, team_name: team }) =>
-  [agent.first_name, agent.last_name].filter(Boolean).join(' ') || team
+const assignee = ({ assignee: agent, assigned_team_id: teamID }) =>
+  agent
+    ? [agent.first_name, agent.last_name].filter(Boolean).join(' ')
+    : teamStore.teams.find(({ id }) => String(id) === String(teamID))?.name
 </script>

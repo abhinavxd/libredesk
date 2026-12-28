@@ -198,7 +198,7 @@ func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
 func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 	db := testutil.NewDB(t, "previous_access")
 	lo := logf.New(logf.Opts{})
-	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t)}
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t), settingsStore: stubSettingsStore{}}
 	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 		t.Fatal(err)
 	}
@@ -265,6 +265,10 @@ func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 			got, err = m.GetContactPreviousConversations(contact, 1, u)
 			if err != nil || len(got) != 0 {
 				t.Fatalf("missing base permission: rows=%d err=%v", len(got), err)
+			}
+			page, err = m.GetContactConversations(contact, 0 /** statusID **/, 1 /** page **/, 10 /** pageSize **/, u)
+			if err != nil || len(page) != 0 {
+				t.Fatalf("missing base permission: contact conversations=%d err=%v", len(page), err)
 			}
 		})
 	}
