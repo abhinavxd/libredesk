@@ -103,13 +103,13 @@ import { downloadBlobResponse, parseBlobError } from '@shared-ui/utils/file'
 import { CustomBreadcrumb } from '@shared-ui/components/ui/breadcrumb'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 
-const FORM_FIELDS = [
-  'first_name',
-  'last_name',
-  'email',
-  'phone_number',
-  'phone_number_country_code',
-  'country'
+// Fields in one group are kept or refreshed together, so a phone number never gets another country code.
+const FIELD_GROUPS = [
+  ['first_name'],
+  ['last_name'],
+  ['email'],
+  ['phone_number', 'phone_number_country_code'],
+  ['country']
 ]
 
 const { t } = useI18n()
@@ -171,9 +171,8 @@ async function fetchContact({ keepEdits = false } = {}) {
 
 // Untouched fields are left out, so a refresh can replace them with what another agent saved.
 function unsavedEdits() {
-  const edited = FORM_FIELDS.filter(
-    (field) => (form.values[field] ?? '') !== (contact.value[field] ?? '')
-  )
+  const isEdited = (field) => (form.values[field] ?? '') !== (contact.value[field] ?? '')
+  const edited = FIELD_GROUPS.filter((group) => group.some(isEdited)).flat()
   return Object.fromEntries(edited.map((field) => [field, form.values[field]]))
 }
 
