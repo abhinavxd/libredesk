@@ -7,8 +7,8 @@
 import { computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useIntervalFn, useDocumentVisibility } from '@vueuse/core'
-import { useConversationStore } from '../../stores/conversation'
-import { CONVERSATION_LIST_TYPE, CONVERSATION_DEFAULT_STATUSES } from '../../constants/conversation'
+import { useConversationStore } from '@main/stores/conversation'
+import { CONVERSATION_LIST_TYPE } from '@main/constants/conversation'
 import ConversationPlaceholder from '@/features/conversation/ConversationPlaceholder.vue'
 
 const route = useRoute()
@@ -38,8 +38,9 @@ const fetchForCurrentRoute = () => {
 
   // List already loaded: soft-refresh in place. A full fetch resets the list first and blanks it.
   if (storeHasCurrentList()) {
-    // Coming back to a view shows it as saved again.
-    if (viewID.value && conversationStore.getListStatus) conversationStore.setListStatus('')
+    // Coming back shows a view as saved again, and ends All in the other lists.
+    const status = viewID.value ? '' : conversationStore.getListStatus || conversationStore.persistedListStatus
+    if (status !== conversationStore.getListStatus) conversationStore.setListStatus(status)
     else conversationStore.refreshConversationList()
     return
   }
@@ -52,11 +53,9 @@ const fetchForCurrentRoute = () => {
     return
   }
 
-  // A view has its own status, so coming back from one restores the status the lists had.
-  if (conversationStore.conversations.listType === CONVERSATION_LIST_TYPE.VIEW) {
+  // A status picked in a view and All both end here, which restores the status the lists had.
+  if (conversationStore.conversations.listType === CONVERSATION_LIST_TYPE.VIEW || !conversationStore.getListStatus) {
     conversationStore.setListStatus(conversationStore.persistedListStatus, false)
-  } else if (!conversationStore.getListStatus) {
-    conversationStore.setListStatus(CONVERSATION_DEFAULT_STATUSES.OPEN, false)
   }
   if (type.value) {
     conversationStore.fetchConversationsList(true, type.value)

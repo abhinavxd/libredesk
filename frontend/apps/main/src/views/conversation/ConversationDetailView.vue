@@ -73,7 +73,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useElementSize, useMediaQuery, useStorage } from '@vueuse/core'
 import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
-import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
+import { CONVERSATION_ACTIONS, EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useConversationListDisplay } from '@main/features/conversation/list/useConversationListDisplay'
 import Conversation from '@main/features/conversation/Conversation.vue'
 import ConversationSideBar from '@main/features/conversation/sidebar/ConversationSideBar.vue'
@@ -127,6 +127,14 @@ const toggleSidebar = () => {
   }
 }
 
+// The sidebar suggests the tags, and a closed drawer has no sidebar to receive the action.
+const openDrawerForTags = async (action) => {
+  if (action !== CONVERSATION_ACTIONS.SUGGEST_TAGS || !useDetailsDrawer.value || sheetSidebarOpen.value) return
+  sheetSidebarOpen.value = true
+  await nextTick()
+  emitter.emit(EMITTER_EVENTS.CONVERSATION_ACTION, action)
+}
+
 const onSidebarCollapse = () => {
   sidebarOpen.value = false
 }
@@ -153,6 +161,7 @@ const onSidebarResizeKey = (event) => {
 // Listen to emitter events for toggle (from sidebar contact)
 onMounted(() => {
   emitter.on(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE, toggleSidebar)
+  emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, openDrawerForTags)
 
   // Sync initial collapsed state from localStorage
   nextTick(() => {
@@ -164,6 +173,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   emitter.off(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE, toggleSidebar)
+  emitter.off(EMITTER_EVENTS.CONVERSATION_ACTION, openDrawerForTags)
 })
 
 const fetchConversation = async (uuid) => {

@@ -170,7 +170,10 @@
           </AccordionContent>
 
           <AccordionContent v-else-if="section.id === 'contact_notes'" class="accordion-content">
-            <ContactNotes :contact-id="conversationStore.current.contact.id" />
+            <ContactNotes
+              :key="conversationStore.current.contact.id"
+              :contact-id="conversationStore.current.contact.id"
+            />
           </AccordionContent>
 
           <AccordionContent

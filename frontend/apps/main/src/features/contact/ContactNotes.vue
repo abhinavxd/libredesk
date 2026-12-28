@@ -26,6 +26,7 @@
           <div class="box p-2 h-52 min-h-52">
             <Editor
               v-model:htmlContent="newNote"
+              :auto-focus="!isRestored"
               @send="addOrUpdateNote"
               @update:htmlContent="(value) => (newNote = value)"
               :placeholder="t('editor.hint.newLineSend')"
@@ -143,10 +144,12 @@
 
 <script>
 const notesCache = new Map()
+// Unsaved notes by contact ID, because closing the details drawer or switching chats unmounts the editor.
+const noteDrafts = new Map()
 </script>
 
 <script setup>
-import { ref, watch, computed, onMounted, onUnmounted } from 'vue'
+import { ref, watch, computed, onBeforeUnmount, onMounted, onUnmounted } from 'vue'
 import { format, formatDistanceToNow } from 'date-fns'
 import { Button } from '@shared-ui/components/ui/button'
 import { Card, CardHeader, CardContent } from '@shared-ui/components/ui/card'
@@ -189,6 +192,8 @@ const userStore = useUserStore()
 
 const notes = ref([])
 const isAddingNote = ref(false)
+// A restored note opens without a click, so it must leave the focus in the reply box.
+const isRestored = ref(false)
 const newNote = ref('')
 const isLoading = ref(false)
 const isSaving = ref(false)
@@ -234,6 +239,7 @@ const formatDate = (date) => format(new Date(date), 'PPP p')
 const relativeDate = (date) => formatDistanceToNow(new Date(date), { addSuffix: true })
 
 const startAddingNote = () => {
+  isRestored.value = false
   isAddingNote.value = true
 }
 
@@ -317,4 +323,14 @@ watch(() => props.contactId, (newId) => {
   if (!notesCache.has(newId)) notes.value = []
   fetchNotes(newId)
 }, { immediate: true })
+
+if (noteDrafts.has(props.contactId)) {
+  newNote.value = noteDrafts.get(props.contactId)
+  noteDrafts.delete(props.contactId)
+  isRestored.value = true
+  isAddingNote.value = true
+}
+onBeforeUnmount(() => {
+  if (canSaveNote.value) noteDrafts.set(props.contactId, newNote.value)
+})
 </script>
