@@ -68,6 +68,9 @@ export function getInitials (firstName = '', lastName = '') {
   return `${firstInitial}${lastInitial}`
 }
 
+export const getFullName = (person) =>
+  [person?.first_name, person?.last_name].filter(Boolean).join(' ')
+
 /**
  * Replaces {{.Key}} or {{.Key | fallback}} placeholders with values from data.
  * Keys are case-insensitive. e.g. Hi {{.FirstName | there}}

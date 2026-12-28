@@ -5,112 +5,26 @@
         <CustomBreadcrumb :links="breadcrumbLinks" />
       </div>
 
-      <div
-        v-if="contact"
-        class="flex justify-center space-y-4 w-full"
-        :class="{ 'loading-fade': formLoading }"
-      >
-        <div class="flex flex-col w-full mt-12">
-          <div class="flex flex-col space-y-2">
-            <AvatarUpload
-              @upload="onUpload"
-              @remove="onRemove"
-              :src="contact.avatar_url || ''"
-              :initials="getInitials"
-              :label="t('globals.messages.upload')"
-            />
-
-            <div class="flex gap-2 justify-start items-center">
-              <h2 class="ui-display-heading">
-                {{ contact.first_name }} {{ contact.last_name }}
-              </h2>
-              <Badge v-if="contact.type" variant="secondary">
-                {{
-                  contact.type === 'visitor'
-                    ? $t('contact.type.visitor')
-                    : $t('contact.type.contact')
-                }}
-              </Badge>
-              <Badge v-if="!contact.enabled" variant="destructive" class="gap-1">
-                <ShieldOffIcon size="12" />
-                {{ t('globals.terms.blocked') }}
-              </Badge>
-              <DropdownMenu v-if="canOpenActionsMenu">
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" class="h-7 w-7">
-                    <MoreVerticalIcon class="h-4 w-4" />
-                    <span class="sr-only">{{ t('globals.terms.openMenu') }}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" class="w-[200px]">
-                  <DropdownMenuItem
-                    v-if="userStore.can('contacts:block')"
-                    class="cursor-pointer"
-                    @click="showBlockConfirmation = true"
-                  >
-                    <ShieldOffIcon v-if="contact.enabled" class="mr-2" size="15" />
-                    <ShieldCheckIcon v-else class="mr-2" size="15" />
-                    {{ t(contact.enabled ? 'globals.messages.block' : 'globals.messages.unblock') }}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    v-if="userStore.can('contacts:export')"
-                    class="cursor-pointer"
-                    @click="exportContact"
-                  >
-                    <DownloadIcon class="mr-2" size="15" />
-                    {{ t('globals.messages.exportData') }}
-                  </DropdownMenuItem>
-                  <template v-if="userStore.can('contacts:delete')">
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      class="text-destructive cursor-pointer"
-                      @click="showDeleteConfirmation = true"
-                    >
-                      <Trash2Icon class="mr-2" size="15" />
-                      {{ t('contact.deleteContact') }}
-                    </DropdownMenuItem>
-                  </template>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-
-            <div
-              v-if="contact.external_user_id"
-              class="flex items-center gap-1.5 text-xs text-muted-foreground"
-            >
-              <IdCardIcon size="14" class="flex-shrink-0" />
-              {{ contact.external_user_id }}
-            </div>
-
-            <div v-if="contact?.meta?.whatsapp_username" class="flex items-center gap-1.5 text-xs text-muted-foreground break-all">
-              <WhatsAppIcon class="size-3.5 flex-shrink-0" />
-              @{{ contact.meta.whatsapp_username }}
-            </div>
-            <div
-              v-for="identity in contact.channel_identities"
-              :key="identity.channel + identity.identifier"
-              class="flex items-center gap-1.5 text-xs text-muted-foreground"
-            >
-              <WhatsAppIcon
-                v-if="identity.channel === 'whatsapp'"
-                class="size-3.5 flex-shrink-0"
-              />
-              <IdCardIcon v-else size="14" class="flex-shrink-0" />
-              {{ identity.channel === 'whatsapp' && /^\d+$/.test(identity.identifier) ? '+' + identity.identifier : identity.identifier }}
-            </div>
-
-            <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <CalendarIcon size="14" class="flex-shrink-0" />
-              {{ $t('globals.terms.createdOn') }}
-              {{ contact.created_at ? format(new Date(contact.created_at), 'PPP') : 'N/A' }}
-            </div>
-          </div>
-
-          <div class="mt-12 space-y-10">
+      <div v-if="contact" class="w-full" :class="{ 'loading-fade': formLoading }">
+        <ContactSummary
+          :contact="contact"
+          :loading="formLoading"
+          @upload="onUpload"
+          @remove="onRemove"
+          @toggle-block="showBlockConfirmation = true"
+          @export="exportContact"
+          @delete="showDeleteConfirmation = true"
+        />
+        <!-- The tabs depend on the agent's permissions, which can arrive after the contact. -->
+        <ContactTabs
+          v-if="userStore.userID"
+          class="mt-6 border-t border-border pt-5"
+          :contact-id="contact.id"
+        >
+          <template #details>
             <ContactForm :formLoading="formLoading" :onSubmit="onSubmit" />
-            <ContactNotes :contactId="contact.id" v-if="userStore.can('contact_notes:read')" />
-          </div>
-        </div>
+          </template>
+        </ContactTabs>
       </div>
 
       <Spinner v-if="formLoading" />
@@ -161,13 +75,9 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { format } from 'date-fns'
 import { useI18n } from 'vue-i18n'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
-import { AvatarUpload } from '@shared-ui/components/ui/avatar'
-import { Button } from '@shared-ui/components/ui/button'
-import { Badge } from '@shared-ui/components/ui/badge'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -178,29 +88,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@shared-ui/components/ui/alert-dialog'
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator
-} from '@shared-ui/components/ui/dropdown-menu'
 import { useUserStore } from '@/stores/user'
 import { useContactStore } from '@/stores/contact'
-import {
-  ShieldOffIcon,
-  ShieldCheckIcon,
-  IdCardIcon,
-  CalendarIcon,
-  DownloadIcon,
-  Trash2Icon,
-  MoreVerticalIcon
-} from 'lucide-vue-next'
 import ContactDetail from '@/layouts/contact/ContactDetail.vue'
 import api from '@/api'
 import ContactForm from '@/features/contact/ContactForm.vue'
-import ContactNotes from '@/features/contact/ContactNotes.vue'
-import WhatsAppIcon from '@/components/icons/WhatsAppIcon.vue'
+import ContactSummary from '@/features/contact/ContactSummary.vue'
+import ContactTabs from '@/features/contact/ContactTabs.vue'
 import { createFormSchema } from '@/features/contact/formSchema.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS, CONTACT_ACTIONS } from '@/constants/emitterEvents'
@@ -209,10 +103,21 @@ import { downloadBlobResponse, parseBlobError } from '@shared-ui/utils/file'
 import { CustomBreadcrumb } from '@shared-ui/components/ui/breadcrumb'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 
+// Fields in one group are kept or refreshed together, so a phone number never gets another country code.
+const FIELD_GROUPS = [
+  ['first_name'],
+  ['last_name'],
+  ['email'],
+  ['phone_number', 'phone_number_country_code'],
+  ['country']
+]
+
 const { t } = useI18n()
 const emitter = useEmitter()
 const route = useRoute()
 const router = useRouter()
+const { id: contactId } = route.params
+let isClosed = false
 const formLoading = ref(false)
 const contact = ref(null)
 const showBlockConfirmation = ref(false)
@@ -224,17 +129,10 @@ const form = useForm({
   validationSchema: computed(() => toTypedSchema(createFormSchema(t, contact.value?.channel_identities)))
 })
 
-const canOpenActionsMenu = computed(
-  () =>
-    userStore.can('contacts:block') ||
-    userStore.can('contacts:export') ||
-    userStore.can('contacts:delete')
-)
-
-const breadcrumbLinks = [
+const breadcrumbLinks = computed(() => [
   { path: 'contacts', label: t('globals.terms.contact', 2) },
-  { path: '', label: t('contact.editContact') }
-]
+  { path: '', label: contact.value && `${contact.value.first_name} ${contact.value.last_name}`.trim() }
+])
 
 const paletteActions = {
   [CONTACT_ACTIONS.TOGGLE_BLOCK]: () => (showBlockConfirmation.value = true),
@@ -249,17 +147,21 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  isClosed = true
   emitter.off(EMITTER_EVENTS.CONTACT_ACTION, onPaletteAction)
   contactStore.clearCurrent()
 })
 
-async function fetchContact() {
+async function fetchContact({ keepEdits = false } = {}) {
   formLoading.value = true
   try {
-    const { data } = await api.getContact(route.params.id)
+    const { data } = await api.getContact(contactId)
+    // The contact store belongs to the page that is open now.
+    if (isClosed) return
+    const edits = keepEdits ? unsavedEdits() : {}
     contact.value = data.data
     contactStore.setCurrent(data.data)
-    form.setValues(data.data, false)
+    form.setValues({ ...data.data, ...edits }, false)
   } catch (err) {
     showError(err)
   } finally {
@@ -267,11 +169,12 @@ async function fetchContact() {
   }
 }
 
-const getInitials = computed(() => {
-  if (!contact.value) return ''
-  const { first_name = '', last_name = '' } = contact.value
-  return `${first_name.charAt(0).toUpperCase()}${last_name.charAt(0).toUpperCase()}`
-})
+// Untouched fields are left out, so a refresh can replace them with what another agent saved.
+function unsavedEdits() {
+  const isEdited = (field) => (form.values[field] ?? '') !== (contact.value[field] ?? '')
+  const edited = FIELD_GROUPS.filter((group) => group.some(isEdited)).flat()
+  return Object.fromEntries(edited.map((field) => [field, form.values[field]]))
+}
 
 async function confirmToggleBlock() {
   showBlockConfirmation.value = false
@@ -279,14 +182,11 @@ async function confirmToggleBlock() {
 }
 
 async function toggleBlock() {
+  const { enabled } = contact.value
   try {
-    await api.blockContact(contact.value.id, {
-      enabled: !contact.value.enabled
-    })
-    await fetchContact()
-    emitToast(
-      contact.value.enabled ? t('contact.unblockedSuccessfully') : t('contact.blockedSuccessfully')
-    )
+    await api.blockContact(contact.value.id, { enabled: !enabled })
+    await fetchContact({ keepEdits: true })
+    emitToast(enabled ? t('contact.blockedSuccessfully') : t('contact.unblockedSuccessfully'))
   } catch (err) {
     showError(err)
   }
@@ -328,35 +228,20 @@ const onSubmit = form.handleSubmit(async (values) => {
   }
 })
 
-async function onUpload(file) {
+const onUpload = (file) => changeAvatar(() => api.updateContactAvatar(contactId, { files: file }))
+const onRemove = () => changeAvatar(() => api.deleteContactAvatar(contactId))
+
+async function changeAvatar(request) {
   try {
     formLoading.value = true
-    const formData = new FormData()
-    if (file) formData.append('files', file)
-    else formData.append('remove_avatar', 'true')
-    formData.append('first_name', form.values.first_name)
-    formData.append('last_name', form.values.last_name)
-    formData.append('email', form.values.email)
-    formData.append('phone_number', form.values.phone_number)
-    formData.append('phone_number_country_code', form.values.phone_number_country_code)
-    formData.append('country', form.values.country || '')
-    formData.append('enabled', form.values.enabled)
-    const { data } = await api.updateContact(contact.value.id, formData)
-    contact.value.avatar_url = data.avatar_url
-    form.setFieldValue('avatar_url', data.avatar_url)
+    await request()
     emitToast(t('toast.avatarUpdated'))
-    fetchContact()
+    await fetchContact({ keepEdits: true })
   } catch (err) {
     showError(err)
   } finally {
     formLoading.value = false
   }
-}
-
-async function onRemove() {
-  contact.value.avatar_url = null
-  form.setFieldValue('avatar_url', null)
-  await onUpload(null)
 }
 
 function emitToast(description) {

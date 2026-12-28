@@ -47,8 +47,14 @@
               class="flex h-11 lg:h-8 items-center cursor-pointer"
             >
               <span
-                class="rounded-md bg-primary px-2.5 py-1 text-xs lg:text-sm font-medium text-primary-foreground"
+                class="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs lg:text-sm font-medium text-primary-foreground"
               >
+                <Check
+                  v-if="isResolved"
+                  class="size-3.5"
+                  :stroke-width="3"
+                  aria-hidden="true"
+                />
                 {{ conversationStore.current?.status }}
               </span>
             </div>
@@ -114,7 +120,7 @@ const MOBILE_ICON_BUTTON_CLASS = 'w-11 h-11 lg:w-8 lg:h-8 p-0'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
-import { Clock, MoreHorizontal, ChevronLeft, PanelRight, PanelRightClose, X } from 'lucide-vue-next'
+import { Check, Clock, MoreHorizontal, ChevronLeft, PanelRight, PanelRightClose, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useIsMobile } from '@shared-ui/composables'
 import {
@@ -173,6 +179,10 @@ const goBackToList = () => {
 const isSnoozed = computed(
   () => conversationStore.current?.status === CONVERSATION_DEFAULT_STATUSES.SNOOZED
 )
+const isResolved = computed(() => {
+  const status = conversationStore.current?.status
+  return conversationStore.statuses.find((s) => s.name === status)?.category === 'resolved'
+})
 const snoozedUntilLabel = computed(() =>
   conversationStore.current?.snoozed_until
     ? formatMessageTimestamp(conversationStore.current.snoozed_until)

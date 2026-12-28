@@ -37,6 +37,7 @@
       </main>
       <TabsList
         v-if="!widgetStore.isChatView"
+        :highlight="false"
         class="flex h-auto bg-background border-t rounded-none p-0"
       >
         <TabsTrigger value="home" class="nav-tab">
@@ -95,10 +96,10 @@ const handleTabChange = (value) => {
 <style scoped>
 .nav-tab {
   @apply flex flex-col items-center justify-center gap-1 w-full px-0 py-4
-         rounded-none shadow-none cursor-pointer transition-colors
+         rounded-none cursor-pointer transition-colors
          text-muted-foreground border-t-2 border-transparent;
 }
 .nav-tab[data-state='active'] {
-  @apply bg-transparent shadow-none text-primary border-primary;
+  @apply text-primary border-primary;
 }
 </style>

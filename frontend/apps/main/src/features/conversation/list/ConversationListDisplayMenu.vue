@@ -4,12 +4,12 @@
       <div class="group/display absolute bottom-3 left-3 z-20 flex items-center rounded-lg border border-border bg-popover p-1 shadow-md">
         <!-- Small screens always show cards. -->
         <Tabs v-if="!isMobile" :model-value="display.layout.value" @update:model-value="display.setLayout">
-          <TabsList class="h-auto gap-0.5 bg-transparent p-0" :aria-label="t('globals.terms.layout')">
+          <TabsList :highlight="false" class="h-auto gap-0.5 bg-transparent p-0" :aria-label="t('globals.terms.layout')">
             <TabsTrigger
               v-for="layout in layouts"
               :key="layout.value"
               :value="layout.value"
-              class="h-7 px-2 data-[state=active]:bg-accent data-[state=active]:shadow-none max-lg:h-11 max-lg:px-4"
+              class="h-7 px-2 data-[state=active]:bg-accent max-lg:h-11 max-lg:px-4"
               :aria-label="layout.label"
               :title="layout.label"
             >

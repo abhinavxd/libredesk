@@ -59,7 +59,11 @@
           <PageHeader />
 
           <!-- Main content -->
-          <RouterView class="min-h-0 flex-1" />
+          <!-- Each contact gets its own page, so a late response never lands on another contact. -->
+          <RouterView
+            :key="route.name === 'contact-detail' ? route.params.id : undefined"
+            class="min-h-0 flex-1"
+          />
         </div>
         <ViewForm v-model:openDialog="openCreateViewForm" v-model:view="view" />
       </Sidebar>
@@ -292,9 +296,9 @@ const listenViewRefresh = () => {
 }
 
 const refreshViews = async (data) => {
-  openCreateViewForm.value = false
   // TODO: move model to constants.
   if (data?.model === 'view') {
+    openCreateViewForm.value = false
     await viewStore.fetchViews()
     if (data.id) conversationStore.fetchViewCount(data.id)
     else conversationStore.fetchSidebarCounts({ force: true })

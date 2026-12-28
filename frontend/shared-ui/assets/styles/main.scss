@@ -41,6 +41,13 @@
   }
 }
 
+/* theme-reveal.js animates the new theme itself, so the browser's own crossfade is off. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
 @layer base {
   html,
   body {

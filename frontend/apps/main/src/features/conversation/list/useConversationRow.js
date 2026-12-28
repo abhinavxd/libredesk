@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Mail } from 'lucide-vue-next'
 import { formatMessageTimestamp, getRelativeTime } from '@shared-ui/utils/datetime.js'
+import { getFullName } from '@shared-ui/utils/string'
 import { CONVERSATION_DEFAULT_STATUSES } from '@main/constants/conversation'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUsersStore } from '@main/stores/users'
@@ -27,11 +28,7 @@ export function useConversationRow(conversation) {
   const usersStore = useUsersStore()
   const teamStore = useTeamStore()
 
-  const contactName = computed(() =>
-    [conversation.value.contact.first_name, conversation.value.contact.last_name]
-      .filter(Boolean)
-      .join(' ')
-  )
+  const contactName = computed(() => getFullName(conversation.value.contact))
   const contactInitials = computed(() =>
     conversation.value.contact.first_name.substring(0, 2).toUpperCase()
   )
@@ -74,9 +71,7 @@ export function useConversationRow(conversation) {
       (agent) => String(agent.id) === String(conversation.value.assigned_user_id)
     )
   )
-  const agentName = computed(() =>
-    [assignedAgent.value?.first_name, assignedAgent.value?.last_name].filter(Boolean).join(' ')
-  )
+  const agentName = computed(() => getFullName(assignedAgent.value))
   const agentInitials = computed(() =>
     assignedAgent.value
       ? [assignedAgent.value.first_name, assignedAgent.value.last_name]

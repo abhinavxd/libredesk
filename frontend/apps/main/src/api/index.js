@@ -233,6 +233,8 @@ const updateRole = (id, data) =>
 const deleteRole = (id) => http.delete(`/api/v1/roles/${id}`)
 const getContacts = (params) => http.get('/api/v1/contacts', { params })
 const getContact = (id) => http.get(`/api/v1/contacts/${id}`)
+const getContactConversations = (id, params) =>
+  http.get(`/api/v1/contacts/${id}/conversations`, { params })
 const createContact = (data) =>
   http.post('/api/v1/contacts', data, {
     headers: {
@@ -245,6 +247,13 @@ const updateContact = (id, data) =>
       'Content-Type': 'multipart/form-data'
     }
   })
+const updateContactAvatar = (id, data) =>
+  http.put(`/api/v1/contacts/${id}/avatar`, data, {
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+const deleteContactAvatar = (id) => http.delete(`/api/v1/contacts/${id}/avatar`)
 const blockContact = (id, data) => http.put(`/api/v1/contacts/${id}/block`, data, {
   headers: {
     'Content-Type': 'application/json'
@@ -933,6 +942,8 @@ export default {
   getContact,
   createContact,
   updateContact,
+  updateContactAvatar,
+  deleteContactAvatar,
   blockContact,
   deleteContact,
   exportContact,
@@ -941,6 +952,7 @@ export default {
   updateCustomAttribute,
   deleteCustomAttribute,
   getCustomAttribute,
+  getContactConversations,
   getContactNotes,
   createContactNote,
   deleteContactNote,

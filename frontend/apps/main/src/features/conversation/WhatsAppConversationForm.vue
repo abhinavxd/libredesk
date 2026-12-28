@@ -413,6 +413,7 @@ const createConversation = async () => {
     }
     await api.createConversation(payload)
     draft.value = null
+    emitter.emit(EMITTER_EVENTS.REFRESH_LIST, { model: 'conversations' })
     emit('close')
   } catch (error) {
     const err = handleHTTPError(error)
