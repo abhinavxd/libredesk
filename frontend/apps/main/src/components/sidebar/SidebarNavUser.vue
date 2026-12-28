@@ -47,7 +47,7 @@
         <div class="space-y-2">
           <div class="flex items-center justify-between text-sm">
             <span class="text-muted-foreground">{{ t('globals.terms.theme') }}</span>
-            <Tabs v-model="themePreference">
+            <Tabs :model-value="themePreference" activation-mode="manual">
               <TabsList class="h-7 p-0.5">
                 <Tooltip v-for="option in THEME_OPTIONS" :key="option.value">
                   <TooltipTrigger as-child>
@@ -55,6 +55,7 @@
                       :value="option.value"
                       class="px-2 py-1"
                       :aria-label="t(option.label)"
+                      @click="setTheme(option.value, $event)"
                     >
                       <component :is="option.icon" class="size-3.5" />
                     </TabsTrigger>
@@ -148,6 +149,7 @@ import { useIsMobile } from '@shared-ui/composables'
 import { useRouter } from 'vue-router'
 import { useKeyboardShortcutsDialog } from '@main/composables/useKeyboardShortcutsDialog'
 import { useLogout } from '@main/composables/useLogout'
+import { revealTheme } from '@main/utils/theme-reveal'
 
 import { useColorMode } from '@vueuse/core'
 
@@ -159,10 +161,20 @@ const THEME_OPTIONS = [
 ]
 
 const isMobile = useIsMobile()
-const { store: themePreference } = useColorMode()
+const { store: themePreference, system, state: shownTheme } = useColorMode()
 const userStore = useUserStore()
 const router = useRouter()
 const { t } = useI18n()
 const shortcutsDialog = useKeyboardShortcutsDialog()
 const logout = useLogout()
+
+const setTheme = (theme, event) => {
+  const applyTheme = () => {
+    themePreference.value = theme
+  }
+  const looksDifferent = (theme === 'auto' ? system.value : theme) !== shownTheme.value
+  // Enter and Space send a click without a position, so those switch at once.
+  if (event.detail > 0 && looksDifferent) revealTheme(event, applyTheme)
+  else applyTheme()
+}
 </script>
