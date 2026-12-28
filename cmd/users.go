@@ -617,7 +617,7 @@ func uploadUserAvatar(r *fastglue.Request, user models.User, files []*multipart.
 	}
 
 	if err := app.user.UpdateAvatar(user.ID, "/uploads/"+media.UUID); err != nil {
-		return sendErrorEnvelope(r, err)
+		return err
 	}
 	app.user.InvalidateAgentCache(user.ID)
 	return nil
