@@ -69,7 +69,7 @@
             <ConversationPreview :conversation="conversation" :is-current="isOpen" />
           </p>
 
-          <div v-else-if="column.key === 'status'" @click.stop>
+          <div v-else-if="column.key === 'status'" @click="canUpdateStatus && $event.stopPropagation()">
             <DropdownMenu v-if="canUpdateStatus">
               <DropdownMenuTrigger as-child>
                 <Button type="button" variant="ghost" size="xs" :class="EDIT_CLASS" :aria-label="`${t('actions.setStatus')}: ${conversation.status}`">
@@ -89,7 +89,7 @@
             <span v-else>{{ conversation.status }}</span>
           </div>
 
-          <div v-else-if="column.key === 'priority'" @click.stop>
+          <div v-else-if="column.key === 'priority'" @click="canUpdatePriority && $event.stopPropagation()">
             <DropdownMenu v-if="canUpdatePriority">
               <DropdownMenuTrigger as-child>
                 <Button type="button" variant="ghost" size="xs" :class="EDIT_CLASS" :aria-label="`${t('actions.setPriority')}: ${conversation.priority || t('globals.terms.none')}`">
@@ -115,7 +115,7 @@
             </span>
           </div>
 
-          <div v-else-if="column.key === 'assignee'" @click.stop>
+          <div v-else-if="column.key === 'assignee'" @click="canAssignAgent && $event.stopPropagation()">
             <SelectAgentCombobox
               v-if="canAssignAgent"
               :model-value="conversation.assigned_user_id || 'none'"
@@ -137,7 +137,7 @@
             <span v-else class="block truncate">{{ agentName }}</span>
           </div>
 
-          <div v-else-if="column.key === 'team'" @click.stop>
+          <div v-else-if="column.key === 'team'" @click="canAssignTeam && $event.stopPropagation()">
             <SelectTeamCombobox
               v-if="canAssignTeam"
               :model-value="conversation.assigned_team_id || 'none'"
