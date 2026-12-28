@@ -177,7 +177,6 @@ const CARD_STYLES = [
 
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
 import { usePreferredReducedMotion } from '@vueuse/core'
 import { ChevronRight, GripVertical, RotateCcw, Rows3, SlidersHorizontal, Table2 } from 'lucide-vue-next'
 import Draggable from 'vuedraggable'
@@ -215,15 +214,9 @@ const reducedMotion = usePreferredReducedMotion()
 const search = ref('')
 const matches = (field) => field.label.toLowerCase().includes(search.value.trim().toLowerCase())
 
-const route = useRoute()
-const router = useRouter()
 const setLayout = (layout) => {
   search.value = ''
-  props.display.update({ layout })
-  // A full width chat hides the table, so the chat closes to show it.
-  if (props.display.opensFullWidth.value && route.params.uuid) {
-    router.push({ name: String(route.name).replace(/-conversation$/, ''), params: { ...route.params, uuid: undefined } })
-  }
+  props.display.setLayout(layout)
 }
 
 // The menu stays where it opened, because switching layouts moves the button.

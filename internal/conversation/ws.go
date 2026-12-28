@@ -154,34 +154,35 @@ func (m *Manager) broadcastReplyUpdate(message *cmodels.Message, fields map[stri
 	m.BroadcastMessageUpdate(message.ConversationUUID, message.UUID, fields)
 }
 
-// broadcastConvToAuthorized returns the connected agents authorized under conv's current assignment.
+// broadcastConvToAuthorized returns the connected agents authorized under conv's current assignment. Agents who lost access since oldConv get conv without its tags and attributes.
 func (m *Manager) broadcastConvToAuthorized(conv, oldConv *cmodels.ConversationListItem) []int {
 	if conv == nil {
 		return nil
 	}
 	authorized := m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID)
-	userIDs := authorized
-	if oldConv != nil {
-		userIDs = slices.Clone(authorized)
-		seen := make(map[int]struct{}, len(userIDs))
-		for _, id := range userIDs {
-			seen[id] = struct{}{}
-		}
-		for _, id := range m.AuthorizedConnectedAgentIDs(oldConv.AssignedUserID, oldConv.AssignedTeamID) {
-			if _, ok := seen[id]; !ok {
-				seen[id] = struct{}{}
-				userIDs = append(userIDs, id)
-			}
-		}
-	}
-	if len(userIDs) == 0 {
+	m.broadcastConvToUsers(authorized, conv)
+	if oldConv == nil {
 		return authorized
+	}
+
+	lostAccess := slices.DeleteFunc(m.AuthorizedConnectedAgentIDs(oldConv.AssignedUserID, oldConv.AssignedTeamID), func(id int) bool {
+		return slices.Contains(authorized, id)
+	})
+	hidden := *conv
+	hidden.HideDetails()
+	m.broadcastConvToUsers(lostAccess, &hidden)
+	return authorized
+}
+
+func (m *Manager) broadcastConvToUsers(userIDs []int, conv *cmodels.ConversationListItem) {
+	// broadcastToUsers sends to everyone when the list is empty.
+	if len(userIDs) == 0 {
+		return
 	}
 	m.broadcastToUsers(userIDs, wsmodels.Message{
 		Type: wsmodels.MessageTypeNewConversation,
 		Data: convToBroadcast(conv),
 	})
-	return authorized
 }
 
 // retainAuthorizedSubscribers drops live-update subscriptions of agents who can no longer read the conversation.

@@ -1,4 +1,5 @@
 import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useIsMobile } from '@shared-ui/composables'
 import { useUserStore } from '@main/stores/user'
@@ -20,6 +21,8 @@ const moved = (keys, key, step) => {
 // Reads the agent's saved list display over the defaults, and saves changes to it.
 export function useConversationListDisplay() {
   const { t } = useI18n()
+  const route = useRoute()
+  const router = useRouter()
   const isMobile = useIsMobile()
   const userStore = useUserStore()
   const attributeStore = useCustomAttributeStore()
@@ -36,6 +39,13 @@ export function useConversationListDisplay() {
   const isTable = computed(() => layout.value === 'table' && !isMobile.value)
   const opensFullWidth = computed(() => isTable.value && saved.value.open_chat === 'full')
   const compact = computed(() => saved.value.compact === true)
+  const setLayout = (value) => {
+    update({ layout: value })
+    // A full width chat hides the table, so the chat closes to show it.
+    if (opensFullWidth.value && route.params.uuid) {
+      router.push({ name: String(route.name).replace(/-conversation$/, ''), params: { ...route.params, uuid: undefined } })
+    }
+  }
 
   const fields = computed(() => [
     ...LIST_FIELDS.map((field) => ({ ...field, label: t(field.labelKey, field.plural ? 2 : 1) })),
@@ -125,6 +135,7 @@ export function useConversationListDisplay() {
 
   return {
     layout,
+    setLayout,
     isTable,
     opensFullWidth,
     compact,

@@ -31,7 +31,7 @@ export function useGlobalShortcuts() {
   const palette = useCommandPalette()
   const shortcutsDialog = useKeyboardShortcutsDialog()
   const { canBulkAct } = useBulkActionPermissions()
-  const { isTable, update: updateListDisplay } = useConversationListDisplay()
+  const { isTable, setLayout } = useConversationListDisplay()
   const isMobile = useIsMobile()
 
   // A macro picked while typing a reply belongs to that reply, even with the new conversation panel open.
@@ -102,7 +102,7 @@ export function useGlobalShortcuts() {
   // Option+L types "@" on a German Mac keyboard.
   const toggleListLayout = (event) => {
     if (isMobile.value || !isConversationListRoute(route) || isEditableTarget(event.target)) return false
-    updateListDisplay({ layout: isTable.value ? 'cards' : 'table' })
+    setLayout(isTable.value ? 'cards' : 'table')
     return true
   }
 

@@ -874,7 +874,7 @@ func hideUnreadableDetails(user umodels.User, conversations []cmodels.Conversati
 	for i := range conversations {
 		c := &conversations[i]
 		if !authz.CanReadAssignment(user, c.AssignedUserID, c.AssignedTeamID) {
-			c.Tags, c.CustomAttributes, c.Contact.CustomAttributes = nil, nil, nil
+			c.HideDetails()
 		}
 	}
 }

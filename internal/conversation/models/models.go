@@ -169,6 +169,11 @@ type ConversationListItem struct {
 	CustomAttributes      json.RawMessage         `db:"custom_attributes" json:"custom_attributes"`
 }
 
+// HideDetails removes the fields that an agent without access to the conversation must not get.
+func (c *ConversationListItem) HideDetails() {
+	c.Tags, c.CustomAttributes, c.Contact.CustomAttributes = nil, nil, nil
+}
+
 // ConversationListContact represents contact info in conversation list views
 type ConversationListContact struct {
 	CreatedAt        time.Time       `db:"created_at" json:"created_at"`
