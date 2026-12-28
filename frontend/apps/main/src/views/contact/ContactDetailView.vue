@@ -103,7 +103,7 @@ import { downloadBlobResponse, parseBlobError } from '@shared-ui/utils/file'
 import { CustomBreadcrumb } from '@shared-ui/components/ui/breadcrumb'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 
-const SAVED_FIELDS = [
+const FORM_FIELDS = [
   'first_name',
   'last_name',
   'email',
@@ -152,20 +152,29 @@ onUnmounted(() => {
   contactStore.clearCurrent()
 })
 
-async function fetchContact({ resetForm = true } = {}) {
+async function fetchContact({ keepEdits = false } = {}) {
   formLoading.value = true
   try {
     const { data } = await api.getContact(contactId)
     // The contact store belongs to the page that is open now.
     if (isClosed) return
+    const edits = keepEdits ? unsavedEdits() : {}
     contact.value = data.data
     contactStore.setCurrent(data.data)
-    if (resetForm) form.setValues(data.data, false)
+    form.setValues({ ...data.data, ...edits }, false)
   } catch (err) {
     showError(err)
   } finally {
     formLoading.value = false
   }
+}
+
+// Untouched fields are left out, so a refresh can replace them with what another agent saved.
+function unsavedEdits() {
+  const edited = FORM_FIELDS.filter(
+    (field) => (form.values[field] ?? '') !== (contact.value[field] ?? '')
+  )
+  return Object.fromEntries(edited.map((field) => [field, form.values[field]]))
 }
 
 async function confirmToggleBlock() {
@@ -177,7 +186,7 @@ async function toggleBlock() {
   const { enabled } = contact.value
   try {
     await api.blockContact(contact.value.id, { enabled: !enabled })
-    await fetchContact({ resetForm: false })
+    await fetchContact({ keepEdits: true })
     emitToast(enabled ? t('contact.blockedSuccessfully') : t('contact.unblockedSuccessfully'))
   } catch (err) {
     showError(err)
@@ -220,27 +229,20 @@ const onSubmit = form.handleSubmit(async (values) => {
   }
 })
 
-async function onUpload(file) {
+const onUpload = (file) => changeAvatar(() => api.updateContactAvatar(contactId, { files: file }))
+const onRemove = () => changeAvatar(() => api.deleteContactAvatar(contactId))
+
+async function changeAvatar(request) {
   try {
     formLoading.value = true
-    const formData = new FormData()
-    if (file) formData.append('files', file)
-    else formData.append('remove_avatar', 'true')
-    // Unsaved edits in the Details tab stay out of an avatar change.
-    for (const field of SAVED_FIELDS) formData.append(field, contact.value[field] ?? '')
-    await api.updateContact(contact.value.id, formData)
+    await request()
     emitToast(t('toast.avatarUpdated'))
-    await fetchContact({ resetForm: false })
+    await fetchContact({ keepEdits: true })
   } catch (err) {
     showError(err)
   } finally {
     formLoading.value = false
   }
-}
-
-async function onRemove() {
-  contact.value.avatar_url = null
-  await onUpload(null)
 }
 
 function emitToast(description) {

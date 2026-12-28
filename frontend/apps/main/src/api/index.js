@@ -232,6 +232,13 @@ const updateContact = (id, data) =>
       'Content-Type': 'multipart/form-data'
     }
   })
+const updateContactAvatar = (id, data) =>
+  http.put(`/api/v1/contacts/${id}/avatar`, data, {
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+const deleteContactAvatar = (id) => http.delete(`/api/v1/contacts/${id}/avatar`)
 const blockContact = (id, data) => http.put(`/api/v1/contacts/${id}/block`, data, {
   headers: {
     'Content-Type': 'application/json'
@@ -917,6 +924,8 @@ export default {
   getContact,
   createContact,
   updateContact,
+  updateContactAvatar,
+  deleteContactAvatar,
   blockContact,
   deleteContact,
   exportContact,

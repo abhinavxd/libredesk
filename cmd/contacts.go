@@ -187,6 +187,63 @@ func handleUpdateContact(r *fastglue.Request) error {
 	return r.SendEnvelope(contact)
 }
 
+// handleUpdateContactAvatar replaces a contact's avatar and leaves their other fields alone.
+func handleUpdateContactAvatar(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+
+	form, err := r.RequestCtx.MultipartForm()
+	if err != nil {
+		app.lo.Debug("error parsing form data", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	files := form.File["files"]
+	if len(files) == 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("validation.notFoundFile"), nil, envelope.InputError)
+	}
+
+	contact, err := app.user.GetContactOrVisitor(id, "")
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := uploadUserAvatar(r, contact, files); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(true)
+}
+
+// handleDeleteContactAvatar removes a contact's avatar and leaves their other fields alone.
+func handleDeleteContactAvatar(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+
+	contact, err := app.user.GetContactOrVisitor(id, "")
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if !contact.AvatarURL.Valid {
+		return r.SendEnvelope(true)
+	}
+	if err := app.user.UpdateAvatar(id, ""); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	fileName := filepath.Base(contact.AvatarURL.String)
+	if err := app.media.Delete(fileName); err != nil {
+		app.lo.Error("error deleting contact avatar", "contact_id", id, "file", fileName, "error", err)
+	}
+	return r.SendEnvelope(true)
+}
+
 // handleDeleteContact permanently deletes a contact along with their conversations, messages, and notes.
 func handleDeleteContact(r *fastglue.Request) error {
 	var (
