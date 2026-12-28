@@ -332,8 +332,10 @@ export const useConversationStore = defineStore('conversation', () => {
         id: status.id.toString()
       }))
       // A remembered status can point at one that has since been deleted.
-      if (conversations.status && !statuses.value.some(s => s.name === conversations.status)) {
-        setListStatus(CONVERSATION_DEFAULT_STATUSES.OPEN)
+      if (!statuses.value.some(s => s.name === persistedListStatus.value)) {
+        persistedListStatus.value = CONVERSATION_DEFAULT_STATUSES.OPEN
+        // A view shows its own status, so only a list needs to load again.
+        if (conversations.status) setListStatus(CONVERSATION_DEFAULT_STATUSES.OPEN)
       }
     } catch (error) {
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
@@ -1504,6 +1506,7 @@ export const useConversationStore = defineStore('conversation', () => {
     getListSortField,
     sortFieldI18nKeys,
     getListStatus,
+    persistedListStatus,
     currentView,
     statuses,
     priorities,
