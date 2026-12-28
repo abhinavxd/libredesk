@@ -36,7 +36,7 @@ const pressSend = (options = {}) =>
 const undo = () => editor().then(([target]) => { keydown(target, ctrlZ) })
 
 const waitForConversation = ({ message }) => {
-  cy.contains('[data-message-uuid]', message).should('be.visible')
+  cy.incomingEmail(message).find('iframe').should('be.visible')
   editor().should('be.visible')
 }
 const open = (conversation, options = {}) => {
@@ -428,9 +428,9 @@ describe('Reply composer', () => {
         new Cypress.Promise((resolve) => { drafts.finish = resolve })
       ).as('drafts')
       cy.visit(`/inboxes/all/conversation/${first.uuid}`)
-      cy.contains('[data-message-uuid]', first.message).should('be.visible')
+      cy.incomingEmail(first.message).find('iframe').should('be.visible')
       row(second).click()
-      cy.contains('[data-message-uuid]', second.message).should('be.visible')
+      cy.incomingEmail(second.message).find('iframe').should('be.visible')
       press({ key: 'm', code: 'KeyM', ctrlKey: true })
       cy.get('[cmdk-input-wrapper] input').type(name)
       cy.contains('[role="option"]', name).should('have.attr', 'data-disabled')

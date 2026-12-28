@@ -14,6 +14,7 @@ import (
 	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
 	"github.com/abhinavxd/libredesk/internal/aiagent"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	authzModels "github.com/abhinavxd/libredesk/internal/authz/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
@@ -393,7 +394,7 @@ func handleAIGenerateReply(r *fastglue.Request) error {
 		if err != nil {
 			return sendErrorEnvelope(r, err)
 		}
-		tctx = agentToolContext(conv)
+		tctx = agentToolContext(app, conv)
 		scope.ConversationID = conv.ID
 		scope.ConversationUUID = conv.UUID
 		app.ai.ClearPendingAgentRuns(scope)
@@ -529,7 +530,7 @@ func handleAICopilot(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	convoContext := conversationContext(app, conv)
-	resp, err := app.ai.Copilot(r.RequestCtx, convoContext, history, agentToolContext(conv), copilotTools(app, user, conv), persona, toolIDs, scope)
+	resp, err := app.ai.Copilot(r.RequestCtx, convoContext, history, agentToolContext(app, conv), copilotTools(app, user, conv), persona, toolIDs, scope)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -623,6 +624,10 @@ func enforceAIConversationAccess(r *fastglue.Request, uuid string) (*cmodels.Con
 	if err != nil {
 		return nil, err
 	}
+	// The transcript carries message text, so these routes need the same permission as the message routes.
+	if !slices.Contains(user.Permissions, authzModels.PermMessagesRead) {
+		return nil, envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil)
+	}
 	return enforceConversationAccess(app, uuid, user)
 }
 
@@ -692,15 +697,15 @@ func decideAIToolRun(r *fastglue.Request, approved bool) (aimodels.AgentRunResul
 	return resp, nil
 }
 
-func agentToolContext(conv *cmodels.Conversation) ai.ToolContext {
+func agentToolContext(app *App, conv *cmodels.Conversation) ai.ToolContext {
 	return ai.ToolContext{
-		ContactID:         conv.Contact.ID,
-		ContactExternalID: conv.Contact.ExternalUserID.String,
-		ContactType:       conv.Contact.Type,
-		ContactPhone:      conv.Contact.PhoneNumber.String,
-		ConversationUUID:  conv.UUID,
-		InboxID:           conv.InboxID,
-		ContactEmail:      func() string { return conv.Contact.Email.String },
+		ContactID:             conv.Contact.ID,
+		ContactExternalID:     conv.Contact.ExternalUserID.String,
+		ContactType:           conv.Contact.Type,
+		ContactWhatsAppNumber: app.conversation.WhatsAppReplyNumber(*conv),
+		ConversationUUID:      conv.UUID,
+		InboxID:               conv.InboxID,
+		ContactEmail:          func() string { return conv.Contact.Email.String },
 		// The agent picked this conversation and reviews the call before it runs, so the customer's
 		// own OTP state does not gate an agent-initiated lookup.
 		Verified: func() bool { return true },

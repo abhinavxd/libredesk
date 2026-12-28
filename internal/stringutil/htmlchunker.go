@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/inbucket/html2text"
 	"golang.org/x/net/html"
 )
 
@@ -17,7 +18,7 @@ var (
 	sentenceRegex     = regexp.MustCompile(`[.!?]+[\s]+`)
 	headingInnerRegex = regexp.MustCompile(`(?is)<h[1-6][^>]*>(.*?)</h[1-6]>`)
 
-	// nonContentElements hold markup, not prose. HTML2Text only skips head, script and style, so
+	// nonContentElements hold markup, not prose. chunkText only skips head, script and style, so
 	// svg, noscript and template have to be excluded here or their text reaches the index.
 	nonContentElements = map[string]bool{
 		"head": true, "script": true, "style": true, "noscript": true, "template": true, "svg": true,
@@ -104,7 +105,7 @@ func ChunkHTMLContent(title, htmlContent string, config ...ChunkConfig) ([]strin
 		if h := extractLeadingHeading(chunk.Content); h != "" {
 			lastHeading = h
 		}
-		result[i] = buildEmbeddingText(title, lastHeading, HTML2Text(chunk.Content))
+		result[i] = buildEmbeddingText(title, lastHeading, chunkText(chunk.Content))
 	}
 
 	// Markup with no text at all still needs a chunk; embedding nothing is indistinguishable from success.
@@ -113,6 +114,11 @@ func ChunkHTMLContent(title, htmlContent string, config ...ChunkConfig) ([]strin
 	}
 
 	return result, nil
+}
+
+// chunkText uses the chunker's own formatting rules so message formatting cannot change indexed text.
+func chunkText(content string) string {
+	return htmlToText(content, html2text.Options{TextOnly: true}, false /* stripBold */)
 }
 
 // defaultTokenizer estimates token count with a conservative rune-based ratio.
@@ -161,7 +167,7 @@ func parseHTMLBoundaries(htmlContent string, cfg ChunkConfig) ([]htmlBoundary, e
 				_ = html.Render(&content, n)
 				contentStr := content.String()
 
-				cleanText := HTML2Text(contentStr)
+				cleanText := chunkText(contentStr)
 				if strings.TrimSpace(cleanText) == "" {
 					return
 				}
@@ -228,7 +234,7 @@ func splittableIntoBlocks(n *html.Node) bool {
 			}
 			var buf strings.Builder
 			_ = html.Render(&buf, c)
-			if strings.TrimSpace(HTML2Text(buf.String())) != "" {
+			if strings.TrimSpace(chunkText(buf.String())) != "" {
 				return false
 			}
 		}
@@ -292,7 +298,7 @@ func mergeBoundaries(boundaries []htmlBoundary, cfg ChunkConfig) []htmlBoundary 
 func splitOversizedBoundary(boundary htmlBoundary, cfg ChunkConfig) []htmlBoundary {
 	var out []htmlBoundary
 	// Only Content is read downstream; setting Tokens would be a second tokenizer pass over the whole block.
-	for _, piece := range chunkPlainText(HTML2Text(boundary.Content), boundary.Tokens, cfg) {
+	for _, piece := range chunkPlainText(chunkText(boundary.Content), boundary.Tokens, cfg) {
 		piece = strings.TrimSpace(piece)
 		if piece == "" {
 			continue
@@ -344,7 +350,7 @@ func createChunks(boundaries []htmlBoundary, cfg ChunkConfig) []htmlBoundary {
 
 			currentChunk = htmlBoundary{
 				Content:  overlapContent,
-				Tokens:   cfg.TokenizerFunc(HTML2Text(overlapContent)),
+				Tokens:   cfg.TokenizerFunc(chunkText(overlapContent)),
 				Priority: 10,
 			}
 		}
@@ -366,7 +372,7 @@ func createChunks(boundaries []htmlBoundary, cfg ChunkConfig) []htmlBoundary {
 
 // extractOverlap carries trailing whole sentences into the next chunk for context continuity.
 func extractOverlap(content string, cfg ChunkConfig) string {
-	cleanText := HTML2Text(content)
+	cleanText := chunkText(content)
 	sentences := splitSentences(cleanText)
 
 	if len(sentences) <= 1 {
@@ -402,7 +408,7 @@ func extractLeadingHeading(htmlContent string) string {
 	if len(m) < 2 {
 		return ""
 	}
-	return strings.TrimSpace(HTML2Text(m[1]))
+	return strings.TrimSpace(chunkText(m[1]))
 }
 
 // buildEmbeddingText prepends the title and section heading (when present) to the chunk text.

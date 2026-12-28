@@ -32,7 +32,7 @@ This happens server-side, so the model cannot see or change any of it:
 | `X-Libredesk-Contact-External-Id` | external user id (from the livechat JWT), if any    |
 | `X-Libredesk-Contact-Type`        | `contact` or `visitor`                             |
 | `X-Libredesk-Contact-Email`       | contact email, if known                            |
-| `X-Libredesk-Contact-Phone`       | contact phone number, if known                     |
+| `X-Libredesk-Contact-WhatsApp-Number` | the contact's WhatsApp number, on WhatsApp conversations only |
 | `X-Libredesk-Contact-Verified`    | `true` only after OTP/JWT identity verification    |
 | `X-Libredesk-Conversation-UUID`   | conversation uuid                                  |
 | `X-Libredesk-Inbox-Id`            | inbox id                                           |
@@ -40,6 +40,12 @@ This happens server-side, so the model cannot see or change any of it:
 A visitor can type any email address into a chat, so only trust
 `X-Libredesk-Contact-Email` for account data when `X-Libredesk-Contact-Verified`
 is `true`. This server returns a 403 otherwise.
+
+`X-Libredesk-Contact-WhatsApp-Number` is the number this conversation's WhatsApp replies
+are sent to, as digits with the country code and no plus sign (`919876543210`).
+Live chat and email conversations do not send it, and neither does a WhatsApp conversation
+where Meta hides the customer's phone. When an agent starts the WhatsApp conversation, this is
+the phone number saved on the contact, which an agent or a visitor may have typed.
 
 Work out who the customer is from these headers and nothing else. The request body
 holds the model's arguments, written from whatever the customer typed, so it must

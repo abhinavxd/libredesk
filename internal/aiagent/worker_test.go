@@ -54,6 +54,11 @@ func TestSplitReply(t *testing.T) {
 		{"sources before clarification", "[[sources]] [12]\n[[confirm]]\nWhich plan are you using?", match, runOutcome{}, "Which plan are you using?", "", []int{12}},
 		{"inline citation before clarification", "[[cite:12]]\n[[confirm]]\nWhich plan?", match, runOutcome{}, "Which plan?", "", nil},
 		{"sources before bare confirmation", "[[sources]] [12]" + confirm, miss, runOutcome{}, "", "", nil},
+		{"image without description", "![](https://example.com/a.png)", noSearch, runOutcome{}, "", "", nil},
+		{"image with description", "![Chart](https://example.com/a.png)" + confirm, noSearch, runOutcome{}, "![Chart](https://example.com/a.png)", question, nil},
+		{"code only", "```\nmake\n```" + confirm, noSearch, runOutcome{}, "```\nmake\n```", question, nil},
+		{"bold image without description", "# **![](https://example.com/a.png)**", noSearch, runOutcome{}, "", "", nil},
+		{"image and a zero width space", "![](https://example.com/a.png)&#8203;", noSearch, runOutcome{}, "", "", nil},
 		{"no search needed", "Done." + confirm, noSearch, runOutcome{}, "Done.", question, nil},
 		{"handoff", "Transferring." + confirm, match, runOutcome{handedOff: true}, "Transferring.", "", nil},
 		{"resolved", "Thanks." + confirm, match, runOutcome{resolved: true}, "Thanks.", "", nil},
@@ -364,7 +369,7 @@ func TestFailedRunReasonNamesCalledTools(t *testing.T) {
 	outcome.toolCalled("issue_refund_eu", "Issue refund")
 	outcome.toolCalled("cancel_order", "Cancel <b>order</b>")
 	got := m.failedRunReason(outcome, base)
-	if !strings.HasPrefix(got, base) || !strings.Contains(got, ": Issue refund, Issue refund, Cancel &lt;b&gt;order&lt;/b&gt;.") {
-		t.Fatalf("got %q, want the reason followed by each called tool once per key, HTML-escaped", got)
+	if !strings.HasPrefix(got, base) || !strings.Contains(got, ": Issue refund, Issue refund, Cancel <b>order</b>.") {
+		t.Fatalf("got %q, want the plain reason followed by each called tool once per key", got)
 	}
 }

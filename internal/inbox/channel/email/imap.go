@@ -26,6 +26,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/emersion/go-message/charset"
 	"github.com/jhillyerd/enmime/v2"
+	"github.com/jhillyerd/enmime/v2/mediatype"
 	"github.com/volatiletech/null/v9"
 )
 
@@ -35,6 +36,8 @@ const (
 	imapIOTimeout            = 10 * time.Minute
 	imapDialTimeout          = 30 * time.Second
 	maxIMAPGreetingBytes     = 8192
+	maxMIMEParts             = 10000
+	maxMIMEBoundaries        = 500
 	aliasVerificationTimeout = 10 * time.Minute
 )
 
@@ -42,7 +45,11 @@ const (
 var recipientHeaders = []string{"To", "Cc", "Bcc", "X-Original-To", "Original-Recipient", "Envelope-To", "X-Envelope-To", "Delivered-To"}
 
 // Charset autodetection is disabled: it overrides the declared charset and misreads mostly-ASCII UTF-8 bodies as ISO-8859-1.
-var mimeParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
+var mimeParserOptions = []enmime.Option{enmime.DisableCharacterDetection(true), enmime.DisableTextConversion(true)}
+
+var mimeParser = enmime.NewParser(mimeParserOptions...)
+
+var errTooManyMIMEParts = errors.New("email has too many MIME parts")
 
 // NetEase 163/126 reject SELECT with "Unsafe Login" until the client identifies itself with ID (RFC 2971).
 var imapHostsRequiringID = []string{"imap.163.com", "imap.126.com"}
@@ -1038,7 +1045,39 @@ func readIMAPEnvelope(client *imapclient.Client, literal imap.LiteralReader) (*e
 		client.Close()
 		return nil, err
 	}
-	return mimeParser.ReadEnvelope(bytes.NewReader(data))
+	return parseEnvelope(data)
+}
+
+// parseEnvelope refuses an email with more than maxMIMEParts parts, because enmime can take hours to read one.
+func parseEnvelope(data []byte) (*enmime.Envelope, error) {
+	// Every part needs its own "--", so nearly all mail passes here.
+	if bytes.Count(data, []byte("--")) <= maxMIMEParts {
+		return mimeParser.ReadEnvelope(bytes.NewReader(data))
+	}
+
+	var (
+		parts      int
+		boundaries = make(map[string]struct{})
+	)
+	// enmime calls this with each Content-Type before it splits that content. Only declared boundaries count, so a long SQL file is still read.
+	countParts := func(value string) (string, map[string]string, []string, error) {
+		mediaType, params, invalidParams, err := mediatype.Parse(value)
+		boundary, declared := params["boundary"]
+		// Without a boundary, enmime splits a multipart email at every "--".
+		if declared || strings.HasPrefix(mediaType, "multipart/") {
+			if _, counted := boundaries[boundary]; !counted {
+				boundaries[boundary] = struct{}{}
+				// enmime also accepts a boundary with text before it on the same line.
+				parts += bytes.Count(data, []byte("--"+boundary))
+			}
+		}
+		if parts > maxMIMEParts || len(boundaries) > maxMIMEBoundaries {
+			return "", nil, nil, errTooManyMIMEParts
+		}
+		return mediaType, params, invalidParams, err
+	}
+	parser := enmime.NewParser(append(slices.Clone(mimeParserOptions), enmime.SetCustomParseMediaType(countParts))...)
+	return parser.ReadEnvelope(bytes.NewReader(data))
 }
 
 // identifyToIMAPServer sends ID to the hosts in imapHostsRequiringID and leaves other servers untouched.

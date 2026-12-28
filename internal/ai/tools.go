@@ -129,9 +129,10 @@ type ToolContext struct {
 	ContactID         int
 	ContactExternalID string
 	ContactType       string
-	ContactPhone      string
-	ConversationUUID  string
-	InboxID           int
+	// ContactWhatsAppNumber is the number this conversation's WhatsApp replies go to, set on WhatsApp conversations only.
+	ContactWhatsAppNumber string
+	ConversationUUID      string
+	InboxID               int
 	// ContactEmail is evaluated live per tool call (never snapshotted) so a contact whose email is
 	// set or corrected mid-turn is identified by the current address, not the one at run start.
 	ContactEmail func() string
@@ -269,8 +270,8 @@ func (t *httpTool) Execute(ctx context.Context, args string) (string, error) {
 	if email := t.tctx.contactEmail(); email != "" {
 		req.Header.Set("X-Libredesk-Contact-Email", email)
 	}
-	if t.tctx.ContactPhone != "" {
-		req.Header.Set("X-Libredesk-Contact-Phone", t.tctx.ContactPhone)
+	if t.tctx.ContactWhatsAppNumber != "" {
+		req.Header.Set("X-Libredesk-Contact-WhatsApp-Number", t.tctx.ContactWhatsAppNumber)
 	}
 	req.Header.Set("X-Libredesk-Contact-Verified", strconv.FormatBool(t.tctx.verified()))
 	if t.tctx.ConversationUUID != "" {

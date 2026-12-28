@@ -64,6 +64,15 @@ Cypress.Commands.add('selectOption', (triggerLabel, optionText) => {
   cy.get('[role="option"]').contains(optionText).click()
 })
 
+// The message row of an incoming email, found by its text. cy.contains() does not look inside frames.
+Cypress.Commands.add('incomingEmail', (text, options = {}) =>
+  cy
+    .get('[data-message-uuid] iframe', options)
+    .filter((_, frame) => frame.contentDocument.body.textContent.includes(text))
+    .should('have.length', 1)
+    .closest('[data-message-uuid]')
+)
+
 // Authenticated API request. Writes need the X-CSRFTOKEN header echoing the
 // csrf_token cookie the backend set at login, else they are rejected with 403.
 // Pass failOnStatusCode: false to assert on error responses.
