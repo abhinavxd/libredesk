@@ -60,7 +60,10 @@ export function useContactConversations(contactId) {
     conversations.value.length < MAX_ROWS ? total.value - conversations.value.length : 0
   )
 
-  watch(status, reload)
+  watch(status, () => {
+    conversations.value = []
+    reload()
+  })
 
   return { conversations, statuses, status, allCount, remaining, isLoading, hasFailed, reload, loadMore }
 }

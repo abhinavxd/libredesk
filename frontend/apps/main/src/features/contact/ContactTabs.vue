@@ -119,9 +119,17 @@ const onContactAction = (action) => {
   if (action === CONTACT_ACTIONS.ADD_NOTE && canReadNotes.value) setTab('notes')
 }
 
+const onRefreshList = ({ model }) => {
+  if (model === 'conversations' && canReadConversations.value) reload()
+}
+
 onMounted(() => {
   emitter.on(EMITTER_EVENTS.CONTACT_ACTION, onContactAction)
+  emitter.on(EMITTER_EVENTS.REFRESH_LIST, onRefreshList)
   if (canReadConversations.value) reload()
 })
-onUnmounted(() => emitter.off(EMITTER_EVENTS.CONTACT_ACTION, onContactAction))
+onUnmounted(() => {
+  emitter.off(EMITTER_EVENTS.CONTACT_ACTION, onContactAction)
+  emitter.off(EMITTER_EVENTS.REFRESH_LIST, onRefreshList)
+})
 </script>

@@ -296,9 +296,9 @@ const listenViewRefresh = () => {
 }
 
 const refreshViews = async (data) => {
-  openCreateViewForm.value = false
   // TODO: move model to constants.
   if (data?.model === 'view') {
+    openCreateViewForm.value = false
     await viewStore.fetchViews()
     if (data.id) conversationStore.fetchViewCount(data.id)
     else conversationStore.fetchSidebarCounts({ force: true })
