@@ -216,15 +216,8 @@ func handleDeleteContactAvatar(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if !contact.AvatarURL.Valid {
-		return r.SendEnvelope(true)
-	}
-	if err := app.user.UpdateAvatar(id, ""); err != nil {
+	if err := removeUserAvatar(app, contact); err != nil {
 		return sendErrorEnvelope(r, err)
-	}
-	fileName := filepath.Base(contact.AvatarURL.String)
-	if err := app.media.Delete(fileName); err != nil {
-		app.lo.Error("error deleting contact avatar", "contact_id", id, "file", fileName, "error", err)
 	}
 	return r.SendEnvelope(true)
 }

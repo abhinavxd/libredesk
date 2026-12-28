@@ -88,7 +88,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@shared-ui/components/ui/dropdown-menu'
-import countries from '@shared-ui/constants/countries.js'
+import { getCountryName } from '@shared-ui/constants/countries.js'
+import { formatPhoneNumber } from '@shared-ui/utils/phone.js'
 import { getInitials } from '@shared-ui/utils/string'
 import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 import { useUserStore } from '@main/stores/user'
@@ -110,14 +111,8 @@ const canOpenActionsMenu = computed(
     userStore.can('contacts:delete')
 )
 
-const findCountry = (code) => countries.find((country) => country.iso_2 === code)
-const phone = computed(() => {
-  const { phone_number: number, phone_number_country_code: code } = props.contact
-  if (!number || number.startsWith('+')) return number
-  return [findCountry(code)?.calling_code, number].filter(Boolean).join(' ')
-})
-const countryName = computed(
-  () => findCountry(props.contact.country)?.name || props.contact.country
+const phone = computed(() =>
+  formatPhoneNumber(props.contact.phone_number, props.contact.phone_number_country_code)
 )
 const username = computed(() => props.contact.meta?.whatsapp_username)
 
@@ -149,7 +144,7 @@ const reachFacts = computed(() =>
 )
 const recordFacts = computed(() =>
   [
-    { icon: GlobeIcon, label: t('globals.terms.country'), text: countryName.value },
+    { icon: GlobeIcon, label: t('globals.terms.country'), text: getCountryName(props.contact.country) },
     {
       icon: IdCardIcon,
       label: t('globals.terms.contactExternalId'),

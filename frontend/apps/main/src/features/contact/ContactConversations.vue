@@ -118,6 +118,7 @@ import { Badge } from '@shared-ui/components/ui/badge'
 import { Button } from '@shared-ui/components/ui/button'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared-ui/components/ui/table'
+import { getFullName } from '@shared-ui/utils/string'
 import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
 import PriorityMarker from '@main/features/conversation/PriorityMarker.vue'
 import { useConversationStore } from '@main/stores/conversation'
@@ -149,7 +150,5 @@ const isDone = (conversation) =>
 const title = (conversation) =>
   conversation.subject || conversation.last_message || `#${conversation.reference_number}`
 const assignee = ({ assignee: agent, assigned_team_id: teamID }) =>
-  agent
-    ? [agent.first_name, agent.last_name].filter(Boolean).join(' ')
-    : teamStore.teams.find(({ id }) => String(id) === String(teamID))?.name
+  getFullName(agent) || teamStore.teams.find(({ id }) => String(id) === String(teamID))?.name
 </script>

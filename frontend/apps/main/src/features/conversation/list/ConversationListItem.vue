@@ -209,6 +209,7 @@ import SlaBadge from '@main/features/sla/SlaBadge.vue'
 import PriorityMarker from '@main/features/conversation/PriorityMarker.vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
+import { getFullName } from '@shared-ui/utils/string'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUsersStore } from '@main/stores/users'
 import { useTeamStore } from '@main/stores/team'
@@ -283,9 +284,7 @@ const assignedAgent = computed(() => usersStore.users.find((agent) =>
 const assignedTeam = computed(() => teamStore.teams.find((team) =>
   String(team.id) === String(props.conversation.assigned_team_id)))
 const ownerLabel = computed(() => {
-  if (assignedAgent.value) {
-    return [assignedAgent.value.first_name, assignedAgent.value.last_name].filter(Boolean).join(' ')
-  }
+  if (assignedAgent.value) return getFullName(assignedAgent.value)
   if (props.conversation.assigned_user_id) return t('globals.terms.assignee')
   if (props.conversation.assigned_team_id) return assignedTeam.value?.name || t('globals.terms.team', 1)
   return t('globals.terms.unassigned')

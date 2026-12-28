@@ -435,22 +435,9 @@ func handleDeleteCurrentAgentAvatar(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// Valid str?
-	if agent.AvatarURL.String == "" {
-		return r.SendEnvelope(true)
-	}
-
-	fileName := filepath.Base(agent.AvatarURL.String)
-
-	// Delete file from the store.
-	if err := app.media.Delete(fileName); err != nil {
+	if err := removeUserAvatar(app, agent); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-
-	if err = app.user.UpdateAvatar(agent.ID, ""); err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	app.user.InvalidateAgentCache(agent.ID)
 	return r.SendEnvelope(true)
 }
 
@@ -627,6 +614,21 @@ func uploadUserAvatar(r *fastglue.Request, user models.User, files []*multipart.
 
 	if err := app.user.UpdateAvatar(user.ID, "/uploads/"+media.UUID); err != nil {
 		return err
+	}
+	app.user.InvalidateAgentCache(user.ID)
+	return nil
+}
+
+// removeUserAvatar clears a user's avatar and deletes its file.
+func removeUserAvatar(app *App, user models.User) error {
+	if user.AvatarURL.String == "" {
+		return nil
+	}
+	if err := app.user.UpdateAvatar(user.ID, ""); err != nil {
+		return err
+	}
+	if err := app.media.Delete(filepath.Base(user.AvatarURL.String)); err != nil {
+		app.lo.Error("error deleting user avatar", "user_id", user.ID, "error", err)
 	}
 	app.user.InvalidateAgentCache(user.ID)
 	return nil
