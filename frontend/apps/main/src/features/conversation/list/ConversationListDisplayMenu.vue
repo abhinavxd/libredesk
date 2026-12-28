@@ -127,6 +127,7 @@ const PICTURES = {
 }
 
 import { computed, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { RotateCcw, Rows3, SlidersHorizontal, Table2 } from 'lucide-vue-next'
 import { useIsMobile } from '@shared-ui/composables'
@@ -144,7 +145,9 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+const route = useRoute()
 const isMobile = useIsMobile()
+const isOpen = ref(false)
 const layouts = computed(() => [
   { value: 'cards', label: t('globals.terms.card', 2), icon: Rows3 },
   { value: 'table', label: t('globals.terms.table'), icon: Table2 }
@@ -161,10 +164,12 @@ const tableOptions = computed(() => {
     {
       label: t('conversation.list.openFullWidth'),
       checked: opensFullWidth.value,
-      set: (on) => update({ open_chat: on ? 'full' : 'beside' })
+      set: (on) => {
+        update({ open_chat: on ? 'full' : 'beside' })
+        // With a chat open the list hides, and this menu would jump to the corner of the window.
+        if (on && route.params.uuid) isOpen.value = false
+      }
     }
   ]
 })
-
-const isOpen = ref(false)
 </script>

@@ -117,7 +117,11 @@ export function useConversationRow(conversation) {
   const lastMessage = computed(() =>
     truncate(conversation.value.last_interaction ?? conversation.value.last_message ?? '')
   )
-  const isAgentReply = computed(() => conversation.value.last_interaction_sender === 'agent')
+  const isAgentReply = computed(
+    () =>
+      (conversation.value.last_interaction_sender ?? conversation.value.last_message_sender) ===
+      'agent'
+  )
 
   const isUnread = computed(() => conversation.value.unread_message_count > 0)
   const unreadLabel = computed(() =>
