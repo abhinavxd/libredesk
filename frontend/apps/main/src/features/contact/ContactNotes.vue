@@ -1,28 +1,21 @@
 <template>
   <div class="w-full space-y-4 relative">
     <!-- Header -->
-    <div class="flex items-center mb-4" :class="compact ? 'justify-end' : 'justify-between'">
-      <span v-if="!compact" class="ui-heading">
-        {{ $t('globals.terms.note', 2) }}
-      </span>
+    <div v-if="showAddButton" class="flex items-center justify-end mb-4">
       <Button
         type="button"
         variant="outline"
-        :size="compact ? 'xs' : 'sm'"
+        size="xs"
         @click="startAddingNote"
-        v-if="!isAddingNote && !isLoading && (notes.length !== 0 || compact) && userStore.can('contact_notes:write')"
-        :class="compact ? 'gap-1 text-xs [&_svg]:size-3.5' : 'hover:bg-primary/10 hover:border-primary/30'"
+        v-if="!isAddingNote && !isLoading && userStore.can('contact_notes:write')"
+        class="gap-1 text-xs [&_svg]:size-3.5"
       >
         <PlusIcon size="18" />
         {{ $t('contact.newNote') }}
       </Button>
     </div>
 
-    <div
-      v-if="isLoading"
-      class="flex items-center justify-center"
-      :class="compact ? 'py-4' : 'h-52'"
-    >
+    <div v-if="isLoading" class="flex items-center justify-center py-4">
       <Spinner :absolute="false" />
     </div>
 
@@ -58,16 +51,16 @@
         class="overflow-hidden hover:border-border transition-[border-color,box-shadow] duration-200 box hover:shadow-md"
       >
         <!-- Header -->
-        <CardHeader :class="compact ? 'p-3 pb-2' : 'bg-background border-b p-2'">
+        <CardHeader class="p-3 pb-2">
           <div class="flex items-center justify-between">
-            <div class="flex items-center" :class="compact ? 'space-x-2 min-w-0' : 'space-x-3'">
-              <Avatar :class="compact ? 'h-5 w-5' : 'border shadow-sm'">
+            <div class="flex items-center space-x-2 min-w-0">
+              <Avatar class="h-5 w-5">
                 <AvatarImage :src="note.avatar_url" />
-                <AvatarFallback :class="{ 'text-[10px]': compact }">
+                <AvatarFallback class="text-[10px]">
                   {{ getInitials(note.first_name, note.last_name) }}
                 </AvatarFallback>
               </Avatar>
-              <div v-if="compact" class="flex items-center gap-1.5 min-w-0 text-xs">
+              <div class="flex items-center gap-1.5 min-w-0 text-xs">
                 <span class="font-medium text-foreground truncate">
                   {{ note.first_name }} {{ note.last_name }}
                 </span>
@@ -75,15 +68,6 @@
                 <span class="text-muted-foreground truncate" :title="formatDate(note.created_at)">
                   {{ relativeDate(note.created_at) }}
                 </span>
-              </div>
-              <div v-else>
-                <p class="text-sm font-medium text-foreground">
-                  {{ note.first_name }} {{ note.last_name }}
-                </p>
-                <p class="text-xs text-muted-foreground flex items-center">
-                  <ClockIcon class="h-3 w-3 mr-1 inline-block opacity-70" />
-                  {{ formatDate(note.created_at) }}
-                </p>
               </div>
             </div>
             <!-- Allow owner and `Admin` to delete any note -->
@@ -97,10 +81,9 @@
                 <Button
                   variant="ghost"
                   size="icon"
-                  class="rounded-full"
-                  :class="compact ? 'h-6 w-6 -mr-1' : 'h-8 w-8'"
+                  class="rounded-full h-6 w-6 -mr-1"
                 >
-                  <MoreVerticalIcon :class="compact ? 'h-3.5 w-3.5' : 'h-4 w-4'" />
+                  <MoreVerticalIcon class="h-3.5 w-3.5" />
                   <span class="sr-only">{{ $t('globals.terms.openMenu') }}</span>
                 </Button>
               </DropdownMenuTrigger>
@@ -120,7 +103,7 @@
         </CardHeader>
 
         <!-- Note content -->
-        <CardContent :class="compact ? 'px-3 pb-3 pt-0' : 'pt-4 pb-5'">
+        <CardContent class="px-3 pb-3 pt-0">
           <Letter
             :html="note.note"
             :allowedSchemas="['cid', 'https', 'http', 'mailto']"
@@ -129,7 +112,7 @@
         </CardContent>
       </Card>
       <!-- Load more notes -->
-      <div v-if="compact && notes.length > NOTES_LIMIT && !showAll" class="flex justify-center pt-2">
+      <div v-if="notes.length > NOTES_LIMIT && !showAll" class="flex justify-center pt-2">
        <Button variant="ghost" size="sm" @click="showAll = true">
          {{ $t('globals.terms.loadMore') }} ({{ notes.length - NOTES_LIMIT }})
        </Button>
@@ -152,30 +135,9 @@
     </AlertDialog>
 
     <!-- No notes message -->
-    <template v-if="showEmpty">
-      <div v-if="compact" class="text-center text-sm text-muted-foreground py-4">
-        {{ $t('contact.notes.empty') }}
-      </div>
-      <div v-else class="box border-dashed p-10 text-center bg-muted/50 mt-6">
-        <div class="flex flex-col items-center">
-          <h3 class="ui-heading mt-2">
-            {{ $t('contact.notes.empty') }}
-          </h3>
-          <p class="mt-1 text-sm text-muted-foreground max-w-sm mx-auto">
-            {{ $t('contact.notes.help') }}
-          </p>
-          <Button
-            v-if="userStore.can('contact_notes:write')"
-            variant="outline"
-            class="mt-3"
-            @click="startAddingNote"
-          >
-            <PlusIcon size="15" />
-            {{ $t('contact.addNote') }}
-          </Button>
-        </div>
-      </div>
-    </template>
+    <div v-if="showEmpty" class="text-center text-sm text-muted-foreground py-4">
+      {{ $t('contact.notes.empty') }}
+    </div>
   </div>
 </template>
 
@@ -206,7 +168,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@shared-ui/components/ui/alert-dialog'
-import { PlusIcon, MoreVerticalIcon, TrashIcon, ClockIcon } from 'lucide-vue-next'
+import { PlusIcon, MoreVerticalIcon, TrashIcon } from 'lucide-vue-next'
 import Editor from '@main/components/editor/ConversationEditor.vue'
 import { hasInlineImage } from '@main/composables/useInlineImageUpload'
 import { useI18n } from 'vue-i18n'
@@ -218,7 +180,8 @@ import { useUserStore } from '@main/stores/user'
 import { Letter } from 'vue-letter'
 import api from '@main/api'
 
-const props = defineProps({ contactId: Number, compact: { type: Boolean, default: false } })
+const props = defineProps({ contactId: Number, showAddButton: { type: Boolean, default: true } })
+const emit = defineEmits(['count'])
 
 const { t } = useI18n()
 const emitter = useEmitter()
@@ -334,9 +297,11 @@ const deleteNote = async (noteId) => {
 }
 
 const visibleNotes = computed(() => {
-  if (!props.compact || showAll.value) return notes.value
+  if (showAll.value) return notes.value
   return notes.value.slice(0, NOTES_LIMIT)
 })
+
+watch(notes, ({ length }) => emit('count', length))
 
 const showEmpty = computed(() => notes.value.length === 0 && !isAddingNote.value && !isLoading.value)
 

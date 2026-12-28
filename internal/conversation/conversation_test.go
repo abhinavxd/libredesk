@@ -224,13 +224,14 @@ func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 	for _, tt := range []struct {
 		permission string
 		want       string
+		visible    int
 	}{
-		{am.PermConversationsReadAssigned, "0"},
-		{am.PermConversationsReadTeamAll, "2"},
-		{am.PermConversationsReadTeamInbox, "2"},
-		{am.PermConversationsReadUnassigned, "3"},
-		{am.PermConversationsReadAll, "4"},
-		{"", ""},
+		{am.PermConversationsReadAssigned, "0", 1},
+		{am.PermConversationsReadTeamAll, "2", 2},
+		{am.PermConversationsReadTeamInbox, "2", 1},
+		{am.PermConversationsReadUnassigned, "3", 1},
+		{am.PermConversationsReadAll, "4", 5},
+		{"", "", 0},
 	} {
 		t.Run(tt.permission, func(t *testing.T) {
 			u := umodels.User{ID: actor, Enabled: true, Permissions: []string{am.PermConversationsRead, tt.permission}, Teams: tmodels.TeamsCompact{{ID: team}}}
@@ -244,6 +245,21 @@ func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 				}
 			} else if len(got) != 1 || got[0].Subject != tt.want {
 				t.Fatalf("unexpected visible rows: %+v", got)
+			}
+			page, err := m.GetContactConversations(contact, 0 /** statusID **/, 1 /** page **/, 10 /** pageSize **/, u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts, err := m.GetContactConversationStatusCounts(contact, u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			total := 0
+			for _, c := range counts {
+				total += c.Count
+			}
+			if len(page) != tt.visible || total != tt.visible {
+				t.Fatalf("contact conversations = %d, counted %d, want %d", len(page), total, tt.visible)
 			}
 			u.Permissions = []string{tt.permission}
 			got, err = m.GetContactPreviousConversations(contact, 1, u)

@@ -1,10 +1,13 @@
 <template>
   <div
-    class="relative group w-28 h-28"
-    :class="disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'"
+    class="relative group shrink-0"
+    :class="[
+      compact ? 'size-14 text-xs' : 'size-28',
+      disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
+    ]"
     @click="triggerFileInput"
   >
-    <Avatar class="size-28">
+    <Avatar class="size-full" :class="{ 'text-base': compact }">
       <AvatarImage :src="src || ''" />
       <AvatarFallback>{{ initials }}</AvatarFallback>
     </Avatar>
@@ -21,7 +24,8 @@
       v-if="src"
       type="button"
       :disabled="disabled"
-      class="absolute top-1 right-1 rounded-full p-0.5 bg-destructive text-destructive-foreground shadow-md z-10 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer disabled:cursor-not-allowed"
+      :class="compact ? '-top-1 -right-1' : 'top-1 right-1'"
+      class="absolute rounded-full p-0.5 bg-destructive text-destructive-foreground shadow-md z-10 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer disabled:cursor-not-allowed"
       aria-label="Remove avatar"
       @click.stop="emit('remove')"
     >
@@ -91,6 +95,10 @@ const props = defineProps({
     default: 'Upload'
   },
   disabled: {
+    type: Boolean,
+    default: false
+  },
+  compact: {
     type: Boolean,
     default: false
   }

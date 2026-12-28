@@ -383,6 +383,8 @@ type queries struct {
 	GetContactChatConversations         *sqlx.Stmt `query:"get-contact-chat-conversations"`
 	GetChatConversation                 *sqlx.Stmt `query:"get-chat-conversation"`
 	GetContactPreviousConversations     *sqlx.Stmt `query:"get-contact-previous-conversations"`
+	GetContactConversations             *sqlx.Stmt `query:"get-contact-conversations"`
+	GetContactConversationStatusCounts  *sqlx.Stmt `query:"get-contact-conversation-status-counts"`
 	GetContactConversationsForAI        *sqlx.Stmt `query:"get-contact-conversations-for-ai"`
 	GetConversationsByContactEmailForAI *sqlx.Stmt `query:"get-conversations-by-contact-email-for-ai"`
 	GetConversationParticipants         *sqlx.Stmt `query:"get-conversation-participants"`
@@ -558,6 +560,28 @@ func (c *Manager) GetContactPreviousConversations(contactID int, limit int, user
 		return conversations, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return conversations, nil
+}
+
+// GetContactConversations returns a page of a contact's conversations the agent can read, optionally limited to one status.
+func (c *Manager) GetContactConversations(contactID, statusID, page, pageSize int, user umodels.User) ([]models.ContactConversation, error) {
+	conversations := make([]models.ContactConversation, 0)
+	args := append([]any{contactID, statusID, pageSize, (page - 1) * pageSize, user.ID}, readScopeArgs(user)...)
+	if err := c.q.GetContactConversations.Select(&conversations, args...); err != nil {
+		c.lo.Error("error fetching contact conversations", "contact_id", contactID, "error", err)
+		return conversations, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return conversations, nil
+}
+
+// GetContactConversationStatusCounts returns how many of a contact's conversations the agent can read in each status.
+func (c *Manager) GetContactConversationStatusCounts(contactID int, user umodels.User) ([]models.ConversationStatusCount, error) {
+	counts := make([]models.ConversationStatusCount, 0)
+	args := append([]any{contactID, user.ID}, readScopeArgs(user)...)
+	if err := c.q.GetContactConversationStatusCounts.Select(&counts, args...); err != nil {
+		c.lo.Error("error fetching contact conversation status counts", "contact_id", contactID, "error", err)
+		return counts, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return counts, nil
 }
 
 // GetContactConversationsForAI returns recent conversations of a contact, excluding excludeID.

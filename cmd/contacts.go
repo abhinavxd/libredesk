@@ -10,6 +10,7 @@ import (
 
 	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -19,6 +20,11 @@ import (
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 )
+
+type contactConversationsResp struct {
+	envelope.PageResults
+	Statuses []cmodels.ConversationStatusCount `json:"statuses"`
+}
 
 type createContactNoteReq struct {
 	Note string `json:"note"`
@@ -88,6 +94,48 @@ func handleGetContact(r *fastglue.Request) error {
 		c.ChannelIdentities = identities
 	}
 	return r.SendEnvelope(c)
+}
+
+// handleGetContactConversations returns a page of a contact's conversations the agent can read, with counts per status.
+func handleGetContactConversations(r *fastglue.Request) error {
+	var (
+		app          = r.Context.(*App)
+		contactID, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+		statusID, _  = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("status_id")))
+		auser        = r.RequestCtx.UserValue("user").(amodels.User)
+		total        = 0
+	)
+	if contactID <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	page, pageSize := getPagination(r)
+	conversations, err := app.conversation.GetContactConversations(contactID, statusID, page, pageSize, user)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	statuses, err := app.conversation.GetContactConversationStatusCounts(contactID, user)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	for _, s := range statuses {
+		if statusID == 0 || s.ID == statusID {
+			total += s.Count
+		}
+	}
+	return r.SendEnvelope(contactConversationsResp{
+		PageResults: envelope.PageResults{
+			Results:    conversations,
+			Total:      total,
+			PerPage:    pageSize,
+			TotalPages: (total + pageSize - 1) / pageSize,
+			Page:       page,
+		},
+		Statuses: statuses,
+	})
 }
 
 // handleUpdateContact updates a contact in the database.

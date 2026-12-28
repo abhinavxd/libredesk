@@ -393,6 +393,62 @@ WHERE c.contact_id = $1
 ORDER BY c.created_at DESC
 LIMIT $2;
 
+-- name: get-contact-conversations
+-- $2 = status ID, 0 for every status
+SELECT
+    c.uuid,
+    c.created_at,
+    c.reference_number,
+    c.subject,
+    c.last_message,
+    c.last_message_at,
+    c.last_message_sender,
+    cs.name AS status,
+    cs.category AS status_category,
+    cp.name AS priority,
+    i.name AS inbox_name,
+    i.channel AS inbox_channel,
+    a.first_name AS "assignee.first_name",
+    a.last_name AS "assignee.last_name",
+    t.name AS team_name
+FROM conversations c
+JOIN conversation_statuses cs ON cs.id = c.status_id
+JOIN inboxes i ON i.id = c.inbox_id
+LEFT JOIN conversation_priorities cp ON cp.id = c.priority_id
+LEFT JOIN users a ON a.id = c.assigned_user_id
+LEFT JOIN teams t ON t.id = c.assigned_team_id
+WHERE c.contact_id = $1
+  AND ($2 = 0 OR c.status_id = $2)
+  AND $7
+  AND (
+       $8
+    OR ($9 AND c.assigned_user_id = $5)
+    OR ($10 AND c.assigned_team_id = ANY($6::int[]))
+    OR ($11 AND c.assigned_team_id = ANY($6::int[]) AND c.assigned_user_id IS NULL)
+    OR ($12 AND c.assigned_user_id IS NULL AND c.assigned_team_id IS NULL)
+  )
+ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
+LIMIT $3 OFFSET $4;
+
+-- name: get-contact-conversation-status-counts
+SELECT
+    cs.id,
+    cs.name,
+    COUNT(*) AS count
+FROM conversations c
+JOIN conversation_statuses cs ON cs.id = c.status_id
+WHERE c.contact_id = $1
+  AND $4
+  AND (
+       $5
+    OR ($6 AND c.assigned_user_id = $2)
+    OR ($7 AND c.assigned_team_id = ANY($3::int[]))
+    OR ($8 AND c.assigned_team_id = ANY($3::int[]) AND c.assigned_user_id IS NULL)
+    OR ($9 AND c.assigned_user_id IS NULL AND c.assigned_team_id IS NULL)
+  )
+GROUP BY cs.id, cs.name
+ORDER BY cs.id;
+
 -- name: get-contact-conversations-for-ai
 SELECT
     c.id,
