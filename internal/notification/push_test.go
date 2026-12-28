@@ -57,6 +57,8 @@ func (s *fakePushStore) Upsert(int, PushSubscriptionInput) error { return nil }
 
 func (s *fakePushStore) Delete(int, string) error { return nil }
 
+func (s *fakePushStore) DeleteAll(int) error { return nil }
+
 func (s *fakePushStore) DeleteByID(id int) error {
 	s.deletedID = id
 	return nil

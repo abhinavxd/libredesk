@@ -1507,3 +1507,17 @@ func TestOriginalSenderHeaderDoesNotUpgradeVisitor(t *testing.T) {
 		})
 	}
 }
+
+func TestReplaceContentIDs(t *testing.T) {
+	const uuid = "9a4f0a03-7b36-4e05-aacd-4eb04947a79d"
+	stored := map[string]string{"1": uuid + "_1", "10": uuid + "_10", "ldsk-x": "ldsk-x", "id": uuid + "_cid:1"}
+	got := replaceContentIDs(`<img src="cid:1"><img src="cid:10"><img src="cid:ldsk-x"><img src="cid:id">`, stored)
+	want := fmt.Sprintf(`<img src="cid:%[1]s_1"><img src="cid:%[1]s_10"><img src="cid:ldsk-x"><img src="cid:%[1]s_cid:1">`, uuid)
+	if got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	const plain = `<p>No attachments, cid:1</p>`
+	if got := replaceContentIDs(plain, map[string]string{}); got != plain {
+		t.Fatalf("got %s, want %s", got, plain)
+	}
+}

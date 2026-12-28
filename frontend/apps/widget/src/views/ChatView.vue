@@ -148,7 +148,11 @@ const handlePreChatFormSubmit = async ({ formData, message }) => {
       payload.form_data = formData
     }
 
+    const session = userStore.userSessionToken
+    const draft = chatStore.preChatDraft
     const resp = await api.initChatConversation(payload)
+    // Logout replaces the draft, which also covers a visitor who had no session yet.
+    if (session !== userStore.userSessionToken || draft !== chatStore.preChatDraft) return
     const {
       conversation,
       session_token,

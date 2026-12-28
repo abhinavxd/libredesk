@@ -3,10 +3,14 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strconv"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
+	almodels "github.com/abhinavxd/libredesk/internal/activity_log/models"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -70,6 +74,7 @@ func handleConfirmLoginTwoFactorSetup(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	app.lo.Info("two-factor authentication enabled", "user_id", user.ID)
+	recordTwoFactorActivity(r, user, "activityLog.twoFactorEnabled")
 	if err := app.auth.ConsumePendingLogin(r); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -116,6 +121,12 @@ func handleEnableTwoFactor(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	app.lo.Info("two-factor authentication enabled", "user_id", user.ID)
+	recordTwoFactorActivity(r, user, "activityLog.twoFactorEnabled")
+	// Sessions opened before two-factor was on never passed a code check, so they end here and this browser stays signed in. The auth package logs a failure, and the recovery codes are still returned because they are shown once.
+	_ = app.auth.DestroyOtherUserSessions(r, user.ID)
+	// This browser saves its push subscription again after this response.
+	_ = app.pushNotification.DeleteAll(user.ID)
+	app.wsHub.KickUser(user.ID)
 	r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
 	return r.SendEnvelope(map[string]any{"recovery_codes": codes})
 }
@@ -133,6 +144,7 @@ func handleDisableTwoFactor(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	app.lo.Info("two-factor authentication disabled", "user_id", user.ID)
+	recordTwoFactorActivity(r, user, "activityLog.twoFactorDisabled")
 	return r.SendEnvelope(true)
 }
 
@@ -147,6 +159,7 @@ func handleRegenerateTwoFactorCodes(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	app.lo.Info("two-factor recovery codes regenerated", "user_id", user.ID)
+	recordTwoFactorActivity(r, user, "activityLog.twoFactorRecoveryCodesRegenerated")
 	r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
 	return r.SendEnvelope(map[string]any{"recovery_codes": codes})
 }
@@ -182,7 +195,7 @@ func handleResetAgentTwoFactor(r *fastglue.Request) error {
 	if agent.Type != models.UserTypeAgent {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.agent")), nil, envelope.NotFoundError)
 	}
-	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+	if err := endAgentSessions(r, id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	app.wsHub.KickUser(id)
@@ -190,6 +203,9 @@ func handleResetAgentTwoFactor(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	app.lo.Info("two-factor authentication reset by admin", "user_id", id, "admin_id", auser.ID)
+	app.activityLog.Record(almodels.AgentUpdated, activityActor(r), models.UserModel, id, "activityLog.twoFactorReset",
+		"targetEmail", agent.Email.String,
+		"targetId", fmt.Sprintf("#%d", id))
 	return r.SendEnvelope(true)
 }
 
@@ -201,7 +217,7 @@ func signOutAgentsWithoutTwoFactor(app *App, r *fastglue.Request) error {
 	}
 	for _, id := range ids {
 		app.wsHub.KickUser(id)
-		if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+		if err := endAgentSessions(r, id); err != nil {
 			return err
 		}
 	}
@@ -248,6 +264,16 @@ func pendingLoginUser(r *fastglue.Request) (models.User, error) {
 		return user, envelope.NewError(envelope.UnauthorizedError, app.i18n.T("auth.oidcSessionExpired"), nil)
 	}
 	return user, nil
+}
+
+// recordTwoFactorActivity logs a change an agent made to their own two-factor setup, including during a sign-in that has no session yet.
+func recordTwoFactorActivity(r *fastglue.Request, user models.User, key string) {
+	app := r.Context.(*App)
+	app.activityLog.Record(almodels.AgentUpdated, activitylog.Actor{
+		ID:    user.ID,
+		Email: user.Email.String,
+		IP:    httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
+	}, models.UserModel, user.ID, key)
 }
 
 func credentialHash(password string) string {

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
@@ -137,4 +138,24 @@ func numberedCitationText(text string, articleIDs []int) string {
 		}
 		return ""
 	})
+}
+
+// hasVisibleText reports whether HTML holds any text besides spaces and invisible characters.
+func hasVisibleText(content string) bool {
+	tokens := html.NewTokenizer(strings.NewReader(content))
+	for {
+		switch tokens.Next() {
+		case html.ErrorToken:
+			return false
+		case html.TextToken:
+			if strings.ContainsFunc(string(tokens.Text()), isVisible) {
+				return true
+			}
+		}
+	}
+}
+
+// isVisible reports whether a character shows on screen. Zero width characters do not.
+func isVisible(r rune) bool {
+	return unicode.IsGraphic(r) && !unicode.IsSpace(r)
 }

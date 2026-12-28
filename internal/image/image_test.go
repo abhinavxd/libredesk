@@ -105,3 +105,31 @@ func TestCreateThumbInvalid(t *testing.T) {
 		t.Fatal("expected error for invalid data")
 	}
 }
+
+func TestCreateThumbSize(t *testing.T) {
+	for _, tt := range []struct{ w, h, wantW, wantH int }{
+		{400, 300, DefThumbSize, 113},
+		{40, 30, DefThumbSize, 113},
+		{1080, 2400, DefThumbSize, 333},
+		{2, 20_000, 1, DefThumbSize * maxThumbAspect},
+	} {
+		thumb, err := CreateThumb(DefThumbSize, encodePNG(t, tt.w, tt.h))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w, h, err := GetDimensions(thumb); err != nil || w != tt.wantW || h != tt.wantH {
+			t.Fatalf("%dx%d thumb = %dx%d, %v, want %dx%d", tt.w, tt.h, w, h, err, tt.wantW, tt.wantH)
+		}
+	}
+}
+
+func TestDecodeRejectsLongEdge(t *testing.T) {
+	long := encodePNG(t, 1, maxDecodeEdge+1)
+	if _, err := CreateThumb(DefThumbSize, long); err == nil {
+		t.Fatal("CreateThumb accepted a too-long edge")
+	}
+	long.Seek(0, 0)
+	if _, err := Downscale(AvatarMaxDim, long); err == nil {
+		t.Fatal("Downscale accepted a too-long edge")
+	}
+}

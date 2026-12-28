@@ -195,6 +195,27 @@ func TestPasswordChangesAndResetToken(t *testing.T) {
 		t.Fatal("used reset token accepted")
 	}
 	check("Test-Password-456!")
+
+	// A link sent before an admin sets the password or changes the email stops working. Other edits keep it.
+	for _, tt := range []struct {
+		name, email, password string
+		valid                 bool
+	}{
+		{"other edit", "session@example.com", "" /** password **/, true},
+		{"password set", "session@example.com", "Test-Password-321!", false},
+		{"email changed", "moved@example.com", "" /** password **/, false},
+	} {
+		token, err := m.SetResetPasswordToken(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.UpdateAgent(id, "Agent", "", tt.email, nil /** roles **/, true /** enabled **/, "" /** availabilityStatus **/, tt.password); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.ResetPassword(token, "Test-Password-654!"); (err == nil) != tt.valid {
+			t.Fatalf("%s: reset link accepted = %v, want %v", tt.name, err == nil, tt.valid)
+		}
+	}
 }
 
 func TestMarkAgentOffline(t *testing.T) {

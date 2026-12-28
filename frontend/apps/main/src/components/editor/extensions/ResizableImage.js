@@ -168,6 +168,8 @@ export const ResizableImage = Image.extend({
         handle.addEventListener('pointerdown', (e) => {
           e.preventDefault()
           e.stopPropagation()
+          // Without this, an email's frame takes the pointer events while the drag passes over it, including the release.
+          handle.setPointerCapture(e.pointerId)
           startX = e.clientX
           startWidth = img.offsetWidth
           activeDirection = direction

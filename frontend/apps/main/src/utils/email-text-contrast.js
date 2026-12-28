@@ -6,13 +6,16 @@ const COMPUTED_COLOR = /^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)$/
 
 // Recolors dark-theme email text that is hard to read on the background behind it, and returns a function that undoes it.
 export function fixUnreadableText(root) {
+  // Each element's surface is kept for its descendants, so a deeply nested email is read once per element.
+  const surfaces = new Map()
   const themeText = parseColor(getComputedStyle(root).color)
-  const themeSurface = surfaceBehind(root, root)?.color
+  const themeSurface = surfaceBehind(root, root, surfaces)?.color
   if (!themeText || !themeSurface) return () => {}
 
   // Every color is read before any is written, so the browser recalculates styles once.
   const changes = []
   const recolored = new Set()
+  const underRecolored = new Map()
   for (const el of root.querySelectorAll('*:not(style)')) {
     if (!paintsText(el)) continue
     const computed = getComputedStyle(el).color
@@ -20,7 +23,7 @@ export function fixUnreadableText(root) {
     if (!color) continue
     // Fully see-through text was hidden by the sender and stays hidden.
     if (color[3] === 0) continue
-    const surface = surfaceBehind(el, root)
+    const surface = surfaceBehind(el, root, surfaces)
     const readable = surface ? readableTextColor(color, surface, themeText, themeSurface) : null
     if (readable) {
       recolored.add(el)
@@ -28,7 +31,8 @@ export function fixUnreadableText(root) {
       continue
     }
     // Readable text keeps its own color when a recolored ancestor would otherwise pass a new one down.
-    if (hasAncestorIn(el, root, recolored)) changes.push(colorChange(el, computed))
+    if (hasRecoloredAncestor(el, root, recolored, underRecolored))
+      changes.push(colorChange(el, computed))
   }
   for (const { el, color } of changes) el.style.setProperty('color', color, 'important')
   return () => {
@@ -65,23 +69,39 @@ export function readableTextColor(color, surface, themeText, themeSurface) {
 }
 
 // Returns the solid [r, g, b] under an element and the image the email paints over it: null, 'gradient' or 'picture'.
-function surfaceBehind(el, root) {
-  const layers = []
-  let image = null
-  for (let node = el; node; node = node.parentElement) {
-    const style = getComputedStyle(node)
-    if (!image && style.backgroundImage !== 'none' && root.contains(node)) {
-      image = style.backgroundImage.startsWith('url(') ? 'picture' : 'gradient'
-    }
-    const color = parseColor(style.backgroundColor)
-    if (!color) return null
-    if (color[3] === 0) continue
-    layers.push(color)
-    if (color[3] === 1) break
+function surfaceBehind(el, root, surfaces) {
+  const unread = []
+  let node = el
+  while (node && !surfaces.has(node)) {
+    unread.push(node)
+    // An email sits in a frame, and the page shows through where the email sets no background.
+    node = node.parentElement ?? node.ownerDocument.defaultView?.frameElement
   }
   // The browser paints white behind a page that sets no background.
-  const color = layers.reduceRight((under, layer) => blend(layer, under), [255, 255, 255])
-  return { color, image }
+  let under = node ? surfaces.get(node) : { color: [255, 255, 255], image: null }
+  for (let i = unread.length - 1; i >= 0; i--) {
+    under = paintOver(unread[i], root, under)
+    surfaces.set(unread[i], under)
+  }
+  return under
+}
+
+// Adds one element's background to the surface under it, or returns null when a background cannot be read.
+function paintOver(el, root, under) {
+  const style = getComputedStyle(el)
+  const color = parseColor(style.backgroundColor)
+  if (!color) return null
+  let image = null
+  if (style.backgroundImage !== 'none' && root.contains(el)) {
+    image = style.backgroundImage.startsWith('url(') ? 'picture' : 'gradient'
+  }
+  // A solid background hides everything under it.
+  if (color[3] === 1) return { color: color.slice(0, 3), image }
+  if (!under) return null
+  return {
+    color: color[3] === 0 ? under.color : blend(color, under.color),
+    image: image || under.image
+  }
 }
 
 // Reads a computed style color into [r, g, b, alpha], or returns null for formats other than rgb() and rgba().
@@ -102,11 +122,20 @@ function colorChange(el, color) {
   }
 }
 
-function hasAncestorIn(el, root, elements) {
-  for (let node = el.parentElement; node && node !== root; node = node.parentElement) {
-    if (elements.has(node)) return true
+// True when an ancestor inside root was recolored. Answers are kept per element, because ancestors are visited before their descendants.
+function hasRecoloredAncestor(el, root, recolored, underRecolored) {
+  const unread = []
+  let node = el.parentElement
+  while (node && node !== root && !underRecolored.has(node)) {
+    unread.push(node)
+    node = node.parentElement
   }
-  return false
+  let found = node && node !== root ? underRecolored.get(node) : false
+  for (let i = unread.length - 1; i >= 0; i--) {
+    found = found || recolored.has(unread[i])
+    underRecolored.set(unread[i], found)
+  }
+  return found
 }
 
 // True for an element that draws text in its own color: direct text, or the marker of a list item.

@@ -276,7 +276,8 @@ func serveMediaFile(r *fastglue.Request, app *App, uuid string, media *mmodels.M
 		}
 		r.RequestCtx.Response.Header.Set("Cache-Control", fmt.Sprintf("%s, max-age=%d, immutable", cacheVisibility(media.Private), int(mediaCacheTTL.Seconds())))
 
-		fasthttp.ServeFile(r.RequestCtx, filepath.Join(ko.String("upload.fs.upload_path"), uuid))
+		// ServeFile writes a compressed copy beside the upload, which deleting the upload would leave on disk.
+		fasthttp.ServeFileUncompressed(r.RequestCtx, filepath.Join(ko.String("upload.fs.upload_path"), uuid))
 	case "s3":
 		url := app.media.GetURL(uuid, media.ContentType, media.Filename)
 		if forceDownload {
