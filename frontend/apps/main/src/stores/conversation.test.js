@@ -13,9 +13,9 @@ const { api, route } = vi.hoisted(() => ({ route: { value: { params: { uuid: 'co
   getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), updateAssigneeLastSeen: vi.fn(),
   markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getAllConversations: vi.fn(), getUsersCompact: vi.fn(),
   updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(), getSidebarCounts: vi.fn(), deleteMessage: vi.fn(),
-  getViewConversations: vi.fn(), abortConversationLists: vi.fn()
+  getViewConversations: vi.fn()
 } }))
-vi.mock('@main/api', () => ({ default: api }))
+vi.mock('@main/api', () => ({ default: api, abortConversationLists: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: route }) }))
 vi.mock('@main/stores/user', () => ({ useUserStore: () => ({ userID: 7, user: {}, can: () => true }) }))
 vi.mock('@main/composables/useEmitter', () => ({ useEmitter: () => ({ emit: vi.fn() }) }))

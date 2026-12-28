@@ -33,7 +33,7 @@ export function abortRouteScope () {
 
 // Conversation lists have their own abort, because opening or closing a conversation changes the route and keeps the list.
 let listAbort = new AbortController()
-const abortConversationLists = () => {
+export function abortConversationLists () {
   listAbort.abort()
   listAbort = new AbortController()
 }
@@ -763,7 +763,6 @@ export default {
   createSLA,
   updateSLA,
   deleteSLA,
-  abortConversationLists,
   getAssignedConversations,
   getUnassignedConversations,
   getAllConversations,

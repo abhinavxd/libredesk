@@ -21,7 +21,7 @@ import { useViewStore } from '@/stores/view'
 import { useSharedViewStore } from '@/stores/sharedView'
 import { failsFilters } from '@/components/filter/filterTree'
 import { delayedLoading } from '@/utils/delayed-loading'
-import api from '@main/api'
+import api, { abortConversationLists } from '@main/api'
 
 export const useConversationStore = defineStore('conversation', () => {
   const CONV_LIST_PAGE_SIZE = 25
@@ -1289,7 +1289,7 @@ export const useConversationStore = defineStore('conversation', () => {
     conversations.hasMore = false
     conversations.total = 0
     contextSeq++
-    api.abortConversationLists()
+    abortConversationLists()
     pendingNotificationUUIDs.clear()
     clearSelection()
   }
