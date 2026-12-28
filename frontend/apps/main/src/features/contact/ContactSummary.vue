@@ -5,6 +5,7 @@
       :src="contact.avatar_url || ''"
       :initials="getInitials(contact.first_name, contact.last_name)"
       :label="t('globals.messages.upload')"
+      :disabled="loading"
       @upload="(file) => emit('upload', file)"
       @remove="emit('remove')"
     />
@@ -93,7 +94,10 @@ import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 import { useUserStore } from '@main/stores/user'
 import ContactFacts from './ContactFacts.vue'
 
-const props = defineProps({ contact: { type: Object, required: true } })
+const props = defineProps({
+  contact: { type: Object, required: true },
+  loading: { type: Boolean, default: false }
+})
 const emit = defineEmits(['upload', 'remove', 'toggleBlock', 'export', 'delete'])
 
 const { t } = useI18n()

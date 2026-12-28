@@ -8,6 +8,7 @@
       <div v-if="contact" class="w-full" :class="{ 'loading-fade': formLoading }">
         <ContactSummary
           :contact="contact"
+          :loading="formLoading"
           @upload="onUpload"
           @remove="onRemove"
           @toggle-block="showBlockConfirmation = true"
