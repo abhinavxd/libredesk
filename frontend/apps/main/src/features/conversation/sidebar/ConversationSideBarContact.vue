@@ -189,7 +189,7 @@ const countryName = computed(() => {
 const isLivechat = computed(() => conversation.value?.inbox_channel === 'livechat')
 const contactStatus = computed(() => conversation.value?.contact?.availability_status)
 const isVerified = computed(
-  () => isLivechat.value && conversation.value?.contact?.type !== 'visitor'
+  () => isLivechat.value && !!conversation.value?.contact?.external_user_id
 )
 
 const parsedUA = computed(() => {

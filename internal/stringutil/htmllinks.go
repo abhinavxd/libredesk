@@ -7,9 +7,11 @@ import (
 	"golang.org/x/net/html"
 )
 
+var linkTextEscaper = strings.NewReplacer("[", `\[`, "]", `\]`)
+
 // HTML2TextMarkdownLinks preserves link destinations and image descriptions in plain text.
 func HTML2TextMarkdownLinks(htmlContent string) string {
-	if doc, err := html.Parse(strings.NewReader(htmlContent)); err == nil {
+	if doc, err := parseHTML(htmlContent); err == nil {
 		inlineImageDescriptions(doc)
 		inlineAnchorMarkdown(doc)
 		var b strings.Builder
@@ -17,7 +19,7 @@ func HTML2TextMarkdownLinks(htmlContent string) string {
 			htmlContent = b.String()
 		}
 	}
-	return htmlToText(htmlContent, html2text.Options{})
+	return htmlToText(htmlContent, html2text.Options{}, false /* stripBold */)
 }
 
 func inlineImageDescriptions(n *html.Node) {
@@ -65,7 +67,7 @@ func markdownLink(text, href string) string {
 	if strings.ContainsAny(href, " ()") {
 		href = "<" + href + ">"
 	}
-	return "[" + strings.NewReplacer("[", `\[`, "]", `\]`).Replace(text) + "](" + href + ")"
+	return "[" + linkTextEscaper.Replace(text) + "](" + href + ")"
 }
 
 func nodeText(n *html.Node) string {

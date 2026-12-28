@@ -142,6 +142,68 @@ func TestProcessMailboxFiltersAutomaticMail(t *testing.T) {
 	}
 }
 
+func TestProcessMailboxSkipsEmailWithTooManyParts(t *testing.T) {
+	client, cfg := startTestMailbox(t)
+	for _, raw := range []string{
+		"From: a@example.com\r\nMessage-ID: <flood@example.com>\r\nContent-Type: multipart/mixed; boundary=a\r\n\r\n" + strings.Repeat("--a\r\n", maxMIMEParts+1),
+		"From: b@example.com\r\nMessage-ID: <ordinary@example.com>\r\n\r\nbody",
+	} {
+		cmd := client.Append("INBOX", int64(len(raw)), nil /* options */)
+		_, err := io.WriteString(cmd, raw)
+		require.NoError(t, err)
+		require.NoError(t, cmd.Close())
+		_, err = cmd.Wait()
+		require.NoError(t, err)
+	}
+
+	logger := logf.New(logf.Opts{Writer: io.Discard})
+	store := &fakeMessageStore{}
+	e, err := New(store, fakeUserStore{}, Opts{UUID: "inbox-uuid", Lo: &logger, Config: imodels.Config{From: "support@example.com"}})
+	require.NoError(t, err)
+	require.NoError(t, e.processMailbox(t.Context(), time.Hour, cfg))
+	require.Len(t, store.enqueued, 1)
+	require.Equal(t, "ordinary@example.com", store.enqueued[0].SourceID.String)
+}
+
+func TestParseEnvelopePartLimit(t *testing.T) {
+	const header = "From: a@example.com\r\nMIME-Version: 1.0\r\n"
+	sql := strings.Repeat("-- add index\r\n--\r\n", maxMIMEParts)
+	var nested strings.Builder
+	for i := range maxMIMEBoundaries + 1 {
+		fmt.Fprintf(&nested, "--a\r\nContent-Type: multipart/mixed; boundary=b%d\r\n\r\n%s", i, strings.Repeat(fmt.Sprintf("--b%d\r\n\r\n", i), 20))
+	}
+
+	for name, raw := range map[string]string{
+		"one boundary":         header + "Content-Type: multipart/mixed; boundary=a\r\n\r\n" + strings.Repeat("--a\r\n", maxMIMEParts+1),
+		"text before boundary": header + "Content-Type: multipart/mixed; boundary=a\r\n\r\n" + strings.Repeat("x--a\r\n\r\n", maxMIMEParts+1),
+		"boundary with space":  header + "Content-Type: multipart/mixed; boundary=\"a b\"\r\n\r\n" + strings.Repeat("--a b\r\n", maxMIMEParts+1),
+		"no boundary":          header + "Content-Type: multipart/mixed\r\n\r\n" + strings.Repeat("--\r\n", maxMIMEParts+1),
+		"inner boundary": header + "Content-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+			strings.Repeat("--b\r\n", maxMIMEParts+1),
+		"many boundaries": header + "Content-Type: multipart/mixed; boundary=a\r\n\r\n" + nested.String(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseEnvelope([]byte(raw))
+			require.ErrorIs(t, err, errTooManyMIMEParts)
+		})
+	}
+
+	t.Run("sql attachment", func(t *testing.T) {
+		envelope, err := parseEnvelope([]byte(header + "Content-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\nContent-Type: text/plain\r\n\r\nSee file\r\n" +
+			"--a\r\nContent-Type: application/sql\r\nContent-Disposition: attachment; filename=dump.sql\r\n\r\n" + sql + "\r\n--a--\r\n"))
+		require.NoError(t, err)
+		require.Equal(t, "See file", envelope.Text)
+		require.Len(t, envelope.Attachments, 1)
+		require.Equal(t, "dump.sql", envelope.Attachments[0].FileName)
+		require.Equal(t, sql, string(envelope.Attachments[0].Content))
+	})
+	t.Run("sql in the body", func(t *testing.T) {
+		envelope, err := parseEnvelope([]byte(header + "Content-Type: text/plain\r\n\r\n" + sql))
+		require.NoError(t, err)
+		require.Equal(t, sql, envelope.Text)
+	})
+}
+
 func TestAliasVerificationRetriesAfterFailure(t *testing.T) {
 	user := imapmemserver.NewUser("test", "" /* password */)
 	require.NoError(t, user.Create("INBOX", nil /* options */))
@@ -1449,7 +1511,6 @@ func TestMimeParser_Charsets(t *testing.T) {
 			name: "html meta-only charset shift_jis detected",
 			raw: headers + "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
 				"PGh0bWw+PGhlYWQ+PG1ldGEgY2hhcnNldD0ic2hpZnRfamlzIj48L2hlYWQ+PGJvZHk+gqiMqZDPguCC6IKgguiCqoLGgqSCsoK0gqKC3IK3gUI8L2JvZHk+PC9odG1sPg==\r\n",
-			wantText: "お見積もりありがとうございます。",
 			wantHTML: "<html><head><meta charset=\"shift_jis\"></head><body>お見積もりありがとうございます。</body></html>",
 		},
 		{

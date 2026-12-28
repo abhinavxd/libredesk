@@ -79,7 +79,7 @@
       </div>
       <div
         v-for="(msg, i) in messages"
-        :key="i"
+        :key="`${conversationStore.current?.uuid}:${i}`"
         class="flex gap-2"
         :class="msg.isUser ? 'justify-end' : 'justify-start'"
       >

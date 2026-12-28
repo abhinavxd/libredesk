@@ -43,6 +43,9 @@ var (
 	maxPassword     = 72
 	maxListPageSize = 500
 
+	// A bcrypt hash of discarded random bytes, compared on unknown emails so they take as long as known ones.
+	unknownUserPasswordHash = []byte("$2a$10$IU4sED0xqZXehjVwLMs4YeXbcDKF31t59TrcPmwiy8Ln.kzO8bpQq")
+
 	// undoSendSecondsOptions mirrors the choices on the account preferences page.
 	undoSendSecondsOptions = []int{0, 5, 10, 15, 20}
 
@@ -187,6 +190,8 @@ func (u *Manager) VerifyPassword(email string, password []byte) (models.User, er
 	var user models.User
 	if err := u.q.GetUser.Get(&user, 0, email, pq.Array([]string{models.UserTypeAgent})); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			// Without this compare a fast rejection would show which emails have an agent account.
+			_ = bcrypt.CompareHashAndPassword(unknownUserPasswordHash, password)
 			u.lo.Warn("password login rejected: invalid credentials")
 			return user, envelope.NewError(envelope.InputError, u.i18n.T("user.invalidEmailPassword"), nil)
 		}

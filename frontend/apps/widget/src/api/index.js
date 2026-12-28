@@ -50,12 +50,17 @@ function handleSessionExpired() {
   if (!_stores) return
   const { userStore, chatStore, widgetStore } = _stores
   const token = _sessionToken
-  userStore.clearSessionToken()
-  clearVisitorToken(_visitorToken)
+  endSession(userStore)
   postToParent({ type: 'CLEAR_SESSION_TOKEN', token })
   chatStore.setCurrentConversation(null)
   chatStore.conversations = null
   widgetStore.closeWidget()
+}
+
+// Forgets both tokens. A visitor token left behind would merge this visitor's chats into the next person who signs in.
+export function endSession(userStore) {
+  userStore.clearSessionToken()
+  clearVisitorToken(_visitorToken)
 }
 
 // Saves session token and user metadata from a server response.

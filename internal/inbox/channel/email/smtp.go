@@ -185,6 +185,10 @@ func (e *Email) Send(m models.OutboundMessage) error {
 	if m.AliasVerificationToken != "" {
 		email.Headers.Set(headerAliasVerification, m.AliasVerificationToken)
 	}
+	// Marks mail no agent wrote, so autoresponders and other helpdesks can choose to skip it.
+	if value := m.AutoSubmitted(); value != "" {
+		email.Headers.Set(headerAutoSubmitted, value)
+	}
 
 	inboxReplyTo := e.replyTo
 	if !strings.EqualFold(emailAddress, e.PrimaryAddress()) {

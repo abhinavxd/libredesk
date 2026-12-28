@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	htmltemplate "html/template"
+	"maps"
 	"net/mail"
 	"path/filepath"
 	"regexp"
@@ -1454,15 +1455,12 @@ func (m *Manager) uploadMessageAttachments(message *models.Message) error {
 		return nil
 	}
 
+	storedCIDs := make(map[string]string)
 	for _, attachment := range message.Attachments {
 		contentID := attachment.ContentID
 		if contentID != "" {
 			storedCID, exists, mediaUUID := m.findExistingMedia(contentID, message.ConversationUUID)
-
-			// Make body's cid match the stored content_id so the read path can find it.
-			if storedCID != contentID {
-				message.Content = strings.ReplaceAll(message.Content, fmt.Sprintf("cid:%s", contentID), fmt.Sprintf("cid:%s", storedCID))
-			}
+			storedCIDs[contentID] = storedCID
 
 			if exists {
 				m.lo.Debug("inline attachment exists, reusing", "content_id", storedCID, "media_uuid", mediaUUID)
@@ -1510,6 +1508,7 @@ func (m *Manager) uploadMessageAttachments(message *models.Message) error {
 
 		message.Media = append(message.Media, media)
 	}
+	message.Content = replaceContentIDs(message.Content, storedCIDs)
 	return nil
 }
 
@@ -1841,6 +1840,16 @@ func (m *Manager) getMediaPreview(media mmodels.Media) string {
 	default:
 		return m.i18n.T("globals.terms.file")
 	}
+}
+
+// replaceContentIDs makes the cids in a body match the stored content IDs in a single pass, so replaced text is never matched again. Longer IDs go first, so cid:1 cannot match cid:10.
+func replaceContentIDs(content string, storedCIDs map[string]string) string {
+	rawCIDs := slices.SortedFunc(maps.Keys(storedCIDs), func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, len(rawCIDs)*2)
+	for _, rawCID := range rawCIDs {
+		pairs = append(pairs, "cid:"+rawCID, "cid:"+storedCIDs[rawCID])
+	}
+	return strings.NewReplacer(pairs...).Replace(content)
 }
 
 // inlineContentID lowercases the uuid to match the content_id the DB stamps from uuid::TEXT.

@@ -1,0 +1,129 @@
+/* Loaded into the frame that shows one incoming email. The email's own rules come after these. */
+html {
+  color: var(--email-color);
+  font-family: var(--email-font-family);
+  font-size: var(--email-font-size);
+  line-height: var(--email-line-height);
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* The bubble takes its size from this element, so an email that sets its page to 100% must not stretch it. */
+html:root {
+  margin: 0 !important;
+  width: fit-content !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+html:root > body {
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+body {
+  margin: 0;
+  overflow-wrap: break-word;
+}
+
+p {
+  margin: 0 0 0.5rem;
+}
+
+ul,
+ol {
+  margin: 0.5rem 0 0.5rem 1.5rem;
+  padding: 0;
+}
+
+li {
+  padding-left: 0.25rem;
+}
+
+p:where(:last-child),
+ul:where(:last-child),
+ol:where(:last-child) {
+  margin-bottom: 0;
+}
+
+blockquote {
+  margin: 0.5rem 0;
+  border-left: 2px solid hsl(var(--border));
+  padding-left: 0.75rem;
+  color: hsl(var(--muted-foreground));
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+a {
+  color: hsl(var(--link));
+  text-decoration: none;
+}
+
+a:where(:hover) {
+  text-decoration: underline;
+}
+
+pre {
+  margin: 0;
+}
+
+pre,
+code {
+  white-space: pre-wrap;
+}
+
+table {
+  max-width: 100% !important;
+  table-layout: fixed !important;
+}
+
+img {
+  height: auto;
+}
+
+html[data-zoomable-images] img {
+  cursor: zoom-in;
+}
+
+::selection {
+  background: hsl(var(--foreground) / 0.15);
+}
+
+/* Outlook marks where the quoted history starts and puts it in the elements that follow, so those are hidden too. */
+html[data-hide-quotes]
+  :is(
+    blockquote,
+    #divRplyFwdMsg,
+    #divRplyFwdMsg ~ *,
+    #appendonsend,
+    #appendonsend ~ *,
+    #OLK_SRC_BODY_SECTION,
+    #OLK_SRC_BODY_SECTION ~ *,
+    [class*='OutlookMessageHeader'],
+    [class*='OutlookMessageHeader'] ~ *,
+    [class*='yahoo_quoted'],
+    [class*='gmail_quote_container'],
+    [class*='protonmail_quote']
+  ) {
+  display: none !important;
+}

@@ -70,6 +70,20 @@ func TestAutomatedEmailRecipients(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"customer@example.com"}, to)
 	require.Equal(t, []string{"other@example.com", "lead@example.com"}, cc)
+	longCC := make([]string, maxAutomatedRecipients)
+	for i := range longCC {
+		longCC[i] = "cc" + strconv.Itoa(i) + "@example.com"
+	}
+	meta, err := json.Marshal(map[string]any{"from": []string{"customer@example.com"}, "to": []string{"support@example.com"}, "cc": longCC})
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO conversation_messages (conversation_id, sender_id, sender_type, type, status, private, meta)
+		VALUES ($1, $2, 'contact', 'incoming', 'received', false, $3)`, conv.ID, conv.ContactID, string(meta))
+	require.NoError(t, err)
+	to, cc, err = m.automatedEmailRecipients(conv, inb)
+	require.NoError(t, err)
+	require.Equal(t, []string{"customer@example.com"}, to)
+	require.Empty(t, cc)
+
 	for _, config := range []string{`{}`, `{"cc_on_automated_replies":false}`} {
 		inb.Config = json.RawMessage(config)
 		to, cc, err = m.automatedEmailRecipients(conv, inb)

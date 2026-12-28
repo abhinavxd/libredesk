@@ -23,7 +23,7 @@ const setUndo = (seconds) =>
 
 // The first message can be scrolled out of view, so only its presence counts.
 const waitForConversation = ({ email, message }) => {
-  cy.contains('[data-message-uuid]', message).should('exist')
+  cy.incomingEmail(message)
   field('to').should('have.value', email)
 }
 const open = (conversation) => {
@@ -229,7 +229,7 @@ describe('Undo send', () => {
       sender_type: 'contact', private: false, message: `<p>${message}</p>`,
       attachments: [], mentions: [], to: [], cc: [], bcc: []
     })
-    cy.contains('[data-message-uuid]', message).should('be.visible')
+    cy.incomingEmail(message).find('iframe').should('be.visible')
     field('to').should('have.value', `${first.email}, vendor@example.com`)
     checkFields({ cc: 'boss@example.com', bcc: '' })
     switchTo(second)
