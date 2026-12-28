@@ -45,6 +45,8 @@ const fetchForCurrentRoute = () => {
   }
 
   if (viewID.value) {
+    // Drops a request that is still loading another status of this view.
+    conversationStore.resetConversations()
     conversationStore.setListStatus('', false)
     conversationStore.fetchConversationsList(true, CONVERSATION_LIST_TYPE.VIEW, 0, [], viewID.value)
     return

@@ -565,7 +565,12 @@ export const useConversationStore = defineStore('conversation', () => {
       cacheConversationData(uuid, conversation.data)
     } catch (error) {
       if (!isViewingConversation(uuid)) return
-      conversation.errorMessage = handleHTTPError(error).message
+      const { message, canceled } = handleHTTPError(error)
+      // Opening another conversation cancels this request before the route changes.
+      if (canceled) return
+      // The previous conversation would stay on screen as if it were this one.
+      conversation.data = null
+      conversation.errorMessage = message
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
         description: conversation.errorMessage

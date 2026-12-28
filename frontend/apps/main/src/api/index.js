@@ -284,7 +284,10 @@ const updateCurrentUserAvailability = (data) => http.put('/api/v1/agents/me/avai
 const updateCurrentUserPreferences = (data) => http.put('/api/v1/agents/me/preferences', data, {
   headers: {
     'Content-Type': 'application/json'
-  }
+  },
+  // Lets a save that starts as the page closes finish.
+  adapter: 'fetch',
+  fetchOptions: { keepalive: true }
 })
 const resetPassword = (data) => http.post('/api/v1/agents/reset-password', data, {
   headers: {

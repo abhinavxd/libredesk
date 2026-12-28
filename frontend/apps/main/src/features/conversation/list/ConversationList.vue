@@ -188,7 +188,7 @@ import ConversationListDisplayMenu from '@/features/conversation/list/Conversati
 import ConversationListItem from '@/features/conversation/list/ConversationListItem.vue'
 import ConversationListItemSkeleton from '@/features/conversation/list/ConversationListItemSkeleton.vue'
 import ConversationTable from '@/features/conversation/list/ConversationTable.vue'
-import { focusConversation, focusedConversationUUID } from '@/features/conversation/list/conversationFocus'
+import { focusConversation } from '@/features/conversation/list/conversationFocus'
 import { useConversationListDisplay } from '@/features/conversation/list/useConversationListDisplay'
 import { useListStatus } from '@/features/conversation/list/useListStatus'
 import { useCustomAttributeStore } from '@/stores/customAttributes'
@@ -213,7 +213,7 @@ watch(
 )
 
 const moveFocus = (event, step) => {
-  if (focusedConversationUUID() && focusConversation(step)) event.preventDefault()
+  if (event.target.closest('a') && focusConversation(step)) event.preventDefault()
 }
 
 const hasSelection = computed(() => conversationStore.selectedCount > 0)

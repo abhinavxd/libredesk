@@ -166,9 +166,13 @@ WHERE id = $1
 RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-preferences
--- Preferences missing from $2 keep their saved value.
+-- Preferences and conversation list settings missing from $2 keep their saved value.
 UPDATE users
-SET preferences = preferences || $2, updated_at = now()
+SET preferences = preferences || $2::jsonb || jsonb_build_object(
+        'conversation_list',
+        COALESCE(preferences->'conversation_list', '{}') || COALESCE($2::jsonb->'conversation_list', '{}')
+    ),
+    updated_at = now()
 WHERE id = $1
 RETURNING preferences;
 

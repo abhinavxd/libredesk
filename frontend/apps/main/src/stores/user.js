@@ -1,12 +1,12 @@
 import { ref, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { useEmitter } from '../composables/useEmitter'
-import { EMITTER_EVENTS } from '../constants/emitterEvents'
-import { adminNavItems, reportsNavItems } from '../constants/navigation'
-import { filterNavItems } from '../utils/nav-permissions'
-import api from '../api'
-import { useDebounceFn, useStorage } from '@vueuse/core'
+import { useEmitter } from '@main/composables/useEmitter'
+import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
+import { adminNavItems, reportsNavItems } from '@main/constants/navigation'
+import { filterNavItems } from '@main/utils/nav-permissions'
+import api from '@main/api'
+import { useDebounceFn, useEventListener, useStorage } from '@vueuse/core'
 
 export const useUserStore = defineStore('user', () => {
   const user = ref({
@@ -116,23 +116,44 @@ export const useUserStore = defineStore('user', () => {
     user.value.preferences = response.data.data
   }
 
-  // The save waits, because toggling and resizing change the display many times in a row.
-  const setListDisplay = (display) => {
-    // The whole display is saved, so a change before the saved one arrives would replace it with defaults.
+  // Only the changed settings are sent, so this tab never replaces what another tab saved.
+  let unsavedDisplay = {}
+  const updateListDisplay = (changes) => {
+    // A card edited before the saved one arrives would replace it.
     if (!userID.value) return
-    user.value.preferences = { ...user.value.preferences, conversation_list: display }
-    saveListDisplay()
+    user.value.preferences = {
+      ...user.value.preferences,
+      conversation_list: { ...listDisplay.value, ...changes }
+    }
+    unsavedDisplay = { ...unsavedDisplay, ...changes }
+    saveListDisplaySoon()
   }
-  const saveListDisplay = useDebounceFn(async () => {
+  const sendListDisplay = async () => {
+    if (!Object.keys(unsavedDisplay).length) return
+    const changes = unsavedDisplay
+    unsavedDisplay = {}
     try {
-      await api.updateCurrentUserPreferences({ conversation_list: listDisplay.value })
+      await api.updateCurrentUserPreferences({ conversation_list: changes })
     } catch (error) {
+      // The next change sends these again.
+      unsavedDisplay = { ...changes, ...unsavedDisplay }
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
         description: handleHTTPError(error).message
       })
     }
-  }, 500)
+  }
+  // One save runs at a time, so an older one never lands after a newer one.
+  let saving = Promise.resolve()
+  const saveListDisplay = () => {
+    saving = saving.then(sendListDisplay)
+  }
+  // The save waits, because toggling and resizing change the display many times in a row.
+  const saveListDisplaySoon = useDebounceFn(saveListDisplay, 500)
+  useEventListener(document, 'visibilitychange', () => {
+    // A closing page cannot wait for the save before this one.
+    if (document.visibilityState === 'hidden') saving = Promise.all([saving, sendListDisplay()])
+  })
 
   const hasAdminRole = computed(() => {
     return hasRole('Admin')
@@ -166,7 +187,7 @@ export const useUserStore = defineStore('user', () => {
     setAvatar,
     updateUserAvailability,
     updatePreferences,
-    setListDisplay,
+    updateListDisplay,
     can
   }
 })

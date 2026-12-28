@@ -11,7 +11,7 @@ import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import { permissions as perms } from '@main/constants/permissions'
 import { CONVERSATION_DEFAULT_STATUSES, MACRO_CONTEXT } from '@main/constants/conversation'
 import { useConversationListDisplay } from '@main/features/conversation/list/useConversationListDisplay'
-import { focusConversation, focusedConversationUUID } from '@main/features/conversation/list/conversationFocus'
+import { focusConversation, focusConversationRow, focusedConversationUUID } from '@main/features/conversation/list/conversationFocus'
 import { MACROS_COMMAND, useCommandPalette } from './useCommandPalette'
 import { SNOOZE_COMMAND } from './providers/useConversationCommands'
 import { isConversationListRoute } from './providers/useListCommands'
@@ -58,6 +58,8 @@ export function useGlobalShortcuts() {
     if (index === -1) return false
     const next = list[index + step]
     if (!next) return false
+    // Focus left on another row would send Alt+X to that row.
+    if (focusedConversationUUID()) focusConversationRow(next.uuid)
     // Keep Option+J and Option+K available when stepping through several conversations.
     router.push({
       name: route.name,
@@ -87,7 +89,7 @@ export function useGlobalShortcuts() {
   }
 
   const toggleSelectCurrent = () => {
-    const uuid = conversationStore.isConversationOpen ? conversationStore.current.uuid : focusedConversationUUID()
+    const uuid = focusedConversationUUID() || (conversationStore.isConversationOpen && conversationStore.current.uuid)
     if (!uuid || !canBulkAct.value) return false
     conversationStore.toggleSelect(uuid, false)
     return true

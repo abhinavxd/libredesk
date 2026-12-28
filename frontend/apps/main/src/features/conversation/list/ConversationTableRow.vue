@@ -5,6 +5,7 @@
         class="group/row cursor-pointer transition-none has-[a:focus-visible]:bg-accent can-hover:hover:bg-accent"
         :class="{ 'bg-accent': isOpen, 'bg-muted': isSelected && !isOpen }"
         :aria-selected="canBulkAct ? isSelected : undefined"
+        :data-conversation-uuid="conversation.uuid"
         @click="openConversation"
       >
         <TableCell

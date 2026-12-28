@@ -47,7 +47,7 @@
         @collapse="onSidebarCollapse"
         @expand="onSidebarExpand"
       >
-        <ConversationSideBar />
+        <ConversationSideBar v-if="conversationStore.current.uuid" />
       </ResizablePanel>
     </ResizablePanelGroup>
 
@@ -62,7 +62,7 @@
         :aria-describedby="undefined"
       >
         <SheetTitle class="sr-only">{{ $t('globals.terms.contact') }}</SheetTitle>
-        <ConversationSideBar />
+        <ConversationSideBar v-if="conversationStore.current.uuid" />
       </SheetContent>
     </Sheet>
   </div>

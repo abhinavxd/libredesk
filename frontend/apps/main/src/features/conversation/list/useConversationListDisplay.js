@@ -28,12 +28,10 @@ export function useConversationListDisplay() {
   const attributeStore = useCustomAttributeStore()
 
   const saved = computed(() => userStore.listDisplay)
-  const update = (changes) => userStore.setListDisplay({ ...saved.value, ...changes })
+  const update = userStore.updateListDisplay
+  const defaultColumns = () => DEFAULT_COLUMNS.map((key) => ({ key }))
   // Resets the table and keeps how cards look.
-  const reset = () => {
-    const { layout, card_style, card } = saved.value
-    userStore.setListDisplay({ layout, card_style, card })
-  }
+  const reset = () => update({ compact: false, open_chat: 'beside', columns: defaultColumns() })
 
   const layout = computed(() => saved.value.layout || 'cards')
   const isTable = computed(() => layout.value === 'table' && !isMobile.value)
@@ -55,8 +53,8 @@ export function useConversationListDisplay() {
 
   const cardStyle = computed(() => saved.value.card_style || 'default')
   const hasCustomCard = computed(() => Boolean(saved.value.card))
-  const card = computed(() =>
-    cardStyle.value === CUSTOM_CARD ? saved.value.card : CARD_TEMPLATES[cardStyle.value]
+  const card = computed(
+    () => CARD_TEMPLATES[cardStyle.value] || saved.value.card || CARD_TEMPLATES.default
   )
   // Any change goes to the agent's own card, so the templates always stay as they are.
   const updateCard = (changes) =>
@@ -95,9 +93,7 @@ export function useConversationListDisplay() {
   const moveCardField = (place, key, step) =>
     setCardFieldOrder(place, moved(cardFields(place).map((field) => field.key), key, step))
 
-  const savedColumns = computed(
-    () => saved.value.columns || DEFAULT_COLUMNS.map((key) => ({ key }))
-  )
+  const savedColumns = computed(() => saved.value.columns || defaultColumns())
   // A column whose attribute was deleted has no field, so it is skipped here and stays saved.
   const columns = computed(() =>
     savedColumns.value.flatMap((column) => {

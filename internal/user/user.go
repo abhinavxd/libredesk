@@ -864,15 +864,12 @@ func (u *Manager) sendContactDeletedWebhook(contact models.User, mergedIntoID in
 	})
 }
 
-// validListDisplay accepts known layouts and unique columns, empty values mean the default.
+// validListDisplay accepts known layouts and unique columns, empty values keep the saved setting.
 func validListDisplay(d models.ConversationListDisplay) bool {
 	if !slices.Contains([]string{"", "cards", "table"}, d.Layout) {
 		return false
 	}
 	if !slices.Contains([]string{"", "default", "compact", "simple", "details_below", "custom"}, d.CardStyle) {
-		return false
-	}
-	if d.CardStyle == "custom" && d.Card == nil {
 		return false
 	}
 	if d.Card != nil && !validListCard(*d.Card) {

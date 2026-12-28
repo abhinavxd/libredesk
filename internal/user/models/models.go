@@ -112,7 +112,7 @@ type Preferences struct {
 	ConversationList ConversationListDisplay `json:"conversation_list,omitzero"`
 }
 
-// PreferencesUpdate holds the preferences to change, nil fields keep their saved value.
+// PreferencesUpdate holds the preferences to change, fields left out keep their saved value.
 type PreferencesUpdate struct {
 	UndoSendSeconds  *int                     `json:"undo_send_seconds,omitempty"`
 	ConversationList *ConversationListDisplay `json:"conversation_list,omitempty"`
@@ -124,7 +124,7 @@ type ConversationListDisplay struct {
 	// Card is the agent's own card, shown when CardStyle is custom and kept while a template is picked.
 	Card     *ListCard    `json:"card,omitempty"`
 	OpenChat string       `json:"open_chat,omitempty"`
-	Compact  bool         `json:"compact,omitempty"`
+	Compact  *bool        `json:"compact,omitempty"`
 	Columns  []ListColumn `json:"columns,omitzero"`
 }
 

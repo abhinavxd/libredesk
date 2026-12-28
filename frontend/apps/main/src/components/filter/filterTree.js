@@ -112,7 +112,9 @@ export const failsFilters = (filters, values) => {
   return node.logic?.trim().toUpperCase() === LOGIC.OR ? rules.length > 0 && rules.every(fails) : rules.some(fails)
 }
 
-const isStatusRule = (leaf) => leaf.model === 'conversations' && leaf.field === 'status_id'
+const isStatusID = (leaf) => leaf.model === 'conversations' && leaf.field === 'status_id'
+// Views created through the API can also filter by the status name.
+const isStatusRule = (leaf) => isStatusID(leaf) || leaf.model === 'conversation_statuses'
 
 const requiredLeaves = (node) => {
   if (!isGroupNode(node)) return [node]
@@ -126,7 +128,7 @@ export const savedStatusID = (filters) => {
   if (!isGroupNode(root)) return null
   const rules = collectLeaves(root).filter(isStatusRule)
   if (!rules.length) return ''
-  const isOneStatus = rules.length === 1 && rules[0].operator === OPERATOR.EQUALS && requiredLeaves(root).includes(rules[0])
+  const isOneStatus = rules.length === 1 && isStatusID(rules[0]) && rules[0].operator === OPERATOR.EQUALS && requiredLeaves(root).includes(rules[0])
   return isOneStatus ? String(rules[0].value) : null
 }
 
