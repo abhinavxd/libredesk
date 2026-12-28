@@ -135,7 +135,6 @@ const identities = computed(() =>
   })
 )
 
-// The first line holds what an agent uses to reach the contact. The second holds record details.
 const reachFacts = computed(() =>
   [
     { icon: MailIcon, label: t('globals.terms.email'), text: props.contact.email },

@@ -187,7 +187,7 @@ func handleUpdateContact(r *fastglue.Request) error {
 	return r.SendEnvelope(contact)
 }
 
-// handleUpdateContactAvatar replaces a contact's avatar and leaves their other fields alone.
+// handleUpdateContactAvatar replaces a contact's avatar.
 func handleUpdateContactAvatar(r *fastglue.Request) error {
 	var (
 		app   = r.Context.(*App)
@@ -217,7 +217,7 @@ func handleUpdateContactAvatar(r *fastglue.Request) error {
 	return r.SendEnvelope(true)
 }
 
-// handleDeleteContactAvatar removes a contact's avatar and leaves their other fields alone.
+// handleDeleteContactAvatar removes a contact's avatar.
 func handleDeleteContactAvatar(r *fastglue.Request) error {
 	var (
 		app   = r.Context.(*App)

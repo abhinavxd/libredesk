@@ -311,7 +311,6 @@ type PreviousConversationContact struct {
 	AvatarURL null.String `db:"avatar_url" json:"avatar_url"`
 }
 
-// ContactConversation is a row in the conversation list on the contact page.
 type ContactConversation struct {
 	UUID              string                      `db:"uuid" json:"uuid"`
 	CreatedAt         time.Time                   `db:"created_at" json:"created_at"`
