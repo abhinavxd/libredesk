@@ -16,19 +16,14 @@
       >
         <div class="flex items-start gap-2">
           <!-- Without a picture the checkbox shows only while selecting. -->
-          <div v-if="hasPicture || showCheckbox" class="relative flex-shrink-0" :class="hasPicture ? 'w-10 h-10' : 'w-5 h-5'">
+          <div v-if="card.picture || showCheckbox" class="relative flex-shrink-0" :class="card.picture ? 'w-10 h-10' : 'w-5 h-5'">
             <div
-              v-if="hasPicture"
+              v-if="card.picture"
               class="transition-opacity"
               :class="avatarOpacityClass"
               :aria-hidden="showCheckbox"
             >
-              <Avatar v-if="card.picture === 'channel'" class="w-10 h-10 rounded-full">
-                <AvatarFallback>
-                  <component :is="channelIcon" class="size-4" role="img" :aria-label="conversation.inbox_name" />
-                </AvatarFallback>
-              </Avatar>
-              <Avatar v-else class="w-10 h-10 rounded-full">
+              <Avatar class="w-10 h-10 rounded-full">
                 <AvatarImage
                   :src="conversation.contact.avatar_url || ''"
                   class="object-cover"
@@ -57,20 +52,30 @@
             <!-- Name + Subject group -->
             <div class="space-y-0.5">
               <!-- Contact name + channel + time -->
-              <div class="flex items-baseline justify-between gap-2">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <h3
-                      class="ui-subheading min-w-24 shrink-[999] truncate"
-                      :class="isUnread ? 'font-semibold' : 'font-medium'"
-                    >
-                      {{ contactFullName }}
-                    </h3>
-                  </TooltipTrigger>
-                  <TooltipContent>{{ contactFullName }}</TooltipContent>
-                </Tooltip>
+              <div class="flex items-center justify-between gap-2 [container-type:inline-size]">
+                <!-- A subject with no room beside the name wraps to a second line, which stays hidden. -->
+                <div class="flex h-5 min-w-12 flex-1 flex-wrap items-center gap-x-2 overflow-hidden">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <h3
+                        class="ui-subheading max-w-full truncate"
+                        :class="isUnread ? 'font-semibold' : 'font-medium'"
+                      >
+                        {{ contactFullName }}
+                      </h3>
+                    </TooltipTrigger>
+                    <TooltipContent>{{ contactFullName }}</TooltipContent>
+                  </Tooltip>
+                  <p v-if="card.compact && conversation.subject" class="min-w-16 flex-1 truncate text-xs leading-5 text-foreground">
+                    {{ conversation.subject }}
+                  </p>
+                </div>
+                <!-- A narrow list hides the status and cuts the name, so the SLA and priority always show. -->
                 <div class="flex min-w-0 items-center gap-1">
-                  <ConversationCardDetails place="top" :conversation="conversation" :fields="top" :shows-status="showsStatus" />
+                  <Badge v-if="showsStatus && conversation.status !== CONVERSATION_DEFAULT_STATUSES.OPEN" variant="secondary" class="min-w-0 px-1.5 py-0 font-normal [@container(max-width:12rem)]:hidden">
+                    <span class="truncate">{{ conversation.status }}</span>
+                  </Badge>
+                  <ConversationCardDetails :conversation="conversation" :card="card" />
                   <Tooltip v-if="conversation.last_message_at">
                     <TooltipTrigger as-child>
                       <span class="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
@@ -86,8 +91,8 @@
 
               <!-- Subject -->
               <p
-                v-if="conversation.subject && !card.hide_subject"
-                class="text-xs text-muted-foreground truncate"
+                v-if="conversation.subject && card.subject"
+                class="text-xs text-foreground truncate"
               >
                 {{ conversation.subject }}
               </p>
@@ -107,8 +112,8 @@
               >
                 <Tooltip v-if="ownerShown">
                   <TooltipTrigger as-child>
-                    <span class="flex size-5 shrink-0 items-center justify-center text-muted-foreground" role="img" :aria-label="ownerLabel">
-                      <Avatar v-if="assignedAgent || assignedTeam" :shape="assignedAgent ? 'circle' : 'square'" class="size-5 text-[9px]">
+                    <span class="-my-0.5 flex size-6 shrink-0 items-center justify-center text-muted-foreground" role="img" :aria-label="ownerLabel">
+                      <Avatar v-if="assignedAgent || assignedTeam" :shape="assignedAgent ? 'circle' : 'square'" class="size-6 text-xs">
                         <AvatarImage v-if="assignedAgent" :src="assignedAgent.avatar_url || ''" class="object-cover" />
                         <AvatarFallback>{{ ownerInitials }}</AvatarFallback>
                       </Avatar>
@@ -126,7 +131,12 @@
               </div>
             </div>
 
-            <ConversationCardDetails place="bottom" :conversation="conversation" :fields="bottom" :shows-status="showsStatus" />
+            <div v-if="card.tags && conversation.tags?.length" class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" :title="conversation.tags.join(', ')">
+              <Badge v-for="tag in conversation.tags.slice(0, MAX_TAGS)" :key="tag" variant="outline" class="min-w-0 bg-background px-1.5 py-0 font-normal">
+                <span class="truncate">{{ tag }}</span>
+              </Badge>
+              <span v-if="conversation.tags.length > MAX_TAGS" class="shrink-0 tabular-nums">+{{ conversation.tags.length - MAX_TAGS }}</span>
+            </div>
           </div>
         </div>
       </router-link>
@@ -136,6 +146,7 @@
 </template>
 
 <script setup>
+const MAX_TAGS = 3
 const INDICATOR_GROUP_CLASS = 'flex shrink-0 items-center gap-1'
 
 import { computed, toRef } from 'vue'
@@ -146,6 +157,8 @@ import { ContextMenu, ContextMenuTrigger } from '@shared-ui/components/ui/contex
 import ConversationCardDetails from '@main/features/conversation/list/ConversationCardDetails.vue'
 import ConversationPreview from '@main/features/conversation/list/ConversationPreview.vue'
 import ConversationRowMenu from '@main/features/conversation/list/ConversationRowMenu.vue'
+import { CONVERSATION_DEFAULT_STATUSES } from '@main/constants/conversation'
+import { Badge } from '@shared-ui/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { useConversationStore } from '@main/stores/conversation'
@@ -159,17 +172,13 @@ const { t } = useI18n()
 
 const props = defineProps({
   conversation: { type: Object, required: true },
-  // One of the CARD_TEMPLATES, or the agent's own card in the same shape.
+  // From useConversationListDisplay.
   card: { type: Object, required: true },
-  // The field objects for the keys in card.top and card.bottom.
-  top: { type: Array, required: true },
-  bottom: { type: Array, required: true },
   showsStatus: { type: Boolean, default: false }
 })
 
 const {
   contactName: contactFullName,
-  channelIcon,
   conversationRoute,
   isOpen: isCurrent,
   relativeTime,
@@ -180,8 +189,6 @@ const {
   agentInitials,
   isUnread
 } = useConversationRow(toRef(props, 'conversation'))
-
-const hasPicture = computed(() => props.card.picture !== 'none')
 
 const ownerLabel = computed(() => agentName.value || teamName.value)
 const ownerInitials = computed(() => {
@@ -194,7 +201,7 @@ const ownerInitials = computed(() => {
 
 const ownerShown = computed(
   () =>
-    !props.card.hide_assignee &&
+    props.card.assignee &&
     Boolean(assignedAgent.value || props.conversation.assigned_team_id)
 )
 

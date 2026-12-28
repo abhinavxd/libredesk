@@ -11,9 +11,13 @@ import { useTeamStore } from '@main/stores/team'
 import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
 
 const PREVIEW_LENGTH = 240
+// Marketing emails pad their first line with invisible characters, which show as a long blank gap.
+const INVISIBLE_PADDING = /\s[\u034F\s\u00AD\u200B-\u200D\uFEFF]+/g
 
-const truncate = (text) =>
-  text.length > PREVIEW_LENGTH ? text.slice(0, PREVIEW_LENGTH) + '...' : text
+const truncate = (text) => {
+  const preview = text.replace(INVISIBLE_PADDING, ' ').trim()
+  return preview.length > PREVIEW_LENGTH ? preview.slice(0, PREVIEW_LENGTH) + '...' : preview
+}
 
 export function useConversationRow(conversation) {
   const { t } = useI18n()
@@ -114,7 +118,11 @@ export function useConversationRow(conversation) {
     if (/<img\b/i.test(draft.content || '')) return t('globals.terms.image', 1)
     return ''
   })
-  const lastMessage = computed(() => truncate(conversation.value.last_message || ''))
+  // `last_message` also changes on notes and activity such as an assignment, which would hide what the contact wrote.
+  const lastMessage = computed(() =>
+    truncate(conversation.value.last_interaction ?? conversation.value.last_message ?? '')
+  )
+  const isAgentReply = computed(() => conversation.value.last_interaction_sender === 'agent')
 
   const isUnread = computed(() => conversation.value.unread_message_count > 0)
   const unreadLabel = computed(() =>
@@ -154,6 +162,7 @@ export function useConversationRow(conversation) {
     hasDraft,
     draftPreview,
     lastMessage,
+    isAgentReply,
     isUnread,
     unreadLabel,
     snoozedUntil,

@@ -1,6 +1,6 @@
 <template>
   <div class="flex items-start gap-2 px-3 border-b border-border" :class="card.compact ? 'py-1.5' : 'py-2.5'">
-    <div v-if="card.picture !== 'none'" class="relative flex-shrink-0 w-10 h-10">
+    <div v-if="card.picture" class="relative flex-shrink-0 w-10 h-10">
       <div class="skel-bar h-10 w-10 rounded-full" />
       <span class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-background border border-border flex items-center justify-center">
         <span class="skel-bar w-2 h-2 rounded-full" />
@@ -11,19 +11,19 @@
       <div class="flex items-baseline justify-between gap-2">
         <div class="flex items-baseline gap-1.5 min-w-0">
           <div class="skel-bar h-3.5 rounded-sm" :style="{ width: nameW }" />
-          <div v-if="card.top.length" class="skel-bar h-3 rounded-sm" :style="{ width: inboxW }" />
+          <div class="skel-bar h-3 rounded-sm" :style="{ width: inboxW }" />
         </div>
         <div class="skel-bar h-3 w-9 rounded-sm flex-shrink-0" />
       </div>
 
-      <div v-if="hasSubject && !card.hide_subject" class="skel-bar h-3 rounded-sm" :style="{ width: subjectW }" />
+      <div v-if="hasSubject && card.subject" class="skel-bar h-3 rounded-sm" :style="{ width: subjectW }" />
 
       <div class="flex items-center justify-between gap-2 pt-0.5">
         <div class="skel-bar h-3 rounded-sm flex-1" :style="{ maxWidth: previewW }" />
         <div v-if="hasUnread" class="skel-bar h-5 w-5 rounded-full flex-shrink-0" />
       </div>
 
-      <div v-if="card.bottom.length" class="skel-bar h-3 rounded-sm" :style="{ width: nameW }" />
+      <div v-if="card.tags" class="skel-bar h-3 rounded-sm" :style="{ width: nameW }" />
     </div>
   </div>
 </template>

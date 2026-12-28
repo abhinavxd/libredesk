@@ -1061,14 +1061,6 @@ export const useConversationStore = defineStore('conversation', () => {
     throttledFetchFirstPage()
   }
 
-  function updateConversationLastMessage (uuid, message) {
-    const conv = conversations.data?.find(c => c.uuid === uuid)
-    if (!conv) return
-    conv.last_message = message.text_content || message.content || getMediaPreview(message.attachments)
-    conv.last_message_at = message.created_at
-    conv.last_message_sender = message.sender_type
-  }
-
   async function updateConversationMessage (message) {
     if (conversation.data?.uuid !== message.conversation_uuid) {
       // Lazy invalidation: refresh the cache when the user next opens this convo, not on every WS event.
@@ -1113,7 +1105,6 @@ export const useConversationStore = defineStore('conversation', () => {
 
       const fetchedMessage = await fetchMessage(message.conversation_uuid, message.uuid)
       if (fetchedMessage) {
-        updateConversationLastMessage(message.conversation_uuid, fetchedMessage)
         setTimeout(() => {
           emitter.emit(EMITTER_EVENTS.NEW_MESSAGE, {
             conversation_uuid: message.conversation_uuid,
@@ -1499,7 +1490,6 @@ export const useConversationStore = defineStore('conversation', () => {
     updateStatus,
     refreshConversationList,
     resetConversations,
-    updateConversationLastMessage,
     fetchFirstPageConversations,
     fetchStatuses,
     fetchPriorities,

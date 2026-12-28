@@ -869,15 +869,12 @@ func (u *Manager) sendContactDeletedWebhook(contact models.User, mergedIntoID in
 	})
 }
 
-// validListDisplay accepts known layouts and unique columns, empty values keep the saved setting.
+// validListDisplay accepts known layouts, known card styles and unique columns, empty values keep the saved setting.
 func validListDisplay(d models.ConversationListDisplay) bool {
 	if !slices.Contains([]string{"", "cards", "table"}, d.Layout) {
 		return false
 	}
-	if !slices.Contains([]string{"", "default", "compact", "simple", "details_below", "custom"}, d.CardStyle) {
-		return false
-	}
-	if d.Card != nil && !validListCard(*d.Card) {
+	if !slices.Contains([]string{"", "default", "compact", "detailed"}, d.CardStyle) {
 		return false
 	}
 	if !slices.Contains([]string{"", "beside", "full"}, d.OpenChat) {
@@ -897,21 +894,4 @@ func validListDisplay(d models.ConversationListDisplay) bool {
 		seen[column.Key] = true
 	}
 	return true
-}
-
-// validListCard accepts a known picture and fields that appear once on the card.
-func validListCard(card models.ListCard) bool {
-	if !slices.Contains([]string{"photo", "channel", "none"}, card.Picture) {
-		return false
-	}
-	// The frontend reads both lists without checking for null.
-	if card.Top == nil || card.Bottom == nil {
-		return false
-	}
-	keys := slices.Concat(card.Top, card.Bottom)
-	if len(keys) > maxListColumns || slices.Contains(keys, "") {
-		return false
-	}
-	slices.Sort(keys)
-	return len(slices.Compact(keys)) == len(card.Top)+len(card.Bottom)
 }

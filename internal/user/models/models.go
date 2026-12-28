@@ -121,21 +121,10 @@ type PreferencesUpdate struct {
 type ConversationListDisplay struct {
 	Layout    string `json:"layout,omitempty"`
 	CardStyle string `json:"card_style,omitempty"`
-	// Card is the agent's own card, shown when CardStyle is custom and kept while a template is picked.
-	Card     *ListCard    `json:"card,omitempty"`
-	OpenChat string       `json:"open_chat,omitempty"`
-	Compact  *bool        `json:"compact,omitempty"`
-	Columns  []ListColumn `json:"columns,omitzero"`
-}
-
-type ListCard struct {
-	// Top fields show next to the contact name, and Bottom fields under the message.
-	Top          []string `json:"top"`
-	Bottom       []string `json:"bottom"`
-	Compact      bool     `json:"compact"`
-	HideSubject  bool     `json:"hide_subject"`
-	Picture      string   `json:"picture"`
-	HideAssignee bool     `json:"hide_assignee"`
+	OpenChat  string `json:"open_chat,omitempty"`
+	// Compact is for the table, cards have a compact style.
+	Compact *bool        `json:"compact,omitempty"`
+	Columns []ListColumn `json:"columns,omitzero"`
 }
 
 type ListColumn struct {

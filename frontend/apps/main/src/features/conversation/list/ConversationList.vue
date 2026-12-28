@@ -1,10 +1,9 @@
 <template>
-  <div class="flex h-full min-h-0 flex-col">
+  <div class="relative flex h-full min-h-0 flex-col">
     <!-- Header -->
     <div class="flex h-14 shrink-0 items-center gap-3 border-b border-border px-3">
       <SidebarTrigger class="cursor-pointer" />
       <h1 class="ui-heading min-w-0 truncate" :title="title">{{ title }}</h1>
-      <ConversationListDisplayMenu :display="display" class="ml-auto" />
     </div>
 
     <!-- Bulk Action Toolbar (when items selected) -->
@@ -39,7 +38,7 @@
       </div>
 
       <!-- Sort dropdown-menu -->
-      <DropdownMenu>
+      <DropdownMenu v-if="!headerShowsSort">
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="sm" :class="FILTER_TRIGGER_CLASS">
             <span class="truncate" :title="conversationStore.getListSortField">{{
@@ -75,7 +74,7 @@
     </div>
 
     <!-- Content -->
-    <div class="min-h-0 flex-1 overscroll-contain" :class="isTable ? 'overflow-auto' : 'overflow-y-auto'" @keydown.down.exact="moveFocus($event, 1)" @keydown.up.exact="moveFocus($event, -1)">
+    <div class="min-h-0 flex-1 scroll-pb-16 overscroll-contain" :class="isTable ? 'overflow-auto' : 'overflow-y-auto'" @keydown.down.exact="moveFocus($event, 1)" @keydown.up.exact="moveFocus($event, -1)">
       <EmptyList
         v-if="showEmpty"
         key="empty"
@@ -116,8 +115,6 @@
           :key="conversation.uuid"
           :conversation="conversation"
           :card="display.card.value"
-          :top="topFields"
-          :bottom="bottomFields"
           :shows-status="mixesStatuses"
           class="transition-colors duration-200"
         />
@@ -130,7 +127,7 @@
       <!-- Load More -->
       <div
         v-if="!hasErrored && (conversationStore.conversations.hasMore || hasConversations)"
-        class="sticky left-0 flex justify-center items-center p-5"
+        class="sticky left-0 flex justify-center items-center px-5 pb-16 pt-5"
       >
         <Button
           v-if="conversationStore.conversations.hasMore"
@@ -161,6 +158,8 @@
         </p>
       </div>
     </div>
+
+    <ConversationListDisplayMenu :display="display" />
   </div>
 </template>
 
@@ -199,9 +198,17 @@ const { canBulkAct } = useBulkActionPermissions()
 const route = useRoute()
 const { t } = useI18n()
 const display = useConversationListDisplay()
-const topFields = computed(() => display.cardFields('top'))
-const bottomFields = computed(() => display.cardFields('bottom'))
 const { isTable } = display
+// The table header shows the current sort, unless its column is hidden or there is no table.
+const headerShowsSort = computed(
+  () =>
+    isTable.value &&
+    !hasErrored.value &&
+    !showEmpty.value &&
+    display.columns.value.some((column) =>
+      [column.asc, column.desc].includes(conversationStore.conversations.sortField)
+    )
+)
 const { canPickStatus, statusOptions, statusLabel, mixesStatuses, pickStatus } = useListStatus()
 
 useCustomAttributeStore().fetchCustomAttributes()

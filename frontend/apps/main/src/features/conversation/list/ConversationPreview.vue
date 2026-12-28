@@ -6,7 +6,7 @@
   </template>
   <template v-else>
     <Reply
-      v-if="conversation.last_message_sender === 'agent'"
+      v-if="isAgentReply"
       class="size-3 text-success inline-block align-[-2px] mr-0.5"
       :size="12"
       :stroke-width="2"
@@ -25,7 +25,7 @@ const props = defineProps({
   isCurrent: { type: Boolean, default: false }
 })
 
-const { isTyping, hasDraft, draftPreview, lastMessage } = useConversationRow(
+const { isTyping, hasDraft, draftPreview, lastMessage, isAgentReply } = useConversationRow(
   toRef(props, 'conversation')
 )
 </script>

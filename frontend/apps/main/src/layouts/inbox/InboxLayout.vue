@@ -91,15 +91,19 @@ const panelSizes = useStorage('inboxPanelSizes', [25, 75])
 const tablePanelSizes = useStorage('inboxTableSizes', [50, 50])
 const listSize = computed(() => (isTable.value ? tablePanelSizes.value[0] : panelSizes.value[0]))
 
+let isSwitchingLayout = false
 const onLayoutChange = (sizes) => {
-  if (sizes.length !== 2) return
+  if (sizes.length !== 2 || isSwitchingLayout) return
   if (isTable.value) tablePanelSizes.value = sizes
   else panelSizes.value = sizes
 }
 
-// Runs before the panel's new size limits apply, so the size is read first and set after them.
+// The new size limits resize the panel on their own first, and saving that would replace the agent's width.
 watch(isTable, () => {
-  const size = listSize.value
-  requestAnimationFrame(() => listPanelRef.value?.resize(size))
+  isSwitchingLayout = true
+  requestAnimationFrame(() => {
+    isSwitchingLayout = false
+    listPanelRef.value?.resize(listSize.value)
+  })
 })
 </script>

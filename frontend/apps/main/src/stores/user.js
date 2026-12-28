@@ -119,7 +119,7 @@ export const useUserStore = defineStore('user', () => {
   // Only the changed settings are sent, so this tab never replaces what another tab saved.
   let unsavedDisplay = {}
   const updateListDisplay = (changes) => {
-    // A card edited before the saved one arrives would replace it.
+    // Columns changed before the saved ones arrive would replace them.
     if (!userID.value) return
     user.value.preferences = {
       ...user.value.preferences,
@@ -133,7 +133,7 @@ export const useUserStore = defineStore('user', () => {
     const changes = unsavedDisplay
     unsavedDisplay = {}
     try {
-      await api.updateCurrentUserPreferences({ conversation_list: changes })
+      await api.updateCurrentUserPreferences({ conversation_list: changes }, { keepalive: true })
     } catch (error) {
       // The next change sends these again.
       unsavedDisplay = { ...changes, ...unsavedDisplay }

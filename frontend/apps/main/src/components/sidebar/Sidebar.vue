@@ -31,11 +31,12 @@ import { useAppSettingsStore } from '@main/stores/appSettings'
 import {
   ChevronRight,
   EllipsisVertical,
-  User,
   Search,
   Plus,
-  UserRoundX,
+  PenLine,
+  CircleDashed,
   Inbox,
+  Layers,
   AtSign
 } from 'lucide-vue-next'
 
@@ -92,6 +93,11 @@ const sidebarProviderRef = ref(null)
 
 // An open mobile drawer treats taps on the view form as outside clicks and closes it.
 const closeMobileSidebar = () => sidebarProviderRef.value?.setOpenMobile(false)
+
+const createConversation = () => {
+  closeMobileSidebar()
+  emit('createConversation')
+}
 
 const openCreateViewDialog = () => {
   closeMobileSidebar()
@@ -325,32 +331,29 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
     <!-- Inbox sidebar -->
     <template v-if="route.path && isInboxRoute(route.path)">
       <Sidebar collapsible="offcanvas" class="sidebar-secondary">
-        <SidebarSectionHeader :title="t('globals.terms.inbox')">
-          <template #actions>
-            <Button variant="ghost" size="icon" as-child class="size-8 text-muted-foreground">
-              <router-link :to="{ name: 'search' }" :aria-label="t('globals.terms.search')">
-                <Search size="18" stroke-width="2.5" aria-hidden="true" />
-              </router-link>
-            </Button>
-          </template>
-        </SidebarSectionHeader>
+        <SidebarSectionHeader :title="t('globals.terms.inbox')" />
 
         <SidebarContent>
           <MobileDrawerNav />
           <SidebarGroup>
+            <div class="mb-2 flex gap-2">
+              <Button type="button" variant="outline" class="min-w-0 flex-1 justify-start px-2 max-lg:h-11" @click="createConversation">
+                <PenLine aria-hidden="true" />
+                <span class="truncate">{{ t('conversation.newConversation') }}</span>
+              </Button>
+              <Button variant="outline" size="icon" as-child class="shrink-0 max-lg:size-11">
+                <router-link :to="{ name: 'search' }" :aria-label="t('globals.terms.search')" :title="t('globals.terms.search')">
+                  <Search aria-hidden="true" />
+                </router-link>
+              </Button>
+            </div>
             <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton @click="emit('createConversation')">
-                  <Plus />
-                  <span>{{ t('conversation.newConversation') }}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton
                   :isActive="isActiveParent('/inboxes/assigned')"
                   @click="navigateToInbox('assigned')"
                 >
-                  <User />
+                  <Inbox />
                   <span class="flex-1 truncate">{{ t('globals.terms.myInbox') }}</span>
                   <SidebarCountBadge
                     :count="conversationStore.sidebarCounts.assigned"
@@ -390,7 +393,7 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
                   :isActive="isActiveParent('/inboxes/unassigned')"
                   @click="navigateToInbox('unassigned')"
                 >
-                  <UserRoundX />
+                  <CircleDashed />
                   <span class="flex-1 truncate">
                     {{ t('globals.terms.unassigned') }}
                   </span>
@@ -411,7 +414,7 @@ watch([visibility, () => isInboxRoute(route.path)], ([visible, inbox]) => {
                   :isActive="isActiveParent('/inboxes/all')"
                   @click="navigateToInbox('all')"
                 >
-                  <Inbox />
+                  <Layers />
                   <span class="flex-1 truncate">
                     {{ t('globals.messages.all') }}
                   </span>

@@ -4,12 +4,12 @@ import { useI18n } from 'vue-i18n'
 import {
   AtSign,
   BookUser,
+  CircleDashed,
   CircleUser,
   Eye,
   Inbox,
   Layers,
   Search,
-  UserX,
   Users
 } from 'lucide-vue-next'
 import { navIconMap } from '@main/constants/navIcons'
@@ -24,7 +24,7 @@ import { SECTIONS } from '../sections'
 const INBOX_TYPES = [
   { type: 'assigned', labelKey: 'conversation.myInbox', icon: Inbox },
   { type: 'mentioned', labelKey: 'conversation.mentions', icon: AtSign },
-  { type: 'unassigned', labelKey: 'globals.terms.unassigned', icon: UserX },
+  { type: 'unassigned', labelKey: 'globals.terms.unassigned', icon: CircleDashed },
   { type: 'all', labelKey: 'globals.messages.all', icon: Layers }
 ]
 
