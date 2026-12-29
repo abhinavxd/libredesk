@@ -55,6 +55,7 @@ const fetchForCurrentRoute = () => {
 
   // A status picked in a view and All both end here, which restores the status the lists had.
   if (conversationStore.conversations.listType === CONVERSATION_LIST_TYPE.VIEW || !conversationStore.getListStatus) {
+    conversationStore.resetConversations()
     conversationStore.setListStatus(conversationStore.persistedListStatus, false)
   }
   if (type.value) {

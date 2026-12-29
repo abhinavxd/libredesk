@@ -151,8 +151,7 @@ export const useUserStore = defineStore('user', () => {
   // The save waits, because toggling and resizing change the display many times in a row.
   const saveListDisplaySoon = useDebounceFn(saveListDisplay, 500)
   useEventListener(document, 'visibilitychange', () => {
-    // A closing page cannot wait for the save before this one.
-    if (document.visibilityState === 'hidden') saving = Promise.all([saving, sendListDisplay()])
+    if (document.visibilityState === 'hidden') saveListDisplay()
   })
 
   const hasAdminRole = computed(() => {

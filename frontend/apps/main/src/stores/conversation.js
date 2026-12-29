@@ -400,13 +400,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   const conversationsList = computed(() => {
     if (!conversations.data) return []
-    let filteredConversations = conversations.data
-    if (conversations.status !== "") {
-      filteredConversations = filteredConversations.filter(conv => conv.status === conversations.status)
-    }
-    filteredConversations = filteredConversations.filter(belongsToList)
-
-    return [...filteredConversations].sort((a, b) => {
+    return conversations.data.filter(isInCurrentList).sort((a, b) => {
       const field = sortFieldMap[conversations.sortField]?.field
       if (!a[field] && !b[field]) return 0
       if (!a[field]) return 1       // null goes last
@@ -887,9 +881,11 @@ export const useConversationStore = defineStore('conversation', () => {
   // With one page loaded the response is the whole list. With more, a missing row may only rank lower, so just the hidden rows go.
   function dropStaleViewRows (results) {
     const returned = new Set(results.map(c => c.uuid))
-    const isStale = c => conversations.page > 1 ? c.left_view : !returned.has(c.uuid)
-    conversations.data.filter(isStale).forEach(c => selectedUUIDs.value.delete(c.uuid))
-    conversations.data = conversations.data.filter(c => !isStale(c))
+    conversations.data = conversations.data.filter(c => {
+      const keep = conversations.page > 1 ? isInCurrentList(c) : returned.has(c.uuid)
+      if (!keep) selectedUUIDs.value.delete(c.uuid)
+      return keep
+    })
   }
 
   function processConversationListResponse (response) {

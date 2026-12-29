@@ -46,6 +46,12 @@ export function useConversationListDisplay() {
   const layout = computed(() => saved.value.layout || 'cards')
   const isTable = computed(() => layout.value === 'table' && !isMobile.value)
   const opensFullWidth = computed(() => isTable.value && saved.value.open_chat === 'full')
+  const isInbox = computed(() => route.path.startsWith('/inboxes/') && route.name !== 'search')
+  const showsList = computed(() => {
+    if (!isInbox.value) return false
+    if (!route.params.uuid) return true
+    return !isMobile.value && !opensFullWidth.value
+  })
   const compact = computed(() => saved.value.compact === true)
   const cardStyles = Object.keys(CARD_STYLES)
   const cardStyle = computed(() =>
@@ -112,6 +118,8 @@ export function useConversationListDisplay() {
     setLayout,
     isTable,
     opensFullWidth,
+    isInbox,
+    showsList,
     compact,
     cardStyles,
     cardStyle,

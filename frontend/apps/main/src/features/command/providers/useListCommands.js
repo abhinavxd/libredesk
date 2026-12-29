@@ -1,11 +1,10 @@
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ArrowUpDown, CheckSquare, CircleDot, Filter } from 'lucide-vue-next'
 import { useConversationStore } from '@main/stores/conversation'
 import { useBulkActionPermissions } from '@main/composables/useBulkActionPermissions'
 import { useListStatus } from '@main/features/conversation/list/useListStatus'
-import { SECTIONS } from '../sections'
+import { SECTIONS } from '@main/features/command/sections'
 
 const SORT_FIELDS = [
   'oldest',
@@ -17,11 +16,7 @@ const SORT_FIELDS = [
   'priority_first'
 ]
 
-export const isConversationListRoute = (route) =>
-  route.path.startsWith('/inboxes') && route.name !== 'search'
-
-export function useListCommands() {
-  const route = useRoute()
+export function useListCommands(showsList) {
   const { t } = useI18n()
   const conversationStore = useConversationStore()
   const { canBulkAct } = useBulkActionPermissions()
@@ -30,7 +25,7 @@ export function useListCommands() {
   const section = SECTIONS.LIST
 
   return computed(() => {
-    if (!isConversationListRoute(route)) return []
+    if (!showsList.value) return []
     const commands = []
 
     if (canPickStatus.value) {

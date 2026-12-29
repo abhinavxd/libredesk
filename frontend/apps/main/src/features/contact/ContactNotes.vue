@@ -143,7 +143,10 @@
 </template>
 
 <script>
-const notesCache = new Map()
+import { shallowReactive } from 'vue'
+
+// The same contact can reopen in another sidebar while a note is saving.
+const notesCache = shallowReactive(new Map())
 // Unsaved notes by contact ID, because closing the details drawer or switching chats unmounts the editor.
 const noteDrafts = new Map()
 </script>
@@ -190,12 +193,12 @@ const { t } = useI18n()
 const emitter = useEmitter()
 const userStore = useUserStore()
 
-const notes = ref([])
+const notes = computed(() => notesCache.get(props.contactId)?.notes ?? [])
 const isAddingNote = ref(false)
 // A restored note opens without a click, so it must leave the focus in the reply box.
 const isRestored = ref(false)
 const newNote = ref('')
-const isLoading = ref(false)
+const isLoading = computed(() => notesCache.get(props.contactId)?.loading)
 const isSaving = ref(false)
 const canSaveNote = computed(() =>
   !isSaving.value && (hasInlineImage(newNote.value) || getTextFromHTML(newNote.value).length > 0)
@@ -204,34 +207,22 @@ const noteToDelete = ref(null)
 const deleteDialogOpen = ref(false)
 const NOTES_LIMIT = 10
 const showAll = ref(false)
-const latestFetchId = ref(0)
 
-const fetchNotes = async (contactId = props.contactId, { useCache = true } = {}) => {
-  if (!contactId) return
-  const fetchId = ++latestFetchId.value
-
-  if (useCache && notesCache.has(contactId)) {
-    notes.value = notesCache.get(contactId)
-    isLoading.value = false
-    return
-  }
-
+// Only the latest request for this contact can replace its notes.
+const fetchNotes = async (contactId) => {
+  const entry = { notes: notesCache.get(contactId)?.notes ?? [], loading: true }
+  notesCache.set(contactId, entry)
   try {
-    isLoading.value = true
     const { data } = await api.getContactNotes(contactId)
-    if (fetchId !== latestFetchId.value) return
-    notes.value = data.data
-    notesCache.set(contactId, data.data)
+    if (notesCache.get(contactId) !== entry) return
+    notesCache.set(contactId, { notes: data.data, loading: false })
   } catch (error) {
-    if (fetchId !== latestFetchId.value) return
+    if (notesCache.get(contactId) !== entry) return
+    notesCache.set(contactId, { notes: entry.notes, loading: false, failed: true })
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
       description: handleHTTPError(error).message
     })
-  } finally {
-    if (fetchId === latestFetchId.value) {
-      isLoading.value = false
-    }
   }
 }
 
@@ -261,9 +252,8 @@ const addOrUpdateNote = async () => {
   isSaving.value = true
   try {
     await api.createContactNote(targetId, { note: newNote.value })
-    notesCache.delete(targetId)
-    await fetchNotes(props.contactId, { useCache: false })
-    cancelAddNote()
+    await fetchNotes(targetId)
+    if (props.contactId === targetId) cancelAddNote()
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
@@ -297,8 +287,7 @@ const deleteNote = async (noteId) => {
       description: handleHTTPError(error).message
     })
   } finally {
-    notesCache.delete(targetId)
-    await fetchNotes(props.contactId, { useCache: false })
+    await fetchNotes(targetId)
   }
 }
 
@@ -307,21 +296,16 @@ const visibleNotes = computed(() => {
   return notes.value.slice(0, NOTES_LIMIT)
 })
 
-watch(notes, ({ length }) => emit('count', length))
+watch(notes, ({ length }) => emit('count', length), { immediate: true })
 
 const showEmpty = computed(() => notes.value.length === 0 && !isAddingNote.value && !isLoading.value)
 
 watch(() => props.contactId, (newId) => {
-  latestFetchId.value++
   showAll.value = false
   cancelAddNote()
-  if (!newId) {
-    notes.value = []
-    isLoading.value = false
-    return
-  }
-  if (!notesCache.has(newId)) notes.value = []
-  fetchNotes(newId)
+  if (!newId) return
+  const cached = notesCache.get(newId)
+  if (!cached || cached.failed) fetchNotes(newId)
 }, { immediate: true })
 
 if (noteDrafts.has(props.contactId)) {

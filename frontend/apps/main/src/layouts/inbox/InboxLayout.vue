@@ -30,7 +30,7 @@
     <!-- v-show, not v-if: the list keeps its scroll position. -->
     <ConversationList
       v-if="isMobile"
-      v-show="isListRoute"
+      v-show="showsList"
       class="h-full w-full overflow-hidden rounded-xl border border-border bg-background"
     />
 
@@ -68,7 +68,7 @@ defineOptions({ name: 'InboxLayout' })
 const route = useRoute()
 const isMobile = useIsMobile()
 const isSearchRoute = computed(() => route.name === 'search')
-const { isTable, opensFullWidth } = useConversationListDisplay()
+const { isTable, showsList } = useConversationListDisplay()
 const panelGroupRef = ref(null)
 const listPanelRef = ref(null)
 const { width: panelGroupWidth } = useElementSize(panelGroupRef)
@@ -76,15 +76,11 @@ const listMinSize = computed(() =>
   panelGroupWidth.value > 0 ? Math.min(45, (240 / panelGroupWidth.value) * 100) : 20
 )
 
-// Every detail route is its list route's name plus `-conversation`.
-const isListRoute = computed(() => !String(route.name).endsWith('-conversation'))
-
 // The detail panel stays mounted while hidden, because the inbox view inside it loads the list.
 const showsDetail = computed(() => {
-  if (isMobile.value || isTable.value) return !isListRoute.value
+  if (isMobile.value || isTable.value) return Boolean(route.params.uuid)
   return true
 })
-const showsList = computed(() => isListRoute.value || !opensFullWidth.value)
 
 // [conversationList, conversationDetail]
 const panelSizes = useStorage('inboxPanelSizes', [25, 75])

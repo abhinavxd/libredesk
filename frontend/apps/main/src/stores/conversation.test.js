@@ -1158,6 +1158,21 @@ describe('conversations leaving a view', () => {
     expect(store.conversations.total).toBe(59)
   })
 
+  it('drops rows outside the picked status before trimming two full pages', async () => {
+    const store = await openView([condition('status_id', '3')], rows(1, 25), 50)
+    store.setListStatus('Open', /* fetch */ false)
+    respond(rows(26, 50), 50, 2)
+    await store.fetchConversationsList(false, 'view', 0, [], '5', 2)
+    store.selectAll()
+    store.mergeConversationUpdate({ uuid: 'c30', status: 'Resolved' })
+
+    respond(rows(0, 24), 50)
+    await store.fetchFirstPageConversations()
+    expect(listed(store)).toEqual([...rows(0, 29), ...rows(31, 50)].map(c => c.uuid))
+    expect(store.selectedUUIDs.has('c50')).toBe(true)
+    expect(store.conversations.hasMore).toBe(false)
+  })
+
   it('leaves other lists as they are', async () => {
     const store = useConversationStore()
     store.setListStatus('Open', false)

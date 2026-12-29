@@ -5,8 +5,7 @@ import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import api from '@main/api'
 
 const PAGE_SIZE = 10
-// The API returns at most this many rows in one request.
-const MAX_ROWS = 500
+const MAX_PAGE_SIZE = 500
 export const ALL_STATUSES = 'all'
 
 export function useContactConversations(contactId) {
@@ -17,43 +16,81 @@ export function useContactConversations(contactId) {
   const allCount = ref(0)
   const isLoading = ref(false)
   const hasFailed = ref(false)
+  const page = ref(0)
   let latestFetchId = 0
+  let latestCountId = 0
 
-  // Every fetch starts at the newest row, so a conversation that moves up is never skipped.
-  const fetchRows = async (limit, { isReload }) => {
-    const fetchId = ++latestFetchId
-    isLoading.value = true
-    if (isReload) hasFailed.value = false
+  const reportError = (error) => {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  }
+
+  // The tab count covers every status, even if the filter changes while it loads.
+  const refreshCount = async () => {
+    const countId = ++latestCountId
     try {
-      const params = { page: 1, page_size: limit }
-      if (status.value !== ALL_STATUSES) params.status_id = status.value
+      const { data } = await api.getContactConversations(contactId, { page: 1, page_size: 1 })
+      if (countId === latestCountId) allCount.value = data.data.total
+    } catch (error) {
+      if (countId === latestCountId) reportError(error)
+    }
+  }
+
+  const fetchRows = async (nextPage) => {
+    const fetchId = ++latestFetchId
+    const params = { page: nextPage, page_size: PAGE_SIZE }
+    if (status.value !== ALL_STATUSES) params.status_id = status.value
+    isLoading.value = true
+    hasFailed.value = false
+    try {
       const { data } = await api.getContactConversations(contactId, params)
       if (fetchId !== latestFetchId) return
-      conversations.value = data.data.results
-      total.value = data.data.total
-      if (status.value === ALL_STATUSES) allCount.value = data.data.total
+      const { results, total: count } = data.data
+      const previous = nextPage === 1 ? [] : conversations.value
+      const rows = new Map(previous.map(row => [row.uuid, row]))
+      // An overlap means activity moved an unseen conversation into an earlier page.
+      if (nextPage > 1 && (count !== total.value || results.some(row => rows.has(row.uuid)))) {
+        rows.clear()
+        const offset = (nextPage - 1) * PAGE_SIZE
+        const size = Math.min(offset, MAX_PAGE_SIZE)
+        for (let start = 0; start < offset && start < count; start += size) {
+          const earlier = await api.getContactConversations(contactId, {
+            ...params, page: start / size + 1, page_size: size
+          })
+          if (fetchId !== latestFetchId) return
+          for (const row of earlier.data.data.results.slice(0, offset - start)) rows.set(row.uuid, row)
+        }
+      }
+      for (const row of results) rows.set(row.uuid, row)
+      conversations.value = [...rows.values()]
+      page.value = nextPage
+      total.value = count
+      if (status.value === ALL_STATUSES) {
+        latestCountId++
+        allCount.value = count
+      }
     } catch (error) {
       if (fetchId !== latestFetchId) return
-      if (isReload) hasFailed.value = true
-      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-        variant: 'destructive',
-        description: handleHTTPError(error).message
-      })
+      if (nextPage === 1) hasFailed.value = true
+      reportError(error)
     } finally {
       if (fetchId === latestFetchId) isLoading.value = false
     }
   }
 
-  const reload = () => fetchRows(PAGE_SIZE, { isReload: true })
-  const loadMore = () =>
-    fetchRows(Math.min(conversations.value.length + PAGE_SIZE, MAX_ROWS), { isReload: false })
-  const remaining = computed(() =>
-    conversations.value.length < MAX_ROWS ? total.value - conversations.value.length : 0
-  )
+  const reload = () =>
+    status.value === ALL_STATUSES ? fetchRows(1) : Promise.all([fetchRows(1), refreshCount()])
+  const remaining = computed(() => Math.max(0, total.value - page.value * PAGE_SIZE))
+  const loadMore = () => {
+    if (isLoading.value || !remaining.value) return
+    return fetchRows(page.value + 1)
+  }
 
   watch(status, () => {
     conversations.value = []
-    reload()
+    fetchRows(1)
   })
 
   return { conversations, status, allCount, remaining, isLoading, hasFailed, reload, loadMore }

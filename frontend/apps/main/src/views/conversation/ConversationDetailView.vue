@@ -47,7 +47,7 @@
         @collapse="onSidebarCollapse"
         @expand="onSidebarExpand"
       >
-        <ConversationSideBar v-if="conversationStore.current.uuid" />
+        <ConversationSideBar v-if="conversationStore.current.uuid" ref="sidebarRef" />
       </ResizablePanel>
     </ResizablePanelGroup>
 
@@ -62,7 +62,7 @@
         :aria-describedby="undefined"
       >
         <SheetTitle class="sr-only">{{ $t('globals.terms.contact') }}</SheetTitle>
-        <ConversationSideBar v-if="conversationStore.current.uuid" />
+        <ConversationSideBar v-if="conversationStore.current.uuid" ref="sidebarRef" />
       </SheetContent>
     </Sheet>
   </div>
@@ -96,6 +96,7 @@ const useDetailsDrawer = computed(
   () => compactViewport.value || (panelGroupWidth.value > 0 && panelGroupWidth.value < drawerBelow.value)
 )
 const sidebarPanelRef = ref(null)
+const sidebarRef = ref(null)
 const sidebarOpen = useStorage('conversationSidebarOpen', true)
 const sidebarWidth = useStorage('conversationSidebarWidth', 320)
 const resizingSidebar = ref(false)
@@ -127,12 +128,14 @@ const toggleSidebar = () => {
   }
 }
 
-// The sidebar suggests the tags, and a closed drawer has no sidebar to receive the action.
-const openDrawerForTags = async (action) => {
-  if (action !== CONVERSATION_ACTIONS.SUGGEST_TAGS || !useDetailsDrawer.value || sheetSidebarOpen.value) return
-  sheetSidebarOpen.value = true
+// A closed drawer mounts the sidebar only after it opens.
+const showTagSuggestions = async (action) => {
+  if (action !== CONVERSATION_ACTIONS.SUGGEST_TAGS) return
+  const uuid = conversationStore.current.uuid
+  if (useDetailsDrawer.value) sheetSidebarOpen.value = true
+  else if (!sidebarOpen.value) sidebarPanelRef.value?.resize(sidebarWidth.value)
   await nextTick()
-  emitter.emit(EMITTER_EVENTS.CONVERSATION_ACTION, action)
+  if (uuid === conversationStore.current.uuid) sidebarRef.value?.showTagSuggestions()
 }
 
 const onSidebarCollapse = () => {
@@ -161,7 +164,7 @@ const onSidebarResizeKey = (event) => {
 // Listen to emitter events for toggle (from sidebar contact)
 onMounted(() => {
   emitter.on(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE, toggleSidebar)
-  emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, openDrawerForTags)
+  emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, showTagSuggestions)
 
   // Sync initial collapsed state from localStorage
   nextTick(() => {
@@ -173,7 +176,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   emitter.off(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE, toggleSidebar)
-  emitter.off(EMITTER_EVENTS.CONVERSATION_ACTION, openDrawerForTags)
+  emitter.off(EMITTER_EVENTS.CONVERSATION_ACTION, showTagSuggestions)
 })
 
 const fetchConversation = async (uuid) => {

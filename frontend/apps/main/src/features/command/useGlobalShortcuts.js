@@ -10,11 +10,9 @@ import { useBulkActionPermissions } from '@main/composables/useBulkActionPermiss
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import { permissions as perms } from '@main/constants/permissions'
 import { CONVERSATION_DEFAULT_STATUSES, MACRO_CONTEXT } from '@main/constants/conversation'
-import { useConversationListDisplay } from '@main/features/conversation/list/useConversationListDisplay'
 import { focusConversation, focusConversationRow, focusedConversationUUID } from '@main/features/conversation/list/conversationFocus'
 import { MACROS_COMMAND, useCommandPalette } from './useCommandPalette'
 import { SNOOZE_COMMAND } from './providers/useConversationCommands'
-import { isConversationListRoute } from './providers/useListCommands'
 
 const onlyAlt = (event) => event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
 // The docked new conversation panel only owns keystrokes inside it.
@@ -22,7 +20,7 @@ const dialogHandlesKey = (event) =>
   event.target.closest?.('[role="dialog"]:not([data-minimized])') ||
   document.querySelector(':is([role="dialog"], [role="alertdialog"])[data-state="open"]')
 
-export function useGlobalShortcuts() {
+export function useGlobalShortcuts({ isInbox, showsList, isTable, setLayout }) {
   const route = useRoute()
   const router = useRouter()
   const emitter = useEmitter()
@@ -31,7 +29,6 @@ export function useGlobalShortcuts() {
   const palette = useCommandPalette()
   const shortcutsDialog = useKeyboardShortcutsDialog()
   const { canBulkAct } = useBulkActionPermissions()
-  const { isTable, setLayout } = useConversationListDisplay()
   const isMobile = useIsMobile()
 
   // A macro picked while typing a reply belongs to that reply, even with the new conversation panel open.
@@ -51,7 +48,7 @@ export function useGlobalShortcuts() {
   }
 
   const stepConversation = (step) => () => {
-    if (!isConversationListRoute(route)) return false
+    if (!isInbox.value) return false
     if (!route.params.uuid) return focusConversation(step, conversationStore.current.uuid)
     const list = conversationStore.conversationsList
     const index = list.findIndex((c) => c.uuid === route.params.uuid)
@@ -89,6 +86,7 @@ export function useGlobalShortcuts() {
   }
 
   const toggleSelectCurrent = () => {
+    if (!showsList.value) return false
     const uuid = focusedConversationUUID() || (conversationStore.isConversationOpen && conversationStore.current.uuid)
     if (!uuid || !canBulkAct.value) return false
     conversationStore.toggleSelect(uuid, false)
@@ -103,7 +101,7 @@ export function useGlobalShortcuts() {
 
   // Option+L types "@" on a German Mac keyboard.
   const toggleListLayout = (event) => {
-    if (isMobile.value || !isConversationListRoute(route) || isEditableTarget(event.target)) return false
+    if (isMobile.value || !showsList.value || isEditableTarget(event.target)) return false
     setLayout(isTable.value ? 'cards' : 'table')
     return true
   }

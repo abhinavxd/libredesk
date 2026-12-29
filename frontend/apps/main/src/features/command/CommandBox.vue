@@ -132,6 +132,7 @@ import {
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { isMac } from '@shared-ui/utils/keyboard'
 import { useEmitter } from '@main/composables/useEmitter'
+import { useConversationListDisplay } from '@main/features/conversation/list/useConversationListDisplay'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import MacroPicker from './MacroPicker.vue'
 import SnoozeDatePicker from './SnoozeDatePicker.vue'
@@ -156,17 +157,18 @@ const showSnoozeDatePicker = ref(false)
 const highlightedValue = ref('')
 const KEY_LABELS = isMac ? { Ctrl: '⌘', Alt: '⌥' } : {}
 
-useGlobalShortcuts()
+const display = useConversationListDisplay()
+useGlobalShortcuts(display)
 
 const openSnoozeDatePicker = () => {
   showSnoozeDatePicker.value = true
 }
 
 const registry = useCommandRegistry([
-  useBulkCommands(),
+  useBulkCommands(display.showsList),
   useConversationCommands({ openSnoozeDatePicker }),
   useContactCommands(),
-  useListCommands(),
+  useListCommands(display.showsList),
   useCreateCommands(),
   useNavigationCommands(),
   useAccountCommands()
@@ -248,6 +250,8 @@ watch(
 
 const visibleCommands = computed(() => {
   if (isMacroMode.value) return []
+  // A search can finish after its bulk action disappears.
+  if (parent.value && !parentCommand.value) return []
   if (parentCommand.value?.search) return asyncResults.value
   return [...registry.childrenOf(parent.value), ...asyncResults.value]
 })
