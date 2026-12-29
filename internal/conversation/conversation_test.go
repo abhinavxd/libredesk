@@ -253,6 +253,10 @@ func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 			if len(page) != tt.visible {
 				t.Fatalf("contact conversations = %d, want %d", len(page), tt.visible)
 			}
+			page, err = m.GetContactConversations(contact, -1 /** statusID **/, 1 /** page **/, 10 /** pageSize **/, u)
+			if err != nil || len(page) != 0 {
+				t.Fatalf("negative status: contact conversations=%d err=%v", len(page), err)
+			}
 			u.Permissions = []string{tt.permission}
 			got, err = m.GetContactPreviousConversations(contact, 1, u)
 			if err != nil || len(got) != 0 {

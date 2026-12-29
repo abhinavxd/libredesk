@@ -12,7 +12,7 @@ export function useListStatus() {
 
   // '' without a status rule, and null when the rule is not one plain status, which hides the filter.
   const viewStatusID = computed(() =>
-    route.params.viewID ? savedStatusID(conversationStore.currentView?.filters) : ''
+    route.params.viewID ? savedStatusID(conversationStore.conversations.viewFilters) : ''
   )
   const canPickStatus = computed(() => viewStatusID.value !== null)
 

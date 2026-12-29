@@ -31,6 +31,11 @@ type conversationReadReq struct {
 	MessageUUID string `json:"message_uuid"`
 }
 
+type viewConversationPage struct {
+	envelope.PageResults
+	Filters json.RawMessage `json:"filters"`
+}
+
 type assigneeChangeReq struct {
 	AssigneeID int `json:"assignee_id"`
 }
@@ -273,12 +278,15 @@ func handleGetViewConversations(r *fastglue.Request) error {
 		total = conversations[0].Total
 	}
 
-	return r.SendEnvelope(envelope.PageResults{
-		Results:    conversations,
-		Total:      total,
-		PerPage:    pageSize,
-		TotalPages: (total + pageSize - 1) / pageSize,
-		Page:       page,
+	return r.SendEnvelope(viewConversationPage{
+		PageResults: envelope.PageResults{
+			Results:    conversations,
+			Total:      total,
+			PerPage:    pageSize,
+			TotalPages: (total + pageSize - 1) / pageSize,
+			Page:       page,
+		},
+		Filters: view.Filters,
 	})
 }
 

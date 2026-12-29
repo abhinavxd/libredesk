@@ -112,11 +112,14 @@ export const useUserStore = defineStore('user', () => {
   }
 
   const updatePreferences = async (changes) => {
-    const response = await api.updateCurrentUserPreferences(changes)
-    user.value.preferences = response.data.data
+    await api.updateCurrentUserPreferences(changes)
+    user.value.preferences = { ...user.value.preferences, ...changes }
   }
 
   // Only the changed settings are sent, so this tab never replaces what another tab saved.
+  const page = crypto.getRandomValues(new Uint32Array(1))[0]
+  let revision = 0
+  const lastWrite = {}
   let unsavedDisplay = {}
   const updateListDisplay = (changes) => {
     // Columns changed before the saved ones arrive would replace them.
@@ -132,26 +135,29 @@ export const useUserStore = defineStore('user', () => {
     if (!Object.keys(unsavedDisplay).length) return
     const changes = unsavedDisplay
     unsavedDisplay = {}
+    const write = { page, revision: ++revision }
+    for (const key of Object.keys(changes)) lastWrite[key] = write
     try {
-      await api.updateCurrentUserPreferences({ conversation_list: changes }, { keepalive: true })
+      await api.updateCurrentUserPreferences(
+        { conversation_list: changes, list_write: write },
+        { keepalive: true }
+      )
     } catch (error) {
-      // The next change sends these again.
-      unsavedDisplay = { ...changes, ...unsavedDisplay }
+      // A failed request must never put an older edit back into the next save.
+      for (const [key, value] of Object.entries(changes)) {
+        if (lastWrite[key] === write && !(key in unsavedDisplay)) unsavedDisplay[key] = value
+      }
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
         description: handleHTTPError(error).message
       })
     }
   }
-  // One save runs at a time, so an older one never lands after a newer one.
-  let saving = Promise.resolve()
-  const saveListDisplay = () => {
-    saving = saving.then(sendListDisplay)
-  }
   // The save waits, because toggling and resizing change the display many times in a row.
-  const saveListDisplaySoon = useDebounceFn(saveListDisplay, 500)
+  const saveListDisplaySoon = useDebounceFn(sendListDisplay, 500)
   useEventListener(document, 'visibilitychange', () => {
-    if (document.visibilityState === 'hidden') saveListDisplay()
+    // A closing tab cannot wait for an earlier request before starting its final save.
+    if (document.visibilityState === 'hidden') sendListDisplay()
   })
 
   const hasAdminRole = computed(() => {

@@ -114,7 +114,7 @@ export const failsFilters = (filters, values) => {
 
 const isStatusID = (leaf) => leaf.model === 'conversations' && leaf.field === 'status_id'
 // Views created through the API can also filter by the status name.
-const isStatusRule = (leaf) => isStatusID(leaf) || leaf.model === 'conversation_statuses'
+const isStatusRule = (leaf) => leaf && (isStatusID(leaf) || leaf.model === 'conversation_statuses')
 
 const requiredLeaves = (node) => {
   if (!isGroupNode(node)) return [node]

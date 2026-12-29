@@ -169,12 +169,19 @@ WHERE id = $1
 RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
 
 -- name: update-preferences
--- Preferences and conversation list settings missing from $2 keep their saved value.
+-- A closing tab can send a second edit before the first finishes. Compare revisions per setting from the same page.
 UPDATE users
-SET preferences = preferences || $2::jsonb || jsonb_build_object(
-        'conversation_list',
-        COALESCE(preferences->'conversation_list', '{}') || COALESCE($2::jsonb->'conversation_list', '{}')
-    ),
+SET preferences = preferences || ($2::jsonb - 'conversation_list' - 'list_write') || COALESCE((
+        SELECT jsonb_build_object(
+            'conversation_list', COALESCE(preferences->'conversation_list', '{}') || jsonb_object_agg(field, setting),
+            'list_writes', COALESCE(preferences->'list_writes', '{}') || jsonb_object_agg(field, $2::jsonb->'list_write')
+        )
+        FROM jsonb_each($2::jsonb->'conversation_list') AS changes(field, setting)
+        WHERE $2::jsonb->'list_write' IS NULL
+            OR preferences->'list_writes'->field->'page' IS DISTINCT FROM $2::jsonb->'list_write'->'page'
+            OR preferences->'list_writes'->field->'revision' < $2::jsonb->'list_write'->'revision'
+        HAVING COUNT(*) > 0
+    ), '{}'),
     updated_at = now()
 WHERE id = $1
 RETURNING preferences;

@@ -17,8 +17,6 @@ import { useThrottleFn, useStorage } from '@vueuse/core'
 import { useUserStore } from '@/stores/user'
 import { useUsersStore } from '@/stores/users'
 import { useNotificationStore } from '@/stores/notification'
-import { useViewStore } from '@/stores/view'
-import { useSharedViewStore } from '@/stores/sharedView'
 import { failsFilters } from '@/components/filter/filterTree'
 import { delayedLoading } from '@/utils/delayed-loading'
 import api, { abortConversationLists } from '@main/api'
@@ -47,8 +45,6 @@ export const useConversationStore = defineStore('conversation', () => {
   const userStore = useUserStore()
   const usersStore = useUsersStore()
   const notificationStore = useNotificationStore()
-  const viewStore = useViewStore()
-  const sharedViewStore = useSharedViewStore()
   const router = useRouter()
   const isViewingConversation = (uuid) => router.currentRoute.value.params.uuid === uuid
 
@@ -241,6 +237,7 @@ export const useConversationStore = defineStore('conversation', () => {
     sortField: persistedListSortField.value,
     listFilters: [],
     viewID: 0,
+    viewFilters: null,
     teamID: 0,
     loading: false,
     fetching: false,
@@ -286,8 +283,8 @@ export const useConversationStore = defineStore('conversation', () => {
       conversationDataCache.delete(oldest)
     }
   }
-  // Bumped on resetConversations() so in-flight requests can drop stale responses.
-  let contextSeq = 0
+  // A refresh can replace a request for the same page while another page is still loading.
+  const listRequests = new Map()
   const emitter = useEmitter()
 
   const incrementMessageVersion = () => setTimeout(() => messages.version++, 0)
@@ -299,7 +296,7 @@ export const useConversationStore = defineStore('conversation', () => {
       persistedListStatus.value = status
     }
     if (fetch) {
-      resetConversations()
+      resetListRows()
       reFetchConversationsList()
     }
   }
@@ -312,7 +309,7 @@ export const useConversationStore = defineStore('conversation', () => {
     if (conversations.sortField === field) return
     conversations.sortField = field
     persistedListSortField.value = field
-    resetConversations()
+    resetListRows()
     reFetchConversationsList()
   }
 
@@ -379,16 +376,11 @@ export const useConversationStore = defineStore('conversation', () => {
     return matched === null ? !conv.left_view : matched
   }
 
-  const currentView = computed(() => {
-    if (conversations.listType !== CONVERSATION_LIST_TYPE.VIEW) return undefined
-    return [...viewStore.views, ...sharedViewStore.sharedViewList].find(v => v.id === Number(conversations.viewID))
-  })
-
   const statusID = (name) => statuses.value.find(s => s.name === name)?.id
 
   // Checks only the fields that agents change directly. A status, priority or view that is not loaded here never fails.
   function failsView (conv) {
-    return failsFilters(currentView.value?.filters, {
+    return failsFilters(conversations.viewFilters, {
       // A picked status takes the place of the view's own, and the list checks it separately.
       status_id: conversations.status ? undefined : statusID(conv.status),
       // Live updates change the priority name and leave the row's priority_id as it was.
@@ -781,15 +773,26 @@ export const useConversationStore = defineStore('conversation', () => {
       })
     }
     conversations.listFilters = filters
-    const guard = showLoader ? delayedLoading(conversations, 'loading') : null
-    conversations.fetching = true
     if (page === 0) page = conversations.page
-    const seq = contextSeq
-    const isStale = () => seq !== contextSeq
+    const guard = listRequests.get(page)?.guard ?? (showLoader ? delayedLoading(conversations, 'loading') : null)
+    const request = { guard }
+    listRequests.set(page, request)
+    conversations.fetching = true
+    const isStale = () => listRequests.get(page) !== request
     try {
       conversations.errorMessage = ''
       const response = await makeConversationListRequest(listType, teamID, viewID, filters, page)
       if (isStale()) return
+      if (listType === CONVERSATION_LIST_TYPE.VIEW) {
+        // A view edited elsewhere starts over with its new filters, just like a local edit.
+        const saved = response.data.data.filters
+        if (conversations.viewFilters && JSON.stringify(saved) !== JSON.stringify(conversations.viewFilters)) {
+          resetConversations()
+          conversations.status = ''
+          return fetchFirstPageConversations()
+        }
+        conversations.viewFilters = saved
+      }
       processConversationListResponse(response)
     } catch (error) {
       if (isStale()) return
@@ -798,13 +801,11 @@ export const useConversationStore = defineStore('conversation', () => {
         conversations.total = 0
       }
     } finally {
-      if (guard) {
-        if (isStale()) guard.drop()
-        else guard.release()
-      }
       if (!isStale()) {
+        guard?.release()
+        listRequests.delete(page)
         conversations.initialized = true
-        conversations.fetching = false
+        conversations.fetching = listRequests.size > 0
       }
     }
   }
@@ -1281,12 +1282,20 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   function resetConversations () {
+    conversations.viewFilters = null
+    resetListRows()
+  }
+
+  // Sorting and picking a status still need the saved filters to detect a shared view edit.
+  function resetListRows () {
+    for (const { guard } of listRequests.values()) guard?.cancel()
+    listRequests.clear()
+    conversations.fetching = false
     conversations.data = []
     conversations.page = 1
     conversations.initialized = false
     conversations.hasMore = false
     conversations.total = 0
-    contextSeq++
     abortConversationLists()
     pendingNotificationUUIDs.clear()
     clearSelection()
@@ -1503,7 +1512,6 @@ export const useConversationStore = defineStore('conversation', () => {
     sortFieldI18nKeys,
     getListStatus,
     persistedListStatus,
-    currentView,
     statuses,
     priorities,
     priorityOptions,

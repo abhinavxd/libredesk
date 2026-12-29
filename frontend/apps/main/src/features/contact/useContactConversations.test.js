@@ -35,6 +35,38 @@ it('includes a conversation that moves to the first page while loading more', as
   expect(list.conversations.value).toEqual(history.slice(0, 20))
 })
 
+it('replaces reassigned conversations even when the total stays the same', async () => {
+  history = history.slice(0, 11)
+  const list = useContactConversations(7)
+  await list.reload()
+  history[0] = { uuid: 'replacement', status_id: 1 }
+  await list.loadMore()
+  expect(list.conversations.value).toEqual(history)
+  expect(list.remaining.value).toBe(0)
+})
+
+it('keeps the remaining matches when the last page empties', async () => {
+  history = history.slice(0, 11)
+  const list = useContactConversations(7)
+  await list.reload()
+  history.shift()
+  await list.loadMore()
+  expect(list.conversations.value).toEqual(history)
+  expect(list.remaining.value).toBe(0)
+  expect(list.allCount.value).toBe(10)
+})
+
+it('replaces a row when two conversations swap statuses between pages', async () => {
+  const list = useContactConversations(7)
+  list.status.value = 1
+  await nextTick()
+  await list.reload()
+  history[0].status_id = 2
+  history[1].status_id = 1
+  await list.loadMore()
+  expect(list.conversations.value).toEqual(history.filter(row => row.status_id === 1).slice(0, 20))
+})
+
 it('updates the tab count after creation while keeping the status filter', async () => {
   const list = useContactConversations(7)
   await list.reload()

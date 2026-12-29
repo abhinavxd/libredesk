@@ -6,7 +6,6 @@ import { useConversationRead } from '@main/composables/useConversationRead'
 import { useConversationStore } from './conversation'
 import { useUsersStore } from '@main/stores/users'
 import { useNotificationStore } from '@main/stores/notification'
-import { useSharedViewStore } from '@main/stores/sharedView'
 import { WebSocketClient } from '@main/websocket'
 
 const { api, route } = vi.hoisted(() => ({ route: { value: { params: { uuid: 'conversation-a' } } }, api: {
@@ -1067,8 +1066,9 @@ describe('conversations leaving a view', () => {
     last_message_at: new Date(Date.UTC(2026, 0, 1) - n * 1000).toISOString(), ...extra
   })
   const rows = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => row(from + i))
+  let viewFilters
   const respond = (results, total = results.length, page = 1) => api.getViewConversations.mockResolvedValueOnce({
-    data: { data: { results, total, page, total_pages: Math.ceil(total / 25) } }
+    data: { data: { results, total, page, total_pages: Math.ceil(total / 25), filters: viewFilters } }
   })
   const listed = store => store.conversationsList.map(c => c.uuid)
   const condition = (field, value, operator = 'equals') => ({ model: 'conversations', field, operator, value })
@@ -1077,7 +1077,7 @@ describe('conversations leaving a view', () => {
     const store = useConversationStore()
     store.statuses = [{ id: '1', name: 'Open' }, { id: '3', name: 'Resolved' }]
     store.priorities = [{ id: '1', name: 'Low' }, { id: '3', name: 'High' }]
-    useSharedViewStore().sharedViewList = [{ id: 5, filters: { logic: 'AND', rules: [{ logic: 'AND', rules: filters }] } }]
+    viewFilters = { logic: 'AND', rules: [{ logic: 'AND', rules: filters }] }
     store.setListStatus('', false)
     respond(results, total)
     await store.fetchConversationsList(false, 'view', 0, [], '5')
@@ -1131,6 +1131,50 @@ describe('conversations leaving a view', () => {
     const store = await openView([condition('status_id', '1')], [row(1, { status: 'Resolved' })])
     store.mergeConversationUpdate({ uuid: 'c1', waiting_since: null })
     expect(listed(store)).toEqual(['c1'])
+  })
+
+  it('ignores a late response for the same page after a silent refresh', async () => {
+    const store = await openView([], [row(1)])
+    const slow = Promise.withResolvers()
+    api.getViewConversations.mockReturnValueOnce(slow.promise)
+    const pending = store.fetchConversationsList(true, 'view', 0, [], '5')
+    respond([row(2)])
+    await store.fetchFirstPageConversations()
+    slow.resolve({ data: { data: { results: [row(1)], total: 1, page: 1, total_pages: 1, filters: viewFilters } } })
+    await pending
+    expect(listed(store)).toEqual(['c2'])
+    expect(store.conversations.fetching).toBe(false)
+    expect(store.conversations.loading).toBe(false)
+  })
+
+  it('uses the filters returned with the refreshed rows after a shared view changes', async () => {
+    const store = await openView([condition('status_id', '1')], [row(1)])
+    viewFilters = [condition('status_id', '3')]
+    const resolved = row(2, { status: 'Resolved' })
+    respond([resolved])
+    respond([resolved])
+    await store.fetchFirstPageConversations()
+    expect(store.conversations.viewFilters).toEqual(viewFilters)
+    expect(listed(store)).toEqual(['c2'])
+    store.mergeConversationUpdate({ uuid: 'c2', status: 'Open' })
+    expect(listed(store)).toEqual([])
+  })
+
+  it.each(['sort', 'status'])('drops an excluded status after a shared view edit and a %s change', async (change) => {
+    route.value = { params: { viewID: '5' } }
+    const store = await openView([], [row(1)])
+    viewFilters = [condition('status_id', '1', 'not equals')]
+    respond([])
+    respond([row(2, { status: 'Resolved' })])
+    if (change === 'sort') {
+      store.setListStatus('Open', false)
+      store.conversations.sortField = 'oldest'
+      store.setListSortField('newest')
+    } else {
+      store.setListStatus('Open')
+    }
+    await vi.waitFor(() => expect(listed(store)).toEqual(['c2']))
+    expect(store.getListStatus).toBe('')
   })
 
   it('removes rows the server no longer returns on a refresh', async () => {

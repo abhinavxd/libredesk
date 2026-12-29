@@ -27,13 +27,13 @@ export const useCustomAttributeStore = defineStore('customAttributes', () => {
             }))
     })
     let inflight = null
-    let hasFetched = false
+    const hasFetched = ref(false)
     const loadCustomAttributes = () => {
         if (inflight) return inflight
         inflight = api.getCustomAttributes()
             .then(response => {
                 attributes.value = response?.data?.data || []
-                hasFetched = true
+                hasFetched.value = true
             })
             .catch(error => {
                 emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
@@ -44,10 +44,11 @@ export const useCustomAttributeStore = defineStore('customAttributes', () => {
             .finally(() => { inflight = null })
         return inflight
     }
-    const fetchCustomAttributes = () => hasFetched ? Promise.resolve() : loadCustomAttributes()
+    const fetchCustomAttributes = () => hasFetched.value ? Promise.resolve() : loadCustomAttributes()
     const refreshCustomAttributes = () => loadCustomAttributes()
     return {
         attributes,
+        hasFetched,
         conversationAttributeOptions,
         contactAttributeOptions,
         fetchCustomAttributes,

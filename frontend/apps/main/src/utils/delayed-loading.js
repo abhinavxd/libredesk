@@ -39,10 +39,6 @@ export function delayedLoading (target, key, delayMs = 300, minVisibleMs = 500) 
       }
       map.set(key, hideTimer)
     },
-    // For a request that was replaced: a loader already on screen now belongs to the newer request.
-    drop () {
-      if (showTimer) clearTimeout(showTimer)
-    },
     cancel () {
       if (showTimer) clearTimeout(showTimer)
       const pendingHide = pendingHides.get(target)?.get(key)

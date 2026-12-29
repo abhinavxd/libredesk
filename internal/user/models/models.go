@@ -116,6 +116,13 @@ type Preferences struct {
 type PreferencesUpdate struct {
 	UndoSendSeconds  *int                     `json:"undo_send_seconds,omitempty"`
 	ConversationList *ConversationListDisplay `json:"conversation_list,omitempty"`
+	ListWrite        *ListWrite               `json:"list_write,omitempty"`
+}
+
+// ListWrite orders display edits from one page without comparing clocks across devices.
+type ListWrite struct {
+	Page     uint64 `json:"page"`
+	Revision uint64 `json:"revision"`
 }
 
 type ConversationListDisplay struct {

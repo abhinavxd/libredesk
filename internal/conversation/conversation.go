@@ -2359,7 +2359,7 @@ func (c *Manager) makeConversationsListQuery(viewingUserID, userID int, teamIDs 
 	}
 
 	where := listTypeWhereClause(conditions)
-	if statusID > 0 {
+	if statusID != 0 {
 		qArgs = append(qArgs, statusID)
 		where += fmt.Sprintf(" AND conversations.status_id = $%d", len(qArgs))
 	}

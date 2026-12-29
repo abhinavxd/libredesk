@@ -16,7 +16,6 @@ export function useContactConversations(contactId) {
   const allCount = ref(0)
   const isLoading = ref(false)
   const hasFailed = ref(false)
-  const page = ref(0)
   let latestFetchId = 0
   let latestCountId = 0
 
@@ -38,42 +37,46 @@ export function useContactConversations(contactId) {
     }
   }
 
-  const fetchRows = async (nextPage) => {
-    const fetchId = ++latestFetchId
-    const params = { page: nextPage, page_size: PAGE_SIZE }
+  // Assignments and statuses can change which rows are visible without changing the total.
+  const readFromStart = async (limit, fetchId) => {
+    const params = {}
     if (status.value !== ALL_STATUSES) params.status_id = status.value
+    const size = Math.min(limit, MAX_PAGE_SIZE)
+    const rows = new Map()
+    let count = limit
+    for (let start = 0; start < Math.min(limit, count); start += size) {
+      const { data } = await api.getContactConversations(contactId, {
+        ...params, page: start / size + 1, page_size: size
+      })
+      if (fetchId !== latestFetchId) return
+      const { results, total } = data.data
+      // An empty page beyond the end has no row to carry the total.
+      if (!results.length) {
+        count = rows.size
+        break
+      }
+      count = total
+      for (const row of results.slice(0, limit - start)) rows.set(row.uuid, row)
+    }
+    return { rows, count }
+  }
+
+  const fetchRows = async (limit) => {
+    const fetchId = ++latestFetchId
     isLoading.value = true
     hasFailed.value = false
     try {
-      const { data } = await api.getContactConversations(contactId, params)
+      const loaded = await readFromStart(limit, fetchId)
       if (fetchId !== latestFetchId) return
-      const { results, total: count } = data.data
-      const previous = nextPage === 1 ? [] : conversations.value
-      const rows = new Map(previous.map(row => [row.uuid, row]))
-      // An overlap means activity moved an unseen conversation into an earlier page.
-      if (nextPage > 1 && (count !== total.value || results.some(row => rows.has(row.uuid)))) {
-        rows.clear()
-        const offset = (nextPage - 1) * PAGE_SIZE
-        const size = Math.min(offset, MAX_PAGE_SIZE)
-        for (let start = 0; start < offset && start < count; start += size) {
-          const earlier = await api.getContactConversations(contactId, {
-            ...params, page: start / size + 1, page_size: size
-          })
-          if (fetchId !== latestFetchId) return
-          for (const row of earlier.data.data.results.slice(0, offset - start)) rows.set(row.uuid, row)
-        }
-      }
-      for (const row of results) rows.set(row.uuid, row)
-      conversations.value = [...rows.values()]
-      page.value = nextPage
-      total.value = count
+      conversations.value = [...loaded.rows.values()]
+      total.value = loaded.count
       if (status.value === ALL_STATUSES) {
         latestCountId++
-        allCount.value = count
+        allCount.value = loaded.count
       }
     } catch (error) {
       if (fetchId !== latestFetchId) return
-      if (nextPage === 1) hasFailed.value = true
+      if (limit === PAGE_SIZE) hasFailed.value = true
       reportError(error)
     } finally {
       if (fetchId === latestFetchId) isLoading.value = false
@@ -81,16 +84,16 @@ export function useContactConversations(contactId) {
   }
 
   const reload = () =>
-    status.value === ALL_STATUSES ? fetchRows(1) : Promise.all([fetchRows(1), refreshCount()])
-  const remaining = computed(() => Math.max(0, total.value - page.value * PAGE_SIZE))
+    status.value === ALL_STATUSES ? fetchRows(PAGE_SIZE) : Promise.all([fetchRows(PAGE_SIZE), refreshCount()])
+  const remaining = computed(() => Math.max(0, total.value - conversations.value.length))
   const loadMore = () => {
     if (isLoading.value || !remaining.value) return
-    return fetchRows(page.value + 1)
+    return fetchRows(conversations.value.length + PAGE_SIZE)
   }
 
   watch(status, () => {
     conversations.value = []
-    fetchRows(1)
+    fetchRows(PAGE_SIZE)
   })
 
   return { conversations, status, allCount, remaining, isLoading, hasFailed, reload, loadMore }

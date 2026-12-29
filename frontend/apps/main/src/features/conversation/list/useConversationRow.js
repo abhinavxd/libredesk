@@ -137,7 +137,9 @@ export function useConversationRow(conversation) {
   const attributeText = (field) => {
     const { applies_to, key, data_type } = field.attribute
     const owner = applies_to === 'contact' ? conversation.value.contact : conversation.value
-    const value = owner.custom_attributes?.[key]
+    const attributes = owner?.custom_attributes
+    if (!attributes || !Object.hasOwn(attributes, key)) return ''
+    const value = attributes[key]
     if (value === undefined || value === null || value === '') return ''
     if (data_type === 'checkbox') return value ? t('globals.messages.yes') : t('globals.messages.no')
     return String(value)

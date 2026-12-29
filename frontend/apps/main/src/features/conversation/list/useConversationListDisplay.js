@@ -61,8 +61,8 @@ export function useConversationListDisplay() {
     ...CARD_STYLES[cardStyle.value],
     // Every chat in My Inbox has the same assignee.
     assignee: conversationStore.conversations.listType !== CONVERSATION_LIST_TYPE.ASSIGNED,
-    // With a single channel the icon is the same on every card.
-    channel: new Set(inboxStore.inboxes.map((inbox) => inbox.channel)).size > 1
+    // The icon's tooltip identifies the inbox even when two use the same channel.
+    channel: inboxStore.inboxes.length > 1
   }))
   const setLayout = (value) => {
     update({ layout: value })
@@ -77,8 +77,12 @@ export function useConversationListDisplay() {
     ...attributeFields(attributeStore.attributes)
   ])
 
-  const savedColumns = computed(() => saved.value.columns || defaultColumns())
-  // A column whose attribute was deleted has no field, so it is skipped here and stays saved.
+  // Only a successful load distinguishes deleted attributes from ones still loading.
+  const savedColumns = computed(() => {
+    const columns = saved.value.columns || defaultColumns()
+    if (!attributeStore.hasFetched) return columns
+    return columns.filter(column => columnOptions.value.some(field => field.key === column.key))
+  })
   const columns = computed(() =>
     savedColumns.value.flatMap((column) => {
       const field = columnOptions.value.find((option) => option.key === column.key)
