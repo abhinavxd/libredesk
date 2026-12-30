@@ -81,7 +81,7 @@
       </p>
       <AlertDialogFooter>
         <AlertDialogCancel>{{ $t('globals.messages.cancel') }}</AlertDialogCancel>
-        <AlertDialogAction @click="processSend(true, true, deferredStatus)">{{
+        <AlertDialogAction @click="sendAfterTeammateReply">{{
           $t('replyBox.sendAnyway')
         }}</AlertDialogAction>
       </AlertDialogFooter>
@@ -408,6 +408,7 @@ const showContactEmailWarning = ref(false)
 const showMissingTagsWarning = ref(false)
 const showTeammateReplyWarning = ref(false)
 const teammateReply = ref(null)
+let refusedRecipients = null
 const pendingToolApproval = ref(null)
 const pendingToolConversationUUID = ref('')
 const deferredStatus = ref(null)
@@ -808,11 +809,7 @@ const processSend = async (
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
         const { message: reason, data, status_code } = handleHTTPError(error)
         const newerReply = status_code === 409 && data?.uuid ? data : null
-        // The teammate's reply changes the default recipients, so keep the ones this reply was sent to.
-        const unsentRecipients = newerReply
-          ? { to: parsedTo.join(', '), cc: parsedCC.join(', '), bcc: parsedBCC.join(', '), from: sentFrom }
-          : editedRecipients
-        if (!isPrivate) conversationStore.restoreUnsentRecipients(convUUID, unsentRecipients)
+        if (!isPrivate) conversationStore.restoreUnsentRecipients(convUUID, editedRecipients)
         // Releasing a held reply brings its draft back.
         if (!isHeldReply) {
           finishSend(convUUID, sentType, {
@@ -830,6 +827,12 @@ const processSend = async (
         if (canWarn) {
           deferredStatus.value = statusToSet
           teammateReply.value = newerReply
+          refusedRecipients = {
+            to: parsedTo.join(', '),
+            cc: parsedCC.join(', '),
+            bcc: parsedBCC.join(', '),
+            from: sentFrom
+          }
           showTeammateReplyWarning.value = true
           break
         }
@@ -877,6 +880,15 @@ const processSend = async (
 }
 
 const processSendAndSetStatus = (status) => processSend(false, false, status)
+
+// The teammate's reply changed the default recipients, so bring back the ones this reply was sent to.
+const sendAfterTeammateReply = () => {
+  to.value = refusedRecipients.to
+  cc.value = refusedRecipients.cc
+  bcc.value = refusedRecipients.bcc
+  sendFrom.value = refusedRecipients.from
+  processSend(true, true, deferredStatus.value)
+}
 
 /**
  * Watches for changes in the conversation's macro id and update message content.
