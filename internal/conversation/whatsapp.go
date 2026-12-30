@@ -46,6 +46,17 @@ var sendableTemplateHeaderTypes = []string{"", "NONE", "TEXT"}
 
 var templatePlaceholderPattern = regexp.MustCompile(`\{\{[A-Za-z0-9_]+\}\}`)
 
+// whatsAppNumberPattern matches a phone number as Meta sends it, which rules out the user ID Meta sends when it hides the phone.
+var whatsAppNumberPattern = regexp.MustCompile(`^[0-9]+$`)
+
+// whatsAppRoute holds what is needed to find the number a conversation's WhatsApp messages go to.
+type whatsAppRoute struct {
+	InboxID            int    `db:"inbox_id"`
+	ContactID          int    `db:"contact_id"`
+	WABAID             string `db:"waba_id"`
+	HasWhatsAppHistory bool   `db:"has_whatsapp_history"`
+}
+
 // WhatsAppReadReceiptTarget returns the inbox ID and wamid of the latest unseen inbound message, or empty values when there is nothing to mark read.
 func (m *Manager) WhatsAppReadReceiptTarget(uuid string, userID int, messageUUID string) (int, string, error) {
 	var row struct {
@@ -143,6 +154,27 @@ func (m *Manager) RecordWhatsAppSendFailure(messageUUID, errorMsg string) error 
 	return m.mergeWhatsAppMeta(m.q.MergeMessageMetaByUUID, messageUUID, patch)
 }
 
+// WhatsAppReplyNumber returns the phone number a WhatsApp conversation's replies are sent to, and an empty string on other channels or when Meta gave no phone.
+func (m *Manager) WhatsAppReplyNumber(conv models.Conversation) string {
+	if conv.InboxChannel != whatsappChannel.ChannelWhatsApp {
+		return ""
+	}
+	var route whatsAppRoute
+	if err := m.q.GetConversationInboxContact.Get(&route, conv.UUID); err != nil {
+		m.lo.Error("error fetching conversation inbox and contact", "conversation_uuid", conv.UUID, "error", err)
+		return ""
+	}
+	number, err := m.userStore.GetChannelRecipient(route.ContactID, whatsappChannel.ChannelWhatsApp, route.WABAID)
+	if err != nil {
+		m.lo.Error("error fetching whatsapp reply number", "conversation_uuid", conv.UUID, "error", err)
+		return ""
+	}
+	if !whatsAppNumberPattern.MatchString(number) {
+		return ""
+	}
+	return number
+}
+
 // mergeWhatsAppMeta is a no-op on an unmatched key.
 func (m *Manager) mergeWhatsAppMeta(stmt *sqlx.Stmt, key string, patch map[string]any) error {
 	patchBytes, err := json.Marshal(patch)
@@ -228,12 +260,7 @@ func (m *Manager) whatsAppWindowOpen(contactID, inboxID int) bool {
 
 // prepareWhatsAppOutbound writes channel fields into metaMap and returns the rendered template body, or free-form content unchanged.
 func (m *Manager) prepareWhatsAppOutbound(inboxRecord imodels.Inbox, conversationUUID string, content string, hasAttachments bool, metaMap map[string]any) (string, error) {
-	var conv struct {
-		InboxID            int    `db:"inbox_id"`
-		ContactID          int    `db:"contact_id"`
-		WABAID             string `db:"waba_id"`
-		HasWhatsAppHistory bool   `db:"has_whatsapp_history"`
-	}
+	var conv whatsAppRoute
 	if err := m.q.GetConversationInboxContact.Get(&conv, conversationUUID); err != nil {
 		m.lo.Error("error fetching conversation inbox and contact", "conversation_uuid", conversationUUID, "error", err)
 		return content, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)

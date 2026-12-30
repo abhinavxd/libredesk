@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,12 @@ var (
 	minPassword     = 10
 	maxPassword     = 72
 	maxListPageSize = 500
+
+	// A bcrypt hash of discarded random bytes, compared on unknown emails so they take as long as known ones.
+	unknownUserPasswordHash = []byte("$2a$10$IU4sED0xqZXehjVwLMs4YeXbcDKF31t59TrcPmwiy8Ln.kzO8bpQq")
+
+	// undoSendSecondsOptions mirrors the choices on the account preferences page.
+	undoSendSecondsOptions = []int{0, 5, 10, 15, 20}
 
 	// ErrPasswordTooLong is returned when the password passed to
 	// GenerateFromPassword is too long (i.e. > 72 bytes).
@@ -104,6 +111,7 @@ type queries struct {
 	MergeCustomAttributes            *sqlx.Stmt `query:"merge-custom-attributes"`
 	RemoveCustomAttribute            *sqlx.Stmt `query:"remove-custom-attribute"`
 	UpdateAvatar                     *sqlx.Stmt `query:"update-avatar"`
+	UpdatePreferences                *sqlx.Stmt `query:"update-preferences"`
 	UpdateAvailability               *sqlx.Stmt `query:"update-availability"`
 	UpdateLastActiveAt               *sqlx.Stmt `query:"update-last-active-at"`
 	UpdateWidgetLastActiveAt         *sqlx.Stmt `query:"update-widget-last-active-at"`
@@ -182,6 +190,8 @@ func (u *Manager) VerifyPassword(email string, password []byte) (models.User, er
 	var user models.User
 	if err := u.q.GetUser.Get(&user, 0, email, pq.Array([]string{models.UserTypeAgent})); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			// Without this compare a fast rejection would show which emails have an agent account.
+			_ = bcrypt.CompareHashAndPassword(unknownUserPasswordHash, password)
 			u.lo.Warn("password login rejected: invalid credentials")
 			return user, envelope.NewError(envelope.InputError, u.i18n.T("user.invalidEmailPassword"), nil)
 		}
@@ -403,6 +413,25 @@ func (u *Manager) ResetPassword(token, password string) (models.User, error) {
 		return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return agent, nil
+}
+
+// UpdatePreferences saves the preferences set in update and returns all of the agent's preferences.
+func (u *Manager) UpdatePreferences(id int, update models.PreferencesUpdate) (models.Preferences, error) {
+	var preferences models.Preferences
+	if update.UndoSendSeconds != nil && !slices.Contains(undoSendSecondsOptions, *update.UndoSendSeconds) {
+		return preferences, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidValue"), nil)
+	}
+	updateJSON, err := json.Marshal(update)
+	if err != nil {
+		u.lo.Error("error marshalling user preferences", "user_id", id, "error", err)
+		return preferences, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := u.q.UpdatePreferences.Get(&preferences, id, updateJSON); err != nil {
+		u.lo.Error("error updating user preferences", "user_id", id, "error", err)
+		return preferences, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	u.InvalidateAgentCache(id)
+	return preferences, nil
 }
 
 // UpdateAvailability updates the availability status of an user.

@@ -83,6 +83,35 @@ export const normalizeToTwoLevel = (filters) => {
   return withIds({ logic: outerLogic, rules: groups })
 }
 
+const failsCondition = ({ model, field, operator, value }, values) => {
+  const actual = model === 'conversations' ? values[field] : undefined
+  if (actual === undefined) return false
+  switch (operator) {
+    case OPERATOR.EQUALS:
+      return String(actual) !== String(value)
+    // SQL never matches an empty column against "not equals", so an unassigned conversation fails it.
+    case OPERATOR.NOT_EQUALS:
+      return actual === null || String(actual) === String(value)
+    case OPERATOR.SET:
+      return actual === null
+    case OPERATOR.NOT_SET:
+      return actual !== null
+    default:
+      return false
+  }
+}
+
+// failsFilters is true only when the values prove a conversation is outside the filters. A condition it cannot check never fails.
+export const failsFilters = (filters, values) => {
+  if (!filters) return false
+  const node = Array.isArray(filters) ? { rules: filters } : filters
+  if (!isGroupNode(node)) return failsCondition(node, values)
+  const rules = node.rules || []
+  const fails = (rule) => failsFilters(rule, values)
+  // The server accepts either case for logic.
+  return node.logic?.trim().toUpperCase() === LOGIC.OR ? rules.length > 0 && rules.every(fails) : rules.some(fails)
+}
+
 // serializeFilterTree drops UI-only __id and converts multi-select array values to JSON strings of numeric IDs.
 export const serializeFilterTree = (node) => {
   if (isGroupNode(node)) {

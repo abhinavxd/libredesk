@@ -227,7 +227,7 @@
             <Editor
               v-model:htmlContent="componentField.modelValue"
               @update:htmlContent="(value) => componentField.onChange(value)"
-              :placeholder="isCramped ? t('globals.terms.typeMessage') : t('editor.hint.newLineCtrlK')"
+              :placeholder="isCramped ? t('globals.terms.typeMessage') : t(isMac ? 'editor.hint.newLineCmdK' : 'editor.hint.newLineCtrlK')"
               :insertContent="insertContent"
               :autoFocus="false"
               :enableInlineImages="true"
@@ -334,6 +334,7 @@ import { useNewConversationDraft } from '@/features/conversation/useNewConversat
 import { useClearBlockedSelfAssignee } from '@/features/conversation/useClearBlockedSelfAssignee.js'
 import { hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
+import { isMac } from '@shared-ui/utils/keyboard'
 
 const emit = defineEmits(['close'])
 const props = defineProps({
@@ -508,6 +509,7 @@ const { searchResults, highlightedIndex, handleSearchContacts, handleSearchKeydo
   })
 
 const createConversation = form.handleSubmit(async (values) => {
+  if (isDisabled.value) return
   loading.value = true
   try {
     values.inbox_id = Number(values.inbox_id)
@@ -538,6 +540,7 @@ const createConversation = form.handleSubmit(async (values) => {
       }
     }
     draft.value = null
+    emitter.emit(EMITTER_EVENTS.REFRESH_LIST, { model: 'conversations' })
     emit('close')
     form.resetForm()
   } catch (error) {

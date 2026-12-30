@@ -9,7 +9,8 @@ import {
   isPartialLeaf,
   normalizeToTwoLevel,
   serializeFilterTree,
-  deserializeFilterTree
+  deserializeFilterTree,
+  failsFilters
 } from '@main/components/filter/filterTree'
 import { FIELD_TYPE, LOGIC, OPERATOR } from '@main/constants/filterConfig'
 
@@ -401,5 +402,44 @@ describe('round trip through the wire format', () => {
 
     expect(first.rules[0].rules[0].value).toBe('[3,7]')
     expect(second.rules[0].rules[0].value).toBe('[3,7]')
+  })
+})
+
+describe('failsFilters', () => {
+  const agent = (operator, value = '') => leaf({ field: 'assigned_user_id', operator, value })
+  const tag = leaf({ field: 'tags', operator: OPERATOR.CONTAINS, value: '[3]' })
+
+  it.each([
+    [OPERATOR.EQUALS, '7', 7, false],
+    [OPERATOR.EQUALS, '7', 8, true],
+    [OPERATOR.EQUALS, '7', null, true],
+    [OPERATOR.NOT_EQUALS, '7', 8, false],
+    [OPERATOR.NOT_EQUALS, '7', 7, true],
+    [OPERATOR.NOT_EQUALS, '7', null, true],
+    [OPERATOR.SET, '', 7, false],
+    [OPERATOR.SET, '', null, true],
+    [OPERATOR.NOT_SET, '', null, false],
+    [OPERATOR.NOT_SET, '', 7, true]
+  ])('checks "%s" %s against %s', (operator, value, actual, fails) => {
+    expect(failsFilters([agent(operator, value)], { assigned_user_id: actual })).toBe(fails)
+  })
+
+  it('never fails on a field, value or operator it cannot check', () => {
+    expect(failsFilters([tag], { status_id: '1' })).toBe(false)
+    expect(failsFilters([leaf()], { status_id: undefined })).toBe(false)
+    expect(failsFilters([leaf({ operator: OPERATOR.CONTAINS })], { status_id: '2' })).toBe(false)
+    expect(failsFilters([leaf({ model: 'users' })], { status_id: '2' })).toBe(false)
+    expect(failsFilters(undefined, { status_id: '2' })).toBe(false)
+    expect(failsFilters({ logic: LOGIC.OR, rules: [] }, { status_id: '2' })).toBe(false)
+  })
+
+  it('fails AND on one failed condition and OR only when every condition fails', () => {
+    const values = { status_id: '2', assigned_user_id: 7 }
+    const both = (logic, ...rules) => ({ logic: LOGIC.AND, rules: [{ logic, rules }] })
+    expect(failsFilters(both(LOGIC.AND, leaf(), tag), values)).toBe(true)
+    expect(failsFilters(both(LOGIC.OR, leaf(), agent(OPERATOR.EQUALS, '7')), values)).toBe(false)
+    expect(failsFilters(both(LOGIC.OR, leaf(), agent(OPERATOR.EQUALS, '8')), values)).toBe(true)
+    expect(failsFilters(both(LOGIC.OR, leaf(), tag), values)).toBe(false)
+    expect(failsFilters(both('or', leaf(), tag), values)).toBe(false)
   })
 })

@@ -59,7 +59,7 @@ var (
 	ErrConversationAlreadyAssigned  = errors.New("conversation already assigned")
 	ErrAssigneeUnavailable          = errors.New("assignee is unavailable")
 	ErrMessageNotFound              = errors.New("message not found")
-	conversationsAllowedFields      = []string{"status_id", "priority_id", "assigned_team_id", "assigned_user_id", "inbox_id", "last_message_at", "last_interaction_at", "last_interaction_sender", "created_at", "waiting_since", "next_sla_deadline_at", "snoozed_until", "sla_policy_id"}
+	conversationsAllowedFields      = []string{"contact_id", "status_id", "priority_id", "assigned_team_id", "assigned_user_id", "inbox_id", "last_message_at", "last_interaction_at", "last_interaction_sender", "created_at", "waiting_since", "next_sla_deadline_at", "snoozed_until", "sla_policy_id"}
 	conversationStatusAllowedFields = []string{"id", "name"}
 	usersAllowedFields              = []string{"email", "external_user_id"}
 	inboxesAllowedFields            = []string{"channel"}
@@ -558,6 +558,24 @@ func (c *Manager) GetContactPreviousConversations(contactID int, limit int, user
 		return conversations, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return conversations, nil
+}
+
+// GetContactConversations returns a page of a contact's conversations the agent can read, optionally limited to one status.
+func (c *Manager) GetContactConversations(contactID, statusID, page, pageSize int, user umodels.User) ([]models.ConversationListItem, error) {
+	lists := ListsForUserPermissions(user.Permissions)
+	if len(lists) == 0 || !slices.Contains(user.Permissions, authzmodels.PermConversationsRead) {
+		return []models.ConversationListItem{}, nil
+	}
+	rules := []dbutil.FilterNode{{Model: "conversations", Field: "contact_id", Operator: "equals", Value: strconv.Itoa(contactID)}}
+	if statusID != 0 {
+		rules = append(rules, dbutil.FilterNode{Model: "conversations", Field: "status_id", Operator: "equals", Value: strconv.Itoa(statusID)})
+	}
+	filters, err := json.Marshal(rules)
+	if err != nil {
+		c.lo.Error("error encoding contact conversation filters", "contact_id", contactID, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return c.GetConversations(user.ID, user.ID, user.Teams.IDs(), lists, "" /** order **/, "" /** orderBy **/, string(filters), page, pageSize)
 }
 
 // GetContactConversationsForAI returns recent conversations of a contact, excluding excludeID.

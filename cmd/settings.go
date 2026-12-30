@@ -34,8 +34,6 @@ func handleGetGeneralSettings(r *fastglue.Request) error {
 	settings["app.update"] = app.update
 	// Set app version.
 	settings["app.version"] = versionString
-	// Set restart required flag.
-	settings["app.restart_required"] = app.restartRequired
 	return r.SendEnvelope(settings)
 }
 
@@ -95,7 +93,8 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	newLang := ko.String("app.lang")
 	if oldLang != newLang {
 		app.lo.Info("language changed, reloading i18n", "old_lang", oldLang, "new_lang", newLang)
-		app.i18n = initI18n(app.fs)
+		// Every manager holds this pointer, so replace the value behind it.
+		*app.i18n = *initI18n(app.fs)
 		app.lo.Info("reloaded i18n", "old_lang", oldLang, "new_lang", newLang)
 	}
 	app.Unlock()
@@ -152,6 +151,12 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 	// Only a security save can change the running policy. A general settings reload may hold an older value.
 	app.requireTwoFactor.Store(req.RequireTwoFactor)
 
+	changes := app.activityLog.NewChanges()
+	changes.Bool(app.i18n.T("admin.security.requireTwoFactor"), wasRequired, req.RequireTwoFactor)
+	if !changes.Empty() {
+		app.activityLog.Record(almodels.SettingsUpdated, activityActor(r), almodels.TargetSetting, 0 /** target_model_id **/, "activityLog.securitySettingsUpdated",
+			"changes", changes.String())
+	}
 	if turningOn {
 		app.lo.Info("two-factor authentication required for agents", "admin_id", auser.ID)
 	}
@@ -163,21 +168,13 @@ func handleUpdateSecuritySettings(r *fastglue.Request) error {
 
 // handleGetEmailNotificationSettings fetches email notification settings.
 func handleGetEmailNotificationSettings(r *fastglue.Request) error {
-	var (
-		app   = r.Context.(*App)
-		notif = models.EmailNotification{}
-	)
+	var app = r.Context.(*App)
 
-	out, err := app.setting.GetByPrefix("notification.email")
+	notif, err := app.setting.GetEmailNotification()
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-
-	// Unmarshal and filter out password.
-	if err := json.Unmarshal(out, &notif); err != nil {
-		app.lo.Error("error decoding notification settings", "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
+	// Filter out password.
 	if notif.Password != "" {
 		notif.Password = strings.Repeat(stringutil.PasswordDummy, 10)
 	}
@@ -189,7 +186,6 @@ func handleUpdateEmailNotificationSettings(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
 		req = models.EmailNotification{}
-		cur = models.EmailNotification{}
 	)
 
 	if err := r.Decode(&req, "json"); err != nil {
@@ -204,14 +200,9 @@ func handleUpdateEmailNotificationSettings(r *fastglue.Request) error {
 	req.IdleTimeout = strings.TrimSpace(req.IdleTimeout)
 	req.WaitTimeout = strings.TrimSpace(req.WaitTimeout)
 
-	out, err := app.setting.GetByPrefix("notification.email")
+	cur, err := app.setting.GetEmailNotification()
 	if err != nil {
 		return sendErrorEnvelope(r, err)
-	}
-
-	if err := json.Unmarshal(out, &cur); err != nil {
-		app.lo.Error("error decoding notification settings", "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 
 	// Make sure it's a valid from email address.
@@ -229,11 +220,6 @@ func handleUpdateEmailNotificationSettings(r *fastglue.Request) error {
 	}
 
 	logEmailNotificationSettingsChanges(r, cur, req)
-
-	// Email notification settings require app restart to take effect.
-	app.Lock()
-	app.restartRequired = true
-	app.Unlock()
 
 	return r.SendEnvelope(true)
 }

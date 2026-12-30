@@ -91,6 +91,7 @@ import { useI18n } from 'vue-i18n'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar'
 import { Badge } from '@shared-ui/components/ui/badge'
 import { getRelativeTime } from '@shared-ui/utils/datetime.js'
+import { getFullName } from '@shared-ui/utils/string'
 import PriorityMarker from '@main/features/conversation/PriorityMarker.vue'
 import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
 import HighlightedText from './HighlightedText.vue'
@@ -105,7 +106,6 @@ const props = defineProps({
 
 const { t } = useI18n()
 
-const fullName = (person) => [person?.first_name, person?.last_name].filter(Boolean).join(' ')
 const initials = (name) => (name || '?').substring(0, 2).toUpperCase()
 
 const isConversation = computed(() => props.type === 'conversations')
@@ -128,7 +128,7 @@ const timestamp = computed(() =>
   isConversation.value ? props.item.last_message_at || props.item.created_at : props.item.created_at
 )
 const channelIcon = computed(() => CHANNEL_ICONS[props.item.inbox_channel] || Mail)
-const contactName = computed(() => fullName(props.item.contact))
-const senderName = computed(() => fullName(props.item.sender) || contactName.value)
-const assigneeName = computed(() => fullName(props.item.assignee))
+const contactName = computed(() => getFullName(props.item.contact))
+const senderName = computed(() => getFullName(props.item.sender) || contactName.value)
+const assigneeName = computed(() => getFullName(props.item.assignee))
 </script>

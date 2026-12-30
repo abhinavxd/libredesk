@@ -6,10 +6,14 @@
         class="relative"
         :aria-label="t('globals.terms.notification', 2)"
       >
-        <Bell class="h-5 w-5" aria-hidden="true" />
+        <Bell
+          class="h-5 w-5"
+          :class="{ 'fill-current': notificationStore.unreadCount > 0 }"
+          aria-hidden="true"
+        />
         <span
           v-if="notificationStore.unreadCount > 0"
-          class="absolute top-0.5 left-6 lg:left-auto lg:right-0.5 inline-flex size-3.5 items-center justify-center rounded-full bg-destructive text-[9px] font-medium text-destructive-foreground"
+          class="absolute top-0.5 left-6 lg:left-auto lg:right-0.5 inline-flex size-3.5 items-center justify-center rounded-full bg-destructive text-[9px] font-medium text-destructive-foreground ring-2 ring-sidebar"
         >
           {{ notificationStore.unreadCount > 99 ? '99' : notificationStore.unreadCount }}
         </span>

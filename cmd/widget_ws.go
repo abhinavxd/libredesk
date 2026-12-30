@@ -253,7 +253,7 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 		}
 	}
 
-	contact, err := loadSession(app, token, inbox.ID, config)
+	contact, err := loadSession(app, token, inbox, config)
 	if err != nil {
 		return nil, nil, "", 0, fmt.Errorf("session token validation failed: %w", err)
 	}

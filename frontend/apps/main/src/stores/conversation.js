@@ -17,6 +17,9 @@ import { useThrottleFn, useStorage } from '@vueuse/core'
 import { useUserStore } from '@/stores/user'
 import { useUsersStore } from '@/stores/users'
 import { useNotificationStore } from '@/stores/notification'
+import { useViewStore } from '@/stores/view'
+import { useSharedViewStore } from '@/stores/sharedView'
+import { failsFilters } from '@/components/filter/filterTree'
 import { delayedLoading } from '@/utils/delayed-loading'
 import api from '@main/api'
 
@@ -30,15 +33,22 @@ export const useConversationStore = defineStore('conversation', () => {
   const currentCC = ref([])
   const currentFrom = ref('')
   const currentFromOptions = ref([])
+  // Recipients and sender the agent has changed, kept until the next send.
+  const unsentRecipients = new Map()
+  let recipientsSource = ''
   const macros = ref({})
   const drafts = ref(new Map())
+  const draftSessions = reactive(new Map())
   // In-memory, resets on reload.
   const selectedDraftType = ref(new Map())
   let resolveDraftsReady
   const draftsReady = new Promise((resolve) => { resolveDraftsReady = resolve })
+  const areDraftsLoaded = ref(false)
   const userStore = useUserStore()
   const usersStore = useUsersStore()
   const notificationStore = useNotificationStore()
+  const viewStore = useViewStore()
+  const sharedViewStore = useSharedViewStore()
   const router = useRouter()
   const isViewingConversation = (uuid) => router.currentRoute.value.params.uuid === uuid
 
@@ -132,16 +142,15 @@ export const useConversationStore = defineStore('conversation', () => {
   function toggleSelect (uuid, shiftKey = false) {
     const next = new Set(selectedUUIDs.value)
 
-    if (shiftKey && lastClickedUUID && lastClickedUUID !== uuid) {
-      const list = conversationsList.value
-      const lastIdx = list.findIndex(c => c.uuid === lastClickedUUID)
-      const curIdx = list.findIndex(c => c.uuid === uuid)
-      if (lastIdx !== -1 && curIdx !== -1) {
-        const start = Math.min(lastIdx, curIdx)
-        const end = Math.max(lastIdx, curIdx)
-        for (let i = start; i <= end; i++) {
-          next.add(list[i].uuid)
-        }
+    const list = conversationsList.value
+    // The last clicked row can leave the list, and then there is no range to select.
+    const lastIdx = list.findIndex(c => c.uuid === lastClickedUUID)
+    const curIdx = list.findIndex(c => c.uuid === uuid)
+    if (shiftKey && lastClickedUUID !== uuid && lastIdx !== -1 && curIdx !== -1) {
+      const start = Math.min(lastIdx, curIdx)
+      const end = Math.max(lastIdx, curIdx)
+      for (let i = start; i <= end; i++) {
+        next.add(list[i].uuid)
       }
     } else {
       if (next.has(uuid)) next.delete(uuid)
@@ -364,7 +373,20 @@ export const useConversationStore = defineStore('conversation', () => {
 
   function belongsToList (conv) {
     const matched = matchesAssignmentScope(conv)
-    return matched === null ? true : matched
+    return matched === null ? !conv.left_view : matched
+  }
+
+  // Checks only the fields that agents change directly. A status, priority or view that is not loaded here never fails.
+  function failsView (conv) {
+    if (conversations.listType !== CONVERSATION_LIST_TYPE.VIEW) return false
+    const view = [...viewStore.views, ...sharedViewStore.sharedViewList].find(v => v.id === Number(conversations.viewID))
+    return failsFilters(view?.filters, {
+      status_id: statuses.value.find(s => s.name === conv.status)?.id,
+      // Live updates change the priority name and leave the row's priority_id as it was.
+      priority_id: conv.priority ? priorities.value.find(p => p.name === conv.priority)?.id : conv.priority,
+      assigned_user_id: conv.assigned_user_id,
+      assigned_team_id: conv.assigned_team_id
+    })
   }
 
   const conversationsList = computed(() => {
@@ -441,8 +463,20 @@ export const useConversationStore = defineStore('conversation', () => {
   })
 
   const isConversationOpen = computed(() => {
-    return Object.keys(conversation.data || {}).length > 0
+    return Boolean(conversation.data?.uuid) && isViewingConversation(conversation.data.uuid)
   })
+
+  // The conversation that the current recipients belong to.
+  const recipientsUUID = ref('')
+  const setRecipients = (uuid, lastMessageUUID, { to = [], cc = [], bcc = [] } = {}) => {
+    const source = JSON.stringify([uuid, lastMessageUUID, to, cc, bcc])
+    if (source === recipientsSource) return
+    recipientsSource = source
+    recipientsUUID.value = uuid
+    currentTo.value = to
+    currentCC.value = cc
+    currentBCC.value = bcc
+  }
 
   watchEffect(async () => {
     const _ = messages.version // eslint-disable-line no-unused-vars
@@ -452,15 +486,14 @@ export const useConversationStore = defineStore('conversation', () => {
 
     // Recipients only exist for email conversations.
     if (conv && conv.inbox_channel !== 'email') {
-      currentTo.value = []
-      currentCC.value = []
-      currentBCC.value = []
+      setRecipients(conv.uuid)
       currentFrom.value = ''
       currentFromOptions.value = []
       return
     }
 
     if (!conv || !msgData || !inboxEmail) {
+      if (conv) setRecipients(conv.uuid)
       currentFrom.value = ''
       currentFromOptions.value = []
       return
@@ -474,24 +507,30 @@ export const useConversationStore = defineStore('conversation', () => {
     // Skip automated messages (auto-replies, CSAT) so the prefill reflects the last human-driven recipients.
     const latestMessage = msgData.getLatestMessage(conv.uuid, ['incoming', 'outgoing'], true, true)
     if (!latestMessage) {
-      currentTo.value = []
-      currentCC.value = []
-      currentBCC.value = []
+      setRecipients(conv.uuid)
       currentFrom.value = senders[0] || ''
       return
     }
 
     const lastSent = msgData.getLatestMessage(conv.uuid, ['outgoing'], true, false)
     currentFrom.value = resolveEmailSender(lastSent || latestMessage, senders)
-    const { to, cc, bcc } = computeRecipientsFromMessage(
+    const recipients = computeRecipientsFromMessage(
       latestMessage,
       conv.contact?.email || '',
       [...receivingAddresses, conv?.inbox_reply_to].filter(Boolean)
     )
-    currentTo.value = to
-    currentCC.value = cc
-    currentBCC.value = bcc
+    setRecipients(conv.uuid, latestMessage.uuid, recipients)
   })
+
+  const keepUnsentRecipients = (uuid, recipients) => unsentRecipients.set(uuid, recipients)
+  const getUnsentRecipients = (uuid) => unsentRecipients.get(uuid)
+  // Brings back the edits of a reply that was not sent. Edits made after Send win over them.
+  const restoreUnsentRecipients = (uuid, edited) => {
+    if (!edited) return
+    unsentRecipients.set(uuid, { ...edited, ...unsentRecipients.get(uuid) })
+    // A new array makes the open composer fill its fields again.
+    if (recipientsUUID.value === uuid) currentTo.value = [...currentTo.value]
+  }
 
   function resetTypingState () {
     conversation.isTyping = false
@@ -517,12 +556,14 @@ export const useConversationStore = defineStore('conversation', () => {
     const guard = delayedLoading(conversation, 'loading')
     try {
       const resp = await api.getConversation(uuid)
+      if (!isViewingConversation(uuid)) return
       rememberAssignee(resp.data.data)
       conversation.data = resp.data.data
       resetTypingState()
       subscribeToConversation(uuid)
       cacheConversationData(uuid, conversation.data)
     } catch (error) {
+      if (!isViewingConversation(uuid)) return
       conversation.errorMessage = handleHTTPError(error).message
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
@@ -833,11 +874,21 @@ export const useConversationStore = defineStore('conversation', () => {
     return existing
   }
 
+  // With one page loaded the response is the whole list. With more, a missing row may only rank lower, so just the hidden rows go.
+  function dropStaleViewRows (results) {
+    const returned = new Set(results.map(c => c.uuid))
+    const isStale = c => conversations.page > 1 ? c.left_view : !returned.has(c.uuid)
+    conversations.data.filter(isStale).forEach(c => selectedUUIDs.value.delete(c.uuid))
+    conversations.data = conversations.data.filter(c => !isStale(c))
+  }
+
   function processConversationListResponse (response) {
     const apiResponse = response.data.data
     const newConversations = []
     for (const conv of apiResponse.results) {
       rememberAssignee(conv)
+      // The server applied the view's filters, so every returned row belongs in the list.
+      conv.left_view = false
       if (!mergeIntoList(conv.uuid, conv)) newConversations.push(conv)
     }
     conversations.page = Math.max(conversations.page, apiResponse.page)
@@ -848,6 +899,7 @@ export const useConversationStore = defineStore('conversation', () => {
     } else {
       conversations.data.push(...newConversations)
     }
+    if (conversations.listType === CONVERSATION_LIST_TYPE.VIEW && apiResponse.page === 1) dropStaleViewRows(apiResponse.results)
     conversations.total = apiResponse.total
 
     trimListToCurrentPage()
@@ -1066,7 +1118,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   let pendingMessageSeq = 0
 
-  function addPendingMessage (conversationUUID, content, isPrivate, author, attachments = [], textContent = '', meta = {}) {
+  function addPendingMessage (conversationUUID, content, isPrivate, author, attachments = [], textContent = '', meta = {}, waitSeconds = 0) {
     const tempUUID = `pending-${Date.now()}-${++pendingMessageSeq}`
     const pendingMessage = {
       uuid: tempUUID,
@@ -1093,6 +1145,7 @@ export const useConversationStore = defineStore('conversation', () => {
       })),
       meta
     }
+    if (!isPrivate) unsentRecipients.delete(conversationUUID)
     messages.data.addMessage(conversationUUID, pendingMessage)
     incrementMessageVersion()
     setTimeout(() => {
@@ -1102,14 +1155,14 @@ export const useConversationStore = defineStore('conversation', () => {
       })
     }, 0)
 
-    // Safety net: auto-remove after 10 seconds if still pending.
+    // Safety net: auto-remove if still pending 10 seconds after the send.
     const tempId = pendingMessage.uuid
     setTimeout(() => {
       if (messages.data.hasMessage(conversationUUID, tempId)) {
         messages.data.removeMessage(conversationUUID, tempId)
         incrementMessageVersion()
       }
-    }, 10000)
+    }, waitSeconds * 1000 + 10000)
 
     return pendingMessage.uuid
   }
@@ -1179,7 +1232,13 @@ export const useConversationStore = defineStore('conversation', () => {
     const existing = conversations.data?.find(c => c.uuid === uuid)
     if (!existing) return null
     const wasListed = isInCurrentList(existing)
+    const failedView = failsView(existing)
     deepMerge(existing, payload)
+    // Only a change counts. A returned row that already fails means the view was edited after its filters were loaded here.
+    if (failsView(existing) !== failedView) {
+      existing.left_view = !failedView
+      if (existing.left_view) selectedUUIDs.value.delete(uuid)
+    }
     const isListed = isInCurrentList(existing)
     if (wasListed !== isListed) {
       conversations.total = Math.max(0, conversations.total + (isListed ? 1 : -1))
@@ -1190,12 +1249,9 @@ export const useConversationStore = defineStore('conversation', () => {
   function handleConvPush (payload) {
     if (!payload || !payload.uuid) return
     rememberAssignee(payload)
-    if (mergeLiveUpdate(payload.uuid, payload)) {
-      if (conversation.data?.uuid === payload.uuid) {
-        deepMerge(conversation.data, payload)
-      }
-      return
-    }
+    // The open conversation can outlive its row in the list.
+    if (conversation.data?.uuid === payload.uuid) deepMerge(conversation.data, payload)
+    if (mergeLiveUpdate(payload.uuid, payload)) return
     if (!canPushInsert(payload)) return
     if (conversations.status !== '' && payload.status !== conversations.status) return
     if (!conversations.data) conversations.data = []
@@ -1297,6 +1353,12 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  // Order draft saves and deletes across composer remounts.
+  let draftSync = Promise.resolve()
+  function queueDraftSync (write) {
+    draftSync = draftSync.then(write, write)
+  }
+
   function draftMapKey (uuid, type) {
     return `${uuid}::${type}`
   }
@@ -1317,6 +1379,7 @@ export const useConversationStore = defineStore('conversation', () => {
         description: handleHTTPError(e).message
       })
     } finally {
+      areDraftsLoaded.value = true
       resolveDraftsReady()
     }
   }
@@ -1391,11 +1454,15 @@ export const useConversationStore = defineStore('conversation', () => {
     isConversationOpen,
     current,
     currentContactName,
+    recipientsUUID,
     currentTo,
     currentBCC,
     currentCC,
     currentFrom,
     currentFromOptions,
+    keepUnsentRecipients,
+    getUnsentRecipients,
+    restoreUnsentRecipients,
     isConversationInList,
     addPendingNotification,
     mergeConversationUpdate,
@@ -1446,7 +1513,10 @@ export const useConversationStore = defineStore('conversation', () => {
     typingByUUID,
     sendTyping,
     drafts,
+    draftSessions,
+    queueDraftSync,
     draftsReady,
+    areDraftsLoaded,
     fetchAllDrafts,
     getDraft,
     setDraft,

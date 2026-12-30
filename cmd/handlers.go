@@ -19,6 +19,9 @@ import (
 const (
 	maxPageSize = 500
 	maxIDsParam = 200
+
+	// serveStaticFiles serves embedded files under this path only.
+	staticPublicPrefix = "/static/public/"
 )
 
 // initHandlers initializes the HTTP routes and handlers for the application.
@@ -30,7 +33,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/auth/2fa/setup/confirm", rateLimit(sessionLogin(handleConfirmLoginTwoFactorSetup), "auth"))
 	g.GET("/api/v1/users/me/2fa", auth(handleGetTwoFactor))
 	g.POST("/api/v1/users/me/2fa/setup", rateLimit(auth(handleSetupTwoFactor), "auth"))
-	g.POST("/api/v1/users/me/2fa/enable", rateLimit(auth(handleEnableTwoFactor), "auth"))
+	g.POST("/api/v1/users/me/2fa/enable", rateLimit(auth(sessionChange(handleEnableTwoFactor)), "auth"))
 	g.POST("/api/v1/users/me/2fa/disable", rateLimit(auth(sessionChange(handleDisableTwoFactor)), "auth"))
 	g.POST("/api/v1/users/me/2fa/recovery-codes", rateLimit(auth(handleRegenerateTwoFactorCodes), "auth"))
 	g.POST("/api/v1/auth/logout", auth(handleLogout))
@@ -151,6 +154,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.PUT("/api/v1/agents/me", auth(handleUpdateCurrentAgent))
 	g.GET("/api/v1/agents/me/teams", auth(handleGetCurrentAgentTeams))
 	g.PUT("/api/v1/agents/me/availability", auth(handleUpdateAgentAvailability))
+	g.PUT("/api/v1/agents/me/preferences", auth(handleUpdateCurrentAgentPreferences))
 	g.DELETE("/api/v1/agents/me/avatar", auth(handleDeleteCurrentAgentAvatar))
 
 	g.GET("/api/v1/agents/compact", auth(handleGetAgentsCompact))
@@ -172,7 +176,10 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/contacts", perm(handleGetContacts, "contacts:read_all"))
 	g.POST("/api/v1/contacts", perm(handleCreateContact, "contacts:write"))
 	g.GET("/api/v1/contacts/{id}", perm(handleGetContact, "contacts:read"))
+	g.GET("/api/v1/contacts/{id}/conversations", perm(handleGetContactConversations, "contacts:read"))
 	g.PUT("/api/v1/contacts/{id}", perm(handleUpdateContact, "contacts:write"))
+	g.PUT("/api/v1/contacts/{id}/avatar", perm(handleUpdateContactAvatar, "contacts:write"))
+	g.DELETE("/api/v1/contacts/{id}/avatar", perm(handleDeleteContactAvatar, "contacts:write"))
 	g.PUT("/api/v1/contacts/{id}/block", perm(handleBlockContact, "contacts:block"))
 	g.DELETE("/api/v1/contacts/{id}", perm(handleDeleteContact, "contacts:delete"))
 	g.GET("/api/v1/contacts/{id}/export", perm(handleExportContact, "contacts:export"))
@@ -380,7 +387,8 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.DELETE("/api/v1/notifications", auth(handleDeleteAllNotifications))
 	g.GET("/api/v1/notifications/preferences", auth(handleGetNotificationPreferences))
 	g.PUT("/api/v1/notifications/preferences", auth(handleUpdateNotificationPreferences))
-	g.POST("/api/v1/notifications/push-subscriptions", auth(handleCreatePushSubscription))
+	// The lock also covers the login check, so a password reset waits for this save and then deletes it.
+	g.POST("/api/v1/notifications/push-subscriptions", sessionLogin(auth(handleCreatePushSubscription)))
 	g.DELETE("/api/v1/notifications/push-subscriptions", auth(handleDeletePushSubscription))
 
 	// WebSocket.
@@ -530,6 +538,10 @@ func serveStaticFiles(r *fastglue.Request) error {
 	app := r.Context.(*App)
 
 	filePath := string(r.RequestCtx.Path())
+	// The route matches the path as the client sent it. Path() has ".." segments resolved and can point outside the public folder.
+	if !strings.HasPrefix(filePath, staticPublicPrefix) {
+		return r.SendErrorEnvelope(http.StatusNotFound, app.i18n.T("validation.notFoundFile"), nil, envelope.NotFoundError)
+	}
 
 	file, err := app.fs.Get(filePath)
 	if err != nil {

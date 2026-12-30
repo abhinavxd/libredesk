@@ -39,14 +39,6 @@ func (s helpArticleSource) get(id int) (embedItem, error) {
 	return helpArticleItem(row), nil
 }
 
-func (s helpArticleSource) exists(id int) (bool, error) {
-	var exists bool
-	if err := s.m.q.HelpArticleExists.Get(&exists, id); err != nil {
-		return false, err
-	}
-	return exists, nil
-}
-
 func (s helpArticleSource) setFingerprint(id int, fingerprint string) {
 	if _, err := s.m.q.SetHelpArticleFingerprint.Exec(id, fingerprint); err != nil {
 		s.m.lo.Error("error setting help article embedded fingerprint", "error", err, "id", id)
@@ -73,6 +65,8 @@ func (m *Manager) GetHelpArticleTitle(id int) (string, error) {
 // ReindexHelpArticle re-syncs a help article's embeddings in the background, indexing or removing
 // based on its current status and AI flag.
 func (m *Manager) ReindexHelpArticle(id int) {
+	m.reindexMu.Lock()
+	defer m.reindexMu.Unlock()
 	m.reindexItemByID(helpArticleSource{m}, id)
 }
 

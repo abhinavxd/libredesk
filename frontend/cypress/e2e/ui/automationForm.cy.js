@@ -1,4 +1,17 @@
-// The steps run in order and share the record created by the first one.
+// The first runner keeps the shared rule lifecycle together. The others split the saved conditions.
+const shard = Number(Cypress.env('AUTOMATION_SHARD') ?? 1)
+const shardCount = Number(Cypress.env('AUTOMATION_SHARDS') ?? 1)
+if (!Number.isInteger(shard) || !Number.isInteger(shardCount) || shard < 1 || shard > shardCount) {
+  throw new Error(`Invalid automation shard ${shard} of ${shardCount}`)
+}
+
+const describeOnFirstShard = (title, tests) => {
+  if (shard === 1) describe(title, tests)
+}
+
+const itOnFirstShard = (title, test) => {
+  if (shard === 1) it(title, test)
+}
 
 const stamp = Date.now()
 const ruleName = `Cypress Rule ${stamp}`
@@ -52,7 +65,7 @@ const addPrivateNoteAction = () => {
   cy.get('.tiptap.ProseMirror').type(noteBody)
 }
 
-describe('Automation form', () => {
+describeOnFirstShard('Automation form', () => {
   let ruleId
 
   beforeEach(() => {
@@ -179,7 +192,7 @@ describe('Automation form', () => {
   })
 })
 
-describe('Automation form case sensitive match', () => {
+describeOnFirstShard('Automation form case sensitive match', () => {
   const caseRuleName = `Cypress case rule ${stamp}`
   const savedRuleName = `Cypress saved case rule ${stamp}`
   const created = []
@@ -315,7 +328,7 @@ describe('Automation form case sensitive match', () => {
   })
 })
 
-describe('Automation form To email address field', () => {
+describeOnFirstShard('Automation form To email address field', () => {
   const toRuleName = `Cypress to rule ${stamp}`
   const created = []
 
@@ -438,7 +451,7 @@ describe('Additional automation conditions and actions', () => {
   const startRule = (rule, eventLabel) => {
     cy.intercept('POST', '**/api/v1/automations/rules').as('createRule')
     cy.visit(newPath)
-    cy.get('input[name="name"]').type(`${rule.name} ${stamp}`)
+    cy.get('input[name="name"]').type(`${rule.name} ${stamp}`, { delay: 0 })
     pickType({ new_conversation: 'New conversation', conversation_update: 'Conversation update', time_trigger: 'Time triggers' }[rule.type])
     if (eventLabel) {
       cy.get('input[placeholder="Select events"]').click()
@@ -490,7 +503,7 @@ describe('Additional automation conditions and actions', () => {
     })
   }
 
-  it('matches a tag containing a comma, changes the subject and clears the tags', () => {
+  itOnFirstShard('matches a tag containing a comma, changes the subject and clears the tags', () => {
     startRule(rules.tags, 'Tags changed')
     pickOption('Select field', /^Tags$/)
     pickOption('Select operator', /^contains any of$/)
@@ -513,7 +526,7 @@ describe('Additional automation conditions and actions', () => {
     })
   })
 
-  it('moves a false conversation flag to the contact and unassigns the agent', () => {
+  itOnFirstShard('moves a false conversation flag to the contact and unassigns the agent', () => {
     const event = 'Conversation custom attributes changed'
     startRule(rules.conversation, event)
     pickOption('Select field', 'Automation conversation flag')
@@ -543,7 +556,7 @@ describe('Additional automation conditions and actions', () => {
     })
   })
 
-  it('sets the amount to zero, removes the contact flag and unassigns the team', () => {
+  itOnFirstShard('sets the amount to zero, removes the contact flag and unassigns the team', () => {
     const event = 'Contact custom attributes changed'
     startRule(rules.contact, event)
     pickOption('Select field', 'Automation contact flag')
@@ -571,7 +584,7 @@ describe('Additional automation conditions and actions', () => {
     })
   })
 
-  it('changes the subject when submitted CSAT feedback contains help', () => {
+  itOnFirstShard('changes the subject when submitted CSAT feedback contains help', () => {
     const event = 'CSAT submitted'
     startRule(rules.csat, event)
     pickOption('Select field', 'CSAT feedback')
@@ -595,7 +608,7 @@ describe('Additional automation conditions and actions', () => {
     })
   })
 
-  it('rejects an invalid waiting time, then saves minutes and a decimal action value', () => {
+  itOnFirstShard('rejects an invalid waiting time, then saves minutes and a decimal action value', () => {
     startRule(rules.waiting)
     pickOption('Select field', 'Time waiting for an agent reply')
     pickOption('Select operator', /^greater than$/)
@@ -611,7 +624,7 @@ describe('Additional automation conditions and actions', () => {
     actionRows().first().find('input[type="number"]').should('have.value', '1.5')
   })
 
-  it('shows hours saved by older rules as durations', () => {
+  itOnFirstShard('shows hours saved by older rules as durations', () => {
     const rule = Cypress._.cloneDeep(rules.waiting)
     rule.name = `Old waiting rule ${stamp}`
     rule.enabled = true
@@ -627,6 +640,8 @@ describe('Additional automation conditions and actions', () => {
       cy.wait('@updateRule').its('request.body.rules.0.groups.0.rules.0.value').should('eq', '1h30m')
     })
   })
+
+  if (shardCount > 1 && shard === 1) return
 
   const common = [
     { field: 'contact_email', label: 'Email', value: 'customer@example.com' },
@@ -724,6 +739,7 @@ describe('Additional automation conditions and actions', () => {
     })
 
     // Each case submits one condition so another field cannot hide a missing or malformed value.
+    let conditionIndex = 0
     for (const [type, fields] of [
       ['new_conversation', [...common, ...custom]],
       ['conversation_update', [...common, ...updateAndTime, ...updateOnly, ...custom]],
@@ -733,6 +749,9 @@ describe('Additional automation conditions and actions', () => {
         // Dedicated cases already save and execute these combinations.
         if (type === 'conversation_update' && ['tags', 'csat_feedback'].includes(item.field)) continue
         if (type === 'time_trigger' && item.field === 'hours_waiting') continue
+
+        // Assign the remaining cases in order, starting with runner 2.
+        if (shardCount > 1 && 2 + conditionIndex++ % (shardCount - 1) !== shard) continue
 
         it(`${type} saves and reloads ${item.label}`, () => {
           const { field, label, scope } = item
@@ -768,7 +787,7 @@ describe('Additional automation conditions and actions', () => {
             conditionRows().find('button[role="combobox"]').eq(2).click()
             cy.contains('[role="option"]', option).click()
           } else {
-            conditionRows().find('input').type(operator === 'contains' ? `${value}{enter}` : value)
+            conditionRows().find('input').type(operator === 'contains' ? `${value}{enter}` : value, { delay: 0 })
           }
           addAction('Clear tags')
           saveAndReload(rule, event)

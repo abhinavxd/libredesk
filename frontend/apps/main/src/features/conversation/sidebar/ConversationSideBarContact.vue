@@ -156,7 +156,8 @@ import {
 } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
-import countries from '@shared-ui/constants/countries.js'
+import { getCountryName } from '@shared-ui/constants/countries.js'
+import { formatPhoneNumber } from '@shared-ui/utils/phone.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
 import { useConversationStore } from '@/stores/conversation'
@@ -170,26 +171,19 @@ const { t } = useI18n()
 const userStore = useUserStore()
 
 const phoneNumber = computed(() => {
-  const countryCodeValue = conversation.value?.contact?.phone_number_country_code || ''
-  const number = conversation.value?.contact?.phone_number || t('conversation.sidebar.notAvailable')
-  if (!countryCodeValue) return number
-
-  const country = countries.find((c) => c.iso_2 === countryCodeValue)
-  if (!country) return number
-  return `${country.calling_code} ${number}`
+  const contact = conversation.value?.contact
+  return (
+    formatPhoneNumber(contact?.phone_number, contact?.phone_number_country_code) ||
+    t('conversation.sidebar.notAvailable')
+  )
 })
 
-const countryName = computed(() => {
-  const code = conversation.value?.contact?.country
-  if (!code) return ''
-  const c = countries.find((c) => c.iso_2 === code)
-  return c ? c.name : code
-})
+const countryName = computed(() => getCountryName(conversation.value?.contact?.country))
 
 const isLivechat = computed(() => conversation.value?.inbox_channel === 'livechat')
 const contactStatus = computed(() => conversation.value?.contact?.availability_status)
 const isVerified = computed(
-  () => isLivechat.value && conversation.value?.contact?.type !== 'visitor'
+  () => isLivechat.value && !!conversation.value?.contact?.external_user_id
 )
 
 const parsedUA = computed(() => {

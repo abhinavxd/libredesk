@@ -18,6 +18,13 @@ export const defaultCountryCode = () => {
   return countryFromTimezone() || countryFromLanguage() || DEFAULT_COUNTRY_CODE
 }
 
+// Adds the calling code of the country, unless the number already starts with one.
+export const formatPhoneNumber = (number, countryCode) => {
+  if (!number || number.startsWith('+')) return number || ''
+  const country = countryCallingOptions.find(({ value }) => value === countryCode)
+  return country ? `${country.calling_code} ${number}` : number
+}
+
 export const phoneNumberSchema = (t, required = false) => {
   let schema = z.string().max(PHONE_NUMBER_MAX, {
     message: t('globals.messages.maxLength', { max: PHONE_NUMBER_MAX })

@@ -76,6 +76,7 @@ SELECT
     u.api_secret,
     u.meta,
     u.custom_attributes,
+    CASE WHEN u.type = 'agent' THEN u.preferences END AS preferences,
     array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL) AS roles,
     COALESCE(
         (SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'emoji', t.emoji))
@@ -123,6 +124,9 @@ SET first_name = COALESCE($2, first_name),
  email = COALESCE($4, email),
  avatar_url = COALESCE($6, avatar_url), 
  password = COALESCE($7, password),
+ -- A reset or welcome link sent earlier stops working once an admin sets the password or changes the email.
+ reset_password_token = CASE WHEN $7::text IS NOT NULL OR LOWER($4) != LOWER(email) THEN NULL ELSE reset_password_token END,
+ reset_password_token_expiry = CASE WHEN $7::text IS NOT NULL OR LOWER($4) != LOWER(email) THEN NULL ELSE reset_password_token_expiry END,
  enabled = COALESCE($8, enabled),
  availability_status = COALESCE($9, availability_status),
  updated_at = now()
@@ -163,6 +167,13 @@ UPDATE users
 SET avatar_url = $2, updated_at = now()
 WHERE id = $1
 RETURNING (SELECT to_jsonb(old) - 'updated_at' != to_jsonb(users) - 'updated_at' FROM users old WHERE old.id = users.id) AS changed;
+
+-- name: update-preferences
+-- Preferences missing from $2 keep their saved value.
+UPDATE users
+SET preferences = preferences || $2, updated_at = now()
+WHERE id = $1
+RETURNING preferences;
 
 -- name: update-availability
 UPDATE users

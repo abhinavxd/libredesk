@@ -160,6 +160,23 @@ func handleUpdateAgentAvailability(r *fastglue.Request) error {
 	return r.SendEnvelope(agent)
 }
 
+// handleUpdateCurrentAgentPreferences updates the preferences of the current agent.
+func handleUpdateCurrentAgentPreferences(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+		req   models.PreferencesUpdate
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	preferences, err := app.user.UpdatePreferences(auser.ID, req)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(preferences)
+}
+
 // handleGetCurrentAgentTeams returns the teams of current agent.
 func handleGetCurrentAgentTeams(r *fastglue.Request) error {
 	var (
@@ -324,7 +341,7 @@ func handleUpdateAgent(r *fastglue.Request) error {
 	}
 
 	if req.NewPassword != "" || !req.Enabled {
-		if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+		if err := endAgentSessions(r, id); err != nil {
 			return sendErrorEnvelope(r, err)
 		}
 	}
@@ -380,7 +397,7 @@ func handleDeleteAgent(r *fastglue.Request) error {
 
 	defer app.wsHub.KickUser(id)
 	defer app.user.InvalidateAgentCache(id)
-	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+	if err := endAgentSessions(r, id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
@@ -418,22 +435,9 @@ func handleDeleteCurrentAgentAvatar(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	// Valid str?
-	if agent.AvatarURL.String == "" {
-		return r.SendEnvelope(true)
-	}
-
-	fileName := filepath.Base(agent.AvatarURL.String)
-
-	// Delete file from the store.
-	if err := app.media.Delete(fileName); err != nil {
+	if err := removeUserAvatar(app, agent); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-
-	if err = app.user.UpdateAvatar(agent.ID, ""); err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	app.user.InvalidateAgentCache(agent.ID)
 	return r.SendEnvelope(true)
 }
 
@@ -524,10 +528,19 @@ func handleSetPassword(r *fastglue.Request) error {
 		IP:    httputil.ClientIP(r.RequestCtx, app.clientIPHeader),
 	}, models.UserModel, agent.ID, "activityLog.agentPasswordReset")
 
-	if err := app.auth.DestroyUserSessions(r.RequestCtx, agent.ID); err != nil {
+	if err := endAgentSessions(r, agent.ID); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(true)
+}
+
+// endAgentSessions signs the agent out everywhere. Push subscriptions go too, because a signed-out browser would keep showing message previews.
+func endAgentSessions(r *fastglue.Request, id int) error {
+	app := r.Context.(*App)
+	if err := app.auth.DestroyUserSessions(r.RequestCtx, id); err != nil {
+		return err
+	}
+	return app.pushNotification.DeleteAll(id)
 }
 
 // validateAvatarFile checks avatar type and size without side effects.
@@ -600,7 +613,22 @@ func uploadUserAvatar(r *fastglue.Request, user models.User, files []*multipart.
 	}
 
 	if err := app.user.UpdateAvatar(user.ID, "/uploads/"+media.UUID); err != nil {
-		return sendErrorEnvelope(r, err)
+		return err
+	}
+	app.user.InvalidateAgentCache(user.ID)
+	return nil
+}
+
+// removeUserAvatar clears a user's avatar and deletes its file.
+func removeUserAvatar(app *App, user models.User) error {
+	if user.AvatarURL.String == "" {
+		return nil
+	}
+	if err := app.user.UpdateAvatar(user.ID, ""); err != nil {
+		return err
+	}
+	if err := app.media.Delete(filepath.Base(user.AvatarURL.String)); err != nil {
+		app.lo.Error("error deleting user avatar", "user_id", user.ID, "error", err)
 	}
 	app.user.InvalidateAgentCache(user.ID)
 	return nil

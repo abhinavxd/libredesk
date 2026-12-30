@@ -198,7 +198,7 @@ func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
 func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 	db := testutil.NewDB(t, "previous_access")
 	lo := logf.New(logf.Opts{})
-	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t)}
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t), settingsStore: stubSettingsStore{}}
 	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
 		t.Fatal(err)
 	}
@@ -224,13 +224,14 @@ func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 	for _, tt := range []struct {
 		permission string
 		want       string
+		visible    int
 	}{
-		{am.PermConversationsReadAssigned, "0"},
-		{am.PermConversationsReadTeamAll, "2"},
-		{am.PermConversationsReadTeamInbox, "2"},
-		{am.PermConversationsReadUnassigned, "3"},
-		{am.PermConversationsReadAll, "4"},
-		{"", ""},
+		{am.PermConversationsReadAssigned, "0", 1},
+		{am.PermConversationsReadTeamAll, "2", 2},
+		{am.PermConversationsReadTeamInbox, "2", 1},
+		{am.PermConversationsReadUnassigned, "3", 1},
+		{am.PermConversationsReadAll, "4", 5},
+		{"", "", 0},
 	} {
 		t.Run(tt.permission, func(t *testing.T) {
 			u := umodels.User{ID: actor, Enabled: true, Permissions: []string{am.PermConversationsRead, tt.permission}, Teams: tmodels.TeamsCompact{{ID: team}}}
@@ -245,10 +246,21 @@ func TestPreviousConversationsRespectAccessBeforeLimit(t *testing.T) {
 			} else if len(got) != 1 || got[0].Subject != tt.want {
 				t.Fatalf("unexpected visible rows: %+v", got)
 			}
+			page, err := m.GetContactConversations(contact, 0 /** statusID **/, 1 /** page **/, 10 /** pageSize **/, u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page) != tt.visible {
+				t.Fatalf("contact conversations = %d, want %d", len(page), tt.visible)
+			}
 			u.Permissions = []string{tt.permission}
 			got, err = m.GetContactPreviousConversations(contact, 1, u)
 			if err != nil || len(got) != 0 {
 				t.Fatalf("missing base permission: rows=%d err=%v", len(got), err)
+			}
+			page, err = m.GetContactConversations(contact, 0 /** statusID **/, 1 /** page **/, 10 /** pageSize **/, u)
+			if err != nil || len(page) != 0 {
+				t.Fatalf("missing base permission: contact conversations=%d err=%v", len(page), err)
 			}
 		})
 	}

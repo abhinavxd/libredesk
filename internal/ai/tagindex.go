@@ -22,7 +22,7 @@ func (m *Manager) reconcileTags(ctx context.Context) {
 		return
 	}
 
-	gen := m.tagGen.Load()
+	gen := m.embeddingGen.Load()
 	stale, removed := diffTagIndex(tags, m.index.chunksBySourceID(models.SourceTag))
 	if len(stale) == 0 && len(removed) == 0 {
 		return
@@ -52,7 +52,7 @@ func (m *Manager) reconcileTags(ctx context.Context) {
 
 	m.reindexMu.Lock()
 	defer m.reindexMu.Unlock()
-	if m.tagGen.Load() != gen {
+	if m.embeddingGen.Load() != gen {
 		return
 	}
 	if err := m.commitEmbeddings(models.SourceTag, touched, chunks); err != nil {
@@ -62,11 +62,9 @@ func (m *Manager) reconcileTags(ctx context.Context) {
 	m.lo.Info("reconciled tag embeddings", "embedded", len(chunks), "removed", len(removed), "total", len(tags))
 }
 
-// purgeTagEmbeddings drops every tag vector so the next reconcile re-embeds the list with the current provider.
-func (m *Manager) purgeTagEmbeddings() {
-	m.reindexMu.Lock()
-	defer m.reindexMu.Unlock()
-	m.tagGen.Add(1)
+// embeddingProviderChanged invalidates pending writes and drops tags while the caller holds reindexMu.
+func (m *Manager) embeddingProviderChanged() {
+	m.embeddingGen.Add(1)
 	// Clearing the index even on a failed delete keeps this self-healing: the next reconcile re-embeds every tag and overwrites the rows left behind.
 	m.index.removeSourceType(models.SourceTag)
 	m.lo.Debug("reindex tags purged")

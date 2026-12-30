@@ -284,6 +284,12 @@ export const accountNavItems = [
     icon: 'Bell'
   },
   {
+    titleKey: 'globals.terms.preference',
+    href: '/account/preferences',
+    isTitleKeyPlural: true,
+    icon: 'SlidersHorizontal'
+  },
+  {
     titleKey: 'globals.terms.security',
     href: '/account/security',
     icon: 'Shield'
