@@ -72,7 +72,11 @@ const shouldShowBubble = ({ editor: e, state }) => {
 }
 
 const conversationStore = useConversationStore()
-const { startTyping, stopTyping } = useTypingIndicator(conversationStore.sendTyping, {
+// Only the reply box sets a message type, so macros and new conversations never show as typing.
+const sendTyping = (...args) => {
+  if (props.messageType) conversationStore.sendTyping(...args)
+}
+const { startTyping, stopTyping } = useTypingIndicator(sendTyping, {
   get isPrivateMessage() {
     return props.messageType === 'private_note'
   }

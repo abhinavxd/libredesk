@@ -17,6 +17,7 @@
         </span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
+        <ConversationViewers />
         <Button
           type="button"
           variant="ghost"
@@ -107,6 +108,7 @@
     <!-- Messages & reply box -->
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <MessageList class="min-h-0 flex-1 overflow-y-auto" />
+      <AgentReplyingNotice v-if="canCompose" />
       <WhatsAppComposer v-if="isWhatsAppChannel && canCompose" />
       <ReplyBox v-else-if="canCompose" />
     </div>
@@ -137,6 +139,8 @@ import { Button } from '@shared-ui/components/ui/button'
 import MessageList from '@/features/conversation/message/MessageList.vue'
 import ReplyBox from './ReplyBox.vue'
 import WhatsAppComposer from './WhatsAppComposer.vue'
+import ConversationViewers from './ConversationViewers.vue'
+import AgentReplyingNotice from './AgentReplyingNotice.vue'
 import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { EMITTER_EVENTS, CONVERSATION_ACTIONS } from '@main/constants/emitterEvents.js'
 import { useCommandPalette } from '@main/features/command/useCommandPalette'

@@ -151,6 +151,7 @@ func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
 			}
 			client := &ws.Client{Send: make(chan wsmodels.WSMessage, 2)}
 			hub.SubscribeOpenConv(client, conv.UUID)
+			<-client.Send // The viewer list.
 			feedback := "Helpful support. Café 日本語."
 			if err := m.UpdateCSATResponse(response.UUID, rating, feedback, nil /** meta **/); err != nil {
 				t.Fatal(err)

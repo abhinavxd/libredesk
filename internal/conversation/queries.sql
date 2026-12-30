@@ -1143,6 +1143,25 @@ AND (m.meta IS NULL OR NOT COALESCE((m.meta->>'continuity_email')::boolean, fals
 AND (NOT $4::boolean OR NOT COALESCE((m.meta->>'is_csat')::boolean, false))
 ORDER BY m.created_at DESC, m.id DESC %s
 
+-- name: get-newer-teammate-reply
+-- Automated and undelivered replies are left out, so they never hold back an agent's own reply.
+SELECT
+    m.uuid,
+    COALESCE(m.text_content, '') AS text_content,
+    TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS author_name
+FROM conversation_messages m
+JOIN users u ON u.id = m.sender_id
+WHERE m.conversation_id = $1
+  AND m.type = 'outgoing'
+  AND NOT m.private
+  AND m.sender_id != $2
+  AND m.status != 'failed'
+  AND NOT COALESCE((m.meta->>'is_automated')::boolean, false)
+  AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
+  AND m.id > (SELECT id FROM conversation_messages WHERE uuid = $3 AND conversation_id = $1)
+ORDER BY m.id DESC
+LIMIT 1;
+
 -- name: insert-message
 WITH conversation_id AS (
    SELECT id

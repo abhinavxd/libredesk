@@ -63,6 +63,31 @@
     </AlertDialogContent>
   </AlertDialog>
 
+  <AlertDialog :open="showTeammateReplyWarning" @update:open="showTeammateReplyWarning = $event">
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>
+          {{ $t('replyBox.teammateReplied', { name: teammateReply?.author_name }) }}
+        </AlertDialogTitle>
+        <AlertDialogDescription>
+          {{ $t('replyBox.teammateRepliedDescription') }}
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <p
+        v-if="teammateReply?.text_content"
+        class="max-h-48 overflow-y-auto whitespace-pre-line break-words rounded-md border border-border bg-muted px-3 py-2 text-sm"
+      >
+        {{ teammateReply.text_content }}
+      </p>
+      <AlertDialogFooter>
+        <AlertDialogCancel>{{ $t('globals.messages.cancel') }}</AlertDialogCancel>
+        <AlertDialogAction @click="processSend(true, true, deferredStatus)">{{
+          $t('replyBox.sendAnyway')
+        }}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+
   <div class="text-foreground">
     <!-- Fullscreen editor -->
     <Dialog :open="isEditorFullscreen" @update:open="isEditorFullscreen = false">
@@ -208,6 +233,7 @@ import { draftKey, useDraftManager } from '@main/composables/useDraftManager'
 import api from '@main/api'
 import { useI18n } from 'vue-i18n'
 import { useConversationStore } from '@main/stores/conversation'
+import { useCollisionStore } from '@main/stores/collision'
 import { useInboxStore } from '@main/stores/inbox'
 import { useMacroStore } from '@main/stores/macro'
 import { useNotificationStore } from '@main/stores/notification'
@@ -235,6 +261,7 @@ import { permissions as perms } from '@main/constants/permissions.js'
 
 const { t } = useI18n()
 const conversationStore = useConversationStore()
+const collisionStore = useCollisionStore()
 const notificationStore = useNotificationStore()
 const inboxStore = useInboxStore()
 const macroStore = useMacroStore()
@@ -379,6 +406,8 @@ const activeContentRef = () =>
   isEditorFullscreen.value ? fullscreenContentRef.value : replyBoxContentRef.value
 const showContactEmailWarning = ref(false)
 const showMissingTagsWarning = ref(false)
+const showTeammateReplyWarning = ref(false)
+const teammateReply = ref(null)
 const pendingToolApproval = ref(null)
 const pendingToolConversationUUID = ref('')
 const deferredStatus = ref(null)
@@ -391,10 +420,11 @@ watch(isReplyHeld, (held) => {
   if (held) isEditorFullscreen.value = false
 })
 
-watch(currentConversationUUID, (uuid) => {
+watch([currentConversationUUID, messageType], ([uuid]) => {
   // Send anyway must only send the reply it was opened for.
   showContactEmailWarning.value = false
   showMissingTagsWarning.value = false
+  showTeammateReplyWarning.value = false
   if (pendingToolApproval.value && pendingToolConversationUUID.value !== uuid) {
     pendingToolApproval.value = null
     pendingToolConversationUUID.value = ''
@@ -523,7 +553,9 @@ onMounted(() => {
   emitter.on(EMITTER_EVENTS.REPLY_BOX_TOGGLE_MINIMIZE, toggleMinimize)
 })
 
+let isMounted = true
 onUnmounted(() => {
+  isMounted = false
   emitter.off(EMITTER_EVENTS.COPILOT_INSERT_REPLY, handleCopilotInsertReply)
   emitter.off(EMITTER_EVENTS.REPLY_BOX_SET_TYPE, setMessageTypeFromPalette)
   emitter.off(EMITTER_EVENTS.REPLY_BOX_FOCUS, focusComposer)
@@ -539,6 +571,24 @@ const hasTextContent = computed(() => {
 
 // textContent stays empty while the composer is collapsed, no editor is mounted to fill it.
 const draftPreview = computed(() => textContent.value.trim() || getTextFromHTML(htmlContent.value))
+
+// Remember what the agent had seen when the reply was started, so a teammate's later reply is caught on Send.
+watch(
+  [
+    loadedKey,
+    () => Boolean(draftPreview.value) || hasInlineImage(htmlContent.value) || mediaFiles.value.length > 0,
+    () => conversationStore.latestPublicMessageUUID,
+    () => heldReplyStore.isHeld(currentConversationUUID.value)
+  ],
+  ([key, hasReply, latestUUID, held]) => {
+    const uuid = currentConversationUUID.value
+    if (!uuid || held || key !== draftKey(uuid, 'reply')) return
+    if (hasReply) collisionStore.startReply(uuid, latestUUID)
+    else collisionStore.clearReply(uuid)
+  },
+  // Undo puts the draft back in its own watcher, and this must see the restored text.
+  { immediate: true, flush: 'post' }
+)
 
 const isCollapsed = computed(() => isCramped.value || isMinimized.value)
 
@@ -566,6 +616,7 @@ const processSend = async (
   const macroID = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.id
   const macroActions = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.actions || []
   const isPrivate = sentType === 'private_note'
+  const replyStart = isPrivate ? '' : collisionStore.getReplyStart(convUUID)
 
   // A reply must never leave with the text or recipients of another conversation.
   if (loadedKey.value !== draftKey(convUUID, sentType)) return
@@ -721,6 +772,7 @@ const processSend = async (
       // Fullscreen can unmount before the editor emits the plain text for the cleared HTML.
       htmlContent.value = ''
       textContent.value = ''
+      if (!isPrivate) collisionStore.clearReply(convUUID)
 
       // Once Undo restores the submitted text, keep subsequent edits even if the request fails.
       stopTrackingRestore = watch(htmlContent, (content) => {
@@ -741,7 +793,9 @@ const processSend = async (
           bcc: parsedBCC,
           to: parsedTo,
           echo_id: isPrivate ? '' : tempUUIDs[i],
-          send_from: isPrivate ? '' : sentFrom
+          send_from: isPrivate ? '' : sentFrom,
+          // The remaining files of a split reply must follow the part that was already sent.
+          last_seen_message_uuid: i === 0 ? replyStart : ''
         })
 
         for (const file of part.attachments) sentIDs.add(file.id)
@@ -752,17 +806,34 @@ const processSend = async (
         hasMessageSendingErrored = true
         // Drop the bubbles for everything still unsent. Parts already accepted stay in the timeline.
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
-        if (!isPrivate) conversationStore.restoreUnsentRecipients(convUUID, editedRecipients)
+        const { message: reason, data, status_code } = handleHTTPError(error)
+        const newerReply = status_code === 409 && data?.uuid ? data : null
+        // The teammate's reply changes the default recipients, so keep the ones this reply was sent to.
+        const unsentRecipients = newerReply
+          ? { to: parsedTo.join(', '), cc: parsedCC.join(', '), bcc: parsedBCC.join(', '), from: sentFrom }
+          : editedRecipients
+        if (!isPrivate) conversationStore.restoreUnsentRecipients(convUUID, unsentRecipients)
         // Releasing a held reply brings its draft back.
         if (!isHeldReply) {
           finishSend(convUUID, sentType, {
             sentIDs, success: false, restoreContent: i === 0 ? savedContent : '', restored
           })
         }
-        const reason = handleHTTPError(error).message
+        if (!isPrivate) collisionStore.setReplyStart(convUUID, newerReply?.uuid || replyStart)
+        const isStillOpen =
+          isMounted &&
+          conversationStore.isConversationOpen &&
+          currentConversationUUID.value === convUUID &&
+          messageType.value === sentType
+        if (newerReply && isStillOpen) {
+          deferredStatus.value = statusToSet
+          teammateReply.value = newerReply
+          showTeammateReplyWarning.value = true
+          break
+        }
         emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
           variant: 'destructive',
-          description: isHeldReply
+          description: isHeldReply || newerReply
             ? t('replyBox.heldReplyFailed', { name: contactName, reason })
             : reason
         })
@@ -792,8 +863,10 @@ const processSend = async (
   }
 
   if (!hasMessageSendingErrored) {
-    if (isHeldReply) clearDraft(convUUID, sentType)
-    else finishSend(convUUID, sentType, { sentIDs, success: true, macroID })
+    if (isHeldReply) {
+      collisionStore.clearReply(convUUID)
+      clearDraft(convUUID, sentType)
+    } else finishSend(convUUID, sentType, { sentIDs, success: true, macroID })
     if (currentConversationUUID.value === convUUID && messageType.value === sentType) emailErrors.value = []
     if (statusToSet) conversationStore.updateStatus(convUUID, statusToSet)
   }

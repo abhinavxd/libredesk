@@ -34,6 +34,7 @@ import (
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
@@ -169,6 +170,22 @@ func (m *Manager) MessageSenderWorker(ctx context.Context) {
 func (m *Manager) GetAIConversationMessages(conversationUUID string, page, pageSize int) ([]models.Message, int, error) {
 	private := false
 	return m.getConversationMessages(conversationUUID, page, pageSize, &private, []string{models.MessageIncoming, models.MessageOutgoing}, true /** excludeCSAT **/)
+}
+
+// CheckNewerTeammateReply returns a conflict error holding the reply when another agent answered the customer after lastSeenUUID.
+func (m *Manager) CheckNewerTeammateReply(conversationID, senderID int, lastSeenUUID string) error {
+	if _, err := uuid.Parse(lastSeenUUID); err != nil {
+		return envelope.NewError(envelope.InputError, m.i18n.T("errors.parsingRequest"), nil)
+	}
+	var reply models.TeammateReply
+	if err := m.q.GetNewerTeammateReply.Get(&reply, conversationID, senderID, lastSeenUUID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		m.lo.Error("error checking for a newer teammate reply", "conversation_id", conversationID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return envelope.NewError(envelope.ConflictError, m.i18n.Ts("replyBox.teammateReplied", "name", reply.AuthorName), reply)
 }
 
 // sendOutgoingMessage sends an outgoing message.

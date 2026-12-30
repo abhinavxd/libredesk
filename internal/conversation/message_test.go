@@ -249,6 +249,7 @@ func TestReplyStatusIdentifiesPendingMessage(t *testing.T) {
 	}
 	client := &ws.Client{Send: make(chan wsmodels.WSMessage, 2)}
 	m.wsHub.SubscribeOpenConv(client, reply.ConversationUUID)
+	<-client.Send // The viewer list.
 	if err := m.UpdateMessageStatus(&reply, models.MessageStatusSent); err != nil {
 		t.Fatal(err)
 	}
@@ -276,6 +277,43 @@ func TestReplyStatusIdentifiesPendingMessage(t *testing.T) {
 			t.Fatalf("missing %s update", status)
 		}
 	}
+}
+
+func TestCheckNewerTeammateReply(t *testing.T) {
+	db := testutil.NewDB(t, "newer_teammate_reply")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t)}
+	require.NoError(t, dbutil.ScanSQLFile("queries.sql", &m.q, db, efs))
+	convID, _, teammateID := seedOutgoingOrderTest(t, db)
+	var agentID int
+	require.NoError(t, db.Get(&agentID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'writer@example.com', 'Writer', '') RETURNING id`))
+
+	add := func(senderID int, change string) string {
+		t.Helper()
+		id := insertPendingMessage(t, db, convID, senderID, "Refund sent")
+		if change != "" {
+			_, err := db.Exec(`UPDATE conversation_messages SET `+change+` WHERE id = $1`, id)
+			require.NoError(t, err)
+		}
+		var messageUUID string
+		require.NoError(t, db.Get(&messageUUID, `SELECT uuid FROM conversation_messages WHERE id = $1`, id))
+		return messageUUID
+	}
+
+	add(teammateID, "")
+	lastSeen := add(agentID, "")
+	add(agentID, "")
+	add(teammateID, "private = true")
+	add(teammateID, "status = 'failed'")
+	add(teammateID, `meta = '{"is_automated": true}'`)
+	require.NoError(t, m.CheckNewerTeammateReply(convID, agentID, lastSeen))
+
+	newer := add(teammateID, "")
+	var conflict envelope.Error
+	require.ErrorAs(t, m.CheckNewerTeammateReply(convID, agentID, lastSeen), &conflict)
+	require.Equal(t, envelope.ConflictError, conflict.ErrorType)
+	require.Equal(t, newer, conflict.Data.(models.TeammateReply).UUID)
+	require.NoError(t, m.CheckNewerTeammateReply(convID, agentID, newer))
 }
 
 func TestAIConversationMessagesFilterBeforePagination(t *testing.T) {

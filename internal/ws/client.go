@@ -36,6 +36,9 @@ type Client struct {
 	// sendMu guards every send on Send and its close; a send racing the close panics.
 	sendMu sync.Mutex
 	closed bool
+
+	// viewing is true while the open conversation is on screen. Guarded by Hub.subsMu.
+	viewing bool
 }
 
 // Serve handles heartbeats and sending messages to the client.
@@ -110,6 +113,8 @@ func (c *Client) processIncomingMessage(data []byte) {
 	switch msg.Type {
 	case models.MessageTypeConversationSubscribe:
 		c.handleConversationSubscribe(msg.Data)
+	case models.MessageTypeConversationLeave:
+		c.handleConversationLeave(msg.Data)
 	case models.MessageTypeListSubscribeReplace:
 		c.handleListSubscribe(msg.Data)
 	case models.MessageTypeTyping:
@@ -160,6 +165,16 @@ func (c *Client) handleConversationSubscribe(data json.RawMessage) {
 	c.Hub.SubscribeOpenConv(c, subscribeMsg.ConversationUUID)
 }
 
+// handleConversationLeave removes the agent from the conversation's viewers and keeps its live updates.
+func (c *Client) handleConversationLeave(data json.RawMessage) {
+	var leaveMsg models.ConversationSubscribe
+	if err := json.Unmarshal(data, &leaveMsg); err != nil {
+		c.SendError("invalid leave format")
+		return
+	}
+	c.Hub.LeaveConversation(c, leaveMsg.ConversationUUID)
+}
+
 // handleTyping handles typing indicator messages.
 //
 // Same trust assumption as handleConversationSubscribe: the sender is an
@@ -179,6 +194,9 @@ func (c *Client) handleTyping(data json.RawMessage) {
 	}
 
 	c.Hub.BroadcastTypingToConversation(typingMsg.ConversationUUID, typingMsg)
+	if typingMsg.IsTyping && !typingMsg.IsPrivateMessage {
+		c.Hub.BroadcastAgentTyping(c, typingMsg.ConversationUUID)
+	}
 }
 
 // close closes the Send channel; it is idempotent.
