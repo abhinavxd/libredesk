@@ -278,7 +278,8 @@ func handleSendMessage(r *fastglue.Request) error {
 		return r.SendEnvelope(message)
 	}
 
-	if req.LastSeenMessageUUID != "" {
+	// The conflict error carries the teammate's reply, so the check needs read access.
+	if req.LastSeenMessageUUID != "" && slices.Contains(user.Permissions, authzModels.PermMessagesRead) {
 		if err := app.conversation.CheckNewerTeammateReply(conv.ID, user.ID, req.LastSeenMessageUUID); err != nil {
 			return sendErrorEnvelope(r, err)
 		}

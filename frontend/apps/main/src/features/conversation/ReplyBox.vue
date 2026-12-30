@@ -819,13 +819,15 @@ const processSend = async (
             sentIDs, success: false, restoreContent: i === 0 ? savedContent : '', restored
           })
         }
-        if (!isPrivate) collisionStore.setReplyStart(convUUID, newerReply?.uuid || replyStart)
-        const isStillOpen =
+        const canWarn =
+          newerReply &&
           isMounted &&
           conversationStore.isConversationOpen &&
           currentConversationUUID.value === convUUID &&
           messageType.value === sentType
-        if (newerReply && isStillOpen) {
+        // The next Send warns again unless the agent sees the reply now.
+        if (!isPrivate) collisionStore.setReplyStart(convUUID, canWarn ? newerReply.uuid : replyStart)
+        if (canWarn) {
           deferredStatus.value = statusToSet
           teammateReply.value = newerReply
           showTeammateReplyWarning.value = true
