@@ -5,11 +5,11 @@ One app for email, live chat, WhatsApp, and more — self-hosted, with no per-se
 
 ## In Progress
 - Customer portal for managing tickets
+- Companies for grouping contacts and their conversations
 - Advanced conversation reports
-- Conversation merge
-- Contact merging
-- 2FA for password login
-- Telegram channel
 
 ## Planned
+- Conversation merge
+- Contact merging
+- Telegram channel
 
