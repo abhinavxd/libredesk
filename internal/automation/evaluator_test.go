@@ -805,6 +805,27 @@ func TestContainsOperator_MultipleValues(t *testing.T) {
 	assert.Equal(t, 1, mockStore.callCount, "Contains operator should match with comma-separated values")
 }
 
+func TestContainsOperators_SkipBlankItems(t *testing.T) {
+	conversation := createTestConversation(func(c *cmodels.Conversation) {
+		c.Subject = null.StringFrom("Shipping question")
+	})
+
+	for _, tt := range []struct {
+		operator string
+		value    string
+		want     int
+	}{
+		{models.RuleOperatorContains, "refund,invoice,", 0},
+		{models.RuleOperatorContains, "refund, ,invoice", 0},
+		{models.RuleOperatorContains, ",shipping", 1},
+		{models.RuleOperatorNotContains, "refund,invoice,", 1},
+		{models.RuleOperatorNotContains, ",shipping", 0},
+	} {
+		got := runSingleRule(t, conversation, models.RuleDetail{Field: models.ConversationSubject, Operator: tt.operator, Value: tt.value})
+		assert.Equal(t, tt.want, got, "%s %q", tt.operator, tt.value)
+	}
+}
+
 // Test: Not contains operator
 func TestNotContainsOperator(t *testing.T) {
 	mockStore := new(mockConversationStore)

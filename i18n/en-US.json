@@ -737,6 +737,7 @@
   "agent.new": "New agent",
   "agent.selectAvailabilityStatus": "Select availability status",
   "ai.agent.handoffDefault": "The AI assistant handed this conversation off to a human.",
+  "ai.agent.handoffDisabled": "The AI assistant is disabled, so this conversation was handed off to a human.",
   "ai.agent.handoffError": "The AI assistant could not respond and handed this conversation off to a human.",
   "ai.agent.handoffFormPrompt": "Please share these details before I connect you with a human.",
   "ai.agent.handoffFormUnavailable": "This handoff is no longer pending. Send a new message if you still need a human.",

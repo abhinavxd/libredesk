@@ -1,5 +1,6 @@
 -- name: get-enabled-rules
 select
+    id,
     type,
     events,
     rules,

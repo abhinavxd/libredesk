@@ -218,10 +218,12 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		return
 	}
 	m.lo.Debug("ai agent handling conversation", "conversation_id", convID, "conversation_uuid", conv.UUID, "assistant_id", assistant.ID, "assistant", assistant.Name, "status", conv.Status.String, "enabled", assistant.Enabled)
-	if !assistant.Enabled {
+	if nonActionableCategories[conv.StatusCategory.String] {
 		return
 	}
-	if nonActionableCategories[conv.StatusCategory.String] {
+	// A disabled assistant never replies, so a human has to take the conversation.
+	if !assistant.Enabled {
+		m.handoff(conv, assistant, m.i18n.T("ai.agent.handoffDisabled"))
 		return
 	}
 
