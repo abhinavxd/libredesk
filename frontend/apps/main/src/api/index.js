@@ -31,6 +31,13 @@ export function abortRouteScope () {
   routeAbort = new AbortController()
 }
 
+// Conversation lists have their own abort, because opening or closing a conversation changes the route and keeps the list.
+let listAbort = new AbortController()
+export function abortConversationLists () {
+  listAbort.abort()
+  listAbort = new AbortController()
+}
+
 // The browser resolves '..' before sending, so an id that holds one reaches a different endpoint.
 function leavesEndpoint (url) {
   const path = url.split(/[?#]/)[0]
@@ -291,10 +298,12 @@ const updateCurrentUserAvailability = (data) => http.put('/api/v1/agents/me/avai
     'Content-Type': 'application/json'
   }
 })
-const updateCurrentUserPreferences = (data) => http.put('/api/v1/agents/me/preferences', data, {
+// `keepalive` lets the save finish when the page closes or reloads.
+const updateCurrentUserPreferences = (data, { keepalive = false } = {}) => http.put('/api/v1/agents/me/preferences', data, {
   headers: {
     'Content-Type': 'application/json'
-  }
+  },
+  ...(keepalive && { adapter: 'fetch', fetchOptions: { keepalive } })
 })
 const resetPassword = (data) => http.post('/api/v1/agents/reset-password', data, {
   headers: {
@@ -421,19 +430,19 @@ const applyMacro = (uuid, id, data) =>
     }
   })
 const getTeamUnassignedConversations = (teamID, params) =>
-  http.get(`/api/v1/teams/${teamID}/conversations/unassigned`, { params, abortOnRoute: true })
+  http.get(`/api/v1/teams/${teamID}/conversations/unassigned`, { params, signal: listAbort.signal })
 const getAssignedConversations = (params) =>
-  http.get('/api/v1/conversations/assigned', { params, abortOnRoute: true })
+  http.get('/api/v1/conversations/assigned', { params, signal: listAbort.signal })
 const getUnassignedConversations = (params) =>
-  http.get('/api/v1/conversations/unassigned', { params, abortOnRoute: true })
+  http.get('/api/v1/conversations/unassigned', { params, signal: listAbort.signal })
 const getAllConversations = (params) =>
-  http.get('/api/v1/conversations/all', { params, abortOnRoute: true })
+  http.get('/api/v1/conversations/all', { params, signal: listAbort.signal })
 const getMentionedConversations = (params) =>
-  http.get('/api/v1/conversations/mentioned', { params, abortOnRoute: true })
+  http.get('/api/v1/conversations/mentioned', { params, signal: listAbort.signal })
 const getSidebarCounts = () => http.get('/api/v1/conversations/sidebar-counts')
 const getViewCount = (id) => http.get(`/api/v1/views/${id}/count`)
 const getViewConversations = (id, params) =>
-  http.get(`/api/v1/views/${id}/conversations`, { params, abortOnRoute: true })
+  http.get(`/api/v1/views/${id}/conversations`, { params, signal: listAbort.signal })
 const uploadMedia = (data) =>
   http.post('/api/v1/media', data, {
     headers: {

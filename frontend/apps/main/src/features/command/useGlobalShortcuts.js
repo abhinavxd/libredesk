@@ -1,6 +1,7 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { hasCommandModifier, isEditableTarget, isMac, shortcutKey, shouldIgnoreShortcut } from '@shared-ui/utils/keyboard'
+import { useIsMobile } from '@shared-ui/composables'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -9,6 +10,7 @@ import { useBulkActionPermissions } from '@main/composables/useBulkActionPermiss
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import { permissions as perms } from '@main/constants/permissions'
 import { CONVERSATION_DEFAULT_STATUSES, MACRO_CONTEXT } from '@main/constants/conversation'
+import { focusConversation, focusConversationRow, focusedConversationUUID } from '@main/features/conversation/list/conversationFocus'
 import { MACROS_COMMAND, useCommandPalette } from './useCommandPalette'
 import { SNOOZE_COMMAND } from './providers/useConversationCommands'
 
@@ -18,7 +20,7 @@ const dialogHandlesKey = (event) =>
   event.target.closest?.('[role="dialog"]:not([data-minimized])') ||
   document.querySelector(':is([role="dialog"], [role="alertdialog"])[data-state="open"]')
 
-export function useGlobalShortcuts() {
+export function useGlobalShortcuts({ isInbox, showsList, isTable, setLayout }) {
   const route = useRoute()
   const router = useRouter()
   const emitter = useEmitter()
@@ -27,6 +29,7 @@ export function useGlobalShortcuts() {
   const palette = useCommandPalette()
   const shortcutsDialog = useKeyboardShortcutsDialog()
   const { canBulkAct } = useBulkActionPermissions()
+  const isMobile = useIsMobile()
 
   // A macro picked while typing a reply belongs to that reply, even with the new conversation panel open.
   const macroTarget = (event) =>
@@ -45,12 +48,15 @@ export function useGlobalShortcuts() {
   }
 
   const stepConversation = (step) => () => {
-    if (!String(route.name).endsWith('-conversation')) return false
+    if (!isInbox.value) return false
+    if (!route.params.uuid) return focusConversation(step, conversationStore.current.uuid)
     const list = conversationStore.conversationsList
     const index = list.findIndex((c) => c.uuid === route.params.uuid)
     if (index === -1) return false
     const next = list[index + step]
     if (!next) return false
+    // Focus left on another row would send Alt+X to that row.
+    if (focusedConversationUUID()) focusConversationRow(next.uuid)
     // Keep Option+J and Option+K available when stepping through several conversations.
     router.push({
       name: route.name,
@@ -80,14 +86,23 @@ export function useGlobalShortcuts() {
   }
 
   const toggleSelectCurrent = () => {
-    if (!conversationStore.isConversationOpen || !canBulkAct.value) return false
-    conversationStore.toggleSelect(conversationStore.current.uuid, false)
+    if (!showsList.value) return false
+    const uuid = focusedConversationUUID() || (conversationStore.isConversationOpen && conversationStore.current.uuid)
+    if (!uuid || !canBulkAct.value) return false
+    conversationStore.toggleSelect(uuid, false)
     return true
   }
 
   const newConversation = () => {
     if (!userStore.can(perms.CONVERSATIONS_WRITE)) return false
     emitter.emit(EMITTER_EVENTS.OPEN_CREATE_CONVERSATION, {})
+    return true
+  }
+
+  // Option+L types "@" on a German Mac keyboard.
+  const toggleListLayout = (event) => {
+    if (isMobile.value || !showsList.value || isEditableTarget(event.target)) return false
+    setLayout(isTable.value ? 'cards' : 'table')
     return true
   }
 
@@ -108,6 +123,7 @@ export function useGlobalShortcuts() {
     KeyN: compose('private_note', perms.MESSAGES_WRITE_PRIVATE),
     KeyM: toggleComposerMinimize,
     KeyX: toggleSelectCurrent,
+    KeyL: toggleListLayout,
     KeyC: newConversation,
     KeyE: setStatus(CONVERSATION_DEFAULT_STATUSES.RESOLVED),
     KeyO: setStatus(CONVERSATION_DEFAULT_STATUSES.OPEN)
@@ -129,7 +145,7 @@ export function useGlobalShortcuts() {
         // Option produces symbols on Mac. Other layouts can map ordinary Alt shortcuts to non-Latin letters.
         if (isMac && event.code !== `Key${event.key.toUpperCase()}`) return
       }
-      handled = altKeys[event.code]()
+      handled = altKeys[event.code](event)
     }
     if (handled) event.preventDefault()
   }

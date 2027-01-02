@@ -43,6 +43,10 @@ var (
 	maxPassword     = 72
 	maxListPageSize = 500
 
+	maxListColumns     = 50
+	minListColumnWidth = 60
+	maxListColumnWidth = 1000
+
 	// A bcrypt hash of discarded random bytes, compared on unknown emails so they take as long as known ones.
 	unknownUserPasswordHash = []byte("$2a$10$IU4sED0xqZXehjVwLMs4YeXbcDKF31t59TrcPmwiy8Ln.kzO8bpQq")
 
@@ -419,6 +423,9 @@ func (u *Manager) ResetPassword(token, password string) (models.User, error) {
 func (u *Manager) UpdatePreferences(id int, update models.PreferencesUpdate) (models.Preferences, error) {
 	var preferences models.Preferences
 	if update.UndoSendSeconds != nil && !slices.Contains(undoSendSecondsOptions, *update.UndoSendSeconds) {
+		return preferences, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidValue"), nil)
+	}
+	if update.ConversationList != nil && !validListDisplay(*update.ConversationList) {
 		return preferences, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidValue"), nil)
 	}
 	updateJSON, err := json.Marshal(update)
@@ -860,4 +867,31 @@ func (u *Manager) sendContactDeletedWebhook(contact models.User, mergedIntoID in
 		"merged_into_id": null.NewInt(mergedIntoID, mergedIntoID > 0),
 		"contact":        contact,
 	})
+}
+
+// validListDisplay accepts known layouts, known card styles and unique columns, empty values keep the saved setting.
+func validListDisplay(d models.ConversationListDisplay) bool {
+	if !slices.Contains([]string{"", "cards", "table"}, d.Layout) {
+		return false
+	}
+	if !slices.Contains([]string{"", "default", "compact", "detailed"}, d.CardStyle) {
+		return false
+	}
+	if !slices.Contains([]string{"", "beside", "full"}, d.OpenChat) {
+		return false
+	}
+	if len(d.Columns) > maxListColumns {
+		return false
+	}
+	seen := make(map[string]bool, len(d.Columns))
+	for _, column := range d.Columns {
+		if column.Key == "" || seen[column.Key] {
+			return false
+		}
+		if column.Width != 0 && (column.Width < minListColumnWidth || column.Width > maxListColumnWidth) {
+			return false
+		}
+		seen[column.Key] = true
+	}
+	return true
 }

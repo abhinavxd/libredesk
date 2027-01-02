@@ -1,26 +1,26 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleDot, Tag, TagIcon, UserPlus, Users, UsersRound, X } from 'lucide-vue-next'
+import { CircleDot, Flag, Tag, TagIcon, UserPlus, Users, UsersRound, X } from 'lucide-vue-next'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUsersStore } from '@main/stores/users'
 import { useTeamStore } from '@main/stores/team'
 import { useTagStore } from '@main/stores/tag'
 import { useBulkActions } from '@main/composables/useBulkActions'
 import { permissions as perms } from '@main/constants/permissions'
-import { SECTIONS } from '../sections'
+import { SECTIONS } from '@main/features/command/sections'
 
-export function useBulkCommands() {
+export function useBulkCommands(showsList) {
   const { t } = useI18n()
   const conversationStore = useConversationStore()
   const usersStore = useUsersStore()
   const teamStore = useTeamStore()
   const tagStore = useTagStore()
-  const { bulkAssign, bulkAddTag, bulkUpdateStatus } = useBulkActions()
+  const { bulkAssign, bulkAddTag, bulkUpdateStatus, bulkUpdatePriority } = useBulkActions()
 
   const section = SECTIONS.BULK
 
   return computed(() => {
-    if (conversationStore.selectedCount === 0) return []
+    if (!showsList.value || conversationStore.selectedCount === 0) return []
     return [
       {
         id: 'bulk.status',
@@ -37,6 +37,22 @@ export function useBulkCommands() {
         parent: 'bulk.status',
         icon: CircleDot,
         run: () => bulkUpdateStatus(status.label)
+      })),
+      {
+        id: 'bulk.priority',
+        label: t('actions.setPriority'),
+        keywords: [t('globals.terms.priority')],
+        section,
+        icon: Flag,
+        permission: perms.CONVERSATIONS_UPDATE_PRIORITY,
+        group: true
+      },
+      ...conversationStore.priorityOptions.map((priority) => ({
+        id: `bulk.priority.${priority.value}`,
+        label: priority.label,
+        parent: 'bulk.priority',
+        icon: Flag,
+        run: () => bulkUpdatePriority(priority.label)
       })),
       {
         id: 'bulk.assign-agent',

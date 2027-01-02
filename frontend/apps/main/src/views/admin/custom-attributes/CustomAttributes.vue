@@ -97,6 +97,7 @@ import {
 } from '@shared-ui/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
 import { useStorage } from '@vueuse/core'
+import { useCustomAttributeStore } from '@main/stores/customAttributes'
 import AdminSplitLayout from '@/layouts/admin/AdminSplitLayout.vue'
 import { useI18n } from 'vue-i18n'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
@@ -106,13 +107,18 @@ const appliesTo = useStorage('appliesTo', 'contact')
 const searchTerm = ref('')
 const { t } = useI18n()
 const customAttributes = ref([])
+const attributeStore = useCustomAttributeStore()
 const isLoading = ref(false)
 const emitter = useEmitter()
 const dialogOpen = ref(false)
 const isEditing = ref(false)
 
+const refreshAttributes = () => {
+  fetchAll()
+  attributeStore.refreshCustomAttributes()
+}
 const refreshHandler = (data) => {
-  if (data?.model === 'custom-attributes') fetchAll()
+  if (data?.model === 'custom-attributes') refreshAttributes()
 }
 const editHandler = (data) => {
   if (data?.model === 'custom-attributes') {
@@ -191,7 +197,7 @@ const onSubmit = form.handleSubmit(async (values) => {
     }
 
     dialogOpen.value = false
-    fetchAll()
+    refreshAttributes()
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',

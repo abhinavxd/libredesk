@@ -1149,7 +1149,6 @@ VALUES
     ('app.allowed_file_upload_extensions', '["*"]'::jsonb),
 	('app.timezone', '"Asia/Kolkata"'::jsonb),
 	('app.business_hours_id', '""'::jsonb),
-	('app.show_conversation_subject', 'true'::jsonb),
 	('app.block_assign_away_reassigning', 'false'::jsonb),
 	('security.require_two_factor', 'false'::jsonb),
 	('ai_agent.faq_learning_enabled', 'false'::jsonb),

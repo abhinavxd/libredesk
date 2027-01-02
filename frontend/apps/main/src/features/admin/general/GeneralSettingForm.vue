@@ -93,16 +93,6 @@
         </FormField>
       </FormGrid>
       <FormGrid class="workspace-grid mt-5">
-        <FormField v-slot="{ componentField, handleChange }" name="show_conversation_subject">
-          <FormItem>
-            <SwitchField
-              :title="t('admin.general.showConversationSubject')"
-              :description="t('admin.general.showConversationSubject.description')"
-              :checked="componentField.modelValue"
-              @update:checked="handleChange"
-            />
-          </FormItem>
-        </FormField>
         <FormField v-slot="{ componentField, handleChange }" name="block_assign_away_reassigning">
           <FormItem>
             <SwitchField

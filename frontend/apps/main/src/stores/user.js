@@ -1,12 +1,12 @@
 import { ref, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { useEmitter } from '../composables/useEmitter'
-import { EMITTER_EVENTS } from '../constants/emitterEvents'
-import { adminNavItems, reportsNavItems } from '../constants/navigation'
-import { filterNavItems } from '../utils/nav-permissions'
-import api from '../api'
-import { useStorage } from '@vueuse/core'
+import { useEmitter } from '@main/composables/useEmitter'
+import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
+import { adminNavItems, reportsNavItems } from '@main/constants/navigation'
+import { filterNavItems } from '@main/utils/nav-permissions'
+import api from '@main/api'
+import { useDebounceFn, useEventListener, useStorage } from '@vueuse/core'
 
 export const useUserStore = defineStore('user', () => {
   const user = ref({
@@ -31,6 +31,7 @@ export const useUserStore = defineStore('user', () => {
   const email = computed(() => user.value.email)
   const teams = computed(() => user.value.teams || [])
   const undoSendSeconds = computed(() => user.value.preferences?.undo_send_seconds ?? 0)
+  const listDisplay = computed(() => user.value.preferences?.conversation_list ?? {})
 
   const getFullName = computed(() => {
     const first = user.value.first_name ?? ''
@@ -111,9 +112,53 @@ export const useUserStore = defineStore('user', () => {
   }
 
   const updatePreferences = async (changes) => {
-    const response = await api.updateCurrentUserPreferences(changes)
-    user.value.preferences = response.data.data
+    await api.updateCurrentUserPreferences(changes)
+    user.value.preferences = { ...user.value.preferences, ...changes }
   }
+
+  // Only the changed settings are sent, so this tab never replaces what another tab saved.
+  const page = crypto.getRandomValues(new Uint32Array(1))[0]
+  let revision = 0
+  const lastWrite = {}
+  let unsavedDisplay = {}
+  const updateListDisplay = (changes) => {
+    // Columns changed before the saved ones arrive would replace them.
+    if (!userID.value) return
+    user.value.preferences = {
+      ...user.value.preferences,
+      conversation_list: { ...listDisplay.value, ...changes }
+    }
+    unsavedDisplay = { ...unsavedDisplay, ...changes }
+    saveListDisplaySoon()
+  }
+  const sendListDisplay = async () => {
+    if (!Object.keys(unsavedDisplay).length) return
+    const changes = unsavedDisplay
+    unsavedDisplay = {}
+    const write = { page, revision: ++revision }
+    for (const key of Object.keys(changes)) lastWrite[key] = write
+    try {
+      await api.updateCurrentUserPreferences(
+        { conversation_list: changes, list_write: write },
+        { keepalive: true }
+      )
+    } catch (error) {
+      // A failed request must never put an older edit back into the next save.
+      for (const [key, value] of Object.entries(changes)) {
+        if (lastWrite[key] === write && !(key in unsavedDisplay)) unsavedDisplay[key] = value
+      }
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        variant: 'destructive',
+        description: handleHTTPError(error).message
+      })
+    }
+  }
+  // The save waits, because toggling and resizing change the display many times in a row.
+  const saveListDisplaySoon = useDebounceFn(sendListDisplay, 500)
+  useEventListener(document, 'visibilitychange', () => {
+    // A closing tab cannot wait for an earlier request before starting its final save.
+    if (document.visibilityState === 'hidden') sendListDisplay()
+  })
 
   const hasAdminRole = computed(() => {
     return hasRole('Admin')
@@ -134,6 +179,7 @@ export const useUserStore = defineStore('user', () => {
     email,
     teams,
     undoSendSeconds,
+    listDisplay,
     permissions,
     roles,
     getFullName,
@@ -146,6 +192,7 @@ export const useUserStore = defineStore('user', () => {
     setAvatar,
     updateUserAvailability,
     updatePreferences,
+    updateListDisplay,
     can
   }
 })

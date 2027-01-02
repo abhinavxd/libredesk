@@ -23,8 +23,7 @@ describe('General Form Schema', () => {
             timezone: 'Asia/Kolkata',
             business_hours_id: '1',
             logo_url: 'https://support.example.com/logo.png',
-            allowed_file_upload_extensions: ['png', 'pdf'],
-            show_conversation_subject: true
+            allowed_file_upload_extensions: ['png', 'pdf']
         })).not.toThrow()
     })
 
@@ -111,10 +110,6 @@ describe('General Form Schema', () => {
 
     test('allowed_file_upload_extensions accepts null', () => {
         expect(() => schema.parse({ ...validForm, allowed_file_upload_extensions: null })).not.toThrow()
-    })
-
-    test('show_conversation_subject must be boolean', () => {
-        expect(() => schema.parse({ ...validForm, show_conversation_subject: 'true' })).toThrow()
     })
 
     test('empty object', () => {

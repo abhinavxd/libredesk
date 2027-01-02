@@ -237,7 +237,6 @@ func logGeneralSettingsChanges(r *fastglue.Request, before, after models.General
 	changes.Int(app.i18n.T("admin.general.maxAllowedFileUploadSize"), before.MaxFileUploadSize, after.MaxFileUploadSize)
 	changes.List(app.i18n.T("admin.general.allowedFileUploadExtensions"), before.AllowedFileUploadExtensions, after.AllowedFileUploadExtensions)
 	changes.Bool(app.i18n.T("admin.general.blockAssignAwayReassigning"), before.BlockAssignAwayReassigning, after.BlockAssignAwayReassigning)
-	changes.Bool(app.i18n.T("admin.general.showConversationSubject"), before.ShowConversationSubject, after.ShowConversationSubject)
 	if changes.Empty() {
 		return
 	}

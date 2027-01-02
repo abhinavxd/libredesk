@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-full min-h-0 flex-col">
+  <div class="relative flex h-full min-h-0 flex-col">
     <!-- Header -->
     <div class="flex h-14 shrink-0 items-center gap-3 border-b border-border px-3">
       <SidebarTrigger class="cursor-pointer" />
@@ -11,22 +11,21 @@
 
     <!-- Filters (hidden when bulk selecting) -->
     <div v-else class="flex shrink-0 items-center justify-between gap-2 border-b border-border p-2">
-      <!-- Status dropdown-menu, hidden when a view is selected as views are pre-filtered -->
-      <DropdownMenu v-if="!route.params.viewID">
+      <DropdownMenu v-if="canPickStatus">
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="sm" :class="FILTER_TRIGGER_CLASS">
             <div class="min-w-0 truncate">
               <span class="mr-1 tabular-nums">{{ conversationStore.conversations.total }}</span>
-              <span>{{ conversationStore.getListStatus }}</span>
+              <span>{{ statusLabel }}</span>
             </div>
             <ChevronDown class="size-3.5 shrink-0 opacity-50" aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuItem
-            v-for="status in conversationStore.statusOptions"
+            v-for="status in statusOptions"
             :key="status.value"
-            @click="handleStatusChange(status)"
+            @click="pickStatus(status)"
           >
             {{ status.label }}
           </DropdownMenuItem>
@@ -39,7 +38,7 @@
       </div>
 
       <!-- Sort dropdown-menu -->
-      <DropdownMenu>
+      <DropdownMenu v-if="!headerShowsSort">
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="sm" :class="FILTER_TRIGGER_CLASS">
             <span class="truncate" :title="conversationStore.getListSortField">{{
@@ -75,7 +74,7 @@
     </div>
 
     <!-- Content -->
-    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+    <div class="min-h-0 flex-1 scroll-pb-16 overscroll-contain" :class="isTable ? 'overflow-auto' : 'overflow-y-auto'" @keydown.down.exact="moveFocus($event, 1)" @keydown.up.exact="moveFocus($event, -1)">
       <EmptyList
         v-if="showEmpty"
         key="empty"
@@ -94,8 +93,20 @@
         :icon="MessageCircleWarning"
       />
 
+      <ConversationTable
+        v-if="isTable && !hasErrored && !showEmpty"
+        :conversations="conversationStore.conversationsList"
+        :columns="display.columns.value"
+        :compact="display.compact.value"
+        :loading="conversationStore.conversations.loading"
+        @move="display.moveColumn"
+        @reorder="display.setColumnOrder"
+        @hide="display.toggleColumn"
+        @resize="display.resizeColumn"
+      />
+
       <div
-        v-if="!hasErrored && !conversationStore.conversations.loading"
+        v-else-if="!isTable && !hasErrored && !conversationStore.conversations.loading"
         class="divide-y divide-border"
         :class="{ 'border-b border-border': hasConversations }"
       >
@@ -103,20 +114,20 @@
           v-for="conversation in conversationStore.conversationsList"
           :key="conversation.uuid"
           :conversation="conversation"
-          :currentConversation="conversationStore.current"
-          :contactFullName="conversationStore.getContactFullName(conversation.uuid)"
+          :card="display.card.value"
+          :shows-status="mixesStatuses"
           class="transition-colors duration-200"
         />
       </div>
 
-      <div v-if="conversationStore.conversations.loading">
-        <ConversationListItemSkeleton v-for="i in 12" :key="i" :index="i - 1" />
+      <div v-if="!isTable && conversationStore.conversations.loading">
+        <ConversationListItemSkeleton v-for="i in 12" :key="i" :index="i - 1" :card="display.card.value" />
       </div>
 
       <!-- Load More -->
       <div
         v-if="!hasErrored && (conversationStore.conversations.hasMore || hasConversations)"
-        class="flex justify-center items-center p-5"
+        class="sticky left-0 flex justify-center items-center px-5 pb-16 pt-5"
       >
         <Button
           v-if="conversationStore.conversations.hasMore"
@@ -147,6 +158,8 @@
         </p>
       </div>
     </div>
+
+    <ConversationListDisplayMenu :display="display" />
   </div>
 </template>
 
@@ -170,22 +183,45 @@ import { useTeamStore } from '@/stores/team'
 import { useBulkActionPermissions } from '@/composables/useBulkActionPermissions'
 import EmptyList from '@/features/conversation/list/ConversationEmptyList.vue'
 import ConversationBulkActionToolbar from '@/features/conversation/list/ConversationBulkActionToolbar.vue'
+import ConversationListDisplayMenu from '@/features/conversation/list/ConversationListDisplayMenu.vue'
 import ConversationListItem from '@/features/conversation/list/ConversationListItem.vue'
 import ConversationListItemSkeleton from '@/features/conversation/list/ConversationListItemSkeleton.vue'
+import ConversationTable from '@/features/conversation/list/ConversationTable.vue'
+import { focusConversation } from '@/features/conversation/list/conversationFocus'
+import { useConversationListDisplay } from '@/features/conversation/list/useConversationListDisplay'
+import { useListStatus } from '@/features/conversation/list/useListStatus'
+import { useCustomAttributeStore } from '@/stores/customAttributes'
 
 const conversationStore = useConversationStore()
 const teamStore = useTeamStore()
 const { canBulkAct } = useBulkActionPermissions()
 const route = useRoute()
 const { t } = useI18n()
+const display = useConversationListDisplay()
+const { isTable } = display
+// The table header shows the current sort, unless its column is hidden or there is no table.
+const headerShowsSort = computed(
+  () =>
+    isTable.value &&
+    !hasErrored.value &&
+    !showEmpty.value &&
+    display.columns.value.some((column) =>
+      [column.asc, column.desc].includes(conversationStore.conversations.sortField)
+    )
+)
+const { canPickStatus, statusOptions, statusLabel, mixesStatuses, pickStatus } = useListStatus()
+
+useCustomAttributeStore().fetchCustomAttributes()
 
 watch(
-  () => conversationStore.conversationsList
-    .filter((conversation) => !conversation.assigned_user_id)
-    .map((conversation) => conversation.assigned_team_id),
+  () => conversationStore.conversationsList.map((conversation) => conversation.assigned_team_id),
   teamStore.ensureTeamIDs,
   { immediate: true }
 )
+
+const moveFocus = (event, step) => {
+  if (event.target.closest('a') && focusConversation(step)) event.preventDefault()
+}
 
 const hasSelection = computed(() => conversationStore.selectedCount > 0)
 
@@ -198,10 +234,6 @@ const title = computed(() => {
   if (!key) return ''
   return t(key, route.meta?.titleCount || 1)
 })
-
-const handleStatusChange = (status) => {
-  conversationStore.setListStatus(status.label)
-}
 
 const handleSortChange = (order) => {
   conversationStore.setListSortField(order)

@@ -194,6 +194,19 @@ func ValidateFilters(filtersJSON string, allowedFields AllowedFields, renderers 
 	return err
 }
 
+// DropRequired removes the "equals" conditions on a field that every match must meet, conditions inside an OR stay.
+func DropRequired(filtersJSON, model, field string) (string, error) {
+	root, err := parseFilters(filtersJSON)
+	if err != nil {
+		return "", err
+	}
+	out, err := json.Marshal(dropRequired(root, model, field))
+	if err != nil {
+		return "", fmt.Errorf("marshalling filters: %w", err)
+	}
+	return string(out), nil
+}
+
 func ContainsPattern(value string) string {
 	return "%" + likePatternEscaper.Replace(value) + "%"
 }
@@ -232,6 +245,24 @@ func buildWhereClause(root FilterNode, existingArgs []any, allowedFields Allowed
 		return "", nil, err
 	}
 	return clause, args, nil
+}
+
+func dropRequired(node FilterNode, model, field string) FilterNode {
+	if strings.EqualFold(strings.TrimSpace(node.Logic), "OR") && len(node.Rules) > 1 {
+		return node
+	}
+	kept := make([]FilterNode, 0, len(node.Rules))
+	for _, rule := range node.Rules {
+		if rule.isGroup() {
+			kept = append(kept, dropRequired(rule, model, field))
+			continue
+		}
+		if rule.Model != model || rule.Field != field || rule.Operator != "equals" {
+			kept = append(kept, rule)
+		}
+	}
+	node.Rules = kept
+	return node
 }
 
 func countGroups(node FilterNode) int {

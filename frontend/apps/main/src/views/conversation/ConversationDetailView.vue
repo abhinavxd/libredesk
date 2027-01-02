@@ -47,7 +47,7 @@
         @collapse="onSidebarCollapse"
         @expand="onSidebarExpand"
       >
-        <ConversationSideBar />
+        <ConversationSideBar v-if="conversationStore.current.uuid" ref="sidebarRef" />
       </ResizablePanel>
     </ResizablePanelGroup>
 
@@ -62,7 +62,7 @@
         :aria-describedby="undefined"
       >
         <SheetTitle class="sr-only">{{ $t('globals.terms.contact') }}</SheetTitle>
-        <ConversationSideBar />
+        <ConversationSideBar v-if="conversationStore.current.uuid" ref="sidebarRef" />
       </SheetContent>
     </Sheet>
   </div>
@@ -73,7 +73,8 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useElementSize, useMediaQuery, useStorage } from '@vueuse/core'
 import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
-import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
+import { CONVERSATION_ACTIONS, EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
+import { useConversationListDisplay } from '@main/features/conversation/list/useConversationListDisplay'
 import Conversation from '@main/features/conversation/Conversation.vue'
 import ConversationSideBar from '@main/features/conversation/sidebar/ConversationSideBar.vue'
 import { Sheet, SheetContent, SheetTitle } from '@shared-ui/components/ui/sheet'
@@ -85,13 +86,17 @@ const props = defineProps({
 
 const conversationStore = useConversationStore()
 const emitter = useEmitter()
+const { isTable } = useConversationListDisplay()
 const compactViewport = useMediaQuery('(max-width: 1279px)')
 const detailContainerRef = ref(null)
 const { width: panelGroupWidth } = useElementSize(detailContainerRef)
+// The table takes half the page, so the contact details move to a drawer sooner and the chat stays readable.
+const drawerBelow = computed(() => (isTable.value ? 760 : 640))
 const useDetailsDrawer = computed(
-  () => compactViewport.value || (panelGroupWidth.value > 0 && panelGroupWidth.value < 640)
+  () => compactViewport.value || (panelGroupWidth.value > 0 && panelGroupWidth.value < drawerBelow.value)
 )
 const sidebarPanelRef = ref(null)
+const sidebarRef = ref(null)
 const sidebarOpen = useStorage('conversationSidebarOpen', true)
 const sidebarWidth = useStorage('conversationSidebarWidth', 320)
 const resizingSidebar = ref(false)
@@ -123,6 +128,16 @@ const toggleSidebar = () => {
   }
 }
 
+// A closed drawer mounts the sidebar only after it opens.
+const showTagSuggestions = async (action) => {
+  if (action !== CONVERSATION_ACTIONS.SUGGEST_TAGS) return
+  const uuid = conversationStore.current.uuid
+  if (useDetailsDrawer.value) sheetSidebarOpen.value = true
+  else if (!sidebarOpen.value) sidebarPanelRef.value?.resize(sidebarWidth.value)
+  await nextTick()
+  if (uuid === conversationStore.current.uuid) sidebarRef.value?.showTagSuggestions()
+}
+
 const onSidebarCollapse = () => {
   sidebarOpen.value = false
 }
@@ -149,6 +164,7 @@ const onSidebarResizeKey = (event) => {
 // Listen to emitter events for toggle (from sidebar contact)
 onMounted(() => {
   emitter.on(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE, toggleSidebar)
+  emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, showTagSuggestions)
 
   // Sync initial collapsed state from localStorage
   nextTick(() => {
@@ -160,6 +176,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   emitter.off(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE, toggleSidebar)
+  emitter.off(EMITTER_EVENTS.CONVERSATION_ACTION, showTagSuggestions)
 })
 
 const fetchConversation = async (uuid) => {

@@ -8,7 +8,7 @@
     </div>
 
     <TabsContent value="details" class="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <ConversationSideBarContact class="border-b border-border p-4">
+      <ConversationSideBarContact class="group/contact border-b border-border p-4">
         <template #actions>
           <Tooltip>
             <TooltipTrigger as-child>
@@ -18,11 +18,12 @@
                 variant="ghost"
                 size="icon"
                 class="h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground lg:h-7 lg:w-7 [&_svg]:size-3.5"
+                :class="{ 'can-hover:opacity-0 can-hover:group-hover/contact:opacity-100 can-hover:focus-visible:opacity-100': !editingSections }"
                 :aria-label="t('globals.messages.reorderSections')"
                 :aria-pressed="editingSections"
                 @click="toggleSectionEditor"
               >
-                <Pencil aria-hidden="true" />
+                <SlidersHorizontal aria-hidden="true" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>{{ t('globals.messages.reorderSections') }}</TooltipContent>
@@ -169,7 +170,10 @@
           </AccordionContent>
 
           <AccordionContent v-else-if="section.id === 'contact_notes'" class="accordion-content">
-            <ContactNotes :contact-id="conversationStore.current.contact.id" />
+            <ContactNotes
+              :key="conversationStore.current.contact.id"
+              :contact-id="conversationStore.current.contact.id"
+            />
           </AccordionContent>
 
           <AccordionContent
@@ -189,8 +193,8 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Sparkles, Loader2, Plus, Pencil, GripVertical } from 'lucide-vue-next'
+import { ref, computed, watch, nextTick } from 'vue'
+import { Sparkles, Loader2, Plus, SlidersHorizontal, GripVertical } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { useConversationStore } from '@/stores/conversation'
@@ -207,7 +211,7 @@ import ConversationInfo from './ConversationInfo.vue'
 import ConversationSideBarContact from '@/features/conversation/sidebar/ConversationSideBarContact.vue'
 import CopilotPanel from '@/features/conversation/sidebar/CopilotPanel.vue'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { EMITTER_EVENTS, CONVERSATION_ACTIONS } from '@/constants/emitterEvents.js'
+import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { useI18n } from 'vue-i18n'
 import { useStorage, usePreferredReducedMotion } from '@vueuse/core'
@@ -324,7 +328,7 @@ const onTagsChange = (newTags) => {
 const isSuggestingTags = ref(false)
 const tagSuggestions = ref([])
 
-// Suggestions belong to one conversation; drop them when the sidebar switches so they never leak.
+// Suggestions belong to the conversation that requested them.
 watch(
   () => conversationStore.current?.uuid,
   () => {
@@ -360,12 +364,14 @@ const suggestTags = async () => {
   }
 }
 
-const onPaletteAction = (action) => {
-  if (action === CONVERSATION_ACTIONS.SUGGEST_TAGS) suggestTags()
+const showTagSuggestions = () => {
+  activeTab.value = 'details'
+  editingSections.value = false
+  if (!accordionState.value.includes('actions')) accordionState.value.push('actions')
+  suggestTags()
 }
 
-onMounted(() => emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, onPaletteAction))
-onUnmounted(() => emitter.off(EMITTER_EVENTS.CONVERSATION_ACTION, onPaletteAction))
+defineExpose({ showTagSuggestions })
 
 const applySuggestedTag = (tag) => {
   const conv = conversationStore.current

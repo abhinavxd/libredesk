@@ -54,5 +54,8 @@ export function useBulkActions() {
   const bulkUpdateStatus = (status) =>
     runBulkAction((uuid) => api.updateConversationStatus(uuid, { status }))
 
-  return { bulkLoading, runBulkAction, bulkAssign, bulkAddTag, bulkUpdateStatus }
+  const bulkUpdatePriority = (priority) =>
+    runBulkAction((uuid) => api.updateConversationPriority(uuid, { priority }))
+
+  return { bulkLoading, runBulkAction, bulkAssign, bulkAddTag, bulkUpdateStatus, bulkUpdatePriority }
 }

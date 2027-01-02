@@ -17,11 +17,9 @@ import { useThrottleFn, useStorage } from '@vueuse/core'
 import { useUserStore } from '@/stores/user'
 import { useUsersStore } from '@/stores/users'
 import { useNotificationStore } from '@/stores/notification'
-import { useViewStore } from '@/stores/view'
-import { useSharedViewStore } from '@/stores/sharedView'
 import { failsFilters } from '@/components/filter/filterTree'
 import { delayedLoading } from '@/utils/delayed-loading'
-import api from '@main/api'
+import api, { abortConversationLists } from '@main/api'
 
 export const useConversationStore = defineStore('conversation', () => {
   const CONV_LIST_PAGE_SIZE = 25
@@ -47,8 +45,6 @@ export const useConversationStore = defineStore('conversation', () => {
   const userStore = useUserStore()
   const usersStore = useUsersStore()
   const notificationStore = useNotificationStore()
-  const viewStore = useViewStore()
-  const sharedViewStore = useSharedViewStore()
   const router = useRouter()
   const isViewingConversation = (uuid) => router.currentRoute.value.params.uuid === uuid
 
@@ -140,13 +136,14 @@ export const useConversationStore = defineStore('conversation', () => {
   })
 
   function toggleSelect (uuid, shiftKey = false) {
-    const next = new Set(selectedUUIDs.value)
-
     const list = conversationsList.value
     // The last clicked row can leave the list, and then there is no range to select.
     const lastIdx = list.findIndex(c => c.uuid === lastClickedUUID)
     const curIdx = list.findIndex(c => c.uuid === uuid)
-    if (shiftKey && lastClickedUUID !== uuid && lastIdx !== -1 && curIdx !== -1) {
+    // An open conversation can be missing from the list, and bulk actions would change it unseen.
+    if (curIdx === -1) return
+    const next = new Set(selectedUUIDs.value)
+    if (shiftKey && lastClickedUUID !== uuid && lastIdx !== -1) {
       const start = Math.min(lastIdx, curIdx)
       const end = Math.max(lastIdx, curIdx)
       for (let i = start; i <= end; i++) {
@@ -240,6 +237,7 @@ export const useConversationStore = defineStore('conversation', () => {
     sortField: persistedListSortField.value,
     listFilters: [],
     viewID: 0,
+    viewFilters: null,
     teamID: 0,
     loading: false,
     fetching: false,
@@ -285,20 +283,20 @@ export const useConversationStore = defineStore('conversation', () => {
       conversationDataCache.delete(oldest)
     }
   }
-  // Bumped on resetConversations() so in-flight requests can drop stale responses.
-  let contextSeq = 0
+  // A refresh can replace a request for the same page while another page is still loading.
+  const listRequests = new Map()
   const emitter = useEmitter()
 
   const incrementMessageVersion = () => setTimeout(() => messages.version++, 0)
 
   function setListStatus (status, fetch = true) {
     conversations.status = status
-    // Views clear the status, so only a real selection updates the remembered one.
-    if (status) {
+    // Only a single status picked outside views is remembered. All, and a pick in a view, end when the agent leaves the list.
+    if (status && !router.currentRoute.value.params.viewID) {
       persistedListStatus.value = status
     }
     if (fetch) {
-      resetConversations()
+      resetListRows()
       reFetchConversationsList()
     }
   }
@@ -311,7 +309,7 @@ export const useConversationStore = defineStore('conversation', () => {
     if (conversations.sortField === field) return
     conversations.sortField = field
     persistedListSortField.value = field
-    resetConversations()
+    resetListRows()
     reFetchConversationsList()
   }
 
@@ -331,8 +329,10 @@ export const useConversationStore = defineStore('conversation', () => {
         id: status.id.toString()
       }))
       // A remembered status can point at one that has since been deleted.
-      if (conversations.status && !statuses.value.some(s => s.name === conversations.status)) {
-        setListStatus(CONVERSATION_DEFAULT_STATUSES.OPEN)
+      if (!statuses.value.some(s => s.name === persistedListStatus.value)) {
+        persistedListStatus.value = CONVERSATION_DEFAULT_STATUSES.OPEN
+        // A view shows its own status, so only a list needs to load again.
+        if (conversations.status) setListStatus(CONVERSATION_DEFAULT_STATUSES.OPEN)
       }
     } catch (error) {
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
@@ -376,12 +376,13 @@ export const useConversationStore = defineStore('conversation', () => {
     return matched === null ? !conv.left_view : matched
   }
 
+  const statusID = (name) => statuses.value.find(s => s.name === name)?.id
+
   // Checks only the fields that agents change directly. A status, priority or view that is not loaded here never fails.
   function failsView (conv) {
-    if (conversations.listType !== CONVERSATION_LIST_TYPE.VIEW) return false
-    const view = [...viewStore.views, ...sharedViewStore.sharedViewList].find(v => v.id === Number(conversations.viewID))
-    return failsFilters(view?.filters, {
-      status_id: statuses.value.find(s => s.name === conv.status)?.id,
+    return failsFilters(conversations.viewFilters, {
+      // A picked status takes the place of the view's own, and the list checks it separately.
+      status_id: conversations.status ? undefined : statusID(conv.status),
       // Live updates change the priority name and leave the row's priority_id as it was.
       priority_id: conv.priority ? priorities.value.find(p => p.name === conv.priority)?.id : conv.priority,
       assigned_user_id: conv.assigned_user_id,
@@ -391,13 +392,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   const conversationsList = computed(() => {
     if (!conversations.data) return []
-    let filteredConversations = conversations.data
-    if (conversations.status !== "") {
-      filteredConversations = filteredConversations.filter(conv => conv.status === conversations.status)
-    }
-    filteredConversations = filteredConversations.filter(belongsToList)
-
-    return [...filteredConversations].sort((a, b) => {
+    return conversations.data.filter(isInCurrentList).sort((a, b) => {
       const field = sortFieldMap[conversations.sortField]?.field
       if (!a[field] && !b[field]) return 0
       if (!a[field]) return 1       // null goes last
@@ -456,17 +451,11 @@ export const useConversationStore = defineStore('conversation', () => {
     return conversation.data?.contact.first_name + ' ' + conversation.data?.contact.last_name
   })
 
-  function getContactFullName (uuid) {
-    if (conversations?.data) {
-      const conv = conversations.data.find(conv => conv.uuid === uuid)
-      return conv ? `${conv.contact.first_name} ${conv.contact.last_name}` : ''
-    }
-  }
-
   const current = computed(() => {
     return conversation.data || {}
   })
 
+  // The last conversation stays loaded after it is closed, so the route decides.
   const isConversationOpen = computed(() => {
     return Boolean(conversation.data?.uuid) && isViewingConversation(conversation.data.uuid)
   })
@@ -569,7 +558,12 @@ export const useConversationStore = defineStore('conversation', () => {
       cacheConversationData(uuid, conversation.data)
     } catch (error) {
       if (!isViewingConversation(uuid)) return
-      conversation.errorMessage = handleHTTPError(error).message
+      const { message, canceled } = handleHTTPError(error)
+      // Opening another conversation cancels this request before the route changes.
+      if (canceled) return
+      // The previous conversation would stay on screen as if it were this one.
+      conversation.data = null
+      conversation.errorMessage = message
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
         description: conversation.errorMessage
@@ -773,8 +767,9 @@ export const useConversationStore = defineStore('conversation', () => {
     conversations.listType = listType
     if (teamID) conversations.teamID = teamID
     if (viewID) conversations.viewID = viewID
+    // An empty status lists every status, so the filter of the last one goes too.
+    filters = filters.filter(f => f.model !== 'conversation_statuses')
     if (conversations.status) {
-      filters = filters.filter(f => f.model !== 'conversation_statuses')
       filters.push({
         model: 'conversation_statuses',
         field: 'name',
@@ -783,15 +778,26 @@ export const useConversationStore = defineStore('conversation', () => {
       })
     }
     conversations.listFilters = filters
-    const guard = showLoader ? delayedLoading(conversations, 'loading') : null
-    conversations.fetching = true
     if (page === 0) page = conversations.page
-    const seq = contextSeq
-    const isStale = () => seq !== contextSeq
+    const guard = listRequests.get(page)?.guard ?? (showLoader ? delayedLoading(conversations, 'loading') : null)
+    const request = { guard }
+    listRequests.set(page, request)
+    conversations.fetching = true
+    const isStale = () => listRequests.get(page) !== request
     try {
       conversations.errorMessage = ''
       const response = await makeConversationListRequest(listType, teamID, viewID, filters, page)
       if (isStale()) return
+      if (listType === CONVERSATION_LIST_TYPE.VIEW) {
+        // A view edited elsewhere starts over with its new filters, just like a local edit.
+        const saved = response.data.data.filters
+        if (conversations.viewFilters && JSON.stringify(saved) !== JSON.stringify(conversations.viewFilters)) {
+          resetConversations()
+          conversations.status = ''
+          return fetchFirstPageConversations()
+        }
+        conversations.viewFilters = saved
+      }
       processConversationListResponse(response)
     } catch (error) {
       if (isStale()) return
@@ -800,13 +806,11 @@ export const useConversationStore = defineStore('conversation', () => {
         conversations.total = 0
       }
     } finally {
-      if (guard) {
-        if (isStale()) guard.cancel()
-        else guard.release()
-      }
       if (!isStale()) {
+        guard?.release()
+        listRequests.delete(page)
         conversations.initialized = true
-        conversations.fetching = false
+        conversations.fetching = listRequests.size > 0
       }
     }
   }
@@ -851,7 +855,8 @@ export const useConversationStore = defineStore('conversation', () => {
           page: page,
           page_size: CONV_LIST_PAGE_SIZE,
           order_by: sortFieldMap[conversations.sortField].model + "." + sortFieldMap[conversations.sortField].field,
-          order: sortFieldMap[conversations.sortField].order
+          order: sortFieldMap[conversations.sortField].order,
+          status_id: statusID(conversations.status)
         })
       case CONVERSATION_LIST_TYPE.MENTIONED:
         return await api.getMentionedConversations({
@@ -869,7 +874,7 @@ export const useConversationStore = defineStore('conversation', () => {
   function trimListToCurrentPage () {
     const maxLen = conversations.page * CONV_LIST_PAGE_SIZE
     if (conversations.data.length > maxLen) {
-      conversations.data.splice(maxLen)
+      conversations.data.splice(maxLen).forEach(c => selectedUUIDs.value.delete(c.uuid))
     }
   }
 
@@ -882,9 +887,11 @@ export const useConversationStore = defineStore('conversation', () => {
   // With one page loaded the response is the whole list. With more, a missing row may only rank lower, so just the hidden rows go.
   function dropStaleViewRows (results) {
     const returned = new Set(results.map(c => c.uuid))
-    const isStale = c => conversations.page > 1 ? c.left_view : !returned.has(c.uuid)
-    conversations.data.filter(isStale).forEach(c => selectedUUIDs.value.delete(c.uuid))
-    conversations.data = conversations.data.filter(c => !isStale(c))
+    conversations.data = conversations.data.filter(c => {
+      const keep = conversations.page > 1 ? isInCurrentList(c) : returned.has(c.uuid)
+      if (!keep) selectedUUIDs.value.delete(c.uuid)
+      return keep
+    })
   }
 
   function processConversationListResponse (response) {
@@ -1058,14 +1065,6 @@ export const useConversationStore = defineStore('conversation', () => {
     throttledFetchFirstPage()
   }
 
-  function updateConversationLastMessage (uuid, message) {
-    const conv = conversations.data?.find(c => c.uuid === uuid)
-    if (!conv) return
-    conv.last_message = message.text_content || message.content || getMediaPreview(message.attachments)
-    conv.last_message_at = message.created_at
-    conv.last_message_sender = message.sender_type
-  }
-
   async function updateConversationMessage (message) {
     if (conversation.data?.uuid !== message.conversation_uuid) {
       // Lazy invalidation: refresh the cache when the user next opens this convo, not on every WS event.
@@ -1110,7 +1109,6 @@ export const useConversationStore = defineStore('conversation', () => {
 
       const fetchedMessage = await fetchMessage(message.conversation_uuid, message.uuid)
       if (fetchedMessage) {
-        updateConversationLastMessage(message.conversation_uuid, fetchedMessage)
         setTimeout(() => {
           emitter.emit(EMITTER_EVENTS.NEW_MESSAGE, {
             conversation_uuid: message.conversation_uuid,
@@ -1245,6 +1243,8 @@ export const useConversationStore = defineStore('conversation', () => {
       if (existing.left_view) selectedUUIDs.value.delete(uuid)
     }
     const isListed = isInCurrentList(existing)
+    // Bulk actions run on every selected row, so a row that left the list must not stay selected.
+    if (wasListed && !isListed) selectedUUIDs.value.delete(uuid)
     if (wasListed !== isListed) {
       conversations.total = Math.max(0, conversations.total + (isListed ? 1 : -1))
     }
@@ -1287,12 +1287,21 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   function resetConversations () {
+    conversations.viewFilters = null
+    resetListRows()
+  }
+
+  // Sorting and picking a status still need the saved filters to detect a shared view edit.
+  function resetListRows () {
+    for (const { guard } of listRequests.values()) guard?.cancel()
+    listRequests.clear()
+    conversations.fetching = false
     conversations.data = []
     conversations.page = 1
     conversations.initialized = false
     conversations.hasMore = false
     conversations.total = 0
-    contextSeq++
+    abortConversationLists()
     pendingNotificationUUIDs.clear()
     clearSelection()
   }
@@ -1475,7 +1484,6 @@ export const useConversationStore = defineStore('conversation', () => {
     handleConvPush,
     mergeContactUpdate,
     addNewConversation,
-    getContactFullName,
     fetchNextMessages,
     fetchNextConversations,
     mergeMessageUpdate,
@@ -1495,7 +1503,6 @@ export const useConversationStore = defineStore('conversation', () => {
     updateStatus,
     refreshConversationList,
     resetConversations,
-    updateConversationLastMessage,
     fetchFirstPageConversations,
     fetchStatuses,
     fetchPriorities,
@@ -1510,6 +1517,7 @@ export const useConversationStore = defineStore('conversation', () => {
     getListSortField,
     sortFieldI18nKeys,
     getListStatus,
+    persistedListStatus,
     statuses,
     priorities,
     priorityOptions,

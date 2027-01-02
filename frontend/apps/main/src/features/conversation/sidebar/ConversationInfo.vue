@@ -7,7 +7,7 @@
           <div class="flex items-start justify-end gap-1.5">
             <component
               :is="channelIcon"
-              class="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+              class="mt-[3px] size-3.5 shrink-0 text-muted-foreground"
               aria-hidden="true"
             />
             <span class="min-w-0">{{ conversation.inbox_name }}</span>

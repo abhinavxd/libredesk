@@ -108,11 +108,35 @@ type ChannelIdentity struct {
 type Preferences struct {
 	// 0 sends replies immediately.
 	UndoSendSeconds int `json:"undo_send_seconds"`
+	// Fields left out of ConversationList use the frontend's defaults.
+	ConversationList ConversationListDisplay `json:"conversation_list,omitzero"`
 }
 
-// PreferencesUpdate holds the preferences to change, nil fields keep their saved value.
+// PreferencesUpdate holds the preferences to change, fields left out keep their saved value.
 type PreferencesUpdate struct {
-	UndoSendSeconds *int `json:"undo_send_seconds,omitempty"`
+	UndoSendSeconds  *int                     `json:"undo_send_seconds,omitempty"`
+	ConversationList *ConversationListDisplay `json:"conversation_list,omitempty"`
+	ListWrite        *ListWrite               `json:"list_write,omitempty"`
+}
+
+// ListWrite orders display edits from one page without comparing clocks across devices.
+type ListWrite struct {
+	Page     uint64 `json:"page"`
+	Revision uint64 `json:"revision"`
+}
+
+type ConversationListDisplay struct {
+	Layout    string `json:"layout,omitempty"`
+	CardStyle string `json:"card_style,omitempty"`
+	OpenChat  string `json:"open_chat,omitempty"`
+	// Compact is for the table, cards have a compact style.
+	Compact *bool        `json:"compact,omitempty"`
+	Columns []ListColumn `json:"columns,omitzero"`
+}
+
+type ListColumn struct {
+	Key   string `json:"key"`
+	Width int    `json:"width,omitempty"`
 }
 
 type ChannelIdentities []ChannelIdentity

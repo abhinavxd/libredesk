@@ -147,6 +147,8 @@ type ConversationListItem struct {
 	UUID                  string                  `db:"uuid" json:"uuid"`
 	ReferenceNumber       string                  `db:"reference_number" json:"reference_number"`
 	WaitingSince          null.Time               `db:"waiting_since" json:"waiting_since"`
+	SnoozedUntil          null.Time               `db:"snoozed_until" json:"snoozed_until"`
+	ContactID             int                     `db:"contact_id" json:"contact_id"`
 	Contact               ConversationListContact `db:"contact" json:"contact"`
 	InboxChannel          string                  `db:"inbox_channel" json:"inbox_channel"`
 	InboxName             string                  `db:"inbox_name" json:"inbox_name"`
@@ -176,16 +178,24 @@ type ConversationListItem struct {
 	NextResponseDueAt     null.Time               `db:"next_response_deadline_at" json:"next_response_deadline_at"`
 	NextResponseMetAt     null.Time               `db:"next_response_met_at" json:"next_response_met_at"`
 	MentionedMessageUUID  null.String             `db:"mentioned_message_uuid" json:"mentioned_message_uuid"`
+	Tags                  json.RawMessage         `db:"tags" json:"tags"`
+	CustomAttributes      json.RawMessage         `db:"custom_attributes" json:"custom_attributes"`
+}
+
+// HideDetails removes the fields that an agent without access to the conversation must not get.
+func (c *ConversationListItem) HideDetails() {
+	c.Tags, c.CustomAttributes, c.Contact.CustomAttributes = nil, nil, nil
 }
 
 // ConversationListContact represents contact info in conversation list views
 type ConversationListContact struct {
-	CreatedAt time.Time   `db:"created_at" json:"created_at"`
-	UpdatedAt time.Time   `db:"updated_at" json:"updated_at"`
-	FirstName string      `db:"first_name" json:"first_name"`
-	LastName  string      `db:"last_name" json:"last_name"`
-	Email     null.String `db:"email" json:"email"`
-	AvatarURL null.String `db:"avatar_url" json:"avatar_url"`
+	CreatedAt        time.Time       `db:"created_at" json:"created_at"`
+	UpdatedAt        time.Time       `db:"updated_at" json:"updated_at"`
+	FirstName        string          `db:"first_name" json:"first_name"`
+	LastName         string          `db:"last_name" json:"last_name"`
+	Email            null.String     `db:"email" json:"email"`
+	AvatarURL        null.String     `db:"avatar_url" json:"avatar_url"`
+	CustomAttributes json.RawMessage `db:"custom_attributes" json:"custom_attributes"`
 }
 
 // ConversationRef is a lightweight (id, uuid) reference to a conversation.

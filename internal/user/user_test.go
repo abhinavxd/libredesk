@@ -15,6 +15,32 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+func TestListDisplayWriteOrder(t *testing.T) {
+	m, db := newTestManager(t)
+	id := insertVisitor(t, db, "display@example.com")
+	save := func(page, revision uint64, display models.ConversationListDisplay) models.ConversationListDisplay {
+		t.Helper()
+		prefs, err := m.UpdatePreferences(id, models.PreferencesUpdate{
+			ConversationList: &display,
+			ListWrite:        &models.ListWrite{Page: page, Revision: revision},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prefs.ConversationList
+	}
+	save(1, 2, models.ConversationListDisplay{Layout: "table"})
+	save(2, 1, models.ConversationListDisplay{OpenChat: "full"})
+	got := save(1, 1, models.ConversationListDisplay{Layout: "cards", CardStyle: "compact"})
+	if got.Layout != "table" || got.CardStyle != "compact" || got.OpenChat != "full" {
+		t.Fatalf("late write lost display settings: %+v", got)
+	}
+	got = save(2, 2, models.ConversationListDisplay{Layout: "cards"})
+	if got.Layout != "cards" {
+		t.Fatalf("another page could not change the layout: %+v", got)
+	}
+}
+
 func TestWidgetPingAfterLogin(t *testing.T) {
 	m, db := newTestManager(t)
 	id := insertVisitor(t, db, "visitor@example.com")

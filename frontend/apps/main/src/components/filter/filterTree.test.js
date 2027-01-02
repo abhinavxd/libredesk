@@ -10,7 +10,8 @@ import {
   normalizeToTwoLevel,
   serializeFilterTree,
   deserializeFilterTree,
-  failsFilters
+  failsFilters,
+  savedStatusID
 } from '@main/components/filter/filterTree'
 import { FIELD_TYPE, LOGIC, OPERATOR } from '@main/constants/filterConfig'
 
@@ -37,6 +38,13 @@ const stripIds = (node) => {
   const { __id, ...rest } = node
   return rest
 }
+
+describe('savedStatusID', () => {
+  it('ignores empty conditions accepted by the view API', () => {
+    expect(savedStatusID([null])).toBe('')
+    expect(savedStatusID([null, leaf()])).toBe('1')
+  })
+})
 
 describe('filterTree constructors', () => {
   it('builds a root holding one group holding one blank leaf', () => {

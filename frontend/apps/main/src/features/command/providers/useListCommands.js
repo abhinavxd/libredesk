@@ -1,10 +1,10 @@
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ArrowUpDown, CheckSquare, CircleDot, Filter } from 'lucide-vue-next'
 import { useConversationStore } from '@main/stores/conversation'
 import { useBulkActionPermissions } from '@main/composables/useBulkActionPermissions'
-import { SECTIONS } from '../sections'
+import { useListStatus } from '@main/features/conversation/list/useListStatus'
+import { SECTIONS } from '@main/features/command/sections'
 
 const SORT_FIELDS = [
   'oldest',
@@ -16,23 +16,19 @@ const SORT_FIELDS = [
   'priority_first'
 ]
 
-export const isConversationListRoute = (route) =>
-  route.path.startsWith('/inboxes') && route.name !== 'search'
-
-export function useListCommands() {
-  const route = useRoute()
+export function useListCommands(showsList) {
   const { t } = useI18n()
   const conversationStore = useConversationStore()
   const { canBulkAct } = useBulkActionPermissions()
+  const { canPickStatus, statusOptions, statusID, pickStatus } = useListStatus()
 
   const section = SECTIONS.LIST
 
   return computed(() => {
-    if (!isConversationListRoute(route)) return []
+    if (!showsList.value) return []
     const commands = []
 
-    // Views are pre-filtered, the list header hides the status filter there too.
-    if (!route.params.viewID) {
+    if (canPickStatus.value) {
       commands.push(
         {
           id: 'list.status',
@@ -42,14 +38,14 @@ export function useListCommands() {
           icon: Filter,
           group: true
         },
-        ...conversationStore.statusOptions
-          .filter((status) => status.label !== conversationStore.getListStatus)
+        ...statusOptions.value
+          .filter((status) => status.value !== statusID.value)
           .map((status) => ({
             id: `list.status.${status.value}`,
             label: status.label,
             parent: 'list.status',
             icon: CircleDot,
-            run: () => conversationStore.setListStatus(status.label)
+            run: () => pickStatus(status)
           }))
       )
     }

@@ -17,7 +17,7 @@
     <template #item="{ item }">
       <div class="flex items-center gap-2">
         <!--USER -->
-        <div v-if="type === 'user'" class="relative flex shrink-0">
+        <div v-if="hasAvatar(item)" class="relative flex shrink-0">
           <Avatar class="w-7 h-7">
             <AvatarImage :src="item.avatar_url || ''" :alt="item.label.slice(0, 2)" />
             <AvatarFallback>{{ item.label.slice(0, 2).toUpperCase() }}</AvatarFallback>
@@ -45,7 +45,7 @@
       <div class="flex items-center gap-2 min-w-0">
         <div v-if="selected" class="flex items-center gap-2 min-w-0">
           <!--USER -->
-          <div v-if="type === 'user'" class="relative flex shrink-0">
+          <div v-if="hasAvatar(selected)" class="relative flex shrink-0">
             <Avatar class="w-7 h-7">
               <AvatarImage :src="selected.avatar_url || ''" :alt="selected.label.slice(0, 2)" />
               <AvatarFallback>{{ selected.label.slice(0, 2).toUpperCase() }}</AvatarFallback>
@@ -106,13 +106,9 @@ const props = defineProps({
 
 const normalizedValue = computed(() => String(props.modelValue || ''))
 
-const isCurrentUser = (item) => {
-  return (
-    props.type === 'user' &&
-    item.value !== 'none' &&
-    String(item.value) === String(userStore.userID)
-  )
-}
+const hasAvatar = (item) => props.type === 'user' && item.value !== 'none'
+
+const isCurrentUser = (item) => hasAvatar(item) && String(item.value) === String(userStore.userID)
 
 defineEmits(['update:modelValue', 'select'])
 </script>
