@@ -50,7 +50,7 @@ export function useStickyScroll (scrollEl, contentEl, options = {}) {
     }
   }
 
-  const onContentResize = () => {
+  const onResize = () => {
     if (scrollEl.value) lastScrollHeight = scrollEl.value.scrollHeight
     if (skipAutoScroll() || hasUserScrolled.value) return
     scrollToBottom()
@@ -58,8 +58,10 @@ export function useStickyScroll (scrollEl, contentEl, options = {}) {
 
   onMounted(() => {
     if (contentEl.value && typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(onContentResize)
+      resizeObserver = new ResizeObserver(onResize)
       resizeObserver.observe(contentEl.value)
+      // The reply box can appear or grow after the scroll to the bottom and cover the last messages.
+      if (scrollEl.value) resizeObserver.observe(scrollEl.value)
     }
   })
 
