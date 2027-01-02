@@ -176,7 +176,9 @@ const goBackToList = () => {
   const listName = String(route.name).replace(/-conversation$/, '')
   const { uuid, ...params } = route.params
   const target = router.resolve({ name: listName, params })
-  if (window.history.state?.back?.split('?')[0] === target.path) router.back()
+  const previousPath = window.history.state?.back?.split('?')[0]
+  const fromSearch = previousPath === router.resolve({ name: 'search' }).path
+  if (previousPath === target.path || (fromSearch && !closesPanel.value)) router.back()
   else router.push(target)
 }
 
