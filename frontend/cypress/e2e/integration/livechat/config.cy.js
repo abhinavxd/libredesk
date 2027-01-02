@@ -158,12 +158,14 @@ describe('Live chat widget config applied end to end', () => {
     })
   })
 
-  it('blocks replies to a closed conversation when configured', () => {
+  it('allows a new chat after closure while keeping the closed chat read only', () => {
     let inbox
+    const firstMessage = `Message before close ${Date.now()}`
     cy.createLivechatInbox(
       withStart({
         visitors: {
           allow_start_conversation: true,
+          prevent_multiple_conversations: true,
           prevent_reply_to_closed_conversation: true,
           start_conversation_button_text: startText
         }
@@ -173,9 +175,18 @@ describe('Live chat widget config applied end to end', () => {
     })
     cy.then(() => cy.openWidget(inbox))
     cy.widgetBody().contains(startText).click()
-    cy.widgetSend(`Message before close ${Date.now()}`)
+    cy.widgetSend(firstMessage)
     cy.then(() => cy.closeConversation(inbox))
     cy.widgetBody().find('textarea', { timeout: 20000 }).should('not.exist')
+    cy.widgetBody().find('button[aria-label="Go back"]').click()
+    cy.widgetBody().contains(firstMessage).should('be.visible')
+    cy.widgetBody().contains(startText).click()
+    cy.intercept('POST', '**/api/v1/widget/chat/conversations/init').as('newChat')
+    cy.widgetSend(`Message after close ${Date.now()}`)
+    cy.wait('@newChat').its('response.statusCode').should('eq', 200)
+    cy.widgetBody().find('button[aria-label="Go back"]').click()
+    cy.widgetBody().contains(firstMessage).should('be.visible')
+    cy.widgetBody().should('not.contain', startText)
   })
 
   it('applies dark mode', () => {

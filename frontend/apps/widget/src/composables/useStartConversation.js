@@ -17,9 +17,8 @@ export function useStartConversation () {
   // Mirrors the server check, else the button is shown and the send fails.
   const canStartNewConversation = computed(() => {
     if (!audienceConfig.value?.allow_start_conversation) return false
-    return (
-      audienceConfig.value?.prevent_multiple_conversations !== true || !chatStore.hasConversations
-    )
+    if (!audienceConfig.value.prevent_multiple_conversations) return true
+    return (chatStore.conversations ?? []).every((conversation) => conversation.status === 'Closed')
   })
 
   const startNewConversation = () => {
