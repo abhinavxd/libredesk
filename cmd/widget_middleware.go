@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -24,6 +25,47 @@ const (
 	hdrWidgetVisitorToken = "X-Libredesk-Visitor-Token"
 	hdrClearVisitorToken  = "X-Libredesk-Clear-Visitor"
 )
+
+// Only exact origin matches receive CORS headers. Opaque origins never qualify.
+func allowWidgetOrigin(ctx *fasthttp.RequestCtx, origins []string) bool {
+	if len(origins) == 0 {
+		return false
+	}
+	ctx.Response.Header.Add("Vary", "Origin")
+	origin := string(ctx.Request.Header.Peek("Origin"))
+	if origin == "" || origin == "null" || origin == "*" {
+		return false
+	}
+	if !slices.Contains(origins, origin) {
+		return false
+	}
+	ctx.Response.Header.Set("Access-Control-Allow-Origin", origin)
+	return true
+}
+
+// Preflight requests omit the inbox ID and bearer token.
+func widgetPreflight(method string) fastglue.FastRequestHandler {
+	return func(r *fastglue.Request) error {
+		ctx := r.RequestCtx
+		ctx.Response.Header.Set("Allow", method+", OPTIONS")
+		if allowWidgetOrigin(ctx, r.Context.(*App).widgetOrigins) {
+			ctx.Response.Header.Set("Access-Control-Allow-Methods", method)
+			ctx.Response.Header.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, "+hdrWidgetInboxID+", "+hdrWidgetVisitorToken)
+		}
+		ctx.SetStatusCode(fasthttp.StatusNoContent)
+		return nil
+	}
+}
+
+// Set CORS headers before authentication and rate limiting so browsers can read errors.
+func widgetCORS(next fastglue.FastRequestHandler) fastglue.FastRequestHandler {
+	return func(r *fastglue.Request) error {
+		if allowWidgetOrigin(r.RequestCtx, r.Context.(*App).widgetOrigins) {
+			r.RequestCtx.Response.Header.Set("Access-Control-Expose-Headers", "Content-Disposition, "+hdrClearVisitorToken)
+		}
+		return next(r)
+	}
+}
 
 // validateWidgetInbox middleware validates the inbox from the request header or query param,
 // checks IP/domain restrictions, and sets inbox + config in context.
