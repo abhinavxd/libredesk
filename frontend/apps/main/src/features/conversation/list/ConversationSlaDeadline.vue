@@ -1,8 +1,8 @@
 <template>
-  <Tooltip v-if="nearest">
+  <Tooltip v-if="shown">
     <TooltipTrigger as-child>
-      <div role="img" :aria-label="`${t(nearest.title)}: ${formatFullTimestamp(nearest.dueAt)}`">
-        <SlaBadge :dueAt="nearest.dueAt" compact :showExtra="false" />
+      <div role="img" :aria-label="`${t(shown.title)}: ${formatFullTimestamp(shown.dueAt)}`">
+        <SlaBadge :dueAt="shown.dueAt" :actualAt="shown.actualAt" compact :showExtra="false" />
       </div>
     </TooltipTrigger>
     <TooltipContent>
@@ -22,10 +22,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/u
 import SlaBadge from '@main/features/sla/SlaBadge.vue'
 
 const props = defineProps({
-  // Unmet deadlines, nearest first.
+  // From unmetOrLateDeadlines. Only the first one gets a badge.
   deadlines: { type: Array, required: true }
 })
 
 const { t } = useI18n()
-const nearest = computed(() => props.deadlines[0])
+const shown = computed(() => props.deadlines[0])
 </script>

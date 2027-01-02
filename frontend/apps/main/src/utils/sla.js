@@ -47,3 +47,10 @@ export function calculateSla (dueAt, actualAt) {
         value: overdueMins < 60 ? `${overdueMins}m` : `${Math.floor(overdueMins / 60)}h`
     }
 }
+
+// Drops deadlines met on time. Unmet ones come first, then the ones met late, each by earliest due date.
+export function unmetOrLateDeadlines (deadlines) {
+    return deadlines
+        .filter(({ dueAt, actualAt }) => dueAt && calculateSla(dueAt, actualAt).status !== 'hit')
+        .sort((a, b) => Boolean(a.actualAt) - Boolean(b.actualAt) || Date.parse(a.dueAt) - Date.parse(b.dueAt))
+}

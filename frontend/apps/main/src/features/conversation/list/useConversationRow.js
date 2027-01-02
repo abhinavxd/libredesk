@@ -10,6 +10,7 @@ import { useConversationStore } from '@main/stores/conversation'
 import { useUsersStore } from '@main/stores/users'
 import { useTeamStore } from '@main/stores/team'
 import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
+import { unmetOrLateDeadlines } from '@main/utils/sla'
 
 const PREVIEW_LENGTH = 240
 // Marketing emails pad their first line with invisible characters, which show as a long blank gap.
@@ -88,16 +89,17 @@ export function useConversationRow(conversation) {
     return assignedTeam.value?.name || t('globals.terms.team', 1)
   })
 
-  const pendingSlaDeadlines = computed(() => {
+  const slaDeadlines = computed(() => {
     const c = conversation.value
-    if (conversationStatus.value?.category === 'resolved') return []
-    return [
-      { label: 'FRD', title: 'admin.sla.firstResponseTime', dueAt: c.first_response_deadline_at, actualAt: c.first_reply_at },
-      { label: 'RD', title: 'admin.sla.resolutionTime', dueAt: c.resolution_deadline_at, actualAt: c.resolved_at },
-      { label: 'NRD', title: 'admin.sla.nextResponseTime', dueAt: c.next_response_deadline_at, actualAt: c.next_response_met_at }
-    ]
-      .filter((deadline) => deadline.dueAt && !deadline.actualAt)
-      .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt))
+    // Statuses can load after the list, and a resolved conversation would show a running SLA until then.
+    if (!conversationStatus.value) return []
+    // Resolving stops the clock, so only deadlines missed by then stay on a resolved conversation.
+    const stoppedAt = conversationStatus.value.category === 'resolved' ? c.last_resolved_at : null
+    return unmetOrLateDeadlines([
+      { label: 'FRD', title: 'admin.sla.firstResponseTime', dueAt: c.first_response_deadline_at, actualAt: c.first_reply_at || stoppedAt },
+      { label: 'RD', title: 'admin.sla.resolutionTime', dueAt: c.resolution_deadline_at, actualAt: c.resolved_at || stoppedAt },
+      { label: 'NRD', title: 'admin.sla.nextResponseTime', dueAt: c.next_response_deadline_at, actualAt: c.next_response_met_at || stoppedAt }
+    ])
   })
 
   const isTyping = computed(() => conversationStore.typingByUUID[conversation.value.uuid] === true)
@@ -158,7 +160,7 @@ export function useConversationRow(conversation) {
     agentInitials,
     assignedTeam,
     teamName,
-    pendingSlaDeadlines,
+    slaDeadlines,
     isTyping,
     hasDraft,
     draftPreview,

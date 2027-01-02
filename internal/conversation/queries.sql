@@ -187,6 +187,7 @@ SELECT
     conversations.first_reply_at,
     conversations.last_reply_at,
     conversations.resolved_at,
+    conversations.last_resolved_at,
     conversations.subject,
     conversations.last_message,
     conversations.last_message_at,

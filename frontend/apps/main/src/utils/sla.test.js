@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { calculateSla } from './sla'
+import { calculateSla, unmetOrLateDeadlines } from './sla'
 
 afterEach(() => vi.useRealTimers())
 
@@ -37,4 +37,12 @@ describe('calculateSla', () => {
     expect(calculateSla('2026-10-15T12:00:00Z', '2027-11-18T12:00:00Z'))
       .toEqual({ status: 'overdue', value: '1y' })
   })
+})
+
+test('unmetOrLateDeadlines keeps late deadlines after the unmet ones', () => {
+  const onTime = { dueAt: '2026-05-15T12:26:45Z', actualAt: '2026-05-15T10:26:45Z' }
+  const late = { dueAt: '2026-05-17T07:00:00Z', actualAt: '2026-05-17T18:28:48Z' }
+  const unmet = { dueAt: '2026-05-18T07:00:00Z', actualAt: null }
+  const unset = { dueAt: null, actualAt: null }
+  expect(unmetOrLateDeadlines([onTime, late, unmet, unset])).toEqual([unmet, late])
 })

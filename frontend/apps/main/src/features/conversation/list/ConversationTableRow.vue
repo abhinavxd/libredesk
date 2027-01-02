@@ -160,7 +160,7 @@
             <span class="truncate">{{ conversation.inbox_name }}</span>
           </span>
 
-          <ConversationSlaDeadline v-else-if="column.key === 'sla'" :deadlines="pendingSlaDeadlines" />
+          <ConversationSlaDeadline v-else-if="column.key === 'sla'" :deadlines="slaDeadlines" />
 
           <div v-else-if="column.key === 'tags'" class="flex min-w-0 items-center gap-1 overflow-hidden" :title="conversation.tags?.join(', ')">
             <Badge v-for="tag in conversation.tags" :key="tag" variant="secondary" class="shrink-0 px-1.5 font-normal">{{ tag }}</Badge>
@@ -237,7 +237,7 @@ const {
   agentName,
   agentInitials,
   teamName,
-  pendingSlaDeadlines,
+  slaDeadlines,
   isUnread,
   unreadLabel,
   snoozedUntil,

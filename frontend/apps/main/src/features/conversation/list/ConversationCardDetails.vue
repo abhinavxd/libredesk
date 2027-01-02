@@ -13,7 +13,7 @@
       </TooltipTrigger>
       <TooltipContent>{{ conversation.inbox_name }}</TooltipContent>
     </Tooltip>
-    <ConversationSlaDeadline :deadlines="pendingSlaDeadlines" />
+    <ConversationSlaDeadline :deadlines="slaDeadlines" />
     <PriorityMarker :priority="conversation.priority" :size="12" />
   </div>
 </template>
@@ -31,5 +31,5 @@ const props = defineProps({
   card: { type: Object, required: true }
 })
 
-const { channelIcon, pendingSlaDeadlines } = useConversationRow(toRef(props, 'conversation'))
+const { channelIcon, slaDeadlines } = useConversationRow(toRef(props, 'conversation'))
 </script>

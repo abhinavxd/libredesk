@@ -1287,6 +1287,9 @@ func (c *Manager) UpdateConversationStatus(uuid string, statusID int, status, sn
 	} else if oldStatus == models.StatusSnoozed {
 		agentData["snoozed_until"] = nil
 	}
+	if conversation.ID != 0 {
+		agentData["last_resolved_at"] = nullTimeOrNil(conversation.LastResolvedAt)
+	}
 	c.BroadcastConversationUpdate(uuid, agentData)
 
 	if conversation.ID != 0 {
