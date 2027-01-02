@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/knadh/koanf/v2"
+	"github.com/knadh/stuffbin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -70,4 +72,23 @@ func TestUnmarshalInboxConfigIsolatesInboxes(t *testing.T) {
 	require.Empty(t, appOnly.SMTP)
 
 	require.False(t, ko.Exists("oauth"), "inbox config must not leak into app config")
+}
+
+func TestEmailLogoURL(t *testing.T) {
+	fs, err := stuffbin.NewLocalFS("/", "../static:static")
+	require.NoError(t, err)
+	consts := &constants{AppBaseURL: "https://desk.example.com/"}
+	funcs := getTmplFuncs(consts, nil /** i18n **/, fs)
+	layout, err := stuffbin.ParseTemplates(funcs, fs, "/static/email-templates/base.html")
+	require.NoError(t, err)
+	for _, tt := range []struct{ logo, want string }{
+		{"/uploads/logo", "https://desk.example.com/uploads/logo"},
+		{"https://cdn.example.com/logo.png", "https://cdn.example.com/logo.png"},
+	} {
+		consts.LogoURL = tt.logo
+		var header bytes.Buffer
+		require.NoError(t, layout.ExecuteTemplate(&header, "header", nil /** data **/))
+		require.Contains(t, header.String(), `src="`+tt.want+`"`)
+		require.Equal(t, tt.logo, funcs["LogoURL"].(func() string)())
+	}
 }

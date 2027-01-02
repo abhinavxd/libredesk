@@ -603,7 +603,7 @@ const headerStyle = computed(() => {
     case 'image':
       return bg.image_url
         ? {
-            backgroundImage: `url(${bg.image_url})`,
+            backgroundImage: `url(${JSON.stringify(bg.image_url)})`,
             backgroundSize: 'cover',
             backgroundPosition: 'center'
           }

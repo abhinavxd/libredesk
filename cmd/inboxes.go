@@ -24,6 +24,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
+	"github.com/abhinavxd/libredesk/internal/media"
 	wtmodels "github.com/abhinavxd/libredesk/internal/whatsapp/template/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -237,7 +238,7 @@ func handleCreateInbox(r *fastglue.Request) error {
 	}
 
 	// Trim whitespace from inbox fields and config.
-	if err := trimInboxFields(&inbox); err != nil {
+	if err := trimInboxFields(&inbox, helpCenterRootURL(app)); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), err.Error(), envelope.InputError)
 	}
 
@@ -296,7 +297,7 @@ func handleUpdateInbox(r *fastglue.Request) error {
 	}
 
 	// Trim whitespace from inbox fields and config.
-	if err := trimInboxFields(&inbox); err != nil {
+	if err := trimInboxFields(&inbox, helpCenterRootURL(app)); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), err.Error(), envelope.InputError)
 	}
 
@@ -657,11 +658,11 @@ func validateInbox(app *App, inbox imodels.Inbox, isUpdate bool) error {
 			if branding.Launcher.Color != "" && !hexColorRegex.MatchString(branding.Launcher.Color) {
 				return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidColor"), nil)
 			}
-			if branding.HomeScreen.Background.ImageURL != "" && !httputil.IsValidHTTPURL(branding.HomeScreen.Background.ImageURL) {
+			if branding.HomeScreen.Background.ImageURL != "" && !httputil.IsValidAssetURL(branding.HomeScreen.Background.ImageURL) {
 				return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidUrl"), nil)
 			}
 			for _, u := range []string{branding.LogoURL, branding.Launcher.LogoURL} {
-				if u != "" && !httputil.IsValidHTTPURL(u) {
+				if u != "" && !httputil.IsValidAssetURL(u) {
 					return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidUrl"), nil)
 				}
 			}
@@ -690,7 +691,7 @@ func validateInbox(app *App, inbox imodels.Inbox, isUpdate bool) error {
 			if ha.URL != "" && !httputil.IsValidHTTPURL(ha.URL) {
 				return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidUrl"), nil)
 			}
-			if ha.ImageURL != "" && !httputil.IsValidHTTPURL(ha.ImageURL) {
+			if ha.ImageURL != "" && !httputil.IsValidAssetURL(ha.ImageURL) {
 				return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidUrl"), nil)
 			}
 		}
@@ -880,11 +881,24 @@ func validateAppOnlyConfig(app *App, cfg imodels.Config, isUpdate bool) error {
 	return nil
 }
 
-// trimInboxFields trims whitespace from inbox fields and its email config if applicable.
-func trimInboxFields(inb *imodels.Inbox) error {
+// trimInboxFields normalizes the inbox and its channel settings before validation.
+func trimInboxFields(inb *imodels.Inbox, root string) error {
 	inb.Name = strings.TrimSpace(inb.Name)
 	inb.From = strings.TrimSpace(inb.From)
 	inb.FromNameTemplate = strings.TrimSpace(inb.FromNameTemplate)
+
+	if inb.Channel == livechat.ChannelLiveChat && root != "" && strings.Contains(string(inb.Config), root+media.PublicURI+"/") {
+		var cfg livechat.Config
+		if err := json.Unmarshal(inb.Config, &cfg); err != nil {
+			return err
+		}
+		rewriteWidgetImages(&cfg, func(u string) string { return uploadPath(root, u) })
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			return err
+		}
+		inb.Config = raw
+	}
 
 	// Trim email config fields if this is an email channel.
 	if inb.Channel == inbox.ChannelEmail && len(inb.Config) > 0 {

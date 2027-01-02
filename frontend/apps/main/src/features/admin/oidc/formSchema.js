@@ -1,3 +1,4 @@
+import { isImageURL } from '@main/utils/image'
 import * as z from 'zod'
 
 export const createFormSchema = (t) =>
@@ -18,9 +19,8 @@ export const createFormSchema = (t) =>
       }),
     logo_url: z
       .string()
-      .url({ message: t('validation.invalidUrl') })
-      .optional()
-      .or(z.literal('')),
+      .refine((v) => !v || isImageURL(v), t('globals.messages.invalidImageURL'))
+      .optional(),
     client_id: z
       .string({
         required_error: t('globals.messages.required')

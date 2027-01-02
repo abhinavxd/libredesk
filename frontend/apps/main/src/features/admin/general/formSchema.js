@@ -1,3 +1,4 @@
+import { isImageURL } from '@main/utils/image'
 import * as z from 'zod'
 
 export const createFormSchema = (t) => z.object({
@@ -11,10 +12,7 @@ export const createFormSchema = (t) => z.object({
   lang: z.string().optional(),
   timezone: z.string().optional(),
   business_hours_id: z.string().optional(),
-  logo_url: z.string().url({
-    message: t('admin.general.logoURL.valid'),
-  }).or(z.literal(''))
-    .optional(),
+  logo_url: z.string().refine((v) => !v || isImageURL(v), t('globals.messages.invalidImageURL')).optional(),
   root_url: z
     .string({
       required_error: t('globals.messages.required')
@@ -22,13 +20,7 @@ export const createFormSchema = (t) => z.object({
     .url({
       message: t('admin.general.rootURL.valid')
     }).url(),
-  favicon_url: z
-    .string({
-      required_error: t('globals.messages.required')
-    })
-    .url({
-      message: t('admin.general.faviconURL.valid')
-    }).url(),
+  favicon_url: z.string().refine((v) => !v || isImageURL(v), t('globals.messages.invalidImageURL')),
   max_file_upload_size: z
     .number({
       required_error: t('globals.messages.required')

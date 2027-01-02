@@ -60,14 +60,19 @@
       </FormField>
 
       <FormField
-        v-slot="{ componentField }"
+        v-slot="{ value, handleChange, meta }"
         name="logo_url"
         v-if="form.values.provider === 'Custom'"
       >
         <FormItem>
-          <FormLabel>{{ $t('globals.terms.logoUrl') }}</FormLabel>
+          <FormLabel>{{ $t('globals.terms.logo') }}</FormLabel>
           <FormControl>
-            <Input type="text" placeholder="https://example.com/logo.svg" v-bind="componentField" />
+            <ImagePicker
+              linked-model="oidc"
+              :label="$t('globals.terms.logo')"
+              :model-value="value"
+              @update:model-value="handleChange($event, meta.validated)"
+            />
           </FormControl>
           <FormDescription>{{ $t('admin.sso.logoURLDescription') }}</FormDescription>
           <FormMessage />
@@ -130,6 +135,7 @@
 
 <script setup>
 import FormGrid from '@shared-ui/components/FormGrid.vue'
+import ImagePicker from '@main/components/ImagePicker.vue'
 import { watch, computed } from 'vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { useForm } from 'vee-validate'

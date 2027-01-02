@@ -118,7 +118,7 @@ describe('Live chat inbox form: every field', () => {
 
     cy.openInboxSection('Branding')
     cy.editBrandingTheme('Light')
-    cy.get('input[name="config.branding.light.logo_url"]').clear().type(created.logoUrl)
+    cy.setImageURL('Logo', created.logoUrl)
     setColor('config.branding.light.colors.primary', created.lightPrimary)
     cy.get('#text-white').click()
     cy.get('#bg-gradient').click()
@@ -129,9 +129,7 @@ describe('Live chat inbox form: every field', () => {
 
     cy.openInboxSection('Launcher')
     cy.editBrandingTheme('Light')
-    cy.get('input[name="config.branding.light.launcher.logo_url"]')
-      .clear()
-      .type(created.launcherLogo)
+    cy.setImageURL('Launcher logo', created.launcherLogo)
     setColor('config.branding.light.launcher.color', created.lightLauncher)
     cy.get('select[name="config.launcher.position"]').siblings('button[role="combobox"]').click()
     cy.get('[role="option"]').contains('Left').click()
@@ -247,7 +245,7 @@ describe('Live chat inbox form: every field', () => {
 
     cy.openInboxSection('Branding')
     cy.editBrandingTheme('Light')
-    cy.get('input[name="config.branding.light.logo_url"]').should('have.value', created.logoUrl)
+    cy.checkImageURL('Logo', created.logoUrl)
     cy.get('input[name="config.branding.light.colors.primary"]').should(
       'have.value',
       created.lightPrimary
@@ -436,7 +434,7 @@ describe('Live chat inbox form: every field', () => {
 
     cy.contains('button', 'Add announcement').click()
     cy.get('input[placeholder="Title"]').type(`Announcement ${stamp}`)
-    cy.get('input[placeholder="Cover image URL"]').type('https://cypress.test/cover.png')
+    cy.setImageURL('Cover image', 'https://cypress.test/cover.png')
     cy.get('input[placeholder="Link URL"]').type('https://cypress.test/read')
 
     cy.contains('button', 'Add external link').click()

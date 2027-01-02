@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/stretchr/testify/require"
 	"github.com/zerodha/logf"
@@ -27,7 +28,7 @@ func TestTrimInboxFieldsPreservesEmailOptions(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			inb := imodels.Inbox{Channel: "email", Config: json.RawMessage(tt.config)}
-			require.NoError(t, trimInboxFields(&inb))
+			require.NoError(t, trimInboxFields(&inb, "" /** root **/))
 
 			var trimmed map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(inb.Config, &trimmed))
@@ -35,6 +36,20 @@ func TestTrimInboxFieldsPreservesEmailOptions(t *testing.T) {
 			require.Equal(t, tt.want, string(trimmed["cc_on_automated_replies"]))
 		})
 	}
+}
+
+func TestTrimInboxFieldsPreservesWidgetLinks(t *testing.T) {
+	root := "https://support.example.com"
+	inb := imodels.Inbox{Channel: "livechat", Config: json.RawMessage(`{
+		"branding": {"light": {"logo_url": "https://support.example.com/uploads/logo"}},
+		"home_apps": [{"type":"announcement","image_url":"https://support.example.com/uploads/cover","url":"https://support.example.com/uploads/file"}]
+	}`)}
+	require.NoError(t, trimInboxFields(&inb, root))
+	var cfg livechat.Config
+	require.NoError(t, json.Unmarshal(inb.Config, &cfg))
+	require.Equal(t, "/uploads/logo", cfg.Branding.Light.LogoURL)
+	require.Equal(t, "/uploads/cover", cfg.HomeApps[0].ImageURL)
+	require.Equal(t, root+"/uploads/file", cfg.HomeApps[0].URL)
 }
 
 func TestValidateQuickReplies(t *testing.T) {

@@ -90,26 +90,26 @@ describe('Help center color scheme', () => {
       openBrand()
       cy.get('#hc-scheme-light').should('have.attr', 'data-state', 'checked')
       schemeTab('Light').should('have.attr', 'data-state', 'active')
-      cy.get('input[name="theme.logo_url"]').should('be.visible')
+      cy.contains('label', /^Logo$/).should('be.visible')
     })
 
     it('edits light and dark branding on their own tabs and saves both', () => {
       cy.intercept('PUT', `**/api/v1/help-centers/${created.form.id}`).as('update')
       openBrand()
 
-      cy.get('input[name="theme.logo_url"]').clear().type(LIGHT_LOGO)
+      cy.setImageURL('Logo', LIGHT_LOGO)
       setColor('theme.color', LIGHT_COLOR)
 
       schemeTab('Dark').click()
       schemeTab('Dark').should('have.attr', 'data-state', 'active')
-      cy.get('input[name="theme.logo_url"]').should('not.exist')
-      cy.get('input[name="theme.favicon"]').should('be.visible')
-      cy.get('input[name="theme.logo_url_dark"]').should('have.value', '').type(DARK_LOGO)
+      cy.contains('label', 'Favicon').should('be.visible')
+      cy.checkImageURL('Logo', '')
+      cy.setImageURL('Logo', DARK_LOGO)
       setColor('theme.color_dark', DARK_COLOR)
       preview().should('have.attr', 'srcdoc').and('match', /<html[^>]*class="hc-dark"/)
 
       schemeTab('Light').click()
-      cy.get('input[name="theme.logo_url"]').should('have.value', LIGHT_LOGO)
+      cy.checkImageURL('Logo', LIGHT_LOGO)
       cy.get('input[name="theme.color"]').should('have.value', LIGHT_COLOR)
       preview().should('have.attr', 'srcdoc').and('not.match', /<html[^>]*class="hc-dark"/)
 
@@ -132,7 +132,7 @@ describe('Help center color scheme', () => {
       openBrand()
       cy.get('#hc-scheme-system').should('have.attr', 'data-state', 'checked')
       schemeTab('Dark').click()
-      cy.get('input[name="theme.logo_url_dark"]').should('have.value', DARK_LOGO)
+      cy.checkImageURL('Logo', DARK_LOGO)
       cy.get('input[name="theme.color_dark"]').should('have.value', DARK_COLOR)
     })
 

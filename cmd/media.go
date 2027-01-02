@@ -75,14 +75,15 @@ func handleMediaUpload(r *fastglue.Request) error {
 		linkedModel = model[0]
 	}
 
-	// Only agents who manage the help center may upload publicly served media.
-	if mmodels.IsPublicModel(linkedModel) {
-		auser := r.RequestCtx.UserValue("user").(amodels.User)
+	visibility := form.Value["public_image"]
+	publicImage := len(visibility) == 1 && visibility[0] == "true"
+	object, action, public := mmodels.PublicModelPermission(linkedModel, publicImage)
+	if public {
 		agent, err := app.user.GetAgentCachedOrLoad(auser.ID)
 		if err != nil {
 			return sendErrorEnvelope(r, err)
 		}
-		allowed, err := app.authz.Enforce(agent, "help_center", "manage")
+		allowed, err := app.authz.Enforce(agent, object, action)
 		if err != nil {
 			return sendErrorEnvelope(r, err)
 		}
@@ -117,6 +118,13 @@ func handleMediaUpload(r *fastglue.Request) error {
 
 	if !slices.Contains(consts.AllowedUploadFileExtensions, "*") && !slices.Contains(consts.AllowedUploadFileExtensions, srcExt) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("media.fileTypeNotAllowed"), nil, envelope.InputError)
+	}
+
+	if public && publicImage {
+		srcContentType = image.BrandingContentType(file)
+		if srcContentType == "" {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.unsupportedImage"), nil, envelope.InputError)
+		}
 	}
 
 	// Delete files on any error.
@@ -163,7 +171,7 @@ func handleMediaUpload(r *fastglue.Request) error {
 	}
 
 	// Insert in DB.
-	media, err := app.media.Insert(disposition, srcFileName, srcContentType, "" /**content_id**/, null.NewString(linkedModel, linkedModel != ""), uuid.String(), null.Int{} /**model_id**/, int(srcFileSize), meta, !mmodels.IsPublicModel(linkedModel), null.IntFrom(auser.ID))
+	media, err := app.media.Insert(disposition, srcFileName, srcContentType, "" /**content_id**/, null.NewString(linkedModel, linkedModel != ""), uuid.String(), null.Int{} /**model_id**/, int(srcFileSize), meta, !public, null.IntFrom(auser.ID))
 	if err != nil {
 		cleanUp = true
 		app.lo.Error("error inserting metadata into database", "error", err)

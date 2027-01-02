@@ -87,9 +87,9 @@ func TestAutomationNotifyUsesSystemLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	funcs := htmltemplate.FuncMap{
-		"RootURL":  func() string { return "https://support.example.com" },
-		"SiteName": func() string { return "Support" },
-		"LogoURL":  func() string { return "" },
+		"RootURL":      func() string { return "https://support.example.com" },
+		"SiteName":     func() string { return "Support" },
+		"EmailLogoURL": func() string { return "" },
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Funcs(funcs).Parse(string(body)))
 	templates := &template.Manager{}
