@@ -139,7 +139,9 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		case models.ConversationStatus:
 			valueToCompare = strconv.Itoa(conversation.StatusID.Int)
 		case models.ConversationPriority:
-			valueToCompare = strconv.Itoa(conversation.PriorityID.Int)
+			if conversation.PriorityID.Valid {
+				valueToCompare = strconv.Itoa(conversation.PriorityID.Int)
+			}
 		case models.ConversationTags:
 			var tags []string
 			if len(conversation.Tags.JSON) > 0 {

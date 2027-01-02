@@ -11,12 +11,33 @@ import (
 	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
 	"github.com/abhinavxd/libredesk/internal/aiagent/models"
 	"github.com/abhinavxd/libredesk/internal/attachment"
+	"github.com/abhinavxd/libredesk/internal/automation"
+	"github.com/abhinavxd/libredesk/internal/conversation"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/media"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	"github.com/abhinavxd/libredesk/internal/team"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user"
+	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
+	"github.com/abhinavxd/libredesk/internal/ws"
+	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
+
+type handoffWebhooks struct{ sent int }
+
+func (*handoffWebhooks) HasSubscribers(wmodels.WebhookEvent) bool { return true }
+
+func (h *handoffWebhooks) TriggerEvent(event wmodels.WebhookEvent, _ any) {
+	if event == wmodels.EventAIHandedOff {
+		h.sent++
+	}
+}
+
+func (*handoffWebhooks) TriggerWebhook(int, wmodels.WebhookEvent, any) {}
 
 func TestSplitReply(t *testing.T) {
 	const question = "Did that help?\n[[suggestions]] [\"Yes\",\"No\"]"
@@ -371,5 +392,93 @@ func TestFailedRunReasonNamesCalledTools(t *testing.T) {
 	got := m.failedRunReason(outcome, base)
 	if !strings.HasPrefix(got, base) || !strings.Contains(got, ": Issue refund, Issue refund, Cancel <b>order</b>.") {
 		t.Fatalf("got %q, want the plain reason followed by each called tool once per key", got)
+	}
+}
+
+func TestDisabledAssistantHandsOff(t *testing.T) {
+	db := testutil.NewDB(t, "aiagent_disabled_handoff")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	lang := testutil.NewI18n(t)
+	users, err := user.New(lang, user.Opts{DB: db, Lo: &lo})
+	require.NoError(t, err)
+	teams, err := team.New(team.Opts{DB: db, Lo: &lo, I18n: lang})
+	require.NoError(t, err)
+	files, err := media.New(media.Opts{DB: db, Lo: &lo, I18n: lang})
+	require.NoError(t, err)
+	inboxes, err := inbox.New(&lo, db, lang, "0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+	rules, err := automation.New(automation.Opts{DB: db, Lo: &lo, I18n: lang})
+	require.NoError(t, err)
+	webhooks := &handoffWebhooks{}
+	convo, err := conversation.New(
+		ws.NewHub(&lo, users), lang, nil /** slaStore **/, nil, /** statusStore **/
+		nil /** priorityStore **/, inboxes, users, teams, files, nil, /** settingsStore **/
+		nil /** csatStore **/, rules, nil /** template **/, webhooks, nil, /** dispatcher **/
+		conversation.Opts{DB: db, Lo: &lo},
+	)
+	require.NoError(t, err)
+
+	insert := func(query string, args ...any) int {
+		t.Helper()
+		var id int
+		require.NoError(t, db.Get(&id, query, args...))
+		return id
+	}
+	contactID := insert(`INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`)
+	inboxID := insert(`INSERT INTO inboxes (name, channel) VALUES ('Chat', 'livechat') RETURNING id`)
+	newTeam := `INSERT INTO teams (name, conversation_assignment_type) VALUES ($1, 'Manual') RETURNING id`
+	fallbackTeam, otherTeam := insert(newTeam, "Fallback"), insert(newTeam, "Other")
+	newAssistant := func(enabled bool, fallbackTeamID null.Int) int {
+		userID := insert(`INSERT INTO users (type, first_name, last_name) VALUES ('ai_assistant', 'Nova', '') RETURNING id`)
+		db.MustExec(`INSERT INTO ai_assistants (user_id, enabled, fallback_team_id) VALUES ($1, $2, $3)`, userID, enabled, fallbackTeamID)
+		return userID
+	}
+	withFallback := newAssistant(false, null.IntFrom(fallbackTeam))
+	withoutFallback := newAssistant(false, null.Int{})
+	enabled := newAssistant(true, null.IntFrom(fallbackTeam))
+
+	m, err := New(Opts{DB: db, Lo: &lo, I18n: lang, QueueSize: 1, MaxHistoryMessages: 10},
+		nil /** aiManager **/, convo, inboxes, files, nil /** settingManager **/, users, nil, /** attributes **/
+		nil /** notifierService **/, nil /** rdb **/)
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name, category string
+		assistant      int
+		team, wantTeam null.Int
+		handsOff       bool
+	}{
+		{"moves to the fallback team", "open", withFallback, null.IntFrom(otherTeam), null.IntFrom(fallbackTeam), true},
+		{"already in the fallback team", "open", withFallback, null.IntFrom(fallbackTeam), null.IntFrom(fallbackTeam), true},
+		{"keeps its team without a fallback", "open", withoutFallback, null.IntFrom(otherTeam), null.IntFrom(otherTeam), true},
+		{"has no team or fallback", "open", withoutFallback, null.Int{}, null.Int{}, true},
+		{"snoozed conversation stays", "waiting", withFallback, null.IntFrom(otherTeam), null.IntFrom(otherTeam), false},
+		{"resolved conversation stays", "resolved", withFallback, null.IntFrom(otherTeam), null.IntFrom(otherTeam), false},
+		{"enabled assistant stays", "open", enabled, null.IntFrom(otherTeam), null.IntFrom(otherTeam), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			webhooks.sent = 0
+			convID := insert(`INSERT INTO conversations (contact_id, inbox_id, status_id, assigned_user_id, assigned_team_id)
+				VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE category = $3::conversation_status_category LIMIT 1), $4, $5) RETURNING id`,
+				contactID, inboxID, tt.category, tt.assistant, tt.team)
+
+			m.HandleConversationEvent(convID, tt.assistant)
+			require.Len(t, m.queue, 1)
+			m.handle(t.Context(), <-m.queue)
+
+			wantUser, wantCount := null.IntFrom(tt.assistant), 0
+			if tt.handsOff {
+				wantUser, wantCount = null.Int{}, 1
+			}
+			conv, err := convo.GetConversation(convID, "" /** uuid **/, "" /** refNum **/)
+			require.NoError(t, err)
+			require.Equal(t, wantUser, conv.AssignedUserID)
+			require.Equal(t, tt.wantTeam, conv.AssignedTeamID)
+			require.Equal(t, wantCount, insert(`SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = $1 AND type = 'outgoing'
+				AND private AND sender_id = $2 AND content = $3`, convID, tt.assistant, lang.T("ai.agent.handoffDisabled")))
+			require.Equal(t, 0, insert(`SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = $1 AND NOT private`, convID))
+			require.Equal(t, wantCount, insert(`SELECT COUNT(*) FROM ai_agent_events WHERE conversation_id = $1 AND type = 'handoff'`, convID))
+			require.Equal(t, wantCount, webhooks.sent)
+		})
 	}
 }

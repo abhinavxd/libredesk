@@ -515,6 +515,64 @@ func TestEmptyGroup_Skipped(t *testing.T) {
 	assert.Equal(t, 1, mockStore.callCount, "ApplyAction should be called, empty group is skipped")
 }
 
+func TestTwoGroups_Combinations(t *testing.T) {
+	const match, miss, empty = "1", "9", ""
+	conversation := createTestConversation(func(c *cmodels.Conversation) {
+		c.StatusID = null.IntFrom(1)
+	})
+	group := func(statusID string) models.RuleGroup {
+		if statusID == empty {
+			return models.RuleGroup{LogicalOp: models.OperatorOR}
+		}
+		return models.RuleGroup{LogicalOp: models.OperatorOR, Rules: []models.RuleDetail{
+			{Field: models.ConversationStatus, Operator: models.RuleOperatorEquals, Value: statusID},
+		}}
+	}
+	for _, tt := range []struct {
+		operator, first, second string
+		want                    int
+	}{
+		{models.OperatorOR, match, miss, 1},
+		{models.OperatorOR, miss, match, 1},
+		{models.OperatorOR, miss, miss, 0},
+		{models.OperatorOR, empty, match, 1},
+		{models.OperatorOR, empty, miss, 0},
+		{models.OperatorAnd, match, match, 1},
+		{models.OperatorAnd, match, miss, 0},
+		{models.OperatorAnd, miss, match, 0},
+		{models.OperatorAnd, match, empty, 1},
+		{models.OperatorAnd, miss, empty, 0},
+	} {
+		store := new(mockConversationStore)
+		store.On("ApplyAction", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+		rule := createTestRule([]models.RuleGroup{group(tt.first), group(tt.second)}, []models.RuleAction{{Type: models.ActionSendCSAT}}, tt.operator)
+
+		createTestEngine(store).evalConversationRules([]models.Rule{rule}, conversation, nil /** previousValues **/)
+
+		assert.Equal(t, tt.want, store.callCount, "%s %q %q", tt.operator, tt.first, tt.second)
+	}
+}
+
+func TestFailedActionDoesNotStopTheRest(t *testing.T) {
+	store := new(mockConversationStore)
+	store.On("ApplyAction", mock.Anything, mock.Anything, mock.Anything).Return(assert.AnError)
+	engine := createTestEngine(store)
+	conversation := createTestConversation()
+	isOpen := models.RuleDetail{Field: models.ConversationStatus, Operator: models.RuleOperatorEquals, Value: "1"}
+	rules := append(singleRule(isOpen), singleRule(isOpen)...)
+	rules[0].Actions = []models.RuleAction{{Type: models.ActionSetPriority}, {Type: models.ActionAddTags}}
+	rules[1].Actions = []models.RuleAction{{Type: models.ActionSendCSAT}}
+
+	engine.evalConversationRules(rules, conversation, nil /** previousValues **/)
+
+	var applied []string
+	for _, action := range store.appliedActions {
+		applied = append(applied, action.Type)
+	}
+	assert.Equal(t, []string{models.ActionSetPriority, models.ActionAddTags, models.ActionSendCSAT}, applied)
+	assert.False(t, engine.isSuppressed(conversation.UUID))
+}
+
 // Test: First match execution mode
 func TestExecutionMode_FirstMatch(t *testing.T) {
 	mockStore := new(mockConversationStore)
