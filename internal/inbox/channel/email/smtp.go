@@ -245,6 +245,11 @@ func (e *Email) Send(m models.OutboundMessage) error {
 		if len(m.AltContent) > 0 {
 			email.Text = []byte(m.AltContent)
 		}
+		// Some mail apps show an inline image a second time unless it is grouped with the HTML that links to it.
+		for i, file := range m.Attachments {
+			email.Attachments[i].HTMLRelated = file.Header.Get("Content-Disposition") == dispositionInline &&
+				strings.Contains(m.Content, "cid:"+file.ContentID)
+		}
 	}
 
 	e.smtpPoolsMu.RLock()
