@@ -8,6 +8,14 @@ const [first, second, third] = conversations
 const failure = {
   statusCode: 500, body: { status: 'error', message: 'Reply failed', error_type: 'GeneralException' }
 }
+const newerReplyUUID = '7d5cf0a5-6c2b-4c0e-9a43-0d5f0c1b2a11'
+const teammateReplied = {
+  statusCode: 409,
+  body: {
+    status: 'error', message: 'Priya Shah replied while you were writing', error_type: 'ConflictException',
+    data: { uuid: newerReplyUUID, author_name: 'Priya Shah', text_content: 'Your refund is on its way.' }
+  }
+}
 const ctrlEnter = { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true }
 const ctrlZ = { key: 'z', code: 'KeyZ', keyCode: 90, ctrlKey: true }
 
@@ -277,6 +285,42 @@ describe('Reply composer', () => {
       pressSend({ repeat: true })
       editor().should('contain.text', 'Failed reply')
       cy.get('@failedReply.all').should('have.length', 1)
+    })
+
+    it('shows a teammate\'s newer reply before sending', () => {
+      cy.intercept('POST', '**/conversations/*/messages', teammateReplied).as('refused')
+      open(first)
+      waitForRecipient()
+      editor().type('Second answer')
+      pressSend()
+      cy.wait('@refused').its('request.body.last_seen_message_uuid').should('match', /^[0-9a-f-]{36}$/)
+      cy.contains('[role="alertdialog"]', 'Your refund is on its way.').should('be.visible')
+      editor().should('have.text', 'Second answer')
+      captureSend()
+      cy.contains('[role="alertdialog"] button', 'Send anyway').click()
+      cy.wait('@captureSend').then(({ request }) => {
+        expect(request.url).to.contain(first.uuid)
+        expect(request.body.message).to.contain('Second answer')
+        expect(request.body.last_seen_message_uuid).to.eq(newerReplyUUID)
+      })
+    })
+
+    it('keeps a refused reply in its own conversation after switching', () => {
+      const send = hold('**/conversations/*/messages', 'refused', teammateReplied)
+      open(first)
+      waitForRecipient()
+      editor().type('Second answer')
+      pressSend()
+      waitUntilHeld(send)
+      switchTo(second)
+      editor().type('Reply to second')
+      finish(send)
+      cy.wait('@refused')
+      cy.contains('Priya Shah replied while you were writing').should('be.visible')
+      cy.get('[role="alertdialog"]').should('not.exist')
+      editor().should('have.text', 'Reply to second')
+      switchTo(first)
+      editor().should('have.text', 'Second answer')
     })
 
     it('clears the composer after sending from fullscreen', () => {

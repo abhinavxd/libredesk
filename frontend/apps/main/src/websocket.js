@@ -1,4 +1,5 @@
 import { useConversationStore } from './stores/conversation'
+import { useCollisionStore } from './stores/collision'
 import { useNotificationStore } from './stores/notification'
 import { useUsersStore } from './stores/users'
 import { useUserStore } from './stores/user'
@@ -19,6 +20,7 @@ export class WebSocketClient {
     this.pingInterval = null
     this.lastPong = Date.now()
     this.convStore = useConversationStore()
+    this.collisionStore = useCollisionStore()
     this.notificationStore = useNotificationStore()
     this.usersStore = useUsersStore()
     this.userStore = useUserStore()
@@ -72,6 +74,8 @@ export class WebSocketClient {
       this.subscribeListReplace(uuids)
       const openUUID = this.convStore.conversation.data?.uuid
       if (openUUID) this.subscribeToConversation(openUUID)
+      // The last conversation stays loaded after the agent goes back to the list.
+      if (openUUID && !this.convStore.isConversationOpen) this.leaveConversation(openUUID)
       this.convStore.refreshMessagesAfterReconnect()
     }
   }
@@ -116,6 +120,8 @@ export class WebSocketClient {
             }
           }
 
+          if (data.data.type === 'outgoing') this.collisionStore.clearReplying(uuid, data.data.sender_id)
+
           if (!isOwnMessage && this.convStore.isConversationInList(uuid)) {
             this.convStore.incrementUnread(uuid, data.data.created_at)
           }
@@ -139,6 +145,8 @@ export class WebSocketClient {
         [WS_EVENT.TYPING]: () => {
           this.convStore.updateTypingStatus(data.data)
         },
+        [WS_EVENT.CONVERSATION_VIEWERS]: () => this.collisionStore.setViewers(data.data),
+        [WS_EVENT.AGENT_TYPING]: () => this.collisionStore.setReplying(data.data),
         // New notification.
         [WS_EVENT.NEW_NOTIFICATION]: () => {
           this.notificationStore.addNotification(data.data)
@@ -324,6 +332,10 @@ export class WebSocketClient {
     this.send(subscribeMessage)
   }
 
+  leaveConversation (conversationUUID) {
+    this.send({ type: WS_EVENT.CONVERSATION_LEAVE, data: { conversation_uuid: conversationUUID } })
+  }
+
   subscribeListReplace (uuids) {
     this.send({ type: WS_EVENT.LIST_SUBSCRIBE_REPLACE, data: { uuids: uuids || [] } })
   }
@@ -366,6 +378,7 @@ export function initWS () {
 
 export const sendMessage = message => wsClient?.send(message)
 export const subscribeToConversation = conversationUUID => wsClient?.subscribeToConversation(conversationUUID)
+export const leaveConversation = conversationUUID => wsClient?.leaveConversation(conversationUUID)
 export const subscribeListReplace = uuids => wsClient?.subscribeListReplace(uuids)
 export const sendTypingIndicator = (conversationUUID, isTyping, isPrivateMessage) => wsClient?.sendTypingIndicator(conversationUUID, isTyping, isPrivateMessage)
 export const closeWebSocket = () => wsClient?.close()

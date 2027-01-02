@@ -45,11 +45,10 @@
           </div>
         </TransitionGroup>
         <div ref="readMarkerEl" class="h-px" />
-      </div>
-
-      <!-- Typing indicator -->
-      <div v-if="conversationStore.conversation.isTyping" class="px-4 pb-4">
-        <TypingIndicator />
+        <ContactTypingBubble
+          :typing="conversationStore.conversation.isTyping"
+          :contact="conversationStore.current?.contact"
+        />
       </div>
     </div>
 
@@ -64,6 +63,7 @@
 
     <!-- Sticky container for the scroll arrow -->
     <ScrollToBottomButton
+      class="!bottom-8"
       :is-at-bottom="!hasUserScrolled"
       :unread-count="unReadMessages"
       @scroll-to-bottom="handleScrollToBottom"
@@ -96,7 +96,7 @@ import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import { useBulkActionPermissions } from '@main/composables/useBulkActionPermissions'
 import MessagesSkeleton from './MessagesSkeleton.vue'
-import { TypingIndicator } from '@shared-ui/components/TypingIndicator'
+import ContactTypingBubble from './ContactTypingBubble.vue'
 import { useStickyScroll } from '@shared-ui/composables'
 import { delayedLoading } from '@main/utils/delayed-loading'
 
