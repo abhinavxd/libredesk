@@ -1,0 +1,51 @@
+From: Erin Example <erin@example.com>
+To: support@example.org
+Subject: Re: Question about my order
+Message-ID: <spark-inline-body-reply-test@example.com>
+In-Reply-To: <spark-inline-body-test@example.com>
+Date: Wed, 15 Jul 2026 16:10:00 +0200
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="SparkMixed-TEST-2"
+X-Mailer: Spark
+
+--SparkMixed-TEST-2
+Content-Type: multipart/alternative; boundary="SparkAlt-TEST-2"
+
+--SparkAlt-TEST-2
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+Content-Disposition: inline
+
+Here is the receipt and a screenshot.
+--SparkAlt-TEST-2
+Content-Type: multipart/related; boundary="SparkRel-TEST-2"
+
+--SparkRel-TEST-2
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+Content-Disposition: inline
+
+<html><body><div>Here is the receipt and a screenshot.</div><img src=3D"cid:screenshot@example.com"></body></html>
+--SparkRel-TEST-2
+Content-Type: image/png; name="screenshot.png"
+Content-Disposition: inline; filename="screenshot.png"
+Content-Transfer-Encoding: base64
+Content-ID: <screenshot@example.com>
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
+--SparkRel-TEST-2--
+
+--SparkAlt-TEST-2--
+
+--SparkMixed-TEST-2
+Content-Type: text/plain; charset="utf-8"; name="notes.txt"
+Content-Disposition: inline; filename="notes.txt"
+
+Order number 12345
+--SparkMixed-TEST-2
+Content-Type: application/pdf; name="receipt.pdf"
+Content-Disposition: attachment; filename="receipt.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSBmYWtlIHBkZiBmb3IgdGVzdHMKMSAwIG9iago8PD4+CmVuZG9iagp0cmFpbGVy
+--SparkMixed-TEST-2--

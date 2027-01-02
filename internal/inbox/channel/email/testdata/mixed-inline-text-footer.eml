@@ -1,0 +1,29 @@
+From: Erin Example <erin@example.com>
+To: list@example.org
+Subject: Release notes
+Message-ID: <mixed-inline-text-footer-test@example.com>
+Date: Wed, 15 Jul 2026 16:00:00 +0200
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="MixedFooter-TEST-1"
+
+--MixedFooter-TEST-1
+Content-Type: multipart/alternative; boundary="MixedAlt-TEST-1"
+
+--MixedAlt-TEST-1
+Content-Type: text/plain; charset="utf-8"
+Content-Disposition: inline
+
+The new release is out.
+--MixedAlt-TEST-1
+Content-Type: text/html; charset="utf-8"
+Content-Disposition: inline
+
+<html><body><div>The new release is out.</div></body></html>
+--MixedAlt-TEST-1--
+
+--MixedFooter-TEST-1
+Content-Type: text/plain; charset="utf-8"
+Content-Disposition: inline
+
+List info: https://lists.example.org/listinfo
+--MixedFooter-TEST-1--
