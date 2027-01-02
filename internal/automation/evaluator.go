@@ -119,6 +119,12 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		rule.FieldType = models.FieldTypeConversationField
 	}
 
+	// A contains condition with no words never matches, so "contains none of" cannot run on every conversation.
+	if (rule.Operator == models.RuleOperatorContains || rule.Operator == models.RuleOperatorNotContains) &&
+		len(strings.Fields(strings.ReplaceAll(rule.Value, ",", " "))) == 0 {
+		return false
+	}
+
 	e.lo.Debug("evaluating rule", "rule_field", rule.Field, "field_type", rule.FieldType, "rule_operator", rule.Operator,
 		"rule_value", rule.Value, "conversation_uuid", conversation.UUID)
 
@@ -139,7 +145,9 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		case models.ConversationStatus:
 			valueToCompare = strconv.Itoa(conversation.StatusID.Int)
 		case models.ConversationPriority:
-			valueToCompare = strconv.Itoa(conversation.PriorityID.Int)
+			if conversation.PriorityID.Valid {
+				valueToCompare = strconv.Itoa(conversation.PriorityID.Int)
+			}
 		case models.ConversationTags:
 			var tags []string
 			if len(conversation.Tags.JSON) > 0 {
@@ -299,13 +307,11 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		rule.Value = strings.ToLower(rule.Value)
 	}
 
-	// Split and trim values for Contains/NotContains operations
+	// Blank items are dropped because every text contains an empty string.
 	if rule.Operator == models.RuleOperatorContains || rule.Operator == models.RuleOperatorNotContains {
-		ruleValues = strings.Split(rule.Value, ",")
-		for i := range ruleValues {
-			ruleValues[i] = strings.TrimSpace(ruleValues[i])
-			if !rule.CaseSensitiveMatch {
-				ruleValues[i] = strings.ToLower(ruleValues[i])
+		for ruleValue := range strings.SplitSeq(rule.Value, ",") {
+			if ruleValue = strings.TrimSpace(ruleValue); ruleValue != "" {
+				ruleValues = append(ruleValues, ruleValue)
 			}
 		}
 	}
