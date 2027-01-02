@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/attachment"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
@@ -341,6 +342,35 @@ func TestSMTPAutoSubmittedHeader(t *testing.T) {
 			require.Equal(t, tt.want, message.GetHeader("Auto-Submitted"))
 		})
 	}
+}
+
+func TestSMTPInlineImageStructure(t *testing.T) {
+	file := func(name, contentType, contentID, disposition string) attachment.Attachment {
+		return attachment.Attachment{
+			Name: name, ContentID: contentID, Content: []byte(name),
+			Header: attachment.MakeHeader(contentType, contentID, name, "base64" /* encoding */, disposition),
+		}
+	}
+	message := captureSMTPMessage(t, func(e *Email) error {
+		return e.Send(models.OutboundMessage{
+			From: "support@example.com", To: []string{"customer@example.net"}, Subject: "Hello",
+			ContentType: models.ContentTypeHTML, Content: `<p>Hello</p><img src="cid:ldsk-1">`, AltContent: "Hello",
+			Attachments: attachment.Attachments{
+				file("linked.png", "image/png", "ldsk-1", attachment.DispositionInline),
+				file("unlinked.png", "image/png", "ldsk-2", attachment.DispositionInline),
+				file("report.pdf", "application/pdf", "ldsk-3", attachment.DispositionAttachment),
+			},
+		})
+	})
+	parents := map[string]string{}
+	for _, part := range message.Root.DepthMatchAll(func(p *enmime.Part) bool { return p.FileName != "" }) {
+		parents[part.FileName] = part.Parent.ContentType
+	}
+	require.Equal(t, map[string]string{
+		"linked.png":   "multipart/related",
+		"unlinked.png": "multipart/mixed",
+		"report.pdf":   "multipart/mixed",
+	}, parents)
 }
 
 func TestAliasReplyRouting(t *testing.T) {
