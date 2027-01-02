@@ -145,7 +145,7 @@
       <Button
         type="button"
         variant="outline"
-        class="w-full h-11 justify-start font-normal min-w-0"
+        class="w-full h-11 justify-start bg-card font-normal min-w-0"
         :class="{ '!bg-private': messageType === 'private_note', 'ai-generating': isGenerating }"
         :disabled="isReplyHeld"
         @click="focusComposer"
