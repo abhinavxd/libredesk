@@ -534,6 +534,11 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 	if _, err := m.convo.SendPrivateNote(nil, assistant.UserID, conv.UUID, noteHTML, nil); err != nil {
 		m.lo.Error("error posting handoff note", "conversation_uuid", conv.UUID, "error", err)
 	}
+	// An automation rule or an agent can reassign the conversation while the note is posted, and that assignment stays.
+	if fresh, err := m.convo.GetConversation(conv.ID, "" /** uuid **/, "" /** refNum **/); err == nil && fresh.AssignedUserID.Int != assistant.UserID {
+		m.lo.Debug("conversation reassigned during ai handoff, keeping the new assignee", "conversation_uuid", conv.UUID)
+		return
+	}
 	movedToTeam := false
 	if assistant.FallbackTeamID.Valid {
 		if err := m.convo.UpdateConversationTeamAssignee(conv.UUID, int(assistant.FallbackTeamID.Int), actor); err != nil {

@@ -27,13 +27,19 @@ import (
 	"github.com/zerodha/logf"
 )
 
-type handoffWebhooks struct{ sent int }
+type handoffWebhooks struct {
+	sent   int
+	onNote func()
+}
 
 func (*handoffWebhooks) HasSubscribers(wmodels.WebhookEvent) bool { return true }
 
 func (h *handoffWebhooks) TriggerEvent(event wmodels.WebhookEvent, _ any) {
 	if event == wmodels.EventAIHandedOff {
 		h.sent++
+	}
+	if event == wmodels.EventMessageCreated && h.onNote != nil {
+		h.onNote()
 	}
 }
 
@@ -437,6 +443,12 @@ func TestDisabledAssistantHandsOff(t *testing.T) {
 	withoutFallback := newAssistant(false, null.Int{})
 	enabled := newAssistant(true, null.IntFrom(fallbackTeam))
 
+	newConversation := func(category string, assistant int, teamID null.Int) int {
+		return insert(`INSERT INTO conversations (contact_id, inbox_id, status_id, assigned_user_id, assigned_team_id)
+			VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE category = $3::conversation_status_category LIMIT 1), $4, $5) RETURNING id`,
+			contactID, inboxID, category, assistant, teamID)
+	}
+
 	m, err := New(Opts{DB: db, Lo: &lo, I18n: lang, QueueSize: 1, MaxHistoryMessages: 10},
 		nil /** aiManager **/, convo, inboxes, files, nil /** settingManager **/, users, nil, /** attributes **/
 		nil /** notifierService **/, nil /** rdb **/)
@@ -458,9 +470,7 @@ func TestDisabledAssistantHandsOff(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			webhooks.sent = 0
-			convID := insert(`INSERT INTO conversations (contact_id, inbox_id, status_id, assigned_user_id, assigned_team_id)
-				VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE category = $3::conversation_status_category LIMIT 1), $4, $5) RETURNING id`,
-				contactID, inboxID, tt.category, tt.assistant, tt.team)
+			convID := newConversation(tt.category, tt.assistant, tt.team)
 
 			m.HandleConversationEvent(convID, tt.assistant)
 			require.Len(t, m.queue, 1)
@@ -481,4 +491,23 @@ func TestDisabledAssistantHandsOff(t *testing.T) {
 			require.Equal(t, wantCount, webhooks.sent)
 		})
 	}
+
+	t.Run("agent who takes over during the handoff keeps it", func(t *testing.T) {
+		agentID := insert(`INSERT INTO users (type, first_name, last_name) VALUES ('agent', 'Bob', '') RETURNING id`)
+		for _, assistant := range []int{withFallback, withoutFallback} {
+			webhooks.sent = 0
+			convID := newConversation("open", assistant, null.IntFrom(otherTeam))
+			webhooks.onNote = func() {
+				db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE id = $2`, agentID, convID)
+			}
+
+			m.handle(t.Context(), convID)
+
+			conv, err := convo.GetConversation(convID, "" /** uuid **/, "" /** refNum **/)
+			require.NoError(t, err)
+			require.Equal(t, null.IntFrom(agentID), conv.AssignedUserID)
+			require.Equal(t, null.IntFrom(otherTeam), conv.AssignedTeamID)
+			require.Equal(t, 0, webhooks.sent)
+		}
+	})
 }

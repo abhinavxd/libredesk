@@ -878,6 +878,8 @@ func TestContainsOperators_SkipBlankItems(t *testing.T) {
 		{models.RuleOperatorContains, ",shipping", 1},
 		{models.RuleOperatorNotContains, "refund,invoice,", 1},
 		{models.RuleOperatorNotContains, ",shipping", 0},
+		{models.RuleOperatorContains, " , ,", 0},
+		{models.RuleOperatorNotContains, " , ,", 0},
 	} {
 		got := runSingleRule(t, conversation, models.RuleDetail{Field: models.ConversationSubject, Operator: tt.operator, Value: tt.value})
 		assert.Equal(t, tt.want, got, "%s %q", tt.operator, tt.value)

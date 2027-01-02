@@ -119,6 +119,12 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 		rule.FieldType = models.FieldTypeConversationField
 	}
 
+	// A contains condition with no words never matches, so "contains none of" cannot run on every conversation.
+	if (rule.Operator == models.RuleOperatorContains || rule.Operator == models.RuleOperatorNotContains) &&
+		len(strings.Fields(strings.ReplaceAll(rule.Value, ",", " "))) == 0 {
+		return false
+	}
+
 	e.lo.Debug("evaluating rule", "rule_field", rule.Field, "field_type", rule.FieldType, "rule_operator", rule.Operator,
 		"rule_value", rule.Value, "conversation_uuid", conversation.UUID)
 
