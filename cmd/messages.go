@@ -26,6 +26,9 @@ type messageReq struct {
 	SourceID    string                 `json:"source_id"` // RFC 5322 Message-ID of the inbound message; stored on the created contact message so replies thread on it. Contact sender only.
 	SendFrom    string                 `json:"send_from"`
 
+	// Newest message when the agent started the reply. Omit to skip the teammate reply check.
+	LastSeenMessageUUID string `json:"last_seen_message_uuid,omitempty"`
+
 	// WhatsApp-only. Set TemplateID to send an approved template. Omit for free-form.
 	WhatsAppTemplateID     int               `json:"whatsapp_template_id,omitempty"`
 	WhatsAppTemplateParams map[string]string `json:"whatsapp_template_params,omitempty"`
@@ -273,6 +276,13 @@ func handleSendMessage(r *fastglue.Request) error {
 		}
 		resolveAttachmentCIDs(&message, rootURL)
 		return r.SendEnvelope(message)
+	}
+
+	// The conflict error carries the teammate's reply, so the check needs read access.
+	if req.LastSeenMessageUUID != "" && slices.Contains(user.Permissions, authzModels.PermMessagesRead) {
+		if err := app.conversation.CheckNewerTeammateReply(conv.ID, user.ID, req.LastSeenMessageUUID); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
 	}
 
 	// Queue outgoing reply.

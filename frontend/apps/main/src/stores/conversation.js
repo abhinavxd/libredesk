@@ -412,6 +412,11 @@ export const useConversationStore = defineStore('conversation', () => {
     return messages.data.getAllPagesMessages(conversation.data?.uuid)
   })
 
+  // Private notes can be deleted and pending replies have no server UUID yet.
+  const latestPublicMessageUUID = computed(() =>
+    conversationMessages.value.findLast(m => !m.private && m.id > 0)?.uuid || ''
+  )
+
   function applyConversationRead (state) {
     const { conversation_uuid: uuid, last_seen_at: lastSeenAt, read_version: readVersion, is_unread: isUnread } = state
     const previous = readStates.get(uuid)
@@ -1458,6 +1463,7 @@ export const useConversationStore = defineStore('conversation', () => {
     messages,
     conversationsList,
     conversationMessages,
+    latestPublicMessageUUID,
     hasPendingMessages,
     currentConversationHasMoreMessages,
     isConversationOpen,

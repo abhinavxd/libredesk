@@ -22,7 +22,9 @@ import (
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
+	nmodels "github.com/abhinavxd/libredesk/internal/notification/models"
 	slaModels "github.com/abhinavxd/libredesk/internal/sla/models"
+	"github.com/abhinavxd/libredesk/internal/team"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
@@ -55,6 +57,15 @@ type webhookTeamStore struct{ teamStore }
 
 type webhookSLAStore struct{ slaStore }
 
+// actionRecorder keeps what the notify, set SLA and trigger webhook actions were given.
+type actionRecorder struct {
+	webhookStore
+	slaStore
+	notified  []int
+	slaTeamID int
+	webhook   models.Conversation
+}
+
 type sentWebhook struct {
 	event   wmodels.WebhookEvent
 	data    map[string]any
@@ -81,6 +92,24 @@ func (webhookSLAStore) ApplySLA(time.Time, int, int, int) (slaModels.SLAPolicy, 
 }
 
 func (webhookTeamStore) Get(int) (tmodels.Team, error) { return tmodels.Team{}, nil }
+
+func (r *actionRecorder) Send(n nmodels.Notification) ([]nmodels.DeliveryResult, error) {
+	for _, recipient := range n.Recipients {
+		r.notified = append(r.notified, recipient.UserID)
+	}
+	return nil, nil
+}
+
+func (r *actionRecorder) ApplySLA(_ time.Time, _, teamID, _ int) (slaModels.SLAPolicy, error) {
+	r.slaTeamID = teamID
+	return slaModels.SLAPolicy{Name: "Premium"}, nil
+}
+
+func (*actionRecorder) TriggerEvent(wmodels.WebhookEvent, any) {}
+
+func (r *actionRecorder) TriggerWebhook(_ int, _ wmodels.WebhookEvent, data any) {
+	r.webhook = data.(map[string]any)["conversation"].(models.Conversation)
+}
 
 // take returns the webhooks sent since the last call.
 func (w *webhookRecorder) take() []sentWebhook {
@@ -151,6 +180,7 @@ func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
 			}
 			client := &ws.Client{Send: make(chan wsmodels.WSMessage, 2)}
 			hub.SubscribeOpenConv(client, conv.UUID)
+			<-client.Send // The viewer list.
 			feedback := "Helpful support. Café 日本語."
 			if err := m.UpdateCSATResponse(response.UUID, rating, feedback, nil /** meta **/); err != nil {
 				t.Fatal(err)
@@ -372,6 +402,49 @@ func TestAutomationAssignmentSubjectAndTagActions(t *testing.T) {
 	var remaining int
 	require.NoError(t, m.db.Get(&remaining, `SELECT COUNT(*) FROM conversation_tags WHERE conversation_id = $1`, conv.ID))
 	require.Zero(t, remaining)
+}
+
+func TestActionsReadChangesFromEarlierActions(t *testing.T) {
+	m, conv, actor := automationActionFixture(t, "automation_earlier_actions")
+	teams, err := team.New(team.Opts{DB: m.db, Lo: m.lo, I18n: m.i18n})
+	require.NoError(t, err)
+	recorder := &actionRecorder{}
+	m.teamStore, m.dispatcher, m.slaStore, m.webhookStore = teams, recorder, recorder, recorder
+	insert := func(query string, args ...any) int {
+		t.Helper()
+		var id int
+		require.NoError(t, m.db.Get(&id, query, args...))
+		return id
+	}
+	newAgent := func(name string) int {
+		return insert(`INSERT INTO users (type, first_name, last_name) VALUES ('agent', $1, '') RETURNING id`, name)
+	}
+	newTeam := func(name string, memberID int) int {
+		id := insert(`INSERT INTO teams (name, conversation_assignment_type) VALUES ($1, 'Manual') RETURNING id`, name)
+		m.db.MustExec(`INSERT INTO team_members (team_id, user_id) VALUES ($1, $2)`, id, memberID)
+		return id
+	}
+	assign := func(userID, teamID int) {
+		m.db.MustExec(`UPDATE conversations SET assigned_user_id = $1, assigned_team_id = $2 WHERE id = $3`, userID, teamID, conv.ID)
+	}
+	oldAgent, newAgentID, newMember := newAgent("Old"), newAgent("New"), newAgent("Member")
+	oldTeam, newTeamID := newTeam("Old team", oldAgent), newTeam("New team", newMember)
+	assign(oldAgent, oldTeam)
+	before, err := m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/)
+	require.NoError(t, err)
+	assign(newAgentID, newTeamID)
+
+	for _, action := range []amodels.RuleAction{
+		{Type: amodels.ActionNotify, Subject: "Assigned", Message: "Please reply", Recipients: []string{"assignee", "assigned_team"}},
+		{Type: amodels.ActionSetSLA, Value: []string{"1"}},
+		{Type: amodels.ActionTriggerWebhook, Value: []string{"1", "conversation.escalated"}},
+	} {
+		require.NoError(t, m.ApplyAction(action, before, actor))
+	}
+
+	require.Equal(t, []int{newAgentID, newMember}, recorder.notified)
+	require.Equal(t, newTeamID, recorder.slaTeamID)
+	require.Equal(t, newAgentID, recorder.webhook.AssignedUserID.Int)
 }
 
 func TestAutomationAttributeValueValidation(t *testing.T) {

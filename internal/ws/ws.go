@@ -2,6 +2,7 @@
 package ws
 
 import (
+	"encoding/json"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -116,12 +117,26 @@ func (h *Hub) SubscribeOpenConv(client *Client, uuid string) {
 		if len(h.convSubsOpen[prev]) == 0 {
 			delete(h.convSubsOpen, prev)
 		}
+		h.sendViewers(prev)
 	}
 	h.clientOpenSub[client] = uuid
 	if h.convSubsOpen[uuid] == nil {
 		h.convSubsOpen[uuid] = make(map[*Client]struct{})
 	}
 	h.convSubsOpen[uuid][client] = struct{}{}
+	client.viewing = true
+	h.sendViewers(uuid)
+}
+
+// LeaveConversation drops the client from the conversation's viewers without ending its open-conversation sub.
+func (h *Hub) LeaveConversation(client *Client, uuid string) {
+	h.subsMu.Lock()
+	defer h.subsMu.Unlock()
+	if !client.viewing || h.clientOpenSub[client] != uuid {
+		return
+	}
+	client.viewing = false
+	h.sendViewers(uuid)
 }
 
 // ListSubscribers returns the union of list-source and open-source subscribers for a conversation.
@@ -173,6 +188,8 @@ func (h *Hub) ClearClientSubs(client *Client) {
 			delete(h.convSubsOpen, prev)
 		}
 		delete(h.clientOpenSub, client)
+		client.viewing = false
+		h.sendViewers(prev)
 	}
 }
 
@@ -258,6 +275,20 @@ func (h *Hub) BroadcastTypingToConversation(conversationUUID string, typingMsg m
 	}
 }
 
+// BroadcastAgentTyping tells the other agents viewing the conversation that this client's agent is writing a reply.
+func (h *Hub) BroadcastAgentTyping(client *Client, uuid string) {
+	h.subsMu.RLock()
+	defer h.subsMu.RUnlock()
+	if !client.viewing || h.clientOpenSub[client] != uuid {
+		return
+	}
+	others := slices.DeleteFunc(h.viewingClients(uuid), func(c *Client) bool { return c.ID == client.ID })
+	h.sendToClients(others, models.Message{
+		Type: models.MessageTypeAgentTyping,
+		Data: models.AgentTyping{ConversationUUID: uuid, AgentID: client.ID},
+	})
+}
+
 func (h *Hub) BroadcastTypingToAllConversationClients(conversationUUID string, data []byte) {
 	for _, c := range h.ListSubscribers(conversationUUID) {
 		c.SendMessage(data, websocket.TextMessage)
@@ -278,7 +309,47 @@ func (h *Hub) removeConversationSub(client *Client, uuid string) {
 	}
 	if h.clientOpenSub[client] == uuid {
 		delete(h.clientOpenSub, client)
+		client.viewing = false
+		h.sendViewers(uuid)
 	}
+}
+
+// viewingClients returns the clients with the conversation on screen. Callers must hold subsMu.
+func (h *Hub) viewingClients(uuid string) []*Client {
+	var out []*Client
+	for c := range h.convSubsOpen[uuid] {
+		if c.viewing {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// sendViewers sends everyone viewing the conversation its viewer list. Callers must hold subsMu so an older list never arrives last.
+func (h *Hub) sendViewers(uuid string) {
+	clients := h.viewingClients(uuid)
+	agentIDs := make([]int, 0, len(clients))
+	for _, c := range clients {
+		agentIDs = append(agentIDs, c.ID)
+	}
+	// An agent with two tabs open is one viewer.
+	slices.Sort(agentIDs)
+	h.sendToClients(clients, models.Message{
+		Type: models.MessageTypeConversationViewers,
+		Data: models.ConversationViewers{ConversationUUID: uuid, AgentIDs: slices.Compact(agentIDs)},
+	})
+}
+
+func (h *Hub) sendToClients(clients []*Client, msg models.Message) {
+	if len(clients) == 0 {
+		return
+	}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		h.lo.Error("error marshalling WS message", "type", msg.Type, "error", err)
+		return
+	}
+	h.PushToClients(clients, data)
 }
 
 // markOfflineIfDisconnected marks the agent offline unless they reconnected during the grace period or the server is shutting down.

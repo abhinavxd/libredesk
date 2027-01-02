@@ -426,6 +426,7 @@ type queries struct {
 
 	// Message queries.
 	GetMessage                         *sqlx.Stmt `query:"get-message"`
+	GetNewerTeammateReply              *sqlx.Stmt `query:"get-newer-teammate-reply"`
 	GetCSATMessages                    *sqlx.Stmt `query:"get-csat-messages"`
 	GetMessages                        string     `query:"get-messages"`
 	GetContactUnreadPreviewMessages    *sqlx.Stmt `query:"get-contact-unread-preview-messages"`
@@ -1765,6 +1766,15 @@ func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversatio
 		"conv_uuid", conv.UUID,
 		"user_id", user.ID,
 	)
+
+	// These read the assignee, team or SLA, which an earlier action can have changed.
+	switch action.Type {
+	case amodels.ActionNotify, amodels.ActionSetSLA, amodels.ActionTriggerWebhook:
+		var err error
+		if conv, err = m.GetConversation(0 /** id **/, conv.UUID, "" /** refNum **/); err != nil {
+			return fmt.Errorf("fetching conversation for action %s: %w", action.Type, err)
+		}
+	}
 
 	switch action.Type {
 	case amodels.ActionUnassignUser:

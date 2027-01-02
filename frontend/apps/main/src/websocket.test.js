@@ -7,12 +7,14 @@ const { conversationStore, connectionStore } = vi.hoisted(() => ({
   conversationStore: {
     conversations: { data: [{ uuid: 'conversation-a' }] },
     conversation: { data: { uuid: 'conversation-a' } },
+    isConversationOpen: true,
     refreshMessagesAfterReconnect: vi.fn()
   },
   connectionStore: { setConnecting: vi.fn(), setConnectionFailed: vi.fn() }
 }))
 
 vi.mock('@main/stores/conversation', () => ({ useConversationStore: () => conversationStore }))
+vi.mock('@main/stores/collision', () => ({ useCollisionStore: () => ({}) }))
 vi.mock('@main/stores/connection', () => ({ useConnectionStore: () => connectionStore }))
 vi.mock('@main/stores/notification', () => ({ useNotificationStore: () => ({}) }))
 vi.mock('@main/stores/users', () => ({ useUsersStore: () => ({}) }))

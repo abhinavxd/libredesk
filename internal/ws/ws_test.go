@@ -2,6 +2,8 @@ package ws
 
 import (
 	"bytes"
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +80,8 @@ func TestRemoveClientUnknown(t *testing.T) {
 func TestRetainSubscribersDropsRevokedAccess(t *testing.T) {
 	lo := logf.New(logf.Opts{})
 	h := NewHub(&lo, nil /** userStore **/)
-	first, second := &Client{ID: 1}, &Client{ID: 2}
+	first := &Client{ID: 1, Hub: h, Send: make(chan models.WSMessage, 8)}
+	second := &Client{ID: 2, Hub: h, Send: make(chan models.WSMessage, 8)}
 	h.SubscribeListReplace(first, []string{"ticket", "ticket"})
 	h.SubscribeOpenConv(first, "ticket")
 	h.SubscribeOpenConv(second, "ticket")
@@ -94,6 +97,77 @@ func TestRetainSubscribersDropsRevokedAccess(t *testing.T) {
 		t.Fatal("revoked subscriptions were retained")
 	}
 	h.RetainSubscribers("missing", nil /** allowedAgentIDs **/)
+}
+
+func TestConversationViewers(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	h := NewHub(&lo, nil /** userStore **/)
+	newClient := func(id int) *Client {
+		return &Client{ID: id, Hub: h, Send: make(chan models.WSMessage, 16)}
+	}
+	priya, priyaTab, arjun := newClient(1), newClient(1), newClient(2)
+
+	// last returns the newest event of the given type and empties the queue.
+	last := func(c *Client, typ string, data any) bool {
+		found := false
+		for len(c.Send) > 0 {
+			var event struct {
+				Type string          `json:"type"`
+				Data json.RawMessage `json:"data"`
+			}
+			if err := json.Unmarshal((<-c.Send).Data, &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Type != typ {
+				continue
+			}
+			found = true
+			if err := json.Unmarshal(event.Data, data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return found
+	}
+	wantViewers := func(c *Client, want ...int) {
+		t.Helper()
+		var got models.ConversationViewers
+		if !last(c, models.MessageTypeConversationViewers, &got) || got.ConversationUUID != "ticket" || !slices.Equal(got.AgentIDs, want) {
+			t.Fatalf("viewers = %+v, want %v", got, want)
+		}
+	}
+
+	h.SubscribeOpenConv(priya, "ticket")
+	h.SubscribeOpenConv(priyaTab, "ticket")
+	h.SubscribeOpenConv(arjun, "ticket")
+	wantViewers(priya, 1, 2)
+	wantViewers(arjun, 1, 2)
+
+	var typing models.AgentTyping
+	h.BroadcastAgentTyping(priya, "ticket")
+	if !last(arjun, models.MessageTypeAgentTyping, &typing) || typing.AgentID != 1 {
+		t.Fatalf("teammate did not see the agent typing: %+v", typing)
+	}
+	if last(priyaTab, models.MessageTypeAgentTyping, &typing) {
+		t.Fatal("agent was told about their own typing")
+	}
+
+	// Going back to the list keeps the live updates and ends the viewing.
+	h.LeaveConversation(arjun, "ticket")
+	wantViewers(priya, 1)
+	if !slices.Contains(h.ListSubscribers("ticket"), arjun) {
+		t.Fatal("leaving ended the live updates")
+	}
+	h.BroadcastAgentTyping(arjun, "ticket")
+	if last(priya, models.MessageTypeAgentTyping, &typing) {
+		t.Fatal("an agent who left still shows as typing")
+	}
+
+	// A closed tab leaves too, while the agent's other tab keeps them listed.
+	h.SubscribeOpenConv(arjun, "ticket")
+	h.ClearClientSubs(priyaTab)
+	wantViewers(arjun, 1, 2)
+	h.SubscribeOpenConv(priya, "other")
+	wantViewers(arjun, 2)
 }
 
 func TestClientBufferDropIsVisible(t *testing.T) {

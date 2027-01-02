@@ -47,6 +47,12 @@ func TestEvaluateRuleIncomingTo(t *testing.T) {
 			want:       true,
 		},
 		{
+			name:       "not contains without any words never matches",
+			recipients: []string{"support@example.com"},
+			rule:       models.RuleDetail{Operator: models.RuleOperatorNotContains, Value: " , ,"},
+			want:       false,
+		},
+		{
 			name:       "contains matches a repeated candidate around blanks",
 			recipients: []string{"support@example.com"},
 			rule:       models.RuleDetail{Operator: models.RuleOperatorContains, Value: ", @example.com,  , @example.com,"},

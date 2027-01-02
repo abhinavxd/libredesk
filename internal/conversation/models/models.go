@@ -75,6 +75,13 @@ type ConversationReadState struct {
 	ReadVersion int64     `db:"read_version" json:"read_version"`
 }
 
+// TeammateReply is a reply another agent sent while this agent was writing one.
+type TeammateReply struct {
+	UUID        string `db:"uuid" json:"uuid"`
+	TextContent string `db:"text_content" json:"text_content"`
+	AuthorName  string `db:"author_name" json:"author_name"`
+}
+
 type ContinuityConversation struct {
 	ID                        int         `db:"id"`
 	UUID                      string      `db:"uuid"`

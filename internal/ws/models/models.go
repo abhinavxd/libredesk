@@ -12,6 +12,9 @@ const (
 	MessageTypeConversationRead      = "conversation_read"
 	MessageTypeError                 = "error"
 	MessageTypeConversationSubscribe = "conversation_subscribe"
+	MessageTypeConversationLeave     = "conversation_leave"
+	MessageTypeConversationViewers   = "conversation_viewers"
+	MessageTypeAgentTyping           = "agent_typing"
 	MessageTypeTyping                = "typing"
 	MessageTypeListSubscribeReplace  = "list_subscribe_replace"
 	MessageTypeAgentAvailability     = "agent_availability_update"
@@ -44,6 +47,18 @@ type BroadcastMessage struct {
 // ConversationSubscribe represents a conversation subscription message.
 type ConversationSubscribe struct {
 	ConversationUUID string `json:"conversation_uuid"`
+}
+
+// ConversationViewers lists the agents who have a conversation on screen.
+type ConversationViewers struct {
+	ConversationUUID string `json:"conversation_uuid"`
+	AgentIDs         []int  `json:"agent_ids"`
+}
+
+// AgentTyping tells the other viewers of a conversation that an agent is writing a reply.
+type AgentTyping struct {
+	ConversationUUID string `json:"conversation_uuid"`
+	AgentID          int    `json:"agent_id"`
 }
 
 // TypingMessage represents a typing indicator message.

@@ -1,5 +1,6 @@
 -- name: get-enabled-rules
 select
+    id,
     type,
     events,
     rules,
@@ -28,8 +29,10 @@ WHERE $1 > 0
 RETURNING *;
 
 -- name: insert-rule
-INSERT into automation_rules (name, description, type, events, rules) 
-values ($1, $2, $3, $4, $5)
+-- A new rule takes the execution mode its type already uses, because the mode is one setting for all rules of a type.
+INSERT into automation_rules (name, description, type, events, rules, execution_mode)
+values ($1, $2, $3, $4, $5,
+    COALESCE((SELECT execution_mode FROM automation_rules WHERE type = $3::VARCHAR ORDER BY weight ASC LIMIT 1), 'all'))
 RETURNING *;
 
 -- name: delete-rule
